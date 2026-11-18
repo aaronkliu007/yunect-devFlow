@@ -43,6 +43,8 @@ mvn verify
 3. 在 `devflow-web` 目录设置 `$env:DEVFLOW_TEST_BACKEND_PORT='8082'`、`$env:VITE_OIDC_AUTHORITY='http://127.0.0.1:8080'` 和 `$env:VITE_OIDC_CLIENT_ID='devflow-local'`，依次运行 `pnpm build`、`pnpm exec vite preview --host 127.0.0.1 --port 4173 --strictPort`。
 4. 打开 `http://127.0.0.1:4173`，使用模拟登录；租户填 `local-demo`，项目填 `local-project`。生成建议、保存人工草稿，刷新后从历史记录重新打开。
 
+同一测试环境也启用了工作项接口和创建权限，可在“工作项”区域创建标题，刷新后输入相同租户与项目并查看。该入口不要求调用 AI，测试环境仍使用模拟身份和临时数据库。
+
 完成后分别用 Ctrl+C 停止各窗口；中断测试进程会显示非零退出码，属于手动结束。模拟身份进程每次启动都会重新生成测试密钥；不要用于正式身份服务。该验证连接真实应用和临时数据库，但模型与身份仍是模拟实现。
 
 ## 实际服务配置边界

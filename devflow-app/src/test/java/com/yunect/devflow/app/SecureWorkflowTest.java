@@ -70,7 +70,7 @@ class SecureWorkflowTest {
                 .withPropertyValues("spring.datasource.url=" + MYSQL.getJdbcUrl(), "spring.datasource.username=" + MYSQL.getUsername(),
                         "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
                         "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER, "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK,
-                        "devflow.authorization.mode=database", "devflow.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.ai-runtime.enabled=true",
+                        "devflow.authorization.mode=database", "devflow.api.enabled=true", "devflow.work-item.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.ai-runtime.enabled=true",
                         "devflow.model.enabled=true", "devflow.model.name=local-test", "devflow.model.allow-http=true", "DEVFLOW_MODEL_API_KEY=test-only",
                         "devflow.model.endpoint=http://127.0.0.1:" + provider.getAddress().getPort() + "/chat/completions");
         runner.run(context -> {
@@ -81,11 +81,24 @@ class SecureWorkflowTest {
             jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", "tenant-a", ISSUER, "alice", "ACTIVE");
             jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "alice", "VIEW");
             jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "alice", "EDIT_REQUIREMENT");
+            jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "alice", "CREATE_WORK_ITEM");
             var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
             var url = "/api/v1/tenants/tenant-a/projects/p1/requirements";
             mvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"需求\",\"description\":\"内容\"}"))
                     .andExpect(status().isUnauthorized());
             String token = signedToken();
+            String itemUrl = "/api/v1/tenants/tenant-a/projects/p1/work-items";
+            String itemId = UUID.randomUUID().toString();
+            String itemBody = "{\"id\":\"" + itemId + "\",\"title\":\"实现验收\"}";
+            mvc.perform(post(itemUrl).contentType(MediaType.APPLICATION_JSON).content(itemBody)).andExpect(status().isUnauthorized());
+            mvc.perform(post(itemUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(itemBody))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.id.value").value(itemId));
+            mvc.perform(post(itemUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(itemBody))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.id.value").value(itemId));
+            mvc.perform(post(itemUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"id\":\"" + itemId + "\",\"title\":\"另一项\"}")).andExpect(status().isConflict());
+            mvc.perform(get(itemUrl).header("Authorization", "Bearer " + token)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result[0].title").value("实现验收"));
             mvc.perform(post(url).header("Authorization", "Bearer " + signedToken("alice ")).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"title\":\"需求\",\"description\":\"内容\"}")).andExpect(status().isForbidden());
             mvc.perform(post("/api/v1/tenants/tenant-a/projects/p1%20/requirements").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
@@ -146,6 +159,7 @@ class SecureWorkflowTest {
                             .contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":2,\"content\":\"确认后修改\",\"decision\":\"DRAFT\"}"))
                     .andExpect(status().isConflict());
             jdbc.update("UPDATE tenant_memberships SET status='SUSPENDED' WHERE tenant_id=?", "tenant-a");
+            mvc.perform(get(itemUrl).header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
             mvc.perform(get(runUrl).header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
             mvc.perform(get(runUrl + "/" + runId).header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
             mvc.perform(post(url).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
@@ -156,6 +170,28 @@ class SecureWorkflowTest {
 
     private static String signedToken() throws Exception {
         return signedToken("alice");
+    }
+
+    @Test void workItemsRunWithoutAiModuleOrModel() throws Exception {
+        key = new RSAKeyGenerator(2048).keyID("test").generate();
+        new WebApplicationContextRunner().withUserConfiguration(DevFlowApplication.class, TestPorts.class)
+                .withPropertyValues("spring.datasource.url=" + MYSQL.getJdbcUrl(), "spring.datasource.username=" + MYSQL.getUsername(),
+                        "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
+                        "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER,
+                        "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK, "devflow.authorization.mode=database",
+                        "devflow.work-item.api.enabled=true")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api").doesNotContain("ai-workflow");
+                    var tenant = new TenantId("work-only");
+                    context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "测试中心"));
+                    var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
+                    jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", tenant.value(), ISSUER, "alice", "ACTIVE");
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "VIEW");
+                    var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/p/work-items").header("Authorization", "Bearer " + signedToken()))
+                            .andExpect(status().isOk());
+                });
     }
     private static String signedToken(String subject) throws Exception {
         var now = Instant.now();

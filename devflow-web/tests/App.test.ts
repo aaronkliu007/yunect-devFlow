@@ -13,6 +13,7 @@ describe('App assembly states', () => {
         result: {
           productVersion: '1.0.0-SNAPSHOT',
           modules: ['module-management', 'security', 'tenant', 'project', 'work-item'],
+          capabilities: ['work-item-api'],
         },
       }),
     }))
@@ -20,7 +21,7 @@ describe('App assembly states', () => {
     render(App)
 
     expect(screen.getByText('正在读取产品装配状态…')).toBeVisible()
-    expect(await screen.findByRole('button', { name: '新建工作项' })).toBeVisible()
+    expect(await screen.findByRole('link', { name: '新建工作项' })).toBeVisible()
   })
 
   it('shows a recoverable error state when assembly loading fails', async () => {

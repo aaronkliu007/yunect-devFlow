@@ -11,6 +11,7 @@ describe('ProductShell', () => {
       props: {
         productVersion: '1.0.0-SNAPSHOT',
         modules: ['module-management', 'security', 'tenant', 'project', 'work-item'],
+        capabilities: ['work-item-api'],
         projectName: longProjectName,
         projectIdentifier: longProjectIdentifier,
       },
@@ -18,7 +19,7 @@ describe('ProductShell', () => {
 
     expect(screen.getByRole('heading', { name: longProjectName })).toBeVisible()
     expect(screen.getByText(longProjectIdentifier)).toBeVisible()
-    expect(screen.getByRole('button', { name: '新建工作项' })).toBeVisible()
+    expect(screen.getByRole('link', { name: '新建工作项' })).toHaveAttribute('href', '#work-item-workspace')
     expect(screen.getAllByRole('link', { name: '工作项' }).length).toBeGreaterThan(0)
     expect(screen.getByRole('navigation', { name: '移动端主导航' })).toBeInTheDocument()
   })
@@ -33,9 +34,15 @@ describe('ProductShell', () => {
       },
     })
 
-    expect(screen.queryByRole('button', { name: '新建工作项' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '新建工作项' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '工作项' })).not.toBeInTheDocument()
     expect(screen.getByText('当前装配未启用工作项模块')).toBeVisible()
+  })
+
+  it('does not expose work item actions for an assembled module without its API', () => {
+    render(ProductShell, { props: { productVersion: 'test', modules: ['project', 'work-item'], projectName: '项目', projectIdentifier: 'p' } })
+    expect(screen.queryByRole('link', { name: '新建工作项' })).not.toBeInTheDocument()
+    expect(screen.getByText('工作项模块已装配，业务接口尚未启用。')).toBeVisible()
   })
 
   it('exposes AI collaboration only when the AI module is assembled', async () => {

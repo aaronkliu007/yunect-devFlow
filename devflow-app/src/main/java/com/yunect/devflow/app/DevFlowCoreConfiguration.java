@@ -16,6 +16,8 @@ import com.yunect.devflow.tenant.internal.JdbcTenantRegistryRepository;
 import com.yunect.devflow.tenant.internal.TenantSchemaMigrator;
 import com.yunect.devflow.tenant.internal.JdbcTenantMembershipRepository;
 import com.yunect.devflow.workitem.internal.InMemoryWorkItemCommandService;
+import com.yunect.devflow.workitem.internal.JdbcWorkItemService;
+import com.yunect.devflow.workitem.internal.WorkItemSchemaMigrator;
 import com.yunect.devflow.ai.internal.AiRunService;
 import com.yunect.devflow.ai.internal.AiSchemaMigrator;
 import com.yunect.devflow.ai.internal.JdbcAiRunStore;
@@ -32,6 +34,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.core.env.Environment;
 
 import javax.sql.DataSource;
@@ -59,8 +62,10 @@ public class DevFlowCoreConfiguration {
 
     @Bean
     AssemblyStatus assemblyStatus(AssemblyPlan plan, Environment environment) {
-        boolean workflowEnabled = environment.getProperty("devflow.api.enabled", Boolean.class, false);
-        return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), workflowEnabled ? List.of("ai-workflow") : List.of());
+        var capabilities = new java.util.ArrayList<String>();
+        if (environment.getProperty("devflow.api.enabled", Boolean.class, false)) capabilities.add("ai-workflow");
+        if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("work-item-api");
+        return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), capabilities);
     }
 
     @Bean
@@ -86,10 +91,20 @@ public class DevFlowCoreConfiguration {
         }
     }
 
-    @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.work-item", name = "enabled", havingValue = "true", matchIfMissing = true)
-    InMemoryWorkItemCommandService workItemCommandService(ProjectAccessPort projectAccessService) {
-        return new InMemoryWorkItemCommandService(projectAccessService);
+    @Configuration(proxyBeanMethods = false)
+    static class WorkItemConfiguration {
+        @Bean
+        @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "memory", matchIfMissing = true)
+        InMemoryWorkItemCommandService workItemCommandService(ProjectAccessPort projectAccessService) {
+            return new InMemoryWorkItemCommandService(projectAccessService);
+        }
+        @Bean
+        @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
+        JdbcWorkItemService persistentWorkItemService(DataSource dataSource, ProjectAccessPort projectAccessService, JdbcTenantRegistryRepository tenantRegistry) {
+            WorkItemSchemaMigrator.migrate(dataSource);
+            return new JdbcWorkItemService(dataSource, projectAccessService);
+        }
     }
 
     @Bean
@@ -104,12 +119,13 @@ public class DevFlowCoreConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "devflow.api", name = "enabled", havingValue = "true")
+    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true'")
     OidcContextFactory oidcContextFactory(Environment environment, JdbcTenantRegistryRepository tenants,
             JdbcTenantMembershipRepository memberships, AssemblyPlan plan) {
         if (!"resource-server".equals(environment.getProperty("yun.oidc.mode"))
                 || !"database".equals(environment.getProperty("devflow.authorization.mode"))
-                || !plan.startupOrder().containsAll(List.of("project", "requirement", "ai-runtime"))) {
+                || (environment.getProperty("devflow.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement", "ai-runtime")))
+                || (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "work-item")))) {
             throw new IllegalStateException("API requires OIDC resource-server, database authorization and required modules");
         }
         return new OidcContextFactory(tenants, memberships);

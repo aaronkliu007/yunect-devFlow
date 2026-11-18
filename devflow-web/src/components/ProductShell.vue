@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import AiWorkspace from './AiWorkspace.vue'
+import WorkItemWorkspace from './WorkItemWorkspace.vue'
 
 interface Props {
   productVersion: string
@@ -24,6 +25,7 @@ const emit = defineEmits<{ 'session-expired': [] }>()
 const moduleSet = computed(() => new Set(props.modules))
 const hasProject = computed(() => moduleSet.value.has('project'))
 const hasWorkItem = computed(() => moduleSet.value.has('work-item'))
+const hasWorkItemApi = computed(() => hasWorkItem.value && (props.capabilities ?? []).includes('work-item-api'))
 const hasAiCopilot = computed(() => moduleSet.value.has('ai-copilot') || (moduleSet.value.has('ai-runtime') && (props.capabilities ?? []).includes('ai-workflow')))
 
 const foundationModuleIds = new Set(['module-management', 'security', 'tenant'])
@@ -36,7 +38,7 @@ const navigationItems = computed<NavigationItem[]>(() => {
   ]
   if (hasAiCopilot.value) items.push({ id: 'ai-copilot', label: 'AI 协作', marker: 'AI' })
   if (hasProject.value) items.push({ id: 'project', label: '项目', marker: '项' })
-  if (hasWorkItem.value) items.push({ id: 'work-item', label: '工作项', marker: '工' })
+  if (hasWorkItemApi.value) items.push({ id: 'work-item', label: '工作项', marker: '工' })
   items.push({ id: 'capacity', label: '装配状态', marker: '配' })
   return items
 })
@@ -102,9 +104,9 @@ function moduleName(id: string): string {
         <code>{{ projectIdentifier }}</code>
       </div>
       <div class="project-actions">
-        <button v-if="hasWorkItem" class="button button-primary" type="button">
+        <a v-if="hasWorkItemApi" class="button button-primary" href="#work-item-workspace">
           <span aria-hidden="true">＋</span> 新建工作项
-        </button>
+        </a>
         <a class="button button-secondary" href="#assembly-modules">查看装配状态</a>
       </div>
     </section>
@@ -117,7 +119,7 @@ function moduleName(id: string): string {
             v-for="item in navigationItems"
             :key="item.id"
             :class="{ active: item.active }"
-            :href="item.id === 'ai-copilot' ? '#ai-workspace' : '#'"
+            :href="item.id === 'ai-copilot' ? '#ai-workspace' : item.id === 'work-item' ? '#work-item-workspace' : '#'"
           >
             <span class="nav-marker" aria-hidden="true">{{ item.marker }}</span>
             <span>{{ item.label }}</span>
@@ -193,12 +195,14 @@ function moduleName(id: string): string {
           <div>
             <span class="panel-kicker">当前边界</span>
             <h3>{{ hasWorkItem ? '工作项能力已装配' : '当前装配未启用工作项模块' }}</h3>
-            <p v-if="hasWorkItem">当前为内存实现，仅用于验证跨模块授权契约；正式持久化尚未完成。</p>
+            <p v-if="hasWorkItemApi">工作项支持项目权限校验与持久化；状态流转和分派尚未接入。</p>
+            <p v-else-if="hasWorkItem">工作项模块已装配，业务接口尚未启用。</p>
             <p v-else>因此页面不会显示“新建工作项”入口，避免给用户造成能力已经可用的误解。</p>
           </div>
           <a href="#assembly-modules">查看模块证据 <span aria-hidden="true">→</span></a>
         </section>
         <AiWorkspace v-if="hasAiCopilot" :access-token="accessToken ?? ''" @session-expired="emit('session-expired')" />
+        <WorkItemWorkspace v-if="hasWorkItemApi" :access-token="accessToken ?? ''" @session-expired="emit('session-expired')" />
       </main>
     </div>
 
@@ -207,7 +211,7 @@ function moduleName(id: string): string {
         v-for="item in navigationItems.slice(0, 4)"
         :key="item.id"
         :class="{ active: item.active }"
-        :href="item.id === 'ai-copilot' ? '#ai-workspace' : '#'"
+        :href="item.id === 'ai-copilot' ? '#ai-workspace' : item.id === 'work-item' ? '#work-item-workspace' : '#'"
       >
         <span aria-hidden="true">{{ item.marker }}</span>
         <small>{{ item.label }}</small>
