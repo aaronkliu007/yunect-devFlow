@@ -1,0 +1,7 @@
+package com.yunect.devflow.project.api;
+
+public enum ProjectAction {
+    VIEW,
+    CREATE_WORK_ITEM
+}
+

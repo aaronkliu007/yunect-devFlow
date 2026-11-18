@@ -15,6 +15,10 @@
     <modules>
         <module>devflow-module-api</module>
         <module>devflow-security-api</module>
+        <module>devflow-project-api</module>
+        <module>devflow-project-service</module>
+        <module>devflow-work-item-api</module>
+        <module>devflow-work-item-service</module>
     </modules>
 
     <properties>
