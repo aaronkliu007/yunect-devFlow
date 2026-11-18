@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import AiWorkspace from './AiWorkspace.vue'
 
 interface Props {
   productVersion: string
   modules: string[]
   projectName: string
   projectIdentifier: string
+  accessToken?: string
+  capabilities?: string[]
 }
 
 interface NavigationItem {
@@ -16,11 +19,12 @@ interface NavigationItem {
 }
 
 const props = defineProps<Props>()
+const emit = defineEmits<{ 'session-expired': [] }>()
 
 const moduleSet = computed(() => new Set(props.modules))
 const hasProject = computed(() => moduleSet.value.has('project'))
 const hasWorkItem = computed(() => moduleSet.value.has('work-item'))
-const hasAiCopilot = computed(() => moduleSet.value.has('ai-copilot'))
+const hasAiCopilot = computed(() => moduleSet.value.has('ai-copilot') || (moduleSet.value.has('ai-runtime') && (props.capabilities ?? []).includes('ai-workflow')))
 
 const foundationModuleIds = new Set(['module-management', 'security', 'tenant'])
 const foundationCount = computed(() => props.modules.filter((id) => foundationModuleIds.has(id)).length)
@@ -44,6 +48,7 @@ const moduleDescriptions: Record<string, string> = {
   project: '提供项目目录和项目级授权契约',
   'work-item': '通过项目公开端口创建和管理工作项',
   'ai-copilot': '提供有来源、可预览、需确认的研发协作建议',
+  'ai-runtime': '需求检查、验收标准和任务拆分建议',
 }
 
 function moduleName(id: string): string {
@@ -54,6 +59,7 @@ function moduleName(id: string): string {
     project: '项目协作',
     'work-item': '工作项',
     'ai-copilot': 'AI 协作',
+    'ai-runtime': 'AI 协作',
   }[id] ?? id
 }
 </script>
@@ -76,9 +82,9 @@ function moduleName(id: string): string {
         <a class="is-current" href="#">项目</a>
       </nav>
       <div class="global-tools">
-        <button v-if="hasAiCopilot" class="ai-trigger" type="button" aria-label="唤起 AI 协作">
+        <a v-if="hasAiCopilot" class="ai-trigger" href="#ai-workspace" aria-label="唤起 AI 协作">
           <span aria-hidden="true">✦</span> AI 协作
-        </button>
+        </a>
         <label class="search-box">
           <span aria-hidden="true">⌕</span>
           <span class="sr-only">全局搜索</span>
@@ -111,7 +117,7 @@ function moduleName(id: string): string {
             v-for="item in navigationItems"
             :key="item.id"
             :class="{ active: item.active }"
-            href="#"
+            :href="item.id === 'ai-copilot' ? '#ai-workspace' : '#'"
           >
             <span class="nav-marker" aria-hidden="true">{{ item.marker }}</span>
             <span>{{ item.label }}</span>
@@ -192,6 +198,7 @@ function moduleName(id: string): string {
           </div>
           <a href="#assembly-modules">查看模块证据 <span aria-hidden="true">→</span></a>
         </section>
+        <AiWorkspace v-if="hasAiCopilot" :access-token="accessToken ?? ''" @session-expired="emit('session-expired')" />
       </main>
     </div>
 
@@ -200,7 +207,7 @@ function moduleName(id: string): string {
         v-for="item in navigationItems.slice(0, 4)"
         :key="item.id"
         :class="{ active: item.active }"
-        href="#"
+        :href="item.id === 'ai-copilot' ? '#ai-workspace' : '#'"
       >
         <span aria-hidden="true">{{ item.marker }}</span>
         <small>{{ item.label }}</small>

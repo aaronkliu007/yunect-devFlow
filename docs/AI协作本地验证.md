@@ -1,0 +1,39 @@
+# AI 协作本地验证
+
+本说明用于开发验证。浏览器演示服务的身份、业务数据和模型结果均为本地模拟，数据仅保存在进程内；不得用于真实账户、真实项目数据或部署环境。后端自动化测试使用独立的 MySQL 测试容器、测试签名令牌和模拟模型，属于另一条验证链路。
+
+## 浏览器演示
+
+在 `devflow-web` 目录打开两个 PowerShell 窗口。第一个启动模拟服务：
+
+```powershell
+node devtools/mock-workflow.mjs
+```
+
+第二个启动前端预览：
+
+```powershell
+$env:VITE_OIDC_AUTHORITY = 'http://127.0.0.1:8080'
+$env:VITE_OIDC_CLIENT_ID = 'devflow-local'
+pnpm install --frozen-lockfile
+pnpm build
+pnpm exec vite preview --host 127.0.0.1 --port 4173
+```
+
+访问 `http://127.0.0.1:4173`，通过模拟登录进入 AI 协作，填写演示需求并生成建议。模拟服务重启后数据清空。此流程不调用 OpenAI、DeepSeek 或公司模型，也不验证真实后端的持久化与授权。
+
+## 后端验证
+
+需要 Java 21、Maven、Docker 和可访问已发布 Foundation 制品的 Maven 配置。仓库根目录执行：
+
+```powershell
+mvn verify
+```
+
+`SecureWorkflowTest` 使用隔离的 MySQL 容器、测试签名令牌和本地模拟模型，覆盖身份、授权、需求版本、生成、人工修订和权限撤销。测试数据和密钥仅用于测试。
+
+## 实际服务配置边界
+
+模型服务由服务端配置 `devflow.model.enabled`、`devflow.model.endpoint`、`devflow.model.name`，凭据通过环境变量 `DEVFLOW_MODEL_API_KEY` 注入；客户端不能指定服务地址。默认要求 HTTPS，`devflow.model.allow-http` 仅供可信本地测试。不同 OpenAI 兼容服务可按需切换配置，是否兼容须分别联调确认；当前尚未接入真实密钥。
+
+启用业务 API 需要资源服务器模式、数据库授权和相应业务模块。正式身份服务的 issuer、客户端、成员及项目授权同步仍待接入；演示账号不具备生产安全能力。前端身份配置在构建时由 `VITE_OIDC_AUTHORITY` 和 `VITE_OIDC_CLIENT_ID` 提供，生成正式构建前应重新设置为对应环境，不能沿用上述模拟地址。

@@ -1,12 +1,16 @@
 import type { ApiResponse, AssemblyStatus } from '../types'
 
-export async function loadAssemblyStatus(signal?: AbortSignal): Promise<AssemblyStatus> {
+export class AssemblyError extends Error {
+  constructor(readonly status: number) { super(`assembly request failed with status ${status}`) }
+}
+
+export async function loadAssemblyStatus(signal?: AbortSignal, accessToken?: string): Promise<AssemblyStatus> {
   const response = await fetch('/api/v1/system/assembly', {
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) },
     signal,
   })
   if (!response.ok) {
-    throw new Error(`assembly request failed with status ${response.status}`)
+    throw new AssemblyError(response.status)
   }
 
   const payload = await response.json() as ApiResponse<AssemblyStatus>

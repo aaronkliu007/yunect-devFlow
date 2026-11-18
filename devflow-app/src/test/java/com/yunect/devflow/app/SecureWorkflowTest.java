@@ -1,0 +1,145 @@
+package com.yunect.devflow.app;
+
+import com.nimbusds.jose.*;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.*;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jwt.*;
+import com.yunect.devflow.security.api.TenantId;
+import com.yunect.devflow.tenant.api.*;
+import java.net.URI;
+import java.time.Instant;
+import java.util.*;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import org.yunect.foundation.oidc.TrustedOidcTransport;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@Testcontainers
+class SecureWorkflowTest {
+    private static final String ISSUER = "https://identity.example.test";
+    private static final String JWK = ISSUER + "/jwks";
+    private static RSAKey key;
+    @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("secure_test").withUsername("secure_test").withPassword("test_password");
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @Profile("local-oidc-test")
+    static class TestPorts {
+        @Bean(destroyMethod = "close") TrustedOidcTransport testOidcTransport() {
+            var transport = new TrustedOidcTransport(Map.of(URI.create(ISSUER), List.of()), Map.of(), host -> {
+                try { return new java.net.InetAddress[]{java.net.InetAddress.getByAddress(new byte[]{8, 8, 8, 8})}; }
+                catch (java.net.UnknownHostException exception) { throw new IllegalStateException(exception); }
+            });
+            var server = MockRestServiceServer.bindTo(transport.restTemplate()).build();
+            server.expect(org.springframework.test.web.client.ExpectedCount.manyTimes(), requestTo(JWK))
+                    .andRespond(withSuccess(new JWKSet(key.toPublicJWK()).toString(), MediaType.APPLICATION_JSON));
+            return transport;
+        }
+    }
+
+    @Test void authenticatedWorkflowEnforcesMembershipAndProjectPermissions() throws Exception {
+        key = new RSAKeyGenerator(2048).keyID("test").generate();
+        var provider = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var sentBody = new java.util.concurrent.atomic.AtomicReference<String>();
+        provider.createContext("/chat/completions", exchange -> {
+            sentBody.set(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            byte[] output = "{\"choices\":[{\"message\":{\"content\":\"模拟模型草稿\"}}]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, output.length);
+            exchange.getResponseBody().write(output);
+            exchange.close();
+        });
+        provider.start();
+        try {
+        var runner = new WebApplicationContextRunner().withUserConfiguration(DevFlowApplication.class, TestPorts.class)
+                .withPropertyValues("spring.datasource.url=" + MYSQL.getJdbcUrl(), "spring.datasource.username=" + MYSQL.getUsername(),
+                        "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
+                        "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER, "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK,
+                        "devflow.authorization.mode=database", "devflow.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.ai-runtime.enabled=true",
+                        "devflow.model.enabled=true", "devflow.model.name=local-test", "devflow.model.allow-http=true", "DEVFLOW_MODEL_API_KEY=test-only",
+                        "devflow.model.endpoint=http://127.0.0.1:" + provider.getAddress().getPort() + "/chat/completions");
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            var tenant = new TenantId("tenant-a");
+            context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "研发中心"));
+            var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
+            jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", "tenant-a", ISSUER, "alice", "ACTIVE");
+            jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "alice", "VIEW");
+            jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "alice", "EDIT_REQUIREMENT");
+            var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
+            var url = "/api/v1/tenants/tenant-a/projects/p1/requirements";
+            mvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"需求\",\"description\":\"内容\"}"))
+                    .andExpect(status().isUnauthorized());
+            String token = signedToken();
+            String requestId = UUID.randomUUID().toString();
+            String requirementBody = "{\"id\":\"" + requestId + "\",\"title\":\"需求\",\"description\":\"内容\"}";
+            var response = mvc.perform(post(url).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                            .content(requirementBody))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(1)).andReturn().getResponse().getContentAsString();
+            assertThat(response).contains("需求");
+            String requirementId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response).path("result").path("id").asText();
+            assertThat(requirementId).isEqualTo(requestId);
+            mvc.perform(post(url).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(requirementBody))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(requestId));
+            mvc.perform(post(url).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"id\":\"" + requestId + "\",\"title\":\"不同\",\"description\":\"内容\"}"))
+                    .andExpect(status().isConflict());
+            String runUrl = "/api/v1/tenants/tenant-a/projects/p1/ai-runs";
+            String runRequestId = UUID.randomUUID().toString();
+            String runBody = "{\"id\":\"" + runRequestId + "\",\"requirementId\":\"" + requirementId + "\",\"version\":1,\"skillId\":\"requirements-check\"}";
+            var runResponse = mvc.perform(post(runUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                            .content(runBody))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("PENDING")).andReturn().getResponse().getContentAsString();
+            String runId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(runResponse).path("result").path("id").asText();
+            assertThat(runId).isEqualTo(runRequestId);
+            mvc.perform(post(runUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(runBody))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(runId));
+            mvc.perform(post(runUrl + "/" + runId + "/execute").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("SUCCEEDED"));
+            assertThat(sentBody.get()).contains("需求", "内容", "local-test");
+            mvc.perform(get(runUrl + "/" + runId).header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.draft").value("模拟模型草稿"));
+            mvc.perform(post(runUrl + "/" + runId + "/reviews").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":0,\"content\":\"人工修订\",\"decision\":\"DRAFT\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(1));
+            mvc.perform(post(runUrl + "/" + runId + "/reviews").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":1,\"content\":\"人工确认\",\"decision\":\"CONFIRMED\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(2));
+            mvc.perform(post(runUrl + "/" + runId + "/reviews").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":1,\"content\":\"旧数据\",\"decision\":\"DRAFT\"}"))
+                    .andExpect(status().isConflict());
+            mvc.perform(post(runUrl + "/" + runId + "/reviews").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":2,\"content\":\"确认后修改\",\"decision\":\"DRAFT\"}"))
+                    .andExpect(status().isConflict());
+            jdbc.update("UPDATE tenant_memberships SET status='SUSPENDED' WHERE tenant_id=?", "tenant-a");
+            mvc.perform(get(runUrl + "/" + runId).header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
+            mvc.perform(post(url).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"title\":\"需求\",\"description\":\"内容\"}")).andExpect(status().isForbidden());
+        });
+        } finally { provider.stop(0); }
+    }
+
+    private static String signedToken() throws Exception {
+        var now = Instant.now();
+        var claims = new JWTClaimsSet.Builder().subject("alice").issuer(ISSUER).audience("devflow").claim("client_id", "client")
+                .jwtID(UUID.randomUUID().toString()).issueTime(Date.from(now.minusSeconds(1))).expirationTime(Date.from(now.plusSeconds(120))).build();
+        var token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).type(new JOSEObjectType("at+jwt")).keyID(key.getKeyID()).build(), claims);
+        token.sign(new RSASSASigner(key));
+        return token.serialize();
+    }
+}

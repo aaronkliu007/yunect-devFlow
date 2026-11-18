@@ -27,6 +27,7 @@ import com.yunect.devflow.requirement.api.RequirementReadPort;
 import com.yunect.devflow.requirement.internal.RequirementSchemaMigrator;
 import com.yunect.devflow.requirement.internal.JdbcRequirementStore;
 import com.yunect.devflow.requirement.internal.RequirementService;
+import com.yunect.devflow.security.oidc.OidcContextFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -57,8 +58,9 @@ public class DevFlowCoreConfiguration {
     }
 
     @Bean
-    AssemblyStatus assemblyStatus(AssemblyPlan plan) {
-        return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder());
+    AssemblyStatus assemblyStatus(AssemblyPlan plan, Environment environment) {
+        boolean workflowEnabled = environment.getProperty("devflow.api.enabled", Boolean.class, false);
+        return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), workflowEnabled ? List.of("ai-workflow") : List.of());
     }
 
     @Bean
@@ -99,6 +101,18 @@ public class DevFlowCoreConfiguration {
     @Bean
     JdbcTenantMembershipRepository tenantMembershipRepository(DataSource dataSource, JdbcTenantRegistryRepository tenantRegistry) {
         return new JdbcTenantMembershipRepository(dataSource);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "devflow.api", name = "enabled", havingValue = "true")
+    OidcContextFactory oidcContextFactory(Environment environment, JdbcTenantRegistryRepository tenants,
+            JdbcTenantMembershipRepository memberships, AssemblyPlan plan) {
+        if (!"resource-server".equals(environment.getProperty("yun.oidc.mode"))
+                || !"database".equals(environment.getProperty("devflow.authorization.mode"))
+                || !plan.startupOrder().containsAll(List.of("project", "requirement", "ai-runtime"))) {
+            throw new IllegalStateException("API requires OIDC resource-server, database authorization and required modules");
+        }
+        return new OidcContextFactory(tenants, memberships);
     }
 
     @Bean

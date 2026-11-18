@@ -19,11 +19,26 @@ public final class AiRunService {
         this.sourceAccess = Objects.requireNonNull(sourceAccess);
     }
     public AiRun create(TrustedRequestContext context, AiRunRequest request) {
+        return create(context, request, UUID.randomUUID());
+    }
+    public AiRun create(TrustedRequestContext context, AiRunRequest request, UUID id) {
+        Objects.requireNonNull(id, "run id is required");
         access.requireAccess(context, request.project(), ProjectAction.VIEW);
         request.sources().forEach(source -> sourceAccess.requireAccess(context, request.project(), source));
-        var run = new AiRun(UUID.randomUUID(), request, context.subject(), Instant.now(), AiRunStatus.PENDING);
-        store.insert(run);
-        return run;
+        var previous = store.find(id);
+        if (previous.isPresent()) return requireSameRequest(previous.get(), context, request);
+        var run = new AiRun(id, request, context.subject(), Instant.now(), AiRunStatus.PENDING);
+        try { store.insert(run); return run; }
+        catch (RuntimeException error) {
+            var concurrent = store.find(id);
+            if (concurrent.isPresent()) return requireSameRequest(concurrent.get(), context, request);
+            throw error;
+        }
+    }
+    private AiRun requireSameRequest(AiRun existing, TrustedRequestContext context, AiRunRequest request) {
+        if (!existing.request().equals(request) || !existing.requestedBy().issuer().equals(context.subject().issuer())
+                || !existing.requestedBy().subject().equals(context.subject().subject())) throw new AiRunConflictException();
+        return existing;
     }
     public Optional<AiRun> find(TrustedRequestContext context, UUID id) {
         var run = store.find(id);

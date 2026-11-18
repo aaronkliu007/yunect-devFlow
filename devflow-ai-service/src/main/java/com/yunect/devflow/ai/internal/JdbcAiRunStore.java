@@ -22,7 +22,7 @@ public final class JdbcAiRunStore implements AiRunStore {
     public void insert(AiRun run) {
         transactions.executeWithoutResult(status -> {
             var project = run.request().project();
-            jdbc.update("INSERT INTO ai_runs VALUES (?,?,?,?,?,?,?,?,?)", run.id().toString(), project.tenantId().value(), project.localId(), run.request().skillId(), run.requestedBy().issuer(), run.requestedBy().subject(), run.requestedBy().active(), run.createdAt().toString(), run.status().name());
+            jdbc.update("INSERT INTO ai_runs (id, tenant_id, project_id, skill_id, subject_issuer, subject_id, subject_active, created_at, status) VALUES (?,?,?,?,?,?,?,?,?)", run.id().toString(), project.tenantId().value(), project.localId(), run.request().skillId(), run.requestedBy().issuer(), run.requestedBy().subject(), run.requestedBy().active(), run.createdAt().toString(), run.status().name());
             for (int i = 0; i < run.request().sources().size(); i++) {
                 var source = run.request().sources().get(i);
                 jdbc.update("INSERT INTO ai_run_sources VALUES (?,?,?,?,?)", run.id().toString(), i, source.type(), source.id(), source.version());
@@ -55,5 +55,23 @@ public final class JdbcAiRunStore implements AiRunStore {
     }
     public Optional<String> findResult(UUID id) {
         return jdbc.query("SELECT content FROM ai_run_results WHERE run_id=?", (rs, row) -> rs.getString(1), id.toString()).stream().findFirst();
+    }
+    public AiReview saveReview(UUID id, long expectedRevision, String content, ReviewDecision decision, SubjectRef reviewer) {
+        Objects.requireNonNull(decision); Objects.requireNonNull(reviewer);
+        if (expectedRevision < 0 || content == null || content.isBlank() || content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 262144)
+            throw new IllegalArgumentException("invalid review content or revision");
+        long revision = Math.addExact(expectedRevision, 1);
+        var createdAt = Instant.now();
+        return transactions.execute(status -> {
+            int changed = jdbc.update("UPDATE ai_runs SET review_revision=?, review_finalized=? WHERE id=? AND status=? AND review_revision=? AND review_finalized=FALSE", revision, decision == ReviewDecision.CONFIRMED, id.toString(), AiRunStatus.SUCCEEDED.name(), expectedRevision);
+            if (changed != 1) throw new AiReviewConflictException();
+            jdbc.update("INSERT INTO ai_run_reviews VALUES (?,?,?,?,?,?,?)", id.toString(), revision, content, decision.name(), reviewer.issuer(), reviewer.subject(), createdAt.toString());
+            return new AiReview(id, revision, content, decision, reviewer, createdAt);
+        });
+    }
+    public Optional<AiReview> latestReview(UUID id) {
+        return jdbc.query("SELECT * FROM ai_run_reviews WHERE run_id=? ORDER BY revision DESC LIMIT 1", (rs, row) ->
+                new AiReview(id, rs.getLong("revision"), rs.getString("content"), ReviewDecision.valueOf(rs.getString("decision")),
+                        new SubjectRef(rs.getString("reviewer_issuer"), rs.getString("reviewer_subject"), true), Instant.parse(rs.getString("created_at"))), id.toString()).stream().findFirst();
     }
 }

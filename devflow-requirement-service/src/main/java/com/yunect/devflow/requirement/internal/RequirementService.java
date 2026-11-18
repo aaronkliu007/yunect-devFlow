@@ -5,6 +5,7 @@ import com.yunect.devflow.requirement.api.*;
 import com.yunect.devflow.security.api.TrustedRequestContext;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 
 public final class RequirementService implements RequirementReadPort {
     private final ProjectAccessPort access;
@@ -14,7 +15,15 @@ public final class RequirementService implements RequirementReadPort {
     }
     public RequirementVersion create(TrustedRequestContext context, UUID id, ProjectRef project, String title, String description) {
         access.requireAccess(context, project, ProjectAction.EDIT_REQUIREMENT);
-        return store.create(new RequirementVersion(id, project, 1, title, description));
+        var requested = new RequirementVersion(id, project, 1, title, description);
+        try { return store.create(requested); }
+        catch (DuplicateKeyException duplicate) {
+            try {
+                var existing = store.get(project, id, 1);
+                if (existing.equals(requested)) return existing;
+            } catch (IllegalArgumentException notVisible) { throw new RequirementConflictException(); }
+            throw new RequirementConflictException();
+        }
     }
     public RequirementVersion revise(TrustedRequestContext context, UUID id, ProjectRef project, long previousVersion, String title, String description) {
         access.requireAccess(context, project, ProjectAction.EDIT_REQUIREMENT);

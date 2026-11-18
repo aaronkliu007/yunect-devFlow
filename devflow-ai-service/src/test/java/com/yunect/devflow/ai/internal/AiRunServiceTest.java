@@ -7,6 +7,7 @@ import com.yunect.devflow.security.api.*;
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AiRunServiceTest {
@@ -42,5 +43,15 @@ class AiRunServiceTest {
         sourceAllowed = false;
         assertThrows(SecurityException.class, () -> service.create(context, request));
         assertEquals(0, store.count());
+    }
+
+    @Test void reusingRunIdWithSameRequestIsIdempotent() {
+        access.grant(user, project, Set.of(ProjectAction.VIEW));
+        var id = UUID.randomUUID();
+        var first = service.create(context, request, id);
+        assertEquals(first, service.create(context, request, id));
+        var changed = new AiRunRequest(project, "acceptance-draft", request.sources());
+        assertThrows(RuntimeException.class, () -> service.create(context, changed, id));
+        assertEquals(1, store.count());
     }
 }

@@ -28,6 +28,8 @@ class RequirementServiceTest {
         var service = new RequirementService(access, new JdbcRequirementStore(dataSource));
         var id = UUID.randomUUID();
         var first = service.create(context, id, project, "需求标题", "原始内容");
+        assertEquals(first, service.create(context, id, project, "需求标题", "原始内容"));
+        assertThrows(RuntimeException.class, () -> service.create(context, id, project, "不同标题", "原始内容"));
         var second = service.revise(context, id, project, 1, "需求标题", "修改内容");
         assertEquals(1, first.version());
         assertEquals(2, second.version());

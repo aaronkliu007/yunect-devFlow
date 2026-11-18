@@ -48,7 +48,7 @@ describe('ProductShell', () => {
       },
     })
 
-    expect(screen.queryByRole('button', { name: '唤起 AI 协作' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '唤起 AI 协作' })).not.toBeInTheDocument()
 
     await rerender({
       productVersion: '1.0.0-SNAPSHOT',
@@ -57,7 +57,7 @@ describe('ProductShell', () => {
       projectIdentifier: 'devflow-g1',
     })
 
-    expect(screen.getByRole('button', { name: '唤起 AI 协作' })).toBeVisible()
+    expect(screen.getByRole('link', { name: '唤起 AI 协作' })).toBeVisible()
     expect(screen.getAllByRole('link', { name: 'AI 协作' }).length).toBeGreaterThan(0)
   })
 })

@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { loadAssemblyStatus } from './api/assembly'
+import { AssemblyError, loadAssemblyStatus } from './api/assembly'
 import ProductShell from './components/ProductShell.vue'
 import type { AssemblyStatus } from './types'
+import { createIdentityClient } from './auth'
+import type { UserManager } from 'oidc-client-ts'
 
-type ViewState = 'loading' | 'ready' | 'error'
+type ViewState = 'loading' | 'ready' | 'error' | 'login'
 
 const viewState = ref<ViewState>('loading')
 const assembly = ref<AssemblyStatus | null>(null)
+const accessToken = ref('')
+const sessionHasExpired = ref(false)
+let identity: UserManager | null = null
 let requestController: AbortController | null = null
 
 async function load(): Promise<void> {
@@ -15,16 +20,50 @@ async function load(): Promise<void> {
   requestController = new AbortController()
   viewState.value = 'loading'
   try {
-    assembly.value = await loadAssemblyStatus(requestController.signal)
+    assembly.value = await loadAssemblyStatus(requestController.signal, accessToken.value || undefined)
     viewState.value = 'ready'
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return
     assembly.value = null
+    if (identity && error instanceof AssemblyError && error.status === 401) {
+      accessToken.value = ''
+      await identity.removeUser()
+      viewState.value = 'login'
+      return
+    }
     viewState.value = 'error'
   }
 }
 
-onMounted(load)
+async function initialize(): Promise<void> {
+  try {
+    identity = createIdentityClient()
+    if (identity) {
+      if (window.location.pathname === '/oidc-callback') {
+        await identity.signinRedirectCallback()
+        window.history.replaceState(null, '', '/')
+      }
+      const user = await identity.getUser()
+      if (!user || user.expired || !user.access_token) { viewState.value = 'login'; return }
+      accessToken.value = user.access_token
+    }
+    await load()
+  } catch { viewState.value = 'error' }
+}
+
+async function login(): Promise<void> {
+  try { await identity?.signinRedirect() } catch { viewState.value = 'error' }
+}
+
+async function sessionExpired(): Promise<void> {
+  accessToken.value = ''
+  if (identity) {
+    await identity.removeUser()
+    sessionHasExpired.value = true
+  } else { viewState.value = 'error' }
+}
+
+onMounted(initialize)
 onBeforeUnmount(() => requestController?.abort())
 </script>
 
@@ -45,11 +84,27 @@ onBeforeUnmount(() => requestController?.abort())
     </div>
   </div>
 
+  <div v-else-if="viewState === 'login'" class="state-screen">
+    <div class="state-card">
+      <span class="brand-mark" aria-hidden="true">DF</span>
+      <h1>登录 DevFlow</h1>
+      <p>使用公司统一身份登录后，访问有权限的项目。</p>
+      <button class="button button-primary login-button" type="button" @click="login">统一身份登录</button>
+    </div>
+  </div>
+
+  <div v-if="sessionHasExpired && viewState === 'ready'" class="state-card" role="alert">
+    登录已过期，当前输入仍保留在页面上。重新登录会离开此页面，请先复制尚未保存的内容。
+    <button class="button button-primary" type="button" @click="login">重新登录</button>
+  </div>
   <ProductShell
-    v-else-if="assembly"
+    v-if="viewState === 'ready' && assembly"
     :product-version="assembly.productVersion"
     :modules="assembly.modules"
+    :capabilities="assembly.capabilities ?? []"
     project-name="DevFlow G1 产品装配验证"
     project-identifier="devflow-g1-local-candidate"
+    :access-token="accessToken"
+    @session-expired="sessionExpired"
   />
 </template>

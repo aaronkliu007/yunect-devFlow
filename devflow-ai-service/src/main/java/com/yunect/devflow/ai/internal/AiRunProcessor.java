@@ -17,6 +17,7 @@ public final class AiRunProcessor {
     private final AiRunStore store;
     private final SourceContentPort sources;
     private final TextModel model;
+    public static boolean supports(String skillId) { return skillId != null && SKILLS.containsKey(skillId); }
     public AiRunProcessor(AiRunService runs, AiRunStore store, SourceContentPort sources, TextModel model) {
         this.runs = Objects.requireNonNull(runs); this.store = Objects.requireNonNull(store);
         this.sources = Objects.requireNonNull(sources); this.model = Objects.requireNonNull(model);
