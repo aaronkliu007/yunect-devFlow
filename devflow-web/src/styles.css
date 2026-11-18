@@ -327,3 +327,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .workspace-history ul { margin: 0; padding: 0; list-style: none; }
 .workspace-history li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid #e4ebf3; }
 .workspace-history li span { min-width: 0; overflow-wrap: anywhere; }
+.workspace-history li.work-item-row { display: block; }
+.work-item-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.work-item-main strong { min-width: 0; overflow-wrap: anywhere; }
+.work-item-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.work-item-events { margin-top: 10px; padding: 10px; background: #fff; border-radius: 6px; overflow-wrap: anywhere; }

@@ -46,4 +46,31 @@ class JdbcWorkItemServiceTest {
         access.revoke(subject, project);
         assertThrows(ProjectAccessDeniedException.class, () -> service.list(context, project));
     }
+
+    @Test void statusChangesAreAuthorizedVersionedAuditedAndCanBeReopened() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "manager", true);
+        var tenant = new TenantId("status-tenant");
+        var project = new ProjectRef(tenant, "p");
+        var context = new TrustedRequestContext(actor, tenant, "r");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access);
+        var item = service.create(context, new CreateWorkItemCommand(project, "状态测试"));
+        assertEquals(WorkItemStatus.TODO, item.status());
+        assertThrows(IllegalArgumentException.class, () -> service.transition(context, project, item.id(), 1, WorkItemStatus.DONE));
+        var progress = service.transition(context, project, item.id(), 1, WorkItemStatus.IN_PROGRESS);
+        assertEquals(2, progress.version());
+        assertEquals(progress, service.create(context, item.id(), new CreateWorkItemCommand(project, "状态测试")));
+        assertThrows(WorkItemConflictException.class, () -> service.transition(context, project, item.id(), 1, WorkItemStatus.DONE));
+        var completed = service.transition(context, project, item.id(), 2, WorkItemStatus.DONE);
+        var reopened = service.transition(context, project, item.id(), completed.version(), WorkItemStatus.IN_PROGRESS);
+        assertEquals(4, reopened.version());
+        assertEquals(3, service.history(context, project, item.id()).size());
+        assertEquals(WorkItemStatus.IN_PROGRESS, service.list(context, project).getFirst().status());
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.transition(context, project, item.id(), 4, WorkItemStatus.DONE));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.history(context, project, item.id()));
+    }
 }

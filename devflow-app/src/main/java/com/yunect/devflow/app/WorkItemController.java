@@ -18,10 +18,12 @@ public final class WorkItemController {
     private final OidcContextFactory contexts;
     private final IdempotentWorkItemCommandService commands;
     private final WorkItemQueryService queries;
-    public WorkItemController(OidcContextFactory contexts, IdempotentWorkItemCommandService commands, WorkItemQueryService queries) {
-        this.contexts = contexts; this.commands = commands; this.queries = queries;
+    private final WorkItemStatusService statuses;
+    public WorkItemController(OidcContextFactory contexts, IdempotentWorkItemCommandService commands, WorkItemQueryService queries, WorkItemStatusService statuses) {
+        this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses;
     }
     public record CreateInput(UUID id, String title) {}
+    public record TransitionInput(long expectedVersion, WorkItemStatus status) {}
     @PostMapping public ApiResponse<WorkItemView> create(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @RequestBody CreateInput input) {
         if (input.id() == null || input.title() == null) throw new IllegalArgumentException("id and title required");
@@ -32,5 +34,17 @@ public final class WorkItemController {
     @GetMapping public ApiResponse<List<WorkItemView>> list(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(queries.list(contexts.create(auth, project.tenantId(), UUID.randomUUID().toString()), project));
+    }
+    @PatchMapping("/{id}/status") public ApiResponse<WorkItemView> transition(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id, @RequestBody TransitionInput input) {
+        if (input.status() == null) throw new IllegalArgumentException("status required");
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(statuses.transition(contexts.create(auth, project.tenantId(), UUID.randomUUID().toString()),
+                project, new WorkItemId(id), input.expectedVersion(), input.status()));
+    }
+    @GetMapping("/{id}/history") public ApiResponse<List<WorkItemHistoryEntry>> history(JwtAuthenticationToken auth,
+            @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(statuses.history(contexts.create(auth, project.tenantId(), UUID.randomUUID().toString()), project, new WorkItemId(id)));
     }
 }

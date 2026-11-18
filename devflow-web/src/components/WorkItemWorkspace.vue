@@ -4,7 +4,9 @@ import { WorkflowError, workflowRequest } from '../api/workflow'
 
 const props = defineProps<{ accessToken: string }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
-type Item = { id: { value: string }; title: string }
+type Status = 'TODO' | 'IN_PROGRESS' | 'DONE'
+type Item = { id: { value: string }; title: string; status: Status; version: number }
+type Event = { version: number; from: Status; to: Status; actorSubject: string; occurredAt: string }
 const tenant = ref('')
 const project = ref('')
 const title = ref('')
@@ -13,9 +15,14 @@ const items = ref<Item[] | null>(null)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+const historyId = ref<string | null>(null)
+const events = ref<Event[]>([])
+const statusLabel = (status: Status): string => ({ TODO: '待处理', IN_PROGRESS: '进行中', DONE: '已完成' }[status] ?? '未知')
+const actionLabel = (status: Status): string => ({ TODO: '开始处理', IN_PROGRESS: '完成', DONE: '重新打开' }[status] ?? '状态不可用')
+const nextStatus = (status: Status): Status => status === 'IN_PROGRESS' ? 'DONE' : 'IN_PROGRESS'
 const path = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}/work-items`)
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value)
-watch([tenant, project], () => { items.value = null })
+watch([tenant, project], () => { items.value = null; historyId.value = null })
 
 function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && cause.status === 401) { emit('session-expired'); return }
@@ -43,6 +50,30 @@ async function create(): Promise<void> {
   }
   finally { busy.value = false }
 }
+async function changeStatus(item: Item): Promise<void> {
+  if (!canQuery.value || requestId.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const updated = await workflowRequest<Item>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/status`, 'PATCH', { expectedVersion: item.version, status: nextStatus(item.status) })
+    items.value = items.value?.map(value => value.id.value === updated.id.value ? updated : value) ?? []
+    historyId.value = null; notice.value = '状态已更新'
+  } catch (cause) {
+    if (cause instanceof WorkflowError && cause.status === 409) {
+      try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value); error.value = '状态已被其他人更新，已显示最新结果，请核对后操作。' }
+      catch (refreshError) { failed(refreshError) }
+    } else { failed(cause) }
+  } finally { busy.value = false }
+}
+async function showHistory(item: Item): Promise<void> {
+  if (!canQuery.value || requestId.value) return
+  if (historyId.value === item.id.value) { historyId.value = null; return }
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    events.value = await workflowRequest<Event[]>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/history`)
+    historyId.value = item.id.value
+  } catch (cause) { failed(cause) }
+  finally { busy.value = false }
+}
 </script>
 
 <template>
@@ -65,7 +96,17 @@ async function create(): Promise<void> {
     <div v-if="items" class="workspace-history" aria-label="工作项列表">
       <p>最近 100 条工作项</p>
       <p v-if="!items.length">当前项目暂无工作项。</p>
-      <ul v-else><li v-for="item in items" :key="item.id.value"><span>{{ item.title }}</span></li></ul>
+      <ul v-else><li v-for="item in items" :key="item.id.value" class="work-item-row">
+        <div class="work-item-main"><strong>{{ item.title }}</strong><span class="count-chip">{{ statusLabel(item.status) }}</span></div>
+        <div class="work-item-buttons">
+          <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
+          <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`查看记录 ${item.title}`" @click="showHistory(item)">{{ historyId === item.id.value ? '收起记录' : '查看记录' }}</button>
+        </div>
+        <div v-if="historyId === item.id.value" class="work-item-events">
+          <p v-if="!events.length">暂无状态变更记录。</p>
+          <p v-for="event in events" :key="event.version">{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · {{ statusLabel(event.from) }} → {{ statusLabel(event.to) }}</p>
+        </div>
+      </li></ul>
     </div>
   </section>
 </template>

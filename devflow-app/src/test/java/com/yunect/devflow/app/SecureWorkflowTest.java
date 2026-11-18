@@ -82,6 +82,7 @@ class SecureWorkflowTest {
             jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "alice", "VIEW");
             jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "alice", "EDIT_REQUIREMENT");
             jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "alice", "CREATE_WORK_ITEM");
+            jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "alice", "UPDATE_WORK_ITEM");
             var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
             var url = "/api/v1/tenants/tenant-a/projects/p1/requirements";
             mvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"需求\",\"description\":\"内容\"}"))
@@ -99,6 +100,13 @@ class SecureWorkflowTest {
                     .content("{\"id\":\"" + itemId + "\",\"title\":\"另一项\"}")).andExpect(status().isConflict());
             mvc.perform(get(itemUrl).header("Authorization", "Bearer " + token)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.result[0].title").value("实现验收"));
+            mvc.perform(patch(itemUrl + "/" + itemId + "/status").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"expectedVersion\":1,\"status\":\"IN_PROGRESS\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+            mvc.perform(patch(itemUrl + "/" + itemId + "/status").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"expectedVersion\":1,\"status\":\"DONE\"}")).andExpect(status().isConflict());
+            mvc.perform(get(itemUrl + "/" + itemId + "/history").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].to").value("IN_PROGRESS"))
+                    .andExpect(jsonPath("$.result[0].actorSubject").value("alice"));
             mvc.perform(post(url).header("Authorization", "Bearer " + signedToken("alice ")).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"title\":\"需求\",\"description\":\"内容\"}")).andExpect(status().isForbidden());
             mvc.perform(post("/api/v1/tenants/tenant-a/projects/p1%20/requirements").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
@@ -137,6 +145,9 @@ class SecureWorkflowTest {
             jdbc.update("UPDATE ai_runs SET status='RUNNING', started_at=UTC_TIMESTAMP(6) - INTERVAL 661 SECOND WHERE id=?", stuckId);
             jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", "tenant-a", ISSUER, "bob", "ACTIVE");
             jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "bob", "VIEW");
+            mvc.perform(patch(itemUrl + "/" + itemId + "/status").header("Authorization", "Bearer " + signedToken("bob"))
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"status\":\"DONE\"}"))
+                    .andExpect(status().isForbidden());
             mvc.perform(post(runUrl + "/" + stuckId + "/recover").header("Authorization", "Bearer " + signedToken("bob")))
                     .andExpect(status().isForbidden());
             mvc.perform(post(runUrl + "/" + stuckId + "/recover").header("Authorization", "Bearer " + token))

@@ -195,7 +195,7 @@ function moduleName(id: string): string {
           <div>
             <span class="panel-kicker">当前边界</span>
             <h3>{{ hasWorkItem ? '工作项能力已装配' : '当前装配未启用工作项模块' }}</h3>
-            <p v-if="hasWorkItemApi">工作项支持项目权限校验与持久化；状态流转和分派尚未接入。</p>
+            <p v-if="hasWorkItemApi">工作项支持项目权限校验、持久化和基本状态流转；人员分派尚未接入。</p>
             <p v-else-if="hasWorkItem">工作项模块已装配，业务接口尚未启用。</p>
             <p v-else>因此页面不会显示“新建工作项”入口，避免给用户造成能力已经可用的误解。</p>
           </div>

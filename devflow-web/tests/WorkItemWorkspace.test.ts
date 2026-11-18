@@ -34,3 +34,35 @@ it('does not duplicate a create request after a lost response', async () => {
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
   expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body as string).id).toBe(JSON.parse(fetchMock.mock.calls[1]?.[1].body as string).id)
 })
+
+it('updates status with optimistic version and displays its history', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'item-1' }, title: '工作事项', status: 'TODO', version: 1 }
+  const fetchMock = vi.fn().mockResolvedValueOnce(respond([item]))
+    .mockResolvedValueOnce(respond({ ...item, status: 'IN_PROGRESS', version: 2 }))
+    .mockResolvedValueOnce(respond([{ version: 2, from: 'TODO', to: 'IN_PROGRESS', actorSubject: 'alice', occurredAt: '2026-11-18T00:00:00Z' }]))
+  vi.stubGlobal('fetch', fetchMock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token' } })
+  await fireEvent.update(screen.getByLabelText('工作项租户标识'), 'a')
+  await fireEvent.update(screen.getByLabelText('工作项项目标识'), 'p')
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '开始处理 工作事项' }))
+  expect(await screen.findByText('进行中')).toBeVisible()
+  expect(JSON.parse(fetchMock.mock.calls[1]?.[1].body as string)).toEqual({ expectedVersion: 1, status: 'IN_PROGRESS' })
+  await fireEvent.click(screen.getByRole('button', { name: '查看记录 工作事项' }))
+  expect(await screen.findByText(/alice/)).toBeVisible()
+})
+
+it('reloads the latest state after a concurrent update instead of overwriting it', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'item-1' }, title: '并发事项', status: 'TODO', version: 1 }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce({ ok: false, status: 409 })
+    .mockResolvedValueOnce(respond([{ ...item, status: 'IN_PROGRESS', version: 2 }])))
+  render(WorkItemWorkspace, { props: { accessToken: 'token' } })
+  await fireEvent.update(screen.getByLabelText('工作项租户标识'), 'a')
+  await fireEvent.update(screen.getByLabelText('工作项项目标识'), 'p')
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '开始处理 并发事项' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('已显示最新结果')
+  expect(screen.getByText('进行中')).toBeVisible()
+})

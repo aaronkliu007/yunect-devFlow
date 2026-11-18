@@ -72,6 +72,7 @@ class LocalFullStackHarness {
                 jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "local-project", ISSUER, "local-user", "VIEW");
                 jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "local-project", ISSUER, "local-user", "EDIT_REQUIREMENT");
                 jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "local-project", ISSUER, "local-user", "CREATE_WORK_ITEM");
+                jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "local-project", ISSUER, "local-user", "UPDATE_WORK_ITEM");
                 System.out.println("LOCAL_FULL_STACK_READY localhost:8082; temporary MySQL and mock identity only");
                 new CountDownLatch(1).await(4, TimeUnit.MINUTES);
             }
