@@ -19,24 +19,40 @@
         <module>devflow-project-service</module>
         <module>devflow-work-item-api</module>
         <module>devflow-work-item-service</module>
+        <module>devflow-tenant-api</module>
+        <module>devflow-tenant-service</module>
     </modules>
 
     <properties>
         <java.version>21</java.version>
         <maven.compiler.release>${java.version}</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <yun.foundation.version>0.1.0-rc.7</yun.foundation.version>
         <spring-boot.version>4.1.2</spring-boot.version>
         <junit.version>6.0.3</junit.version>
         <maven.compiler.version>3.14.0</maven.compiler.version>
         <maven.surefire.version>3.5.3</maven.surefire.version>
     </properties>
 
+    <repositories>
+        <repository>
+            <id>yun-foundation-releases</id>
+            <url>http://10.168.2.21:28082/repository/maven-releases/</url>
+            <releases>
+                <enabled>true</enabled>
+            </releases>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
+    </repositories>
+
     <dependencyManagement>
         <dependencies>
             <dependency>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-dependencies</artifactId>
-                <version>${spring-boot.version}</version>
+                <groupId>org.yunect.foundation</groupId>
+                <artifactId>yun-foundation-bom</artifactId>
+                <version>${yun.foundation.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
