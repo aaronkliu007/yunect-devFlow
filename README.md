@@ -8,6 +8,7 @@
 - 可信租户上下文、默认拒绝的租户边界守卫，以及 Foundation `PrincipalContext` 契约适配。
 - 项目授权与工作项命令的公开模块契约；模块间只通过 `*-api` 交互。
 - MySQL 8.4 租户注册表、模块自有 Flyway 迁移和 Testcontainers 集成测试。
+- 租户成员和项目授权的 MySQL 存储及按次复核；数据库授权模式需显式配置 `devflow.authorization.mode=database`。
 - Spring Boot 组合根、Actuator 健康能力，以及只读装配状态接口 `GET /api/v1/system/assembly`。
 - Foundation Kernel 与 Web 公共契约的固定版本依赖；DevFlow 业务语义和业务数据仍归 DevFlow 所有。
 - Vue 3 + TypeScript 响应式产品壳；桌面、窄桌面与移动端导航均由后端装配清单驱动。
@@ -16,7 +17,7 @@
 ## 当前限制
 
 - Foundation `0.1.0-rc.10` 已发布到公司 Maven 仓库，包含通用模型调用接口；模型适配目前仅使用本地模拟服务测试。
-- 真实统一身份/OIDC 尚未接入和联调。
+- 真实统一身份/OIDC 尚未接入和联调；当前项目授权默认内存模式仅用于开发，成员与授权尚无管理界面。
 - 项目与工作项当前仍使用内存实现；只有租户注册表完成了 MySQL 持久化验证。
 - AI 运行记录、授权来源读取和三种草稿技能具备后端基础实现；尚未配置真实模型、开放业务入口或完成端到端验收。
 - 前端真实业务交互、外部服务联调、部署与生产运行验收尚未完成。

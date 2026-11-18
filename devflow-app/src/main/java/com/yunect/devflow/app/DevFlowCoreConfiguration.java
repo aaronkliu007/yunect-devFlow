@@ -9,9 +9,12 @@ import com.yunect.devflow.module.api.ModuleRole;
 import com.yunect.devflow.module.api.ModuleSelection;
 import com.yunect.devflow.module.api.ProductAssemblyPlanner;
 import com.yunect.devflow.project.internal.InMemoryProjectAccessService;
+import com.yunect.devflow.project.internal.JdbcProjectAccessService;
+import com.yunect.devflow.project.internal.ProjectSchemaMigrator;
 import com.yunect.devflow.security.api.TenantBoundaryGuard;
 import com.yunect.devflow.tenant.internal.JdbcTenantRegistryRepository;
 import com.yunect.devflow.tenant.internal.TenantSchemaMigrator;
+import com.yunect.devflow.tenant.internal.JdbcTenantMembershipRepository;
 import com.yunect.devflow.workitem.internal.InMemoryWorkItemCommandService;
 import com.yunect.devflow.ai.internal.AiRunService;
 import com.yunect.devflow.ai.internal.AiSchemaMigrator;
@@ -63,15 +66,27 @@ public class DevFlowCoreConfiguration {
         return new TenantBoundaryGuard();
     }
 
-    @Bean
+    @Configuration(proxyBeanMethods = false)
     @ConditionalOnProperty(prefix = "devflow.modules.project", name = "enabled", havingValue = "true", matchIfMissing = true)
-    InMemoryProjectAccessService projectAccessService(TenantBoundaryGuard tenantBoundaryGuard) {
-        return new InMemoryProjectAccessService(tenantBoundaryGuard);
+    static class ProjectConfiguration {
+        @Bean
+        @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "memory", matchIfMissing = true)
+        InMemoryProjectAccessService projectAccessService(TenantBoundaryGuard tenantBoundaryGuard) {
+            return new InMemoryProjectAccessService(tenantBoundaryGuard);
+        }
+
+        @Bean
+        @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
+        JdbcProjectAccessService databaseProjectAccess(DataSource dataSource, AssemblyPlan plan,
+                JdbcTenantRegistryRepository tenantRegistry, JdbcTenantMembershipRepository memberships, TenantBoundaryGuard guard) {
+            ProjectSchemaMigrator.migrate(dataSource);
+            return new JdbcProjectAccessService(dataSource, guard, tenantRegistry, memberships);
+        }
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.work-item", name = "enabled", havingValue = "true", matchIfMissing = true)
-    InMemoryWorkItemCommandService workItemCommandService(InMemoryProjectAccessService projectAccessService) {
+    InMemoryWorkItemCommandService workItemCommandService(ProjectAccessPort projectAccessService) {
         return new InMemoryWorkItemCommandService(projectAccessService);
     }
 
@@ -79,6 +94,11 @@ public class DevFlowCoreConfiguration {
     JdbcTenantRegistryRepository tenantRegistry(DataSource dataSource) {
         TenantSchemaMigrator.migrate(dataSource);
         return new JdbcTenantRegistryRepository(dataSource);
+    }
+
+    @Bean
+    JdbcTenantMembershipRepository tenantMembershipRepository(DataSource dataSource, JdbcTenantRegistryRepository tenantRegistry) {
+        return new JdbcTenantMembershipRepository(dataSource);
     }
 
     @Bean

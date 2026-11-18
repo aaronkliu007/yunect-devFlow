@@ -8,6 +8,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 import com.yunect.devflow.workitem.internal.InMemoryWorkItemCommandService;
 import com.yunect.devflow.project.internal.InMemoryProjectAccessService;
+import com.yunect.devflow.project.internal.JdbcProjectAccessService;
+import com.yunect.devflow.tenant.api.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import javax.sql.DataSource;
 import com.yunect.devflow.ai.internal.AiRunService;
 import com.yunect.devflow.ai.internal.JdbcAiRunStore;
 import com.yunect.devflow.ai.internal.AiRunProcessor;
@@ -33,6 +37,30 @@ class DevFlowApplicationTest {
             .withDatabaseName("devflow_app")
             .withUsername("devflow_app")
             .withPassword("devflow_test_password");
+
+    @Test
+    void databaseProjectAccessUsesCurrentTenantMembership() {
+        contextRunner().withPropertyValues("devflow.authorization.mode=database")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(JdbcProjectAccessService.class);
+                    assertThat(context).doesNotHaveBean(InMemoryProjectAccessService.class);
+                    var tenants = context.getBean(TenantRegistryAdminPort.class);
+                    var tenantId = new TenantId("db-test");
+                    tenants.register(new RegisterTenantCommand(tenantId, "研发中心"));
+                    var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
+                    jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", tenantId.value(), "issuer", "alice", "ACTIVE");
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenantId.value(), "p", "issuer", "alice", "VIEW");
+                    var auth = context.getBean(ProjectAccessPort.class);
+                    var subject = new SubjectRef("issuer", "alice", true);
+                    var request = new TrustedRequestContext(subject, tenantId, "r");
+                    var project = new ProjectRef(tenantId, "p");
+                    auth.requireAccess(request, project, ProjectAction.VIEW);
+                    jdbc.update("UPDATE tenant_memberships SET status='SUSPENDED' WHERE tenant_id=?", tenantId.value());
+                    org.assertj.core.api.Assertions.assertThatThrownBy(() -> auth.requireAccess(request, project, ProjectAction.VIEW))
+                            .isInstanceOf(ProjectAccessDeniedException.class);
+                });
+    }
 
     @Test
     void aiRuntimeIsDisabledByDefault() {
