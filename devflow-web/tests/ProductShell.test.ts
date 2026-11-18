@@ -1,0 +1,63 @@
+import { render, screen } from '@testing-library/vue'
+import { describe, expect, it } from 'vitest'
+import ProductShell from '../src/components/ProductShell.vue'
+
+const longProjectName = '跨研发中心超长中文项目名称用于验证窄桌面与移动端不会遮挡主要操作'
+const longProjectIdentifier = 'project-2026-cross-center-delivery-governance-very-long-identifier'
+
+describe('ProductShell', () => {
+  it('shows enabled module navigation, primary action and long project context', () => {
+    render(ProductShell, {
+      props: {
+        productVersion: '1.0.0-SNAPSHOT',
+        modules: ['module-management', 'security', 'tenant', 'project', 'work-item'],
+        projectName: longProjectName,
+        projectIdentifier: longProjectIdentifier,
+      },
+    })
+
+    expect(screen.getByRole('heading', { name: longProjectName })).toBeVisible()
+    expect(screen.getByText(longProjectIdentifier)).toBeVisible()
+    expect(screen.getByRole('button', { name: '新建工作项' })).toBeVisible()
+    expect(screen.getAllByRole('link', { name: '工作项' }).length).toBeGreaterThan(0)
+    expect(screen.getByRole('navigation', { name: '移动端主导航' })).toBeInTheDocument()
+  })
+
+  it('does not expose work item actions when the optional module is disabled', () => {
+    render(ProductShell, {
+      props: {
+        productVersion: '1.0.0-SNAPSHOT',
+        modules: ['module-management', 'security', 'tenant', 'project'],
+        projectName: 'DevFlow 工作空间',
+        projectIdentifier: 'devflow-g1',
+      },
+    })
+
+    expect(screen.queryByRole('button', { name: '新建工作项' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '工作项' })).not.toBeInTheDocument()
+    expect(screen.getByText('当前装配未启用工作项模块')).toBeVisible()
+  })
+
+  it('exposes AI collaboration only when the AI module is assembled', async () => {
+    const { rerender } = render(ProductShell, {
+      props: {
+        productVersion: '1.0.0-SNAPSHOT',
+        modules: ['module-management', 'security', 'tenant', 'project'],
+        projectName: 'DevFlow 工作空间',
+        projectIdentifier: 'devflow-g1',
+      },
+    })
+
+    expect(screen.queryByRole('button', { name: '唤起 AI 协作' })).not.toBeInTheDocument()
+
+    await rerender({
+      productVersion: '1.0.0-SNAPSHOT',
+      modules: ['module-management', 'security', 'tenant', 'project', 'ai-copilot'],
+      projectName: 'DevFlow 工作空间',
+      projectIdentifier: 'devflow-g1',
+    })
+
+    expect(screen.getByRole('button', { name: '唤起 AI 协作' })).toBeVisible()
+    expect(screen.getAllByRole('link', { name: 'AI 协作' }).length).toBeGreaterThan(0)
+  })
+})

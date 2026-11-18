@@ -152,10 +152,10 @@
 - Consumes: `GET /api/v1/system/assembly` 的只读状态模型；首批测试使用本地 fixture，不伪造已完成业务接口。
 - Produces: 桌面顶部产品导航、项目上下文栏、左侧业务导航、移动端顶部/底部导航和 G1 状态页；共享设计令牌和响应式布局原语。
 
-- [ ] **Step 1:** 先写布局状态与组件测试，覆盖桌面主操作、长中文项目名、长标识、空态、错误态以及移动端导航可达。
-- [ ] **Step 2:** 运行 `pnpm test:run`，确认因组件/布局缺失而失败。
-- [ ] **Step 3:** 实现独立设计令牌、响应式产品壳和 G1 状态页；参考 TAPD 的信息组织，不复制其品牌资产。
-- [ ] **Step 4:** 运行 `pnpm test:run`、`pnpm typecheck`、`pnpm build`。
-- [ ] **Step 5:** 在宽桌面、1366px 和移动端渲染检查主操作、长文本、表格/卡片、焦点、空态和错误态。
-- [ ] **Step 6:** 更新 README，提交 `feat: add responsive Vue product shell`。
+- [x] **Step 1:** 先写布局状态与组件测试，覆盖桌面主操作、长中文项目名、长标识、空态、错误态以及移动端导航可达。
+- [x] **Step 2:** 运行 `pnpm test:run`，确认因组件/布局缺失而失败。
+- [x] **Step 3:** 实现独立设计令牌、响应式产品壳和 G1 状态页；参考 TAPD 的信息组织，不复制其品牌资产。
+- [x] **Step 4:** 运行 `pnpm test:run`、`pnpm typecheck`、`pnpm build`。
+- [x] **Step 5:** 在宽桌面、1366px 和移动端渲染检查主操作、长文本、表格/卡片、焦点、空态和错误态。
+- [x] **Step 6:** 更新 README，提交 `feat: add AI-ready responsive Vue product shell`。
 

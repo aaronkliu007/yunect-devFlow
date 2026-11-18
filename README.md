@@ -10,13 +10,16 @@
 - MySQL 8.4 租户注册表、模块自有 Flyway 迁移和 Testcontainers 集成测试。
 - Spring Boot 组合根、Actuator 健康能力，以及只读装配状态接口 `GET /api/v1/system/assembly`。
 - Foundation Kernel 与 Web 公共契约的固定版本依赖；DevFlow 业务语义和业务数据仍归 DevFlow 所有。
+- Vue 3 + TypeScript 响应式产品壳；桌面、窄桌面与移动端导航均由后端装配清单驱动。
+- `ai-copilot` 为可选能力入口：只有后端实际装配该模块时，前端才显示 AI 协作入口。
 
 ## 当前限制
 
 - Foundation `0.1.0-rc.7` 已通过本地源码构建并安装到本机 Maven 仓库，但共享 Nexus 尚无对应制品，因此当前构建属于本地候选验证，不是可供团队复现的正式发布。
 - Foundation OIDC 源码版本与 BOM 管理版本不一致，真实统一身份/OIDC 尚未接入和联调。
 - 项目与工作项当前仍使用内存实现；只有租户注册表完成了 MySQL 持久化验证。
-- Vue 前端、移动端适配、外部服务联调、部署与生产运行验收尚未完成。
+- AI 运行中心和业务技能目前只有研究与模块规划，尚未实现模型调用或任何自动写入。
+- 前端真实业务交互、外部服务联调、部署与生产运行验收尚未完成。
 
 ## Foundation 依赖规则
 
@@ -37,6 +40,7 @@ DevFlow 只消费 Foundation 发布的、业务无关的公共能力。若现有
 4. [模块组装与数据边界规范](docs/architecture/03-模块组装与数据边界规范.md)
 5. [首版范围与实施路线](docs/roadmap/01-首版范围与实施路线.md)
 6. [G1 Foundation 实施计划](docs/superpowers/plans/2026-11-18-g1-foundation.md)
+7. [TAPD AI 研究与 DevFlow AI 原生协作规划](docs/product/02-TAPD-AI研究与DevFlow能力规划.md)
 
 ## 已确认边界
 
