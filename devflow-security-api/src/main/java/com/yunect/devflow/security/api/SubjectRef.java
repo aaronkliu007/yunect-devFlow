@@ -1,8 +1,12 @@
 package com.yunect.devflow.security.api;
 
-import java.util.Objects;
+import org.yunect.foundation.kernel.security.PrincipalContext;
 
-public record SubjectRef(String issuer, String subject, boolean active) {
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+public record SubjectRef(String issuer, String subject, boolean active) implements PrincipalContext {
 
     public SubjectRef {
         issuer = requireText(issuer, "issuer");
@@ -15,6 +19,24 @@ public record SubjectRef(String issuer, String subject, boolean active) {
             throw new IllegalArgumentException(field + " must not be blank");
         }
         return value;
+    }
+
+    @Override
+    public String id() {
+        return issuer + "|" + subject;
+    }
+
+    @Override
+    public Set<String> authorities() {
+        return Set.of();
+    }
+
+    @Override
+    public Map<String, Object> attributes() {
+        return Map.of(
+                "issuer", issuer,
+                "subject", subject,
+                "active", active);
     }
 }
 

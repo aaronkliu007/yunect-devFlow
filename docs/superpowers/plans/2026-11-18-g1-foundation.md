@@ -13,9 +13,11 @@
 ## Global Constraints
 
 - 产品按独立模块组装；默认单体装配、必要时可独立部署。
+- 基础模块是产品安全与运行所必需；其他业务模块必须纵向独立并可由产品清单受控增减。缺失基础模块或被启用模块的必选依赖时装配失败。
 - 模块只能通过公开接口或已发布事件交互，禁止依赖其他模块的 Service、Repository、Entity、Mapper、数据库或表。
 - 任何租户标识不得仅信任外部输入；上下文缺失、失效、冲突或跨租户时默认拒绝。
-- Foundation/Identity 当前候选制品未发布；本批次只定义适配边界，不把相邻仓库源码复制进来，也不宣称真实 OIDC 已联调。
+- Foundation 只纳入业务无关基础能力，使用固定版本制品和公开契约；DevFlow 保留租户、项目、工作项及授权业务语义。`0.1.0-rc.7` 本地源码构建已验证，但共享 Nexus 仍返回 404，OIDC 子模块源码为 `rc.9` 而 BOM 仍管理 `rc.7`，因此只接入版本一致的 Kernel 契约，不宣称共享发布或真实 OIDC 已联调。
+- Foundation 能力不足时，先在 Foundation 仓库实现业务无关能力并发布全新固定版本，再由 DevFlow 升级版本号并重跑完整构建；禁止跨仓源码依赖和覆盖已有版本。
 - 数据库目标为 MySQL 8.4 LTS；迁移脚本属于数据所属模块，不允许组合根或其他模块直接维护其表。
 - 前端从第一版支持桌面、约 1366px 窄桌面和移动端布局；主操作、长中文标题、长标识、空态、错误态和键盘焦点必须可用。
 - 本批次只连接 Testcontainers 临时 MySQL，不连接服务器、生产数据、真实 Identity 或外部 AI 服务。
@@ -27,6 +29,8 @@
 - 工作项模块不得通过实现类或仓储绕过项目模块公开授权接口（Task 3）。
 - 相同本地项目编号位于不同租户时不得串数据或串授权（Task 3）。
 - 组合根只能在完整、兼容的模块集合下启动，并公开最小健康/装配信息（Task 5）。
+- DevFlow 的主体契约实现 Foundation `PrincipalContext`，但租户准入与项目授权仍由 DevFlow 安全模块裁决；Foundation 不保存或解释 DevFlow 业务权限（Task 2）。
+- 未启用的可选业务模块不阻塞启动；启用模块缺少依赖时必须阻塞启动，前端菜单从装配能力清单生成（Tasks 5-6）。
 - MySQL 迁移、唯一约束和租户状态读取必须在真实 MySQL 容器中验证（Task 4）。
 - 前端在桌面与移动端不得出现主操作不可见、横向溢出或导航不可达（Task 6）。
 
@@ -105,11 +109,11 @@
 - Consumes: `TenantId`、`TenantBoundaryGuard`。
 - Produces: `TenantRegistryPort#findById(TenantId)`、`TenantRegistryAdminPort#register(RegisterTenantCommand)`；租户模块自有 Flyway 迁移。
 
-- [ ] **Step 1:** 先写 Testcontainers MySQL 集成测试，覆盖迁移成功、注册/读取、重复租户拒绝和状态更新。
-- [ ] **Step 2:** 运行 `mvn -pl devflow-tenant-service -am test`，确认因仓储/迁移缺失而失败。
-- [ ] **Step 3:** 实现 JDBC 仓储与模块专属迁移，使用 `utf8mb4`、UTC 时间和数据库唯一约束。
-- [ ] **Step 4:** 运行模块测试及根 reactor 测试，确认通过。
-- [ ] **Step 5:** 提交 `feat: persist tenant registry in mysql`。
+- [x] **Step 1:** 先写 Testcontainers MySQL 集成测试，覆盖迁移成功、注册/读取、重复租户拒绝和状态更新。
+- [x] **Step 2:** 运行 `mvn -pl devflow-tenant-service -am test`，确认因仓储/迁移缺失而失败。
+- [x] **Step 3:** 实现 JDBC 仓储与模块专属迁移，使用 `utf8mb4`、UTC 时间和数据库唯一约束。
+- [x] **Step 4:** 运行模块测试及根 reactor 测试，确认通过。
+- [x] **Step 5:** 提交 `feat: persist tenant registry on foundation baseline`（`c235c67`）。
 
 ### Task 5: Spring Boot 组合根与装配状态
 
@@ -125,6 +129,7 @@
 - Produces: 可启动 `DevFlowApplication`；`GET /api/v1/system/assembly` 返回产品版本和已装配模块；Actuator 健康端点。
 
 - [ ] **Step 1:** 先写完整模块集合可启动、缺失必选依赖启动失败以及装配端点返回固定模块清单的测试。
+- [ ] **Step 1a:** 增加产品清单测试：基础模块不可移除，可选业务模块停用后不装配且不影响其他能力，被启用业务模块缺依赖时失败。
 - [ ] **Step 2:** 运行 `mvn -pl devflow-app -am test`，确认因组合根缺失而失败。
 - [ ] **Step 3:** 实现显式 Bean 装配、启动前模块校验和只读装配端点。
 - [ ] **Step 4:** 运行 `mvn test` 与 `mvn verify`，确认全 reactor 通过且使用 `maven.compiler.release=21`。
