@@ -38,4 +38,6 @@ mvn verify
 
 模型服务由服务端配置 `devflow.model.enabled`、`devflow.model.endpoint`、`devflow.model.name`，凭据通过环境变量 `DEVFLOW_MODEL_API_KEY` 注入；客户端不能指定服务地址。默认要求 HTTPS，`devflow.model.allow-http` 仅供可信本地测试。不同 OpenAI 兼容服务可按需切换配置，是否兼容须分别联调确认；当前尚未接入真实密钥。
 
+模型请求超时可配置 1 至 600 秒。运行超过 11 分钟仍处于生成中时，发起人可以检查并结束中断的运行，再主动新建运行；已结束的旧运行不会接受迟到结果。历史记录保留失败状态。
+
 启用业务 API 需要资源服务器模式、数据库授权和相应业务模块。正式身份服务的 issuer、客户端、成员及项目授权同步仍待接入；演示账号不具备生产安全能力。前端身份配置在构建时由 `VITE_OIDC_AUTHORITY` 和 `VITE_OIDC_CLIENT_ID` 提供，生成正式构建前应重新设置为对应环境，不能沿用上述模拟地址。

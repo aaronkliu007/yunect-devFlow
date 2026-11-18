@@ -90,6 +90,19 @@ public final class AiWorkflowController {
         return ApiResponse.success(new RunView(run, runs.findResult(trusted, id).orElse(null), store.latestReview(id).orElse(null)));
     }
     public record RunView(AiRun run, String draft, AiReview review) {}
+    public record RecoveryResult(boolean recovered, AiRun run) {}
+
+    @PostMapping("/ai-runs/{id}/recover")
+    public ApiResponse<RecoveryResult> recover(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id) {
+        var project = project(tenantId, projectId);
+        var trusted = context(auth, project);
+        var run = scopedRun(trusted, project, id);
+        if (!run.requestedBy().issuer().equals(trusted.subject().issuer()) || !run.requestedBy().subject().equals(trusted.subject().subject()))
+            throw new SecurityException("only the requester may recover a run");
+        boolean recovered = store.failStale(id, 660);
+        return ApiResponse.success(new RecoveryResult(recovered, scopedRun(trusted, project, id)));
+    }
 
     @GetMapping("/ai-runs")
     public ApiResponse<List<AiRun>> recentRuns(JwtAuthenticationToken auth, @PathVariable String tenantId,

@@ -69,6 +69,20 @@ async function openHistory(item: HistoricalRun): Promise<void> {
   } finally { busy.value = false }
 }
 
+async function recoverRun(): Promise<void> {
+  if (!props.accessToken || !run.value || run.value.status !== 'RUNNING' || busy.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const result = await workflowRequest<{ recovered: boolean; run: Run }>(props.accessToken, `${basePath.value}/ai-runs/${encodeURIComponent(run.value.id)}/recover`, 'POST')
+    run.value = result.run
+    notice.value = result.recovered ? '已结束中断的运行，可以重新生成。' : '运行尚未达到恢复条件或状态已变化，请稍后查看。'
+    if (result.run.status === 'SUCCEEDED') applyView(await refreshRun())
+  } catch (cause) {
+    if (cause instanceof WorkflowError && cause.status === 401) { emit('session-expired'); return }
+    error.value = cause instanceof Error ? cause.message : '暂时无法检查运行状态。'
+  } finally { busy.value = false }
+}
+
 function applyView(view: RunView): void {
   run.value = view.run
   if (view.draft != null) {
@@ -177,6 +191,7 @@ function chooseAnotherSkill(): void {
         <button class="button button-primary" type="submit" :disabled="!valid || busy || !!modelDraft">{{ busy ? '处理中…' : requirement ? '继续生成建议' : '保存需求并生成建议' }}</button>
       </div>
       <p v-if="requirement" class="workspace-meta">需求版本 {{ requirement.version }} · {{ requirement.id }}</p>
+      <div v-if="run?.status === 'RUNNING'" class="workspace-meta">运行仍在处理中；超过 11 分钟且未完成时，可检查并结束中断的运行。 <button class="button button-secondary" type="button" :disabled="busy || !accessToken" @click="recoverRun">检查并恢复中断的生成</button></div>
       <p class="workspace-meta">生成时，当前需求内容会发送给管理员配置的模型服务。</p>
     </form>
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>

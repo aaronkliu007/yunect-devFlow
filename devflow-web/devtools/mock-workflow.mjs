@@ -72,9 +72,10 @@ http.createServer(async (request, response) => {
       return json(response, 200, { success: true, result: { id: value.id, status: 'PENDING' } })
     }
     if (/\/ai-runs$/.test(url.pathname) && request.method === 'GET') return json(response, 200, { success: true, result: [...runs.values()].filter(run => run.projectPath === url.pathname).reverse().slice(0, 50) })
-    const match = url.pathname.match(/\/ai-runs\/([^/]+)(?:\/(execute|reviews))?$/)
+    const match = url.pathname.match(/\/ai-runs\/([^/]+)(?:\/(execute|reviews|recover))?$/)
     if (match) {
       const run = runs.get(match[1]); if (!run) return json(response, 404, {})
+      if (match[2] === 'recover') return json(response, 200, { success: true, result: { recovered: false, run } })
       if (match[2] === 'execute') { run.status = 'SUCCEEDED'; return json(response, 200, { success: true, result: run }) }
       if (match[2] === 'reviews') {
         const value = JSON.parse(await body(request)); run.review = { revision: value.expectedRevision + 1, content: value.content, decision: value.decision }

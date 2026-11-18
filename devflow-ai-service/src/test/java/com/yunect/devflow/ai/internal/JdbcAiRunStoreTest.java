@@ -44,4 +44,21 @@ class JdbcAiRunStoreTest {
         assertEquals(AiRunStatus.SUCCEEDED, store.find(run.id()).orElseThrow().status());
         assertEquals("草稿结果", store.findResult(run.id()).orElseThrow());
     }
+
+    @Test void onlyTimedOutRunningWorkCanBeRecoveredAndLateResultCannotOverwriteIt() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        AiSchemaMigrator.migrate(ds);
+        var store = new JdbcAiRunStore(ds);
+        var request = new AiRunRequest(new ProjectRef(new TenantId("a"), "p"), "requirements-check", List.of(new SourceReference("requirement", "r", "1")));
+        var run = new AiRun(UUID.randomUUID(), request, new SubjectRef("issuer", "alice", true), Instant.now(), AiRunStatus.PENDING);
+        store.insert(run);
+        assertFalse(store.failStale(run.id(), 660));
+        assertTrue(store.start(run.id()));
+        assertFalse(store.failStale(run.id(), 660));
+        new org.springframework.jdbc.core.JdbcTemplate(ds).update("UPDATE ai_runs SET started_at=UTC_TIMESTAMP(6) - INTERVAL 661 SECOND WHERE id=?", run.id().toString());
+        assertTrue(store.failStale(run.id(), 660));
+        assertFalse(store.complete(run.id(), "late result"));
+        assertEquals(AiRunStatus.FAILED, store.find(run.id()).orElseThrow().status());
+        assertTrue(store.findResult(run.id()).isEmpty());
+    }
 }

@@ -142,3 +142,22 @@ it('reopens an authorized saved run and its requirement version', async () => {
   expect(await screen.findByDisplayValue('历史需求')).toBeVisible()
   expect(screen.getByLabelText('人工修订')).toHaveValue('已保存的修订')
 })
+
+it('offers recovery for an interrupted run without silently starting another model call', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const savedRun = { id: 'run-stuck', status: 'RUNNING', createdAt: '2026-11-18T00:00:00Z', request: { skillId: 'requirements-check', sources: [{ type: 'requirement', id: 'req-1', version: '1' }] } }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(respond([savedRun]))
+    .mockResolvedValueOnce(respond({ run: savedRun, draft: null, review: null }))
+    .mockResolvedValueOnce(respond({ id: 'req-1', version: 1, title: '标题', description: '内容' }))
+    .mockResolvedValueOnce(respond({ recovered: true, run: { ...savedRun, status: 'FAILED' } }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(AiWorkspace, { props: { accessToken: 'token' } })
+  await fireEvent.update(screen.getByLabelText('租户标识'), 'a')
+  await fireEvent.update(screen.getByLabelText('项目标识'), 'p')
+  await fireEvent.click(screen.getByRole('button', { name: '查看我的生成记录' }))
+  await fireEvent.click(await screen.findByRole('button', { name: /打开.*run-stuck/ }))
+  await fireEvent.click(await screen.findByRole('button', { name: '检查并恢复中断的生成' }))
+  expect(await screen.findByText(/可以重新生成/)).toBeVisible()
+  expect(fetchMock).toHaveBeenCalledTimes(4)
+})

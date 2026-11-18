@@ -118,6 +118,16 @@ class SecureWorkflowTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].id").value(runId));
             mvc.perform(post(runUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(runBody))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(runId));
+            String stuckId = UUID.randomUUID().toString();
+            mvc.perform(post(runUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                            .content(runBody.replace(runRequestId, stuckId))).andExpect(status().isOk());
+            jdbc.update("UPDATE ai_runs SET status='RUNNING', started_at=UTC_TIMESTAMP(6) - INTERVAL 661 SECOND WHERE id=?", stuckId);
+            jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", "tenant-a", ISSUER, "bob", "ACTIVE");
+            jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "bob", "VIEW");
+            mvc.perform(post(runUrl + "/" + stuckId + "/recover").header("Authorization", "Bearer " + signedToken("bob")))
+                    .andExpect(status().isForbidden());
+            mvc.perform(post(runUrl + "/" + stuckId + "/recover").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.recovered").value(true)).andExpect(jsonPath("$.result.run.status").value("FAILED"));
             mvc.perform(post(runUrl + "/" + runId + "/execute").header("Authorization", "Bearer " + token))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("SUCCEEDED"));
             assertThat(sentBody.get()).contains("需求", "内容", "local-test");

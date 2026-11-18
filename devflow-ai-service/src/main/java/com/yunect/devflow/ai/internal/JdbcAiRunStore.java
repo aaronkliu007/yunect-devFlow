@@ -47,7 +47,7 @@ public final class JdbcAiRunStore implements AiRunStore {
                         && run.requestedBy().subject().equals(subject.subject())).toList();
     }
     public boolean start(UUID id) {
-        return jdbc.update("UPDATE ai_runs SET status=? WHERE id=? AND status=?", AiRunStatus.RUNNING.name(), id.toString(), AiRunStatus.PENDING.name()) == 1;
+        return jdbc.update("UPDATE ai_runs SET status=?, started_at=UTC_TIMESTAMP(6) WHERE id=? AND status=?", AiRunStatus.RUNNING.name(), id.toString(), AiRunStatus.PENDING.name()) == 1;
     }
     public boolean complete(UUID id, String result) {
         Objects.requireNonNull(result, "result must not be null");
@@ -61,6 +61,11 @@ public final class JdbcAiRunStore implements AiRunStore {
     }
     public boolean fail(UUID id) {
         return jdbc.update("UPDATE ai_runs SET status=? WHERE id=? AND status=?", AiRunStatus.FAILED.name(), id.toString(), AiRunStatus.RUNNING.name()) == 1;
+    }
+    public boolean failStale(UUID id, long minimumElapsedSeconds) {
+        if (minimumElapsedSeconds < 1) throw new IllegalArgumentException("minimum elapsed time must be positive");
+        return jdbc.update("UPDATE ai_runs SET status=? WHERE id=? AND status=? AND started_at IS NOT NULL AND TIMESTAMPDIFF(SECOND, started_at, UTC_TIMESTAMP(6))>=?",
+                AiRunStatus.FAILED.name(), id.toString(), AiRunStatus.RUNNING.name(), minimumElapsedSeconds) == 1;
     }
     public Optional<String> findResult(UUID id) {
         return jdbc.query("SELECT content FROM ai_run_results WHERE run_id=?", (rs, row) -> rs.getString(1), id.toString()).stream().findFirst();
