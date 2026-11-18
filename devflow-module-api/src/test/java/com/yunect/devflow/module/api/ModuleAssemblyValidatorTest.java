@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ModuleAssemblyValidatorTest {
 
     private final ModuleAssemblyValidator validator = new ModuleAssemblyValidator();
+    private final ProductAssemblyPlanner planner = new ProductAssemblyPlanner(validator);
 
     @Test
     void rejectsMissingRequiredModule() {
@@ -70,12 +71,54 @@ class ModuleAssemblyValidatorTest {
         assertThat(plan.startupOrder()).containsExactly("platform", "project", "work-item");
     }
 
+    @Test
+    void rejectsDisabledFoundationModule() {
+        var security = selection(module("security", 1), ModuleRole.FOUNDATION, false);
+
+        assertThatThrownBy(() -> planner.plan(List.of(security)))
+                .isInstanceOf(ModuleAssemblyException.class)
+                .hasMessageContaining("foundation")
+                .hasMessageContaining("security")
+                .hasMessageContaining("disabled");
+    }
+
+    @Test
+    void omitsDisabledOptionalBusinessModule() {
+        var security = selection(module("security", 1), ModuleRole.FOUNDATION, true);
+        var project = selection(module("project", 1, requires("security", 1)), ModuleRole.BUSINESS, true);
+        var ai = selection(module("ai", 1, requires("project", 1)), ModuleRole.BUSINESS, false);
+
+        var plan = planner.plan(List.of(ai, project, security));
+
+        assertThat(plan.startupOrder()).containsExactly("security", "project");
+    }
+
+    @Test
+    void rejectsEnabledBusinessModuleWithDisabledDependency() {
+        var security = selection(module("security", 1), ModuleRole.FOUNDATION, true);
+        var project = selection(module("project", 1, requires("security", 1)), ModuleRole.BUSINESS, false);
+        var workItem = selection(module("work-item", 1, requires("project", 1)), ModuleRole.BUSINESS, true);
+
+        assertThatThrownBy(() -> planner.plan(List.of(workItem, project, security)))
+                .isInstanceOf(ModuleAssemblyException.class)
+                .hasMessageContaining("work-item")
+                .hasMessageContaining("project")
+                .hasMessageContaining("missing");
+    }
+
     private static ModuleDescriptor module(String id, int major, ModuleRequirement... requirements) {
         return new ModuleDescriptor(id, new ApiVersion(major, 0, 0), Set.of(requirements));
     }
 
     private static ModuleRequirement requires(String moduleId, int apiMajor) {
         return new ModuleRequirement(moduleId, apiMajor);
+    }
+
+    private static ModuleSelection selection(
+            ModuleDescriptor descriptor,
+            ModuleRole role,
+            boolean enabled) {
+        return new ModuleSelection(descriptor, role, enabled);
     }
 }
 

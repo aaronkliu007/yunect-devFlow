@@ -49,11 +49,11 @@
 - Consumes: 无。
 - Produces: `ModuleDescriptor`、`ModuleRequirement`、`ApiVersion`、`AssemblyPlan`、`ModuleAssemblyValidator#validate(Collection<ModuleDescriptor>)`。
 
-- [ ] **Step 1:** 建立仅含测试依赖的 Maven reactor 和 `devflow-module-api`，先写缺模块、主版本不兼容、循环依赖和有效拓扑顺序测试。
-- [ ] **Step 2:** 运行 `mvn -pl devflow-module-api test`，确认因接口/实现缺失而失败。
-- [ ] **Step 3:** 实现不可变模块描述和装配校验，错误信息包含模块及失败原因。
-- [ ] **Step 4:** 重新运行模块测试及根 reactor 测试，确认通过。
-- [ ] **Step 5:** 提交 `feat: add module assembly foundation`。
+- [x] **Step 1:** 建立仅含测试依赖的 Maven reactor 和 `devflow-module-api`，先写缺模块、主版本不兼容、循环依赖和有效拓扑顺序测试。
+- [x] **Step 2:** 运行 `mvn -pl devflow-module-api test`，确认因接口/实现缺失而失败。
+- [x] **Step 3:** 实现不可变模块描述和装配校验，错误信息包含模块及失败原因。
+- [x] **Step 4:** 重新运行模块测试及根 reactor 测试，确认通过。
+- [x] **Step 5:** 提交 `feat: add module assembly foundation`（`9a42232`）。
 
 ### Task 2: 可信租户上下文与默认拒绝
 
@@ -67,11 +67,11 @@
 - Consumes: 无。
 - Produces: `TenantId`、`SubjectRef`、`TrustedRequestContext`、`TenantBoundaryGuard#requireTenant(TrustedRequestContext, TenantId)`。
 
-- [ ] **Step 1:** 先写缺失上下文、主体失效、租户不一致拒绝以及有效上下文放行的测试。
-- [ ] **Step 2:** 运行 `mvn -pl devflow-security-api test`，确认因功能缺失而失败。
-- [ ] **Step 3:** 实现值对象和默认拒绝边界守卫，不接受空白租户/主体标识。
-- [ ] **Step 4:** 运行模块测试及根 reactor 测试，确认通过。
-- [ ] **Step 5:** 提交 `feat: enforce trusted tenant context`。
+- [x] **Step 1:** 先写缺失上下文、主体失效、租户不一致拒绝以及有效上下文放行的测试。
+- [x] **Step 2:** 运行 `mvn -pl devflow-security-api test`，确认因功能缺失而失败。
+- [x] **Step 3:** 实现值对象和默认拒绝边界守卫，不接受空白租户/主体标识。
+- [x] **Step 4:** 运行模块测试及根 reactor 测试，确认通过。
+- [x] **Step 5:** 提交 `feat: enforce trusted tenant context`（`6480367`）。
 
 ### Task 3: 项目授权契约与工作项跨模块调用
 
@@ -88,13 +88,13 @@
 - Consumes: `TenantBoundaryGuard#requireTenant`。
 - Produces: `ProjectAccessPort#requireAccess(TrustedRequestContext, ProjectRef, ProjectAction)`；`WorkItemCommandService#create(TrustedRequestContext, CreateWorkItemCommand)`。
 
-- [ ] **Step 1:** 先写相同本地项目编号跨租户隔离、无授权拒绝、获授权放行测试。
-- [ ] **Step 2:** 运行项目服务测试，确认因服务缺失而失败。
-- [ ] **Step 3:** 实现内存项目目录和项目授权服务，只暴露 `project-api` 契约。
-- [ ] **Step 4:** 先写工作项创建必须调用项目公开授权端口、跨租户及无权时不落记录的测试，并确认失败。
-- [ ] **Step 5:** 实现内存工作项服务；其 POM 只能依赖 `project-api`，不得依赖 `project-service`。
-- [ ] **Step 6:** 运行四个模块测试及根 reactor 测试，确认通过。
-- [ ] **Step 7:** 提交 `feat: add tenant-safe project and work item contracts`。
+- [x] **Step 1:** 先写相同本地项目编号跨租户隔离、无授权拒绝、获授权放行测试。
+- [x] **Step 2:** 运行项目服务测试，确认因服务缺失而失败。
+- [x] **Step 3:** 实现内存项目目录和项目授权服务，只暴露 `project-api` 契约。
+- [x] **Step 4:** 先写工作项创建必须调用项目公开授权端口、跨租户及无权时不落记录的测试，并确认失败。
+- [x] **Step 5:** 实现内存工作项服务；其 POM 只能依赖 `project-api`，不得依赖 `project-service`。
+- [x] **Step 6:** 运行四个模块测试及根 reactor 测试，确认通过。
+- [x] **Step 7:** 提交 `feat: add tenant-safe project and work item contracts`（`07b86e6`）。
 
 ### Task 4: MySQL 租户注册表与模块数据所有权
 
@@ -128,13 +128,13 @@
 - Consumes: Task 1 模块描述/校验器、Task 2 安全契约、Task 3 项目和工作项公开契约、Task 4 租户注册契约及组合根中的实现装配。
 - Produces: 可启动 `DevFlowApplication`；`GET /api/v1/system/assembly` 返回产品版本和已装配模块；Actuator 健康端点。
 
-- [ ] **Step 1:** 先写完整模块集合可启动、缺失必选依赖启动失败以及装配端点返回固定模块清单的测试。
-- [ ] **Step 1a:** 增加产品清单测试：基础模块不可移除，可选业务模块停用后不装配且不影响其他能力，被启用业务模块缺依赖时失败。
-- [ ] **Step 2:** 运行 `mvn -pl devflow-app -am test`，确认因组合根缺失而失败。
-- [ ] **Step 3:** 实现显式 Bean 装配、启动前模块校验和只读装配端点。
-- [ ] **Step 4:** 运行 `mvn test` 与 `mvn verify`，确认全 reactor 通过且使用 `maven.compiler.release=21`。
-- [ ] **Step 5:** 更新 README，准确标记本批次已实现与仍未验证的外部依赖。
-- [ ] **Step 6:** 提交 `feat: bootstrap DevFlow G1 application`。
+- [x] **Step 1:** 先写完整模块集合可启动、缺失必选依赖启动失败以及装配端点返回固定模块清单的测试。
+- [x] **Step 1a:** 增加产品清单测试：基础模块不可移除，可选业务模块停用后不装配且不影响其他能力，被启用业务模块缺依赖时失败。
+- [x] **Step 2:** 运行 `mvn -pl devflow-app -am test`，确认因组合根缺失而失败。
+- [x] **Step 3:** 实现显式 Bean 装配、启动前模块校验和只读装配端点。
+- [x] **Step 4:** 运行 `mvn test` 与 `mvn verify`，确认全 reactor 通过且使用 `maven.compiler.release=21`。
+- [x] **Step 5:** 更新 README，准确标记本批次已实现与仍未验证的外部依赖。
+- [x] **Step 6:** 提交 `feat: bootstrap DevFlow G1 application`。
 
 ### Task 6: Vue 响应式产品壳
 

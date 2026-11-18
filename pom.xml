@@ -21,6 +21,7 @@
         <module>devflow-work-item-service</module>
         <module>devflow-tenant-api</module>
         <module>devflow-tenant-service</module>
+        <module>devflow-app</module>
     </modules>
 
     <properties>
