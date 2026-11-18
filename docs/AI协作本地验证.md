@@ -34,6 +34,17 @@ mvn verify
 
 身份、租户和项目的授权查询采用字节级精确匹配；测试包含标识末尾空格的拒绝场景，避免 MySQL 排序规则把不同标识误判为同一个授权对象。生成记录列表会重新检查项目和资料权限。
 
+## 浏览器与真实后端联合验证
+
+仅在本地开发机使用。三个窗口依次运行，确认前一步已启动后再进行下一步；8080、8082、4173 端口需空闲。使用的测试账户、模型和数据库均为临时模拟资源。
+
+1. 在 `devflow-web` 目录运行 `node devtools/mock-workflow.mjs`，启动模拟身份服务。
+2. 在仓库根目录设置 `$env:DEVFLOW_LOCAL_FULL_STACK='1'`，运行 `mvn -pl devflow-app -am test '-Dtest=LocalFullStackHarness' '-Dsurefire.failIfNoSpecifiedTests=false'`。等待 `LOCAL_FULL_STACK_READY`；测试应用只监听本机 8082，使用临时 MySQL 容器并在最多四分钟后退出。
+3. 在 `devflow-web` 目录设置 `$env:DEVFLOW_TEST_BACKEND_PORT='8082'`、`$env:VITE_OIDC_AUTHORITY='http://127.0.0.1:8080'` 和 `$env:VITE_OIDC_CLIENT_ID='devflow-local'`，依次运行 `pnpm build`、`pnpm exec vite preview --host 127.0.0.1 --port 4173 --strictPort`。
+4. 打开 `http://127.0.0.1:4173`，使用模拟登录；租户填 `local-demo`，项目填 `local-project`。生成建议、保存人工草稿，刷新后从历史记录重新打开。
+
+完成后分别用 Ctrl+C 停止各窗口；中断测试进程会显示非零退出码，属于手动结束。模拟身份进程每次启动都会重新生成测试密钥；不要用于正式身份服务。该验证连接真实应用和临时数据库，但模型与身份仍是模拟实现。
+
 ## 实际服务配置边界
 
 模型服务由服务端配置 `devflow.model.enabled`、`devflow.model.endpoint`、`devflow.model.name`，凭据通过环境变量 `DEVFLOW_MODEL_API_KEY` 注入；客户端不能指定服务地址。默认要求 HTTPS，`devflow.model.allow-http` 仅供可信本地测试。不同 OpenAI 兼容服务可按需切换配置，是否兼容须分别联调确认；当前尚未接入真实密钥。

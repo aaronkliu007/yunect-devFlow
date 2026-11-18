@@ -1,9 +1,11 @@
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 
+const testBackendPort = process.env.DEVFLOW_TEST_BACKEND_PORT || '8080'
+if (!/^\d{1,5}$/.test(testBackendPort) || Number(testBackendPort) < 1 || Number(testBackendPort) > 65535) throw new Error('invalid local backend port')
 const backendProxy = {
-  '/api': 'http://localhost:8080',
-  '/actuator': 'http://localhost:8080',
+  '/api': `http://127.0.0.1:${testBackendPort}`,
+  '/actuator': `http://127.0.0.1:${testBackendPort}`,
 }
 
 export default defineConfig({
