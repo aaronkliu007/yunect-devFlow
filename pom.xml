@@ -19,8 +19,12 @@
         <module>devflow-project-service</module>
         <module>devflow-work-item-api</module>
         <module>devflow-work-item-service</module>
+        <module>devflow-requirement-api</module>
+        <module>devflow-requirement-service</module>
         <module>devflow-tenant-api</module>
         <module>devflow-tenant-service</module>
+        <module>devflow-ai-api</module>
+        <module>devflow-ai-service</module>
         <module>devflow-app</module>
     </modules>
 

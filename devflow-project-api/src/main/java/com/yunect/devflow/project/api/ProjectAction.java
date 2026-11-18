@@ -2,6 +2,7 @@ package com.yunect.devflow.project.api;
 
 public enum ProjectAction {
     VIEW,
-    CREATE_WORK_ITEM
+    CREATE_WORK_ITEM,
+    EDIT_REQUIREMENT
 }
 

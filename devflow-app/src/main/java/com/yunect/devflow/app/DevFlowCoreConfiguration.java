@@ -13,13 +13,27 @@ import com.yunect.devflow.security.api.TenantBoundaryGuard;
 import com.yunect.devflow.tenant.internal.JdbcTenantRegistryRepository;
 import com.yunect.devflow.tenant.internal.TenantSchemaMigrator;
 import com.yunect.devflow.workitem.internal.InMemoryWorkItemCommandService;
+import com.yunect.devflow.ai.internal.AiRunService;
+import com.yunect.devflow.ai.internal.AiSchemaMigrator;
+import com.yunect.devflow.ai.internal.JdbcAiRunStore;
+import com.yunect.devflow.project.api.ProjectAccessPort;
+import com.yunect.devflow.ai.api.SourceAccessPort;
+import com.yunect.devflow.ai.api.SourceContent;
+import com.yunect.devflow.ai.api.SourceContentPort;
+import com.yunect.devflow.requirement.api.RequirementReadPort;
+import com.yunect.devflow.requirement.internal.RequirementSchemaMigrator;
+import com.yunect.devflow.requirement.internal.JdbcRequirementStore;
+import com.yunect.devflow.requirement.internal.RequirementService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.core.env.Environment;
 
 import javax.sql.DataSource;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 @Configuration(proxyBeanMethods = false)
 public class DevFlowCoreConfiguration {
@@ -50,11 +64,13 @@ public class DevFlowCoreConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(prefix = "devflow.modules.project", name = "enabled", havingValue = "true", matchIfMissing = true)
     InMemoryProjectAccessService projectAccessService(TenantBoundaryGuard tenantBoundaryGuard) {
         return new InMemoryProjectAccessService(tenantBoundaryGuard);
     }
 
     @Bean
+    @ConditionalOnProperty(prefix = "devflow.modules.work-item", name = "enabled", havingValue = "true", matchIfMissing = true)
     InMemoryWorkItemCommandService workItemCommandService(InMemoryProjectAccessService projectAccessService) {
         return new InMemoryWorkItemCommandService(projectAccessService);
     }
@@ -63,6 +79,51 @@ public class DevFlowCoreConfiguration {
     JdbcTenantRegistryRepository tenantRegistry(DataSource dataSource) {
         TenantSchemaMigrator.migrate(dataSource);
         return new JdbcTenantRegistryRepository(dataSource);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "devflow.modules.requirement", name = "enabled", havingValue = "true")
+    JdbcRequirementStore requirementStore(DataSource dataSource, AssemblyPlan plan, JdbcTenantRegistryRepository tenantRegistry) {
+        RequirementSchemaMigrator.migrate(dataSource);
+        return new JdbcRequirementStore(dataSource);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "devflow.modules.requirement", name = "enabled", havingValue = "true")
+    RequirementService requirementService(ProjectAccessPort projectAccess, JdbcRequirementStore store) {
+        return new RequirementService(projectAccess, store);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "devflow.modules.ai-runtime", name = "enabled", havingValue = "true")
+    JdbcAiRunStore aiRunStore(DataSource dataSource, AssemblyPlan plan, JdbcTenantRegistryRepository tenantRegistry) {
+        AiSchemaMigrator.migrate(dataSource);
+        return new JdbcAiRunStore(dataSource);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "devflow.modules.ai-runtime", name = "enabled", havingValue = "true")
+    AiRunService aiRunService(ProjectAccessPort projectAccess, JdbcAiRunStore store, SourceAccessPort sourceAccess) {
+        return new AiRunService(projectAccess, store, sourceAccess);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "devflow.modules.ai-runtime", name = "enabled", havingValue = "true")
+    @ConditionalOnMissingBean(SourceAccessPort.class)
+    SourceContentPort requirementSourceAccess(RequirementReadPort requirements) {
+        return (context, project, source) -> {
+            if (!"requirement".equals(source.type())) throw new SecurityException("unsupported source type");
+            final UUID id;
+            final long version;
+            try {
+                id = UUID.fromString(source.id());
+                version = Long.parseLong(source.version());
+            } catch (IllegalArgumentException ex) {
+                throw new SecurityException("invalid requirement source", ex);
+            }
+            var value = requirements.getVersion(context, project, id, version);
+            return new SourceContent(source, value.title(), value.description());
+        };
     }
 
     private static List<ModuleSelection> moduleSelections(Environment environment) {
@@ -86,7 +147,11 @@ public class DevFlowCoreConfiguration {
                 module("work-item", requires("project")),
                 ModuleRole.BUSINESS,
                 enabled(environment, "work-item"));
-        return List.of(moduleManagement, security, tenant, project, workItem);
+        var requirement = selection(module("requirement", requires("project")), ModuleRole.BUSINESS,
+                environment.getProperty("devflow.modules.requirement.enabled", Boolean.class, false));
+        var aiRuntime = selection(module("ai-runtime", requires("project"), requires("requirement")), ModuleRole.BUSINESS,
+                environment.getProperty("devflow.modules.ai-runtime.enabled", Boolean.class, false));
+        return List.of(moduleManagement, security, tenant, project, workItem, requirement, aiRuntime);
     }
 
     private static boolean enabled(Environment environment, String moduleId) {

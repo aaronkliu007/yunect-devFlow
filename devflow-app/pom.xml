@@ -13,6 +13,16 @@
     <dependencies>
         <dependency>
             <groupId>com.yunect.devflow</groupId>
+            <artifactId>devflow-requirement-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.yunect.devflow</groupId>
+            <artifactId>devflow-ai-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.yunect.devflow</groupId>
             <artifactId>devflow-module-api</artifactId>
             <version>${project.version}</version>
         </dependency>

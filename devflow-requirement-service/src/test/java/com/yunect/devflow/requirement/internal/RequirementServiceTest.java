@@ -1,0 +1,40 @@
+package com.yunect.devflow.requirement.internal;
+
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.project.internal.InMemoryProjectAccessService;
+import com.yunect.devflow.requirement.api.*;
+import com.yunect.devflow.security.api.*;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import java.util.Set;
+import java.util.UUID;
+import static org.junit.jupiter.api.Assertions.*;
+
+@Testcontainers
+class RequirementServiceTest {
+    @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("requirements_test").withUsername("requirements_test").withPassword("test_password");
+
+    @Test void storesImmutableVersionsAndChecksAccessOnEveryRead() {
+        var dataSource = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        RequirementSchemaMigrator.migrate(dataSource);
+        var subject = new SubjectRef("issuer", "alice", true);
+        var context = new TrustedRequestContext(subject, new TenantId("a"), "request");
+        var project = new ProjectRef(new TenantId("a"), "project");
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        access.grant(subject, project, Set.of(ProjectAction.VIEW, ProjectAction.EDIT_REQUIREMENT));
+        var service = new RequirementService(access, new JdbcRequirementStore(dataSource));
+        var id = UUID.randomUUID();
+        var first = service.create(context, id, project, "需求标题", "原始内容");
+        var second = service.revise(context, id, project, 1, "需求标题", "修改内容");
+        assertEquals(1, first.version());
+        assertEquals(2, second.version());
+        assertEquals("原始内容", service.getVersion(context, project, id, 1).description());
+        assertThrows(RuntimeException.class, () -> service.revise(context, id, project, 1, "标题", "冲突"));
+        var other = new TrustedRequestContext(subject, new TenantId("b"), "other");
+        assertThrows(RuntimeException.class, () -> service.getVersion(other, project, id, 1));
+        assertThrows(RuntimeException.class, () -> service.getVersion(context, new ProjectRef(new TenantId("a"), "other"), id, 1));
+    }
+}

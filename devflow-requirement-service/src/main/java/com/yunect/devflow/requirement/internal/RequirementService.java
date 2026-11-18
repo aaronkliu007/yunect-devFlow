@@ -1,0 +1,27 @@
+package com.yunect.devflow.requirement.internal;
+
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.requirement.api.*;
+import com.yunect.devflow.security.api.TrustedRequestContext;
+import java.util.Objects;
+import java.util.UUID;
+
+public final class RequirementService implements RequirementReadPort {
+    private final ProjectAccessPort access;
+    private final JdbcRequirementStore store;
+    public RequirementService(ProjectAccessPort access, JdbcRequirementStore store) {
+        this.access = Objects.requireNonNull(access); this.store = Objects.requireNonNull(store);
+    }
+    public RequirementVersion create(TrustedRequestContext context, UUID id, ProjectRef project, String title, String description) {
+        access.requireAccess(context, project, ProjectAction.EDIT_REQUIREMENT);
+        return store.create(new RequirementVersion(id, project, 1, title, description));
+    }
+    public RequirementVersion revise(TrustedRequestContext context, UUID id, ProjectRef project, long previousVersion, String title, String description) {
+        access.requireAccess(context, project, ProjectAction.EDIT_REQUIREMENT);
+        return store.revise(new RequirementVersion(id, project, Math.addExact(previousVersion, 1), title, description), previousVersion);
+    }
+    public RequirementVersion getVersion(TrustedRequestContext context, ProjectRef project, UUID id, long version) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return store.get(project, id, version);
+    }
+}

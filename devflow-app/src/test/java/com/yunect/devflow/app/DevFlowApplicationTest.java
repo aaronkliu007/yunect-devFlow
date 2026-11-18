@@ -6,6 +6,17 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
+import com.yunect.devflow.workitem.internal.InMemoryWorkItemCommandService;
+import com.yunect.devflow.project.internal.InMemoryProjectAccessService;
+import com.yunect.devflow.ai.internal.AiRunService;
+import com.yunect.devflow.ai.internal.JdbcAiRunStore;
+import com.yunect.devflow.ai.api.*;
+import com.yunect.devflow.requirement.internal.RequirementService;
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.security.api.*;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -20,6 +31,45 @@ class DevFlowApplicationTest {
             .withDatabaseName("devflow_app")
             .withUsername("devflow_app")
             .withPassword("devflow_test_password");
+
+    @Test
+    void aiRuntimeIsDisabledByDefault() {
+        contextRunner().run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(AiRunService.class);
+            assertThat(context.getBean(AssemblyStatus.class).modules()).doesNotContain("ai-runtime");
+        });
+    }
+
+    @Test
+    void enablingAiRuntimeCreatesStoreAndService() {
+        contextRunner().withPropertyValues("devflow.modules.ai-runtime.enabled=true", "devflow.modules.requirement.enabled=true")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(JdbcAiRunStore.class);
+                    assertThat(context).hasSingleBean(AiRunService.class);
+                    assertThat(context.getBean(AssemblyStatus.class).modules()).contains("ai-runtime");
+                    var access = context.getBean(InMemoryProjectAccessService.class);
+                    var actor = new SubjectRef("issuer", "alice", true);
+                    var requestContext = new TrustedRequestContext(actor, new TenantId("a"), "req");
+                    var project = new ProjectRef(new TenantId("a"), "project");
+                    access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.EDIT_REQUIREMENT));
+                    var requirement = context.getBean(RequirementService.class).create(requestContext, UUID.randomUUID(), project, "标题", "内容");
+                    var request = new AiRunRequest(project, "requirements-check", List.of(new SourceReference("requirement", requirement.id().toString(), "1")));
+                    assertThat(context.getBean(AiRunService.class).create(requestContext, request).status()).isEqualTo(AiRunStatus.PENDING);
+                    var source = context.getBean(SourceContentPort.class).read(requestContext, project, request.sources().get(0));
+                    assertThat(source.title()).isEqualTo("标题");
+                    assertThat(source.content()).isEqualTo("内容");
+                    var bad = new AiRunRequest(project, "requirements-check", List.of(new SourceReference("requirement", requirement.id().toString(), "999")));
+                    org.assertj.core.api.Assertions.assertThatThrownBy(() -> context.getBean(AiRunService.class).create(requestContext, bad)).isInstanceOf(RuntimeException.class);
+                });
+    }
+
+    @Test
+    void aiRuntimeRequiresProjectModule() {
+        contextRunner().withPropertyValues("devflow.modules.ai-runtime.enabled=true", "devflow.modules.project.enabled=false", "devflow.modules.work-item.enabled=false")
+                .run(context -> assertThat(context).hasFailed());
+    }
 
     @Test
     void startsWithRequiredFoundationAndEnabledBusinessModules() {
@@ -52,6 +102,17 @@ class DevFlowApplicationTest {
                     assertThat(context.getBean(AssemblyStatus.class).modules())
                             .contains("project")
                             .doesNotContain("work-item");
+                    assertThat(context).doesNotHaveBean(InMemoryWorkItemCommandService.class);
+                });
+    }
+
+    @Test
+    void disabledProjectAndWorkItemDoNotCreateServices() {
+        contextRunner().withPropertyValues("devflow.modules.project.enabled=false", "devflow.modules.work-item.enabled=false")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(InMemoryProjectAccessService.class);
+                    assertThat(context).doesNotHaveBean(InMemoryWorkItemCommandService.class);
                 });
     }
 
