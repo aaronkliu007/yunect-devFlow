@@ -21,6 +21,15 @@ class InMemoryProjectAccessServiceTest {
     private final SubjectRef subject = new SubjectRef("https://identity.internal", "user-1001", true);
 
     @Test
+    void revokedGrantIsRejectedImmediately() {
+        var project = project("rd-center-a", "project-100");
+        service.grant(subject, project, Set.of(ProjectAction.VIEW));
+        service.revoke(subject, project);
+        assertThatThrownBy(() -> service.requireAccess(context("rd-center-a"), project, ProjectAction.VIEW))
+                .isInstanceOf(ProjectAccessDeniedException.class);
+    }
+
+    @Test
     void permitsOnlyExplicitlyGrantedAction() {
         var project = project("rd-center-a", "project-100");
         service.grant(subject, project, Set.of(ProjectAction.VIEW));

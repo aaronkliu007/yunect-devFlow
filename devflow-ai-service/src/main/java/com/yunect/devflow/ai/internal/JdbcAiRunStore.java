@@ -50,6 +50,9 @@ public final class JdbcAiRunStore implements AiRunStore {
             return true;
         }));
     }
+    public boolean fail(UUID id) {
+        return jdbc.update("UPDATE ai_runs SET status=? WHERE id=? AND status=?", AiRunStatus.FAILED.name(), id.toString(), AiRunStatus.RUNNING.name()) == 1;
+    }
     public Optional<String> findResult(UUID id) {
         return jdbc.query("SELECT content FROM ai_run_results WHERE run_id=?", (rs, row) -> rs.getString(1), id.toString()).stream().findFirst();
     }

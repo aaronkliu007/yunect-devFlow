@@ -33,4 +33,9 @@ public final class AiRunService {
         });
         return run;
     }
+    public Optional<String> findResult(TrustedRequestContext context, UUID id) {
+        return find(context, id)
+                .filter(run -> run.status() == AiRunStatus.SUCCEEDED)
+                .flatMap(run -> store.findResult(run.id()));
+    }
 }

@@ -10,6 +10,8 @@ import com.yunect.devflow.workitem.internal.InMemoryWorkItemCommandService;
 import com.yunect.devflow.project.internal.InMemoryProjectAccessService;
 import com.yunect.devflow.ai.internal.AiRunService;
 import com.yunect.devflow.ai.internal.JdbcAiRunStore;
+import com.yunect.devflow.ai.internal.AiRunProcessor;
+import org.yunect.foundation.model.ModelResult;
 import com.yunect.devflow.ai.api.*;
 import com.yunect.devflow.requirement.internal.RequirementService;
 import com.yunect.devflow.project.api.*;
@@ -56,12 +58,26 @@ class DevFlowApplicationTest {
                     access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.EDIT_REQUIREMENT));
                     var requirement = context.getBean(RequirementService.class).create(requestContext, UUID.randomUUID(), project, "标题", "内容");
                     var request = new AiRunRequest(project, "requirements-check", List.of(new SourceReference("requirement", requirement.id().toString(), "1")));
-                    assertThat(context.getBean(AiRunService.class).create(requestContext, request).status()).isEqualTo(AiRunStatus.PENDING);
+                    var run = context.getBean(AiRunService.class).create(requestContext, request);
+                    assertThat(run.status()).isEqualTo(AiRunStatus.PENDING);
+                    var store = context.getBean(JdbcAiRunStore.class);
+                    var processor = new AiRunProcessor(context.getBean(AiRunService.class), store, context.getBean(SourceContentPort.class),
+                            (instruction, input) -> {
+                                assertThat(input).contains("标题", "内容");
+                                return new ModelResult("建议草稿");
+                            });
+                    assertThat(processor.execute(requestContext, run.id())).isTrue();
+                    assertThat(context.getBean(AiRunService.class).findResult(requestContext, run.id())).contains("建议草稿");
                     var source = context.getBean(SourceContentPort.class).read(requestContext, project, request.sources().get(0));
                     assertThat(source.title()).isEqualTo("标题");
                     assertThat(source.content()).isEqualTo("内容");
                     var bad = new AiRunRequest(project, "requirements-check", List.of(new SourceReference("requirement", requirement.id().toString(), "999")));
                     org.assertj.core.api.Assertions.assertThatThrownBy(() -> context.getBean(AiRunService.class).create(requestContext, bad)).isInstanceOf(RuntimeException.class);
+                    access.revoke(actor, project);
+                    org.assertj.core.api.Assertions.assertThatThrownBy(() -> context.getBean(AiRunService.class).find(requestContext, run.id()))
+                            .isInstanceOf(ProjectAccessDeniedException.class);
+                    org.assertj.core.api.Assertions.assertThatThrownBy(() -> context.getBean(AiRunService.class).findResult(requestContext, run.id()))
+                            .isInstanceOf(ProjectAccessDeniedException.class);
                 });
     }
 

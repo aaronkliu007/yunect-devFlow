@@ -29,6 +29,12 @@ public final class InMemoryProjectAccessService implements ProjectAccessPort {
         grants.put(new GrantKey(subject.issuer(), subject.subject(), project), grantedActions);
     }
 
+    public void revoke(SubjectRef subject, ProjectRef project) {
+        Objects.requireNonNull(subject, "subject must not be null");
+        Objects.requireNonNull(project, "project must not be null");
+        grants.remove(new GrantKey(subject.issuer(), subject.subject(), project));
+    }
+
     @Override
     public void requireAccess(TrustedRequestContext context, ProjectRef project, ProjectAction action) {
         Objects.requireNonNull(project, "project must not be null");

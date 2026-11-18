@@ -5,6 +5,7 @@
     <artifactId>devflow-ai-service</artifactId>
     <dependencies>
         <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-ai-api</artifactId><version>${project.version}</version></dependency>
+        <dependency><groupId>org.yunect.foundation</groupId><artifactId>yun-starter-model</artifactId></dependency>
         <dependency><groupId>org.springframework</groupId><artifactId>spring-jdbc</artifactId></dependency>
         <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-core</artifactId></dependency>
         <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-mysql</artifactId></dependency>
