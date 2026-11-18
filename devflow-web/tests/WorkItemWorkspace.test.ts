@@ -66,3 +66,14 @@ it('reloads the latest state after a concurrent update instead of overwriting it
   expect(await screen.findByRole('alert')).toHaveTextContent('已显示最新结果')
   expect(screen.getByText('进行中')).toBeVisible()
 })
+
+it('applies project selection only when there is no unsaved title', async () => {
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'token' } })
+  await view.rerender({ accessToken: 'token', selection: { tenant: 'a', project: 'p1', name: '项目一' } })
+  expect(screen.getByLabelText('工作项项目标识')).toHaveValue('p1')
+  expect(screen.getByLabelText('工作项项目标识')).toBeDisabled()
+  await fireEvent.update(screen.getByLabelText('工作项标题'), '尚未保存')
+  await view.rerender({ accessToken: 'token', selection: { tenant: 'a', project: 'p2', name: '项目二' } })
+  expect(screen.getByLabelText('工作项项目标识')).toHaveValue('p1')
+  expect(screen.getByText(/当前工作项尚未保存/)).toBeVisible()
+})

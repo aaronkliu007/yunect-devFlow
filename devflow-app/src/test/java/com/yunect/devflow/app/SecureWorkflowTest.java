@@ -70,7 +70,7 @@ class SecureWorkflowTest {
                 .withPropertyValues("spring.datasource.url=" + MYSQL.getJdbcUrl(), "spring.datasource.username=" + MYSQL.getUsername(),
                         "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
                         "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER, "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK,
-                        "devflow.authorization.mode=database", "devflow.api.enabled=true", "devflow.work-item.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.ai-runtime.enabled=true",
+                        "devflow.authorization.mode=database", "devflow.api.enabled=true", "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.ai-runtime.enabled=true",
                         "devflow.model.enabled=true", "devflow.model.name=local-test", "devflow.model.allow-http=true", "DEVFLOW_MODEL_API_KEY=test-only",
                         "devflow.model.endpoint=http://127.0.0.1:" + provider.getAddress().getPort() + "/chat/completions");
         runner.run(context -> {
@@ -79,6 +79,7 @@ class SecureWorkflowTest {
             context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "研发中心"));
             var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
             jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", "tenant-a", ISSUER, "alice", "ACTIVE");
+            jdbc.update("INSERT INTO tenant_administrators VALUES (?,?,?,?)", "tenant-a", ISSUER, "alice", true);
             jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "alice", "VIEW");
             jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "alice", "EDIT_REQUIREMENT");
             jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "alice", "CREATE_WORK_ITEM");
@@ -145,6 +146,27 @@ class SecureWorkflowTest {
             jdbc.update("UPDATE ai_runs SET status='RUNNING', started_at=UTC_TIMESTAMP(6) - INTERVAL 661 SECOND WHERE id=?", stuckId);
             jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", "tenant-a", ISSUER, "bob", "ACTIVE");
             jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", "tenant-a", "p1", ISSUER, "bob", "VIEW");
+            String projectUrl = "/api/v1/tenants/tenant-a/projects";
+            String projectBody = "{\"projectId\":\"delivery-1\",\"name\":\"交付项目\"}";
+            mvc.perform(post(projectUrl).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(projectBody)).andExpect(status().isForbidden());
+            mvc.perform(post(projectUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(projectBody))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.name").value("交付项目"));
+            mvc.perform(post(projectUrl + "/delivery-1/work-items").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"id\":\"" + UUID.randomUUID() + "\",\"title\":\"新项目事项\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.title").value("新项目事项"));
+            String grantsUrl = projectUrl + "/delivery-1/members/permissions";
+            String grant = "{\"issuer\":\"" + ISSUER + "\",\"subject\":\"bob\",\"permissions\":[\"VIEW\"],\"expectedRevision\":0}";
+            mvc.perform(put(grantsUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(grant)).andExpect(status().isOk());
+            mvc.perform(put(grantsUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(grant)).andExpect(status().isConflict());
+            String queryMember = "{\"issuer\":\"" + ISSUER + "\",\"subject\":\"bob\"}";
+            mvc.perform(post(grantsUrl + "/query").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(queryMember))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(1));
+            mvc.perform(post(grantsUrl + "/query").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(queryMember))
+                    .andExpect(status().isForbidden());
+            mvc.perform(get(projectUrl).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result[0].name").value("交付项目"));
+            mvc.perform(get(projectUrl + "/delivery-1/permission-history").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].targetSubject").value("bob"));
             mvc.perform(patch(itemUrl + "/" + itemId + "/status").header("Authorization", "Bearer " + signedToken("bob"))
                     .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"status\":\"DONE\"}"))
                     .andExpect(status().isForbidden());

@@ -1,0 +1,51 @@
+package com.yunect.devflow.app;
+
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.security.api.*;
+import com.yunect.devflow.security.oidc.OidcContextFactory;
+import java.util.*;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.bind.annotation.*;
+import org.yunect.foundation.web.ApiResponse;
+
+@RestController
+@RequestMapping("/api/v1/tenants/{tenantId}/projects")
+@ConditionalOnProperty(prefix = "devflow.project.api", name = "enabled", havingValue = "true")
+public final class ProjectController {
+    private final OidcContextFactory contexts;
+    private final ProjectDirectoryPort projects;
+    public ProjectController(OidcContextFactory contexts, ProjectDirectoryPort projects) { this.contexts = contexts; this.projects = projects; }
+    public record CreateInput(String projectId, String name) {}
+    public record PermissionsInput(String issuer, String subject, Set<ProjectAction> permissions, Long expectedRevision) {}
+    public record MemberInput(String issuer, String subject) {}
+    @GetMapping public ApiResponse<List<ProjectSummary>> list(JwtAuthenticationToken auth, @PathVariable String tenantId) {
+        var tenant = new TenantId(tenantId);
+        return ApiResponse.success(projects.list(contexts.create(auth, tenant, UUID.randomUUID().toString()), tenant));
+    }
+    @PostMapping public ApiResponse<ProjectSummary> create(JwtAuthenticationToken auth, @PathVariable String tenantId, @RequestBody CreateInput input) {
+        if (input.projectId() == null || input.name() == null) throw new IllegalArgumentException("project identifier and name required");
+        var tenant = new TenantId(tenantId);
+        return ApiResponse.success(projects.create(contexts.create(auth, tenant, UUID.randomUUID().toString()), new ProjectRef(tenant, input.projectId()), input.name()));
+    }
+    @PostMapping("/{projectId}/members/permissions/query") public ApiResponse<ProjectMemberPermissions> queryPermissions(JwtAuthenticationToken auth,
+            @PathVariable String tenantId, @PathVariable String projectId, @RequestBody MemberInput input) {
+        if (input.issuer() == null || input.subject() == null) throw new IllegalArgumentException("member required");
+        var tenant = new TenantId(tenantId);
+        return ApiResponse.success(projects.memberPermissions(contexts.create(auth, tenant, UUID.randomUUID().toString()),
+                new ProjectRef(tenant, projectId), new SubjectRef(input.issuer(), input.subject(), true)));
+    }
+    @PutMapping("/{projectId}/members/permissions") public ApiResponse<ProjectMemberPermissions> permissions(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @RequestBody PermissionsInput input) {
+        if (input.issuer() == null || input.subject() == null || input.permissions() == null || input.expectedRevision() == null || input.permissions().stream().anyMatch(Objects::isNull))
+            throw new IllegalArgumentException("member and permissions required");
+        var tenant = new TenantId(tenantId);
+        return ApiResponse.success(projects.replacePermissions(contexts.create(auth, tenant, UUID.randomUUID().toString()), new ProjectRef(tenant, projectId),
+                new SubjectRef(input.issuer(), input.subject(), true), input.permissions(), input.expectedRevision()));
+    }
+    @GetMapping("/{projectId}/permission-history") public ApiResponse<List<ProjectPermissionChange>> history(JwtAuthenticationToken auth,
+            @PathVariable String tenantId, @PathVariable String projectId) {
+        var tenant = new TenantId(tenantId);
+        return ApiResponse.success(projects.history(contexts.create(auth, tenant, UUID.randomUUID().toString()), new ProjectRef(tenant, projectId)));
+    }
+}

@@ -327,8 +327,15 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .workspace-history ul { margin: 0; padding: 0; list-style: none; }
 .workspace-history li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid #e4ebf3; }
 .workspace-history li span { min-width: 0; overflow-wrap: anywhere; }
+.workspace-history li > button { flex: none; white-space: nowrap; }
 .workspace-history li.work-item-row { display: block; }
 .work-item-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .work-item-main strong { min-width: 0; overflow-wrap: anywhere; }
 .work-item-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .work-item-events { margin-top: 10px; padding: 10px; background: #fff; border-radius: 6px; overflow-wrap: anywhere; }
+.project-create, .project-members { margin-top: 14px; }
+.project-members { border-top: 1px solid #dbe4ef; padding-top: 14px; }
+.project-members > p { color: #61728a; }
+.project-permissions { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; border: 1px solid #dbe4ef; border-radius: 8px; }
+.workspace-form .project-permissions label { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.workspace-form .project-permissions input[type="checkbox"] { width: 16px; height: 16px; min-width: 16px; padding: 0; flex: none; }

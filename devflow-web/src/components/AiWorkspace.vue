@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
+import type { ProjectSelection } from '../types'
 
-const props = defineProps<{ accessToken: string }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 type Requirement = { id: string; version: number }
 type Run = { id: string; status: string }
@@ -32,6 +33,12 @@ watch([tenant, project], () => { history.value = null })
 const basePath = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}`)
 const valid = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !!title.value.trim() && !!description.value.trim())
 const confirmed = computed(() => review.value?.decision === 'CONFIRMED')
+defineExpose({ canSwitchProject: () => !busy.value && !requirementRequestId.value && !title.value.trim() && !description.value.trim() })
+watch(() => props.selection, value => {
+  if (!value) return
+  if (requirementRequestId.value || title.value.trim() || description.value.trim()) { notice.value = '当前需求尚未清空，项目未切换。'; return }
+  tenant.value = value.tenant; project.value = value.project; notice.value = `已选择项目：${value.name}`
+})
 const skillName = (value: string): string => ({ 'requirements-check': '需求完整性检查', 'acceptance-draft': '验收标准', 'task-breakdown': '任务拆分' }[value] ?? value)
 const statusName = (value: string): string => ({ PENDING: '待生成', RUNNING: '生成中', SUCCEEDED: '已生成', FAILED: '生成失败', CANCELLED: '已取消' }[value] ?? value)
 
@@ -175,8 +182,8 @@ function chooseAnotherSkill(): void {
     <p v-if="!accessToken" class="workspace-message">请先登录，才能使用 AI 协作。</p>
     <form class="workspace-form" @submit.prevent="generate">
       <div class="workspace-row">
-        <label>租户标识<input v-model="tenant" aria-label="租户标识" :disabled="!!requirementRequestId || busy" autocomplete="off" required /></label>
-        <label>项目标识<input v-model="project" aria-label="项目标识" :disabled="!!requirementRequestId || busy" autocomplete="off" required /></label>
+        <label>租户标识<input v-model="tenant" aria-label="租户标识" :disabled="!!requirementRequestId || busy || !!selection" autocomplete="off" required /></label>
+        <label>项目标识<input v-model="project" aria-label="项目标识" :disabled="!!requirementRequestId || busy || !!selection" autocomplete="off" required /></label>
       </div>
       <button class="button button-secondary" type="button" :disabled="!accessToken || !tenant.trim() || !project.trim() || busy" @click="loadHistory">查看我的生成记录</button>
       <div v-if="history" class="workspace-history" aria-label="我的生成记录">

@@ -1,0 +1,124 @@
+package com.yunect.devflow.project.internal;
+
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.security.api.*;
+import com.yunect.devflow.tenant.api.*;
+import java.util.*;
+import java.util.stream.Collectors;
+import javax.sql.DataSource;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+public final class JdbcProjectDirectory implements ProjectDirectoryPort {
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate tx;
+    private final ProjectAccessPort access;
+    private final TenantRegistryPort registry;
+    private final TenantMembershipPort memberships;
+    private final TenantAdministrationPort admins;
+    private final TenantBoundaryGuard guard;
+    public JdbcProjectDirectory(DataSource dataSource, ProjectAccessPort access, TenantRegistryPort registry,
+            TenantMembershipPort memberships, TenantAdministrationPort admins, TenantBoundaryGuard guard) {
+        this.jdbc = new JdbcTemplate(Objects.requireNonNull(dataSource));
+        this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        this.access = Objects.requireNonNull(access); this.registry = Objects.requireNonNull(registry);
+        this.memberships = Objects.requireNonNull(memberships); this.admins = Objects.requireNonNull(admins); this.guard = Objects.requireNonNull(guard);
+    }
+    @Override public ProjectSummary create(TrustedRequestContext context, ProjectRef project, String name) {
+        Objects.requireNonNull(project); admins.requireAdministrator(context, project.tenantId());
+        if (!project.localId().matches("[a-z0-9][a-z0-9_-]{0,127}") || name == null || name.strip().isEmpty() || name.strip().length() > 160)
+            throw new IllegalArgumentException("invalid project identifier or name");
+        String title = name.strip();
+        try {
+            return tx.execute(status -> {
+                admins.requireAdministrator(context, project.tenantId());
+                jdbc.update("INSERT INTO project_catalog VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))", project.tenantId().value(), project.localId(), title,
+                        context.subject().issuer(), context.subject().subject());
+                for (var action : Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM,
+                        ProjectAction.EDIT_REQUIREMENT, ProjectAction.MANAGE_PROJECT)) jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)",
+                        project.tenantId().value(), project.localId(), context.subject().issuer(), context.subject().subject(), action.name());
+                return new ProjectSummary(project, title);
+            });
+        } catch (DuplicateKeyException duplicate) {
+            var same = jdbc.query("SELECT name,creator_issuer,creator_subject FROM project_catalog WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?",
+                    (rs, n) -> title.equals(rs.getString(1)) && context.subject().issuer().equals(rs.getString(2)) && context.subject().subject().equals(rs.getString(3)),
+                    project.tenantId().value(), project.localId());
+            if (same.size() != 1 || !same.getFirst()) throw new ProjectConflictException();
+            return new ProjectSummary(project, title);
+        }
+    }
+    @Override public List<ProjectSummary> list(TrustedRequestContext context, TenantId tenant) {
+        requireTenant(context, tenant);
+        var projects = jdbc.query("SELECT p.project_id,p.name FROM project_catalog p WHERE BINARY p.tenant_id=BINARY ? AND EXISTS (SELECT 1 FROM project_grants g WHERE BINARY g.tenant_id=BINARY p.tenant_id AND BINARY g.project_id=BINARY p.project_id AND BINARY g.issuer=BINARY ? AND BINARY g.subject_id=BINARY ? AND g.action='VIEW') ORDER BY p.name,p.project_id LIMIT 100",
+                (rs, n) -> new ProjectSummary(new ProjectRef(tenant, rs.getString(1)), rs.getString(2)),
+                tenant.value(), context.subject().issuer(), context.subject().subject());
+        projects.forEach(project -> access.requireAccess(context, project.project(), ProjectAction.VIEW));
+        return projects;
+    }
+    @Override public ProjectMemberPermissions memberPermissions(TrustedRequestContext context, ProjectRef project, SubjectRef target) {
+        Objects.requireNonNull(target);
+        access.requireAccess(context, project, ProjectAction.MANAGE_PROJECT);
+        return tx.execute(status -> {
+            lockProject(project);
+            access.requireAccess(context, project, ProjectAction.MANAGE_PROJECT);
+            return readPermissions(project, target);
+        });
+    }
+    @Override public ProjectMemberPermissions replacePermissions(TrustedRequestContext context, ProjectRef project, SubjectRef target, Set<ProjectAction> permissions, long expectedRevision) {
+        Objects.requireNonNull(target); var requested = Set.copyOf(Objects.requireNonNull(permissions));
+        if (expectedRevision < 0 || target.issuer().length() > 255 || target.subject().length() > 255 || (!requested.isEmpty() && !requested.contains(ProjectAction.VIEW)))
+            throw new IllegalArgumentException("invalid target or permissions");
+        if (context.subject().issuer().equals(target.issuer()) && context.subject().subject().equals(target.subject()) && !requested.contains(ProjectAction.MANAGE_PROJECT))
+            throw new IllegalArgumentException("cannot remove own project management permission");
+        access.requireAccess(context, project, ProjectAction.MANAGE_PROJECT);
+        return tx.execute(status -> {
+            lockProject(project);
+            access.requireAccess(context, project, ProjectAction.MANAGE_PROJECT);
+            if (!requested.isEmpty() && !memberships.isAllowed(target, project.tenantId())) throw new IllegalArgumentException("target is not an active tenant member");
+            var previous = readPermissions(project, target);
+            if (previous.revision() != expectedRevision) throw new ProjectPermissionsConflictException();
+            if (previous.permissions().equals(requested)) return previous;
+            long revision = Math.addExact(expectedRevision, 1);
+            jdbc.update("DELETE FROM project_grants WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY issuer=BINARY ? AND BINARY subject_id=BINARY ?",
+                    project.tenantId().value(), project.localId(), target.issuer(), target.subject());
+            for (var action : requested) jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", project.tenantId().value(), project.localId(), target.issuer(), target.subject(), action.name());
+            jdbc.update("INSERT INTO project_member_versions VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE revision=VALUES(revision)",
+                    project.tenantId().value(), project.localId(), target.issuer(), target.subject(), revision);
+            jdbc.update("INSERT INTO project_permission_history (tenant_id,project_id,actor_issuer,actor_subject,target_issuer,target_subject,previous_permissions,permissions,revision,occurred_at) VALUES (?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",
+                    project.tenantId().value(), project.localId(), context.subject().issuer(), context.subject().subject(), target.issuer(), target.subject(),
+                    serialize(previous.permissions()), serialize(requested), revision);
+            return new ProjectMemberPermissions(target.issuer(), target.subject(), requested, revision);
+        });
+    }
+    @Override public List<ProjectPermissionChange> history(TrustedRequestContext context, ProjectRef project) {
+        access.requireAccess(context, project, ProjectAction.MANAGE_PROJECT);
+        return jdbc.query("SELECT actor_issuer,actor_subject,target_issuer,target_subject,previous_permissions,permissions,revision,occurred_at FROM project_permission_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? ORDER BY event_id DESC LIMIT 100",
+                (rs, n) -> new ProjectPermissionChange(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), parsePermissions(rs.getString(5)), parsePermissions(rs.getString(6)), rs.getLong(7),
+                        rs.getTimestamp(8, Calendar.getInstance(TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId());
+    }
+    private void lockProject(ProjectRef project) {
+        var locked = jdbc.query("SELECT project_id FROM project_catalog WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? FOR UPDATE",
+                (rs, n) -> rs.getString(1), project.tenantId().value(), project.localId());
+        if (locked.isEmpty()) throw new IllegalArgumentException("project unavailable");
+    }
+    private ProjectMemberPermissions readPermissions(ProjectRef project, SubjectRef target) {
+        var actions = Set.copyOf(jdbc.query("SELECT action FROM project_grants WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY issuer=BINARY ? AND BINARY subject_id=BINARY ?",
+                (rs, n) -> ProjectAction.valueOf(rs.getString(1)), project.tenantId().value(), project.localId(), target.issuer(), target.subject()));
+        var versions = jdbc.query("SELECT revision FROM project_member_versions WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY issuer=BINARY ? AND BINARY subject_id=BINARY ?",
+                (rs, n) -> rs.getLong(1), project.tenantId().value(), project.localId(), target.issuer(), target.subject());
+        return new ProjectMemberPermissions(target.issuer(), target.subject(), actions, versions.isEmpty() ? 0 : versions.getFirst());
+    }
+    private String serialize(Set<ProjectAction> actions) { return actions.stream().map(Enum::name).sorted().collect(Collectors.joining(",")); }
+    private Set<ProjectAction> parsePermissions(String value) {
+        if (value.isEmpty()) return Set.of();
+        return Arrays.stream(value.split(",")).map(ProjectAction::valueOf).collect(Collectors.toUnmodifiableSet());
+    }
+    private void requireTenant(TrustedRequestContext context, TenantId tenant) {
+        guard.requireTenant(context, tenant);
+        var record = registry.findById(tenant).orElseThrow(() -> new TenantAccessDeniedException("tenant unavailable"));
+        if (!tenant.equals(record.id()) || record.status() != TenantStatus.ACTIVE || !memberships.isAllowed(context.subject(), tenant))
+            throw new TenantAccessDeniedException("tenant unavailable");
+    }
+}

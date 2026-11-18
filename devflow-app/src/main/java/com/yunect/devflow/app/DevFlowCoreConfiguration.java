@@ -11,10 +11,12 @@ import com.yunect.devflow.module.api.ProductAssemblyPlanner;
 import com.yunect.devflow.project.internal.InMemoryProjectAccessService;
 import com.yunect.devflow.project.internal.JdbcProjectAccessService;
 import com.yunect.devflow.project.internal.ProjectSchemaMigrator;
+import com.yunect.devflow.project.internal.JdbcProjectDirectory;
 import com.yunect.devflow.security.api.TenantBoundaryGuard;
 import com.yunect.devflow.tenant.internal.JdbcTenantRegistryRepository;
 import com.yunect.devflow.tenant.internal.TenantSchemaMigrator;
 import com.yunect.devflow.tenant.internal.JdbcTenantMembershipRepository;
+import com.yunect.devflow.tenant.internal.JdbcTenantAdministrator;
 import com.yunect.devflow.workitem.internal.InMemoryWorkItemCommandService;
 import com.yunect.devflow.workitem.internal.JdbcWorkItemService;
 import com.yunect.devflow.workitem.internal.WorkItemSchemaMigrator;
@@ -65,6 +67,7 @@ public class DevFlowCoreConfiguration {
         var capabilities = new java.util.ArrayList<String>();
         if (environment.getProperty("devflow.api.enabled", Boolean.class, false)) capabilities.add("ai-workflow");
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("work-item-api");
+        if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("project-directory");
         return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), capabilities);
     }
 
@@ -88,6 +91,12 @@ public class DevFlowCoreConfiguration {
                 JdbcTenantRegistryRepository tenantRegistry, JdbcTenantMembershipRepository memberships, TenantBoundaryGuard guard) {
             ProjectSchemaMigrator.migrate(dataSource);
             return new JdbcProjectAccessService(dataSource, guard, tenantRegistry, memberships);
+        }
+        @Bean
+        @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
+        JdbcProjectDirectory projectDirectory(DataSource dataSource, JdbcProjectAccessService access, JdbcTenantRegistryRepository registry,
+                JdbcTenantMembershipRepository memberships, JdbcTenantAdministrator admins, TenantBoundaryGuard guard) {
+            return new JdbcProjectDirectory(dataSource, access, registry, memberships, admins, guard);
         }
     }
 
@@ -119,13 +128,20 @@ public class DevFlowCoreConfiguration {
     }
 
     @Bean
-    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true'")
+    JdbcTenantAdministrator tenantAdministrator(DataSource dataSource, JdbcTenantRegistryRepository registry,
+            JdbcTenantMembershipRepository memberships, TenantBoundaryGuard guard) {
+        return new JdbcTenantAdministrator(dataSource, registry, memberships, guard);
+    }
+
+    @Bean
+    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true'")
     OidcContextFactory oidcContextFactory(Environment environment, JdbcTenantRegistryRepository tenants,
             JdbcTenantMembershipRepository memberships, AssemblyPlan plan) {
         if (!"resource-server".equals(environment.getProperty("yun.oidc.mode"))
                 || !"database".equals(environment.getProperty("devflow.authorization.mode"))
                 || (environment.getProperty("devflow.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement", "ai-runtime")))
-                || (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "work-item")))) {
+                || (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "work-item")))
+                || (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && !plan.startupOrder().contains("project"))) {
             throw new IllegalStateException("API requires OIDC resource-server, database authorization and required modules");
         }
         return new OidcContextFactory(tenants, memberships);

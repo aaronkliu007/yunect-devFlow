@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
+import type { ProjectSelection } from '../types'
 
-const props = defineProps<{ accessToken: string }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 type Status = 'TODO' | 'IN_PROGRESS' | 'DONE'
 type Item = { id: { value: string }; title: string; status: Status; version: number }
@@ -22,7 +23,13 @@ const actionLabel = (status: Status): string => ({ TODO: '开始处理', IN_PROG
 const nextStatus = (status: Status): Status => status === 'IN_PROGRESS' ? 'DONE' : 'IN_PROGRESS'
 const path = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}/work-items`)
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value)
+defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() })
 watch([tenant, project], () => { items.value = null; historyId.value = null })
+watch(() => props.selection, value => {
+  if (!value) return
+  if (requestId.value || title.value.trim()) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
+  tenant.value = value.tenant; project.value = value.project; notice.value = `已选择项目：${value.name}`
+})
 
 function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && cause.status === 401) { emit('session-expired'); return }
@@ -81,8 +88,8 @@ async function showHistory(item: Item): Promise<void> {
     <div class="section-heading"><div><p class="panel-kicker">项目协作</p><h3 id="work-items-title">工作项</h3><p>创建和查看当前项目的工作项。</p></div></div>
     <form class="workspace-form" @submit.prevent="create">
       <div class="workspace-row">
-        <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId" required /></label>
-        <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId" required /></label>
+        <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection" required /></label>
+        <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection" required /></label>
       </div>
       <label>工作项标题<input v-model="title" aria-label="工作项标题" :disabled="busy || !!requestId" maxlength="255" required /></label>
       <div class="review-actions">
