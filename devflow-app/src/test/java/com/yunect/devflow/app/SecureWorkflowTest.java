@@ -151,6 +151,36 @@ class SecureWorkflowTest {
             mvc.perform(post(projectUrl).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(projectBody)).andExpect(status().isForbidden());
             mvc.perform(post(projectUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(projectBody))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.name").value("交付项目"));
+            var home = new TenantId("guest-home");
+            context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(home, "协作中心"));
+            jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", home.value(), ISSUER, "carol", "ACTIVE");
+            String guestToken = signedToken("carol");
+            String invitedProject = projectUrl + "/delivery-1";
+            String invitationId = UUID.randomUUID().toString();
+            String invitations = invitedProject + "/invitations";
+            String invitationBody = "{\"id\":\"" + invitationId + "\",\"issuer\":\"" + ISSUER + "\",\"subject\":\"carol\",\"homeTenant\":\"guest-home\",\"permissions\":[\"VIEW\",\"CREATE_WORK_ITEM\",\"EDIT_REQUIREMENT\"],\"expiresAt\":\"" + Instant.now().plusSeconds(3600) + "\"}";
+            mvc.perform(post(invitations).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(invitationBody)).andExpect(status().isOk());
+            mvc.perform(get(invitedProject + "/work-items").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
+            mvc.perform(get("/api/v1/tenants/guest-home/invitations").header("Authorization", "Bearer " + guestToken))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].status").value("PENDING"));
+            String accept = "/api/v1/tenants/guest-home/invitations/tenant-a/delivery-1/" + invitationId + "/accept";
+            mvc.perform(post(accept).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+            mvc.perform(post(accept).header("Authorization", "Bearer " + guestToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("ACCEPTED"));
+            mvc.perform(get(projectUrl).header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
+            mvc.perform(get(itemUrl).header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
+            mvc.perform(post(invitedProject + "/work-items").header("Authorization", "Bearer " + guestToken).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"id\":\"" + UUID.randomUUID() + "\",\"title\":\"跨中心协作\"}")).andExpect(status().isOk());
+            mvc.perform(post(invitedProject + "/requirements").header("Authorization", "Bearer " + guestToken).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"id\":\"" + UUID.randomUUID() + "\",\"title\":\"协作需求\",\"description\":\"内容\"}")).andExpect(status().isOk());
+            mvc.perform(get(invitedProject + "/permission-history").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
+            jdbc.update("UPDATE tenant_memberships SET status='SUSPENDED' WHERE tenant_id=?", home.value());
+            mvc.perform(get(invitedProject + "/work-items").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
+            jdbc.update("UPDATE tenant_memberships SET status='ACTIVE' WHERE tenant_id=?", home.value());
+            mvc.perform(get(invitedProject + "/work-items").header("Authorization", "Bearer " + guestToken)).andExpect(status().isOk());
+            mvc.perform(post(invitations + "/" + invitationId + "/revoke").header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+            mvc.perform(get(invitedProject + "/work-items").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
+            mvc.perform(get(invitations + "/" + invitationId + "/history").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(3));
             mvc.perform(post(projectUrl + "/delivery-1/work-items").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"id\":\"" + UUID.randomUUID() + "\",\"title\":\"新项目事项\"}"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.title").value("新项目事项"));

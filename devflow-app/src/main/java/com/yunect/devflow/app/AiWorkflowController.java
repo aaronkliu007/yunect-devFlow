@@ -8,7 +8,6 @@ import com.yunect.devflow.project.api.ProjectAction;
 import com.yunect.devflow.requirement.api.RequirementVersion;
 import com.yunect.devflow.requirement.internal.RequirementService;
 import com.yunect.devflow.security.api.*;
-import com.yunect.devflow.security.oidc.OidcContextFactory;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
@@ -24,7 +23,7 @@ import org.yunect.foundation.web.ApiResponse;
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}")
 @ConditionalOnProperty(prefix = "devflow.api", name = "enabled", havingValue = "true")
 public final class AiWorkflowController {
-    private final OidcContextFactory contexts;
+    private final ProjectContextFactory contexts;
     private final RequirementService requirements;
     private final AiRunService runs;
     private final JdbcAiRunStore store;
@@ -32,7 +31,7 @@ public final class AiWorkflowController {
     private final ObjectProvider<TextModel> models;
     private final ProjectAccessPort projectAccess;
 
-    public AiWorkflowController(OidcContextFactory contexts, RequirementService requirements, AiRunService runs,
+    public AiWorkflowController(ProjectContextFactory contexts, RequirementService requirements, AiRunService runs,
             JdbcAiRunStore store, SourceContentPort sources, ObjectProvider<TextModel> models, ProjectAccessPort projectAccess) {
         this.contexts = contexts; this.requirements = requirements; this.runs = runs;
         this.store = store; this.sources = sources; this.models = models; this.projectAccess = projectAccess;
@@ -128,7 +127,7 @@ public final class AiWorkflowController {
         return run;
     }
     private TrustedRequestContext context(JwtAuthenticationToken auth, ProjectRef project) {
-        return contexts.create(auth, project.tenantId(), UUID.randomUUID().toString());
+        return contexts.forProject(auth, project);
     }
     private ProjectRef project(String tenantId, String projectId) {
         return new ProjectRef(new TenantId(tenantId), projectId);

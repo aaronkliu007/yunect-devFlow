@@ -15,13 +15,19 @@ public final class OidcContextFactory {
         this.memberships = Objects.requireNonNull(memberships);
     }
     public TrustedRequestContext create(JwtAuthenticationToken authentication, TenantId requestedTenant, String requestId) {
-        if (authentication == null || !authentication.isAuthenticated() || requestedTenant == null)
+        if (requestedTenant == null)
             throw new TenantAccessDeniedException("authenticated subject and tenant are required");
-        var identity = OidcPrincipal.fromJwt(authentication.getToken());
-        var subject = new SubjectRef(identity.issuer().toString(), identity.subjectId(), true);
+        var subject = authenticatedSubject(authentication);
         var tenant = tenants.findById(requestedTenant).orElseThrow(() -> new TenantAccessDeniedException("tenant not available"));
         if (!requestedTenant.equals(tenant.id()) || tenant.status() != TenantStatus.ACTIVE || !memberships.isAllowed(subject, requestedTenant))
             throw new TenantAccessDeniedException("tenant access denied");
         return new TrustedRequestContext(subject, requestedTenant, requestId);
+    }
+    /** Converts only a resource-server-verified token; it does not grant any tenant or project access. */
+    public SubjectRef authenticatedSubject(JwtAuthenticationToken authentication) {
+        if (authentication == null || !authentication.isAuthenticated())
+            throw new TenantAccessDeniedException("authenticated subject is required");
+        var identity = OidcPrincipal.fromJwt(authentication.getToken());
+        return new SubjectRef(identity.issuer().toString(), identity.subjectId(), true);
     }
 }

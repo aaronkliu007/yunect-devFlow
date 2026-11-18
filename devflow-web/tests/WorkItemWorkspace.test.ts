@@ -4,6 +4,19 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('hides operations not included in a guest invitation and clears stale data after access is revoked', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([{ id: { value: 'x' }, title: '受邀事项', status: 'TODO', version: 1 }])).mockResolvedValueOnce({ ok: false, status: 403 }))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'owner', project: 'p1', name: '项目', permissions: ['VIEW'] } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  expect(await screen.findByText('受邀事项')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '创建工作项' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '开始处理 受邀事项' })).not.toBeInTheDocument()
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('无权访问')
+  expect(screen.queryByText('受邀事项')).not.toBeInTheDocument()
+})
+
 it('creates and lists a project work item with the signed-in token', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const item = { id: { value: 'item-1' }, title: '实现用户验收' }

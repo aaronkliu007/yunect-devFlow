@@ -3,11 +3,13 @@ import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 
 const props = defineProps<{ accessToken: string; allowSelection?: () => boolean }>()
-const emit = defineEmits<{ 'session-expired': []; select: [value: { tenant: string; project: string; name: string }] }>()
+const emit = defineEmits<{ 'session-expired': []; select: [value: { tenant: string; project: string; name: string; permissions?: string[] }] }>()
 type Action = 'VIEW' | 'CREATE_WORK_ITEM' | 'UPDATE_WORK_ITEM' | 'EDIT_REQUIREMENT' | 'MANAGE_PROJECT'
 type Project = { project: { localId: string }; name: string }
 type Member = { issuer: string; subject: string; permissions: Action[]; revision: number }
 type Change = { actorSubject: string; targetSubject: string; previousPermissions: Action[]; permissions: Action[]; occurredAt: string }
+type Invitation = { id: string; project: { tenantId: { value: string }; localId: string }; homeTenant: { value: string }; targetIssuer: string; targetSubject: string; permissions: Action[]; status: 'PENDING' | 'ACCEPTED' | 'REVOKED'; expiresAt: string }
+type InvitationEvent = { type: string; actorSubject: string; occurredAt: string }
 const options: { value: Action; label: string }[] = [
   { value: 'VIEW', label: '查看项目' }, { value: 'CREATE_WORK_ITEM', label: '创建工作项' },
   { value: 'UPDATE_WORK_ITEM', label: '更新工作项' }, { value: 'EDIT_REQUIREMENT', label: '编辑需求' },
@@ -18,24 +20,30 @@ const projects = ref<Project[] | null>(null); const selected = ref<Project | nul
 const issuer = ref(''); const subject = ref(''); const member = ref<Member | null>(null); const actions = ref<Action[]>([])
 const changes = ref<Change[] | null>(null); const busy = ref(false); const error = ref(''); const notice = ref('')
 const pendingCreate = ref(false)
+const selectedTenant = ref(''); const selectedCanManage = ref(true)
+const incoming = ref<Invitation[] | null>(null); const sent = ref<Invitation[] | null>(null); const invitationHistory = ref<InvitationEvent[] | null>(null)
+const inviteIssuer = ref(''); const inviteSubject = ref(''); const inviteHome = ref(''); const inviteExpiry = ref(''); const inviteActions = ref<Action[]>(['VIEW'])
+const pendingInvite = ref<{ id: string; issuer: string; subject: string; homeTenant: string; permissions: Action[]; expiresAt: string } | null>(null)
+const inviteDirty = computed(() => !!pendingInvite.value || !!inviteIssuer.value || !!inviteSubject.value || !!inviteHome.value || !!inviteExpiry.value || inviteActions.value.length !== 1 || inviteActions.value[0] !== 'VIEW')
 const memberConflict = ref(false)
 const memberDirty = computed(() => memberConflict.value || (!!member.value && (actions.value.length !== member.value.permissions.length || actions.value.some(action => !member.value?.permissions.includes(action)))))
 const base = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects`)
-const selectedPath = computed(() => `${base.value}/${encodeURIComponent(selected.value?.project.localId ?? '')}`)
+const selectedPath = computed(() => `/api/v1/tenants/${encodeURIComponent(selectedTenant.value)}/projects/${encodeURIComponent(selected.value?.project.localId ?? '')}`)
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !busy.value && !pendingCreate.value)
-watch(tenant, () => { projects.value = null; selected.value = null; member.value = null; memberConflict.value = false; changes.value = null })
+watch(tenant, () => { projects.value = null; selected.value = null; member.value = null; memberConflict.value = false; changes.value = null; incoming.value = null; sent.value = null })
 watch([issuer, subject], () => { member.value = null; memberConflict.value = false })
 
 function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && cause.status === 401) { emit('session-expired'); return }
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
-function select(project: Project): boolean {
+function select(project: Project, ownerTenant = tenant.value.trim(), canManage = true, permissions?: Action[]): boolean {
   if (memberDirty.value) { error.value = '成员权限尚未保存，请先保存或撤销更改。'; return false }
+  if (inviteDirty.value) { error.value = '邀请内容尚未处理，请先创建或清空。'; return false }
   if (props.allowSelection && !props.allowSelection()) { error.value = '需求或工作项尚有未保存内容，请处理后再切换项目。'; return false }
   error.value = ''
-  selected.value = project; member.value = null; memberConflict.value = false; actions.value = []; changes.value = null
-  emit('select', { tenant: tenant.value.trim(), project: project.project.localId, name: project.name })
+  selected.value = project; selectedTenant.value = ownerTenant; selectedCanManage.value = canManage; member.value = null; memberConflict.value = false; actions.value = []; changes.value = null; sent.value = null; invitationHistory.value = null
+  emit('select', { tenant: ownerTenant, project: project.project.localId, name: project.name, ...(permissions ? { permissions: [...permissions] } : {}) })
   return true
 }
 async function load(): Promise<void> {
@@ -89,14 +97,66 @@ async function loadHistory(): Promise<void> {
 }
 const actionText = (values: Action[]): string => values.length ? values.map(value => options.find(option => option.value === value)?.label ?? value).join('、') : '无权限'
 function discardMemberEdits(): void { actions.value = member.value ? [...member.value.permissions] : []; memberConflict.value = false; error.value = '' }
+function clearInvite(): void { if (pendingInvite.value) return; inviteIssuer.value = ''; inviteSubject.value = ''; inviteHome.value = ''; inviteExpiry.value = ''; inviteActions.value = ['VIEW']; error.value = '' }
+async function loadIncoming(): Promise<void> {
+  if (!canQuery.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try { incoming.value = await workflowRequest<Invitation[]>(props.accessToken, `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/invitations`) } catch (cause) { failed(cause) } finally { busy.value = false }
+}
+async function acceptInvite(invitation: Invitation): Promise<void> {
+  if (!canQuery.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const path = `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/invitations/${encodeURIComponent(invitation.project.tenantId.value)}/${encodeURIComponent(invitation.project.localId)}/${encodeURIComponent(invitation.id)}/accept`
+    const accepted = await workflowRequest<Invitation>(props.accessToken, path, 'POST')
+    incoming.value = incoming.value?.map(item => item.id === accepted.id && item.project.tenantId.value === accepted.project.tenantId.value && item.project.localId === accepted.project.localId ? accepted : item) ?? null
+    notice.value = '邀请已接受，可以进入项目。'
+  } catch (cause) { failed(cause) } finally { busy.value = false }
+}
+async function loadSent(): Promise<void> {
+  if (!canQuery.value || !selected.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try { sent.value = await workflowRequest<Invitation[]>(props.accessToken, `${selectedPath.value}/invitations`) } catch (cause) { failed(cause) } finally { busy.value = false }
+}
+async function createInvite(): Promise<void> {
+  if (!canQuery.value || !selected.value) return
+  if (!pendingInvite.value) {
+    const expiry = new Date(inviteExpiry.value)
+    if (!inviteIssuer.value.trim() || !inviteSubject.value.trim() || !inviteHome.value.trim() || !Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now() || !inviteActions.value.includes('VIEW')) { error.value = '请填写受邀人、所属租户和未来的有效期，并保留查看项目权限。'; return }
+    pendingInvite.value = { id: crypto.randomUUID(), issuer: inviteIssuer.value.trim(), subject: inviteSubject.value.trim(), homeTenant: inviteHome.value.trim(), permissions: [...inviteActions.value], expiresAt: expiry.toISOString() }
+  }
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    await workflowRequest<Invitation>(props.accessToken, `${selectedPath.value}/invitations`, 'POST', pendingInvite.value)
+    pendingInvite.value = null; clearInvite(); notice.value = '邀请已创建，请将项目入口告知受邀人。'
+    sent.value = await workflowRequest<Invitation[]>(props.accessToken, `${selectedPath.value}/invitations`)
+  } catch (cause) { if (cause instanceof WorkflowError && [400, 401, 403, 409].includes(cause.status)) pendingInvite.value = null; failed(cause) } finally { busy.value = false }
+}
+async function revokeInvite(invitation: Invitation): Promise<void> {
+  if (!canQuery.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try { await workflowRequest(props.accessToken, `${selectedPath.value}/invitations/${encodeURIComponent(invitation.id)}/revoke`, 'POST'); sent.value = await workflowRequest<Invitation[]>(props.accessToken, `${selectedPath.value}/invitations`); notice.value = '邀请已撤销。' } catch (cause) { failed(cause) } finally { busy.value = false }
+}
+async function loadInviteHistory(invitation: Invitation): Promise<void> {
+  if (!canQuery.value) return
+  busy.value = true; error.value = ''
+  try { invitationHistory.value = await workflowRequest<InvitationEvent[]>(props.accessToken, `${selectedPath.value}/invitations/${encodeURIComponent(invitation.id)}/history`) } catch (cause) { failed(cause) } finally { busy.value = false }
+}
+const isValidInvite = (item: Invitation): boolean => new Date(item.expiresAt).getTime() > Date.now()
 </script>
 
 <template>
   <section id="project-workspace" class="content-panel ai-workspace" aria-labelledby="projects-title">
     <div class="section-heading"><div><p class="panel-kicker">项目协作</p><h3 id="projects-title">项目</h3><p>选择有权访问的项目，或由租户管理员创建项目。</p></div></div>
     <div class="workspace-form">
-      <label>租户标识<input v-model="tenant" aria-label="项目目录租户标识" :disabled="busy || pendingCreate || memberDirty" /></label>
+      <label>租户标识<input v-model="tenant" aria-label="项目目录租户标识" :disabled="busy || pendingCreate || memberDirty || inviteDirty" /></label>
       <button class="button button-secondary" type="button" :disabled="!canQuery" @click="load">查看我的项目</button>
+      <button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadIncoming">查看收到的邀请</button>
+      <div v-if="incoming" class="workspace-history"><p>收到的项目邀请（最多 100 条）</p><p v-if="!incoming.length">暂无邀请。</p><ul v-else>
+        <li v-for="item in incoming" :key="`${item.project.tenantId.value}:${item.project.localId}:${item.id}`"><span><strong>{{ item.project.localId }}</strong> · 所属租户 {{ item.project.tenantId.value }} · {{ isValidInvite(item) ? (item.status === 'ACCEPTED' ? '已接受' : '待接受') : '已过期' }} · {{ actionText(item.permissions) }} · 有效期至 {{ new Date(item.expiresAt).toLocaleString() }}</span>
+          <button v-if="item.status === 'PENDING' && isValidInvite(item)" class="button button-secondary" type="button" :disabled="busy" @click="acceptInvite(item)">接受邀请</button>
+          <button v-if="item.status === 'ACCEPTED' && isValidInvite(item)" class="button button-secondary" type="button" :disabled="busy" @click="select({ project: { localId: item.project.localId }, name: item.project.localId }, item.project.tenantId.value, item.permissions.includes('MANAGE_PROJECT'), item.permissions)">进入受邀项目</button>
+        </li></ul></div>
       <div v-if="projects" class="workspace-history"><p>最多显示 100 个项目</p><p v-if="!projects.length">没有可查看的项目。</p>
         <ul v-else><li v-for="project in projects" :key="project.project.localId"><span><strong>{{ project.name }}</strong> · {{ project.project.localId }}</span><button class="button button-secondary" type="button" :disabled="busy" :aria-label="`选择 ${project.name}`" @click="select(project)">选择</button></li></ul>
       </div>
@@ -106,15 +166,25 @@ function discardMemberEdits(): void { actions.value = member.value ? [...member.
         <button class="button button-primary" type="button" :disabled="busy || !accessToken || !tenant.trim() || !projectId.trim() || !name.trim()" @click="create">{{ pendingCreate ? '重试创建项目' : '创建项目' }}</button>
         <p v-if="pendingCreate" class="workspace-meta">结果尚未确认，请重试以核对，避免重复创建。</p>
       </div></details>
-      <div v-if="selected" class="project-members">
+      <div v-if="selected && selectedCanManage" class="project-members">
         <h4>成员权限 · {{ selected.name }}</h4>
-        <p>仅项目管理员可管理当前租户中的有效成员；跨中心邀请尚未开放。</p>
+        <p>项目管理员可管理项目所属租户中的有效成员；跨中心协作请使用邀请。</p>
         <div class="workspace-row"><label>身份签发方<input v-model="issuer" aria-label="成员身份签发方" :disabled="busy || memberDirty" /></label><label>账号标识<input v-model="subject" aria-label="成员账号标识" :disabled="busy || memberDirty" /></label></div>
         <button class="button button-secondary" type="button" :disabled="!canQuery || !issuer.trim() || !subject.trim() || (memberDirty && !memberConflict)" @click="queryMember">查询成员权限</button>
         <fieldset class="project-permissions" :disabled="!member || busy"><legend>权限</legend><label v-for="option in options" :key="option.value"><input v-model="actions" type="checkbox" :value="option.value" /> {{ option.label }}</label></fieldset>
         <p class="workspace-meta">选择任何权限时需包含“查看项目”；全部取消表示移除该成员的项目权限。</p>
         <div class="review-actions"><button class="button button-primary" type="button" :disabled="!member || !canQuery" @click="saveMember">保存成员权限</button><button v-if="memberDirty" class="button button-secondary" type="button" :disabled="busy" @click="discardMemberEdits">撤销未保存的更改</button><button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadHistory">查看授权记录</button></div>
         <div v-if="changes" class="workspace-history"><p>最近 100 条授权记录</p><p v-if="!changes.length">暂无授权变更记录。</p><ul v-else><li v-for="(change,index) in changes" :key="index"><span>{{ new Date(change.occurredAt).toLocaleString() }} · {{ change.actorSubject }} → {{ change.targetSubject }}：{{ actionText(change.previousPermissions) }} → {{ actionText(change.permissions) }}</span></li></ul></div>
+        <details><summary>跨中心邀请</summary><div class="workspace-form">
+          <p>受邀人须属于有效的其他租户。邀请只授权当前项目，系统不会自动发送通知。</p>
+          <div class="workspace-row"><label>身份签发方<input v-model="inviteIssuer" aria-label="受邀人身份签发方" :disabled="busy || !!pendingInvite" /></label><label>账号标识<input v-model="inviteSubject" aria-label="受邀人账号标识" :disabled="busy || !!pendingInvite" /></label></div>
+          <div class="workspace-row"><label>所属租户<input v-model="inviteHome" aria-label="受邀人所属租户" :disabled="busy || !!pendingInvite" /></label><label>有效期至<input v-model="inviteExpiry" aria-label="邀请有效期至" type="datetime-local" :disabled="busy || !!pendingInvite" /></label></div>
+          <fieldset class="project-permissions" :disabled="busy || !!pendingInvite"><legend>授予的项目权限</legend><label v-for="option in options" :key="option.value"><input v-model="inviteActions" type="checkbox" :aria-label="`邀请权限：${option.label}`" :value="option.value" :disabled="option.value === 'VIEW'" /> {{ option.label }}</label></fieldset>
+          <div class="review-actions"><button class="button button-primary" type="button" :disabled="!canQuery" @click="createInvite">{{ pendingInvite ? '重试创建邀请' : '创建邀请' }}</button><button v-if="inviteDirty && !pendingInvite" class="button button-secondary" type="button" :disabled="busy" @click="clearInvite">清空邀请内容</button><button class="button button-secondary" type="button" :disabled="!canQuery || !!pendingInvite" @click="loadSent">查看已发邀请</button></div>
+          <p v-if="pendingInvite" class="workspace-meta">创建结果尚未确认，请重试核对；确认前无法切换项目。</p>
+          <div v-if="sent" class="workspace-history"><p>已发邀请（最多 100 条）</p><p v-if="!sent.length">暂无邀请。</p><ul v-else><li v-for="item in sent" :key="item.id"><span>{{ item.targetSubject }} · {{ item.homeTenant.value }} · {{ item.status }} · {{ actionText(item.permissions) }} · {{ new Date(item.expiresAt).toLocaleString() }}</span><button v-if="item.status !== 'REVOKED'" class="button button-secondary" type="button" :disabled="busy" @click="revokeInvite(item)">撤销邀请</button><button class="button button-secondary" type="button" :disabled="busy" @click="loadInviteHistory(item)">查看邀请记录</button></li></ul></div>
+          <div v-if="invitationHistory" class="workspace-history"><p>邀请操作记录</p><ul><li v-for="(event,index) in invitationHistory" :key="index">{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · {{ event.type }}</li></ul></div>
+        </div></details>
       </div>
     </div>
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>

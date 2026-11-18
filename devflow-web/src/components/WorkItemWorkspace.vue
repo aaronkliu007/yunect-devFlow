@@ -23,16 +23,19 @@ const actionLabel = (status: Status): string => ({ TODO: '开始处理', IN_PROG
 const nextStatus = (status: Status): Status => status === 'IN_PROGRESS' ? 'DONE' : 'IN_PROGRESS'
 const path = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}/work-items`)
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value)
+const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
+const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
 defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() })
 watch([tenant, project], () => { items.value = null; historyId.value = null })
 watch(() => props.selection, value => {
   if (!value) return
   if (requestId.value || title.value.trim()) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
   tenant.value = value.tenant; project.value = value.project; notice.value = `已选择项目：${value.name}`
-})
+}, { immediate: true })
 
 function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && cause.status === 401) { emit('session-expired'); return }
+  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; historyId.value = null; events.value = [] }
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
 async function refresh(): Promise<void> {
@@ -43,7 +46,7 @@ async function refresh(): Promise<void> {
   finally { busy.value = false }
 }
 async function create(): Promise<void> {
-  if (!canQuery.value || !title.value.trim()) return
+  if (!canQuery.value || !canCreate.value || !title.value.trim()) return
   busy.value = true; error.value = ''; notice.value = ''
   requestId.value ??= crypto.randomUUID()
   try {
@@ -58,7 +61,7 @@ async function create(): Promise<void> {
   finally { busy.value = false }
 }
 async function changeStatus(item: Item): Promise<void> {
-  if (!canQuery.value || requestId.value) return
+  if (!canQuery.value || !canUpdate.value || requestId.value) return
   busy.value = true; error.value = ''; notice.value = ''
   try {
     const updated = await workflowRequest<Item>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/status`, 'PATCH', { expectedVersion: item.version, status: nextStatus(item.status) })
@@ -91,9 +94,9 @@ async function showHistory(item: Item): Promise<void> {
         <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection" required /></label>
         <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection" required /></label>
       </div>
-      <label>工作项标题<input v-model="title" aria-label="工作项标题" :disabled="busy || !!requestId" maxlength="255" required /></label>
+      <label v-if="canCreate">工作项标题<input v-model="title" aria-label="工作项标题" :disabled="busy || !!requestId" maxlength="255" required /></label>
       <div class="review-actions">
-        <button class="button button-primary" type="submit" :disabled="!canQuery || !title.trim()">{{ busy ? '处理中…' : requestId ? '重试创建' : '创建工作项' }}</button>
+        <button v-if="canCreate" class="button button-primary" type="submit" :disabled="!canQuery || !title.trim()">{{ busy ? '处理中…' : requestId ? '重试创建' : '创建工作项' }}</button>
         <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId" @click="refresh">查看工作项</button>
       </div>
       <p v-if="requestId && error" class="workspace-meta">请求结果尚未确认，请重试以核对，避免重复创建。</p>
@@ -106,7 +109,7 @@ async function showHistory(item: Item): Promise<void> {
       <ul v-else><li v-for="item in items" :key="item.id.value" class="work-item-row">
         <div class="work-item-main"><strong>{{ item.title }}</strong><span class="count-chip">{{ statusLabel(item.status) }}</span></div>
         <div class="work-item-buttons">
-          <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
+          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`查看记录 ${item.title}`" @click="showHistory(item)">{{ historyId === item.id.value ? '收起记录' : '查看记录' }}</button>
         </div>
         <div v-if="historyId === item.id.value" class="work-item-events">

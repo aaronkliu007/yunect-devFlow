@@ -41,8 +41,16 @@ http.createServer(async (request, response) => {
     if (url.pathname === '/jwks') return json(response, 200, { keys: [jwk] })
     if (url.pathname === '/authorize') {
       if (url.searchParams.get('redirect_uri') !== callback || url.searchParams.get('client_id') !== 'devflow-local' || url.searchParams.get('code_challenge_method') !== 'S256') return json(response, 400, { error: 'invalid_request' })
+      const user = url.searchParams.get('mock_user')
+      if (!user) {
+        const escape = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+        const fields = [...url.searchParams].map(([name, value]) => `<input type="hidden" name="${escape(name)}" value="${escape(value)}">`).join('')
+        response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
+        response.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>本地模拟身份</title><body><main><h1>选择本地测试身份</h1><p>仅用于本机测试，不连接真实身份服务。</p><form action="/authorize" method="get">${fields}<button name="mock_user" value="local-user">项目管理员</button> <button name="mock_user" value="local-guest">跨中心受邀人</button></form></main></body></html>`); return
+      }
+      if (!['local-user', 'local-guest'].includes(user)) return json(response, 400, { error: 'invalid_request' })
       const code = crypto.randomUUID()
-      codes.set(code, { challenge: url.searchParams.get('code_challenge'), nonce: url.searchParams.get('nonce'), expires: Date.now() + 60_000 })
+      codes.set(code, { challenge: url.searchParams.get('code_challenge'), nonce: url.searchParams.get('nonce'), user, expires: Date.now() + 60_000 })
       const next = new URL(callback)
       next.searchParams.set('code', code); next.searchParams.set('state', url.searchParams.get('state') ?? '')
       response.writeHead(302, { Location: next.toString(), 'Cache-Control': 'no-store' }); response.end(); return
@@ -53,7 +61,7 @@ http.createServer(async (request, response) => {
       const challenge = crypto.createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url')
       if (!entry || entry.expires < Date.now() || entry.challenge !== challenge || form.get('redirect_uri') !== callback || form.get('client_id') !== 'devflow-local') return json(response, 400, { error: 'invalid_grant' })
       const now = Math.floor(Date.now() / 1000)
-      const claims = { iss: origin, sub: 'local-user', aud: 'devflow-local', iat: now, exp: now + 300 }
+      const claims = { iss: origin, sub: entry.user, aud: 'devflow-local', iat: now, exp: now + 300 }
       return json(response, 200, { access_token: jwt({ ...claims, aud: 'devflow', client_id: 'devflow-local', jti: crypto.randomUUID() }, 'at+jwt'), token_type: 'Bearer', expires_in: 300, id_token: jwt({ ...claims, nonce: entry.nonce }) })
     }
     if (!request.headers.authorization?.startsWith('Bearer ')) return json(response, 401, {})

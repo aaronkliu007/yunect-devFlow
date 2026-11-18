@@ -111,7 +111,7 @@ function moduleName(id: string): string {
         <code>{{ selectedProject?.project ?? projectIdentifier }}</code>
       </div>
       <div class="project-actions">
-        <a v-if="hasWorkItemApi" class="button button-primary" href="#work-item-workspace">
+        <a v-if="hasWorkItemApi && (!selectedProject?.permissions || selectedProject.permissions.includes('CREATE_WORK_ITEM'))" class="button button-primary" href="#work-item-workspace">
           <span aria-hidden="true">＋</span> 新建工作项
         </a>
         <a class="button button-secondary" href="#assembly-modules">查看装配状态</a>

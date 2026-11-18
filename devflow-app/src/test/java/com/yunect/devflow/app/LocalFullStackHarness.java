@@ -67,9 +67,12 @@ class LocalFullStackHarness {
                     Map.entry("devflow.modules.requirement.enabled", "true"), Map.entry("devflow.modules.ai-runtime.enabled", "true"))).run()) {
                 var tenant = new TenantId("local-demo");
                 app.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "本地演示"));
+                var guestHome = new TenantId("local-guest-home");
+                app.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(guestHome, "本地协作中心"));
                 var jdbc = new JdbcTemplate(app.getBean(DataSource.class));
                 jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", tenant.value(), ISSUER, "local-user", "ACTIVE");
                 jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", tenant.value(), ISSUER, "local-member", "ACTIVE");
+                jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", guestHome.value(), ISSUER, "local-guest", "ACTIVE");
                 jdbc.update("INSERT INTO tenant_administrators VALUES (?,?,?,?)", tenant.value(), ISSUER, "local-user", true);
                 jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "local-project", ISSUER, "local-user", "VIEW");
                 jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "local-project", ISSUER, "local-user", "EDIT_REQUIREMENT");

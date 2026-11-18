@@ -12,6 +12,8 @@ import com.yunect.devflow.project.internal.InMemoryProjectAccessService;
 import com.yunect.devflow.project.internal.JdbcProjectAccessService;
 import com.yunect.devflow.project.internal.ProjectSchemaMigrator;
 import com.yunect.devflow.project.internal.JdbcProjectDirectory;
+import com.yunect.devflow.project.internal.JdbcProjectGuestEligibility;
+import com.yunect.devflow.project.internal.JdbcProjectInvitationService;
 import com.yunect.devflow.security.api.TenantBoundaryGuard;
 import com.yunect.devflow.tenant.internal.JdbcTenantRegistryRepository;
 import com.yunect.devflow.tenant.internal.TenantSchemaMigrator;
@@ -87,16 +89,28 @@ public class DevFlowCoreConfiguration {
 
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
-        JdbcProjectAccessService databaseProjectAccess(DataSource dataSource, AssemblyPlan plan,
-                JdbcTenantRegistryRepository tenantRegistry, JdbcTenantMembershipRepository memberships, TenantBoundaryGuard guard) {
+        JdbcProjectGuestEligibility guestEligibility(DataSource dataSource, JdbcTenantRegistryRepository tenantRegistry, JdbcTenantMembershipRepository memberships) {
             ProjectSchemaMigrator.migrate(dataSource);
-            return new JdbcProjectAccessService(dataSource, guard, tenantRegistry, memberships);
+            return new JdbcProjectGuestEligibility(dataSource, tenantRegistry, memberships);
+        }
+        @Bean
+        @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
+        JdbcProjectAccessService databaseProjectAccess(DataSource dataSource, AssemblyPlan plan,
+                JdbcTenantRegistryRepository tenantRegistry, JdbcTenantMembershipRepository memberships, TenantBoundaryGuard guard, JdbcProjectGuestEligibility guests) {
+            ProjectSchemaMigrator.migrate(dataSource);
+            return new JdbcProjectAccessService(dataSource, guard, tenantRegistry, memberships, guests);
         }
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
         JdbcProjectDirectory projectDirectory(DataSource dataSource, JdbcProjectAccessService access, JdbcTenantRegistryRepository registry,
                 JdbcTenantMembershipRepository memberships, JdbcTenantAdministrator admins, TenantBoundaryGuard guard) {
             return new JdbcProjectDirectory(dataSource, access, registry, memberships, admins, guard);
+        }
+        @Bean
+        @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
+        JdbcProjectInvitationService projectInvitations(DataSource dataSource, JdbcProjectAccessService access, JdbcTenantRegistryRepository registry,
+                JdbcTenantMembershipRepository memberships, TenantBoundaryGuard guard) {
+            return new JdbcProjectInvitationService(dataSource, access, registry, memberships, guard);
         }
     }
 
@@ -145,6 +159,11 @@ public class DevFlowCoreConfiguration {
             throw new IllegalStateException("API requires OIDC resource-server, database authorization and required modules");
         }
         return new OidcContextFactory(tenants, memberships);
+    }
+    @Bean
+    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true'")
+    ProjectContextFactory projectContextFactory(OidcContextFactory identities, JdbcProjectGuestEligibility guests) {
+        return new ProjectContextFactory(identities, guests);
     }
 
     @Bean

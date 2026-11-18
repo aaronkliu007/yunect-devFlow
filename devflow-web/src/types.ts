@@ -9,4 +9,4 @@ export interface ApiResponse<T> {
   result?: T
   message?: string
 }
-export interface ProjectSelection { tenant: string; project: string; name: string }
+export interface ProjectSelection { tenant: string; project: string; name: string; permissions?: string[] }
