@@ -54,4 +54,15 @@ class AiRunServiceTest {
         assertThrows(RuntimeException.class, () -> service.create(context, changed, id));
         assertEquals(1, store.count());
     }
+
+    @Test void historyIncludesOnlyOwnProjectRunsAndRechecksSourceAccess() {
+        access.grant(user, project, Set.of(ProjectAction.VIEW));
+        var run = service.create(context, request);
+        assertEquals(List.of(run), service.recentMine(context, project));
+        var other = new SubjectRef("issuer", "other", true);
+        access.grant(other, project, Set.of(ProjectAction.VIEW));
+        assertTrue(service.recentMine(new TrustedRequestContext(other, new TenantId("a"), "r"), project).isEmpty());
+        sourceAllowed = false;
+        assertThrows(SecurityException.class, () -> service.recentMine(context, project));
+    }
 }

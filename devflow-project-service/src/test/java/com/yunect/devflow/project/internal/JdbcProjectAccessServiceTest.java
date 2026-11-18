@@ -33,6 +33,9 @@ class JdbcProjectAccessServiceTest {
         assertDoesNotThrow(() -> service.requireAccess(ctx, project, ProjectAction.VIEW));
         var otherCase = new TrustedRequestContext(new SubjectRef("issuer", "alice", true), project.tenantId(), "req2");
         assertThrows(ProjectAccessDeniedException.class, () -> service.requireAccess(otherCase, project, ProjectAction.VIEW));
+        var trailingSpace = new TrustedRequestContext(new SubjectRef("issuer", "Alice ", true), project.tenantId(), "req3");
+        assertThrows(ProjectAccessDeniedException.class, () -> service.requireAccess(trailingSpace, project, ProjectAction.VIEW));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.requireAccess(ctx, new ProjectRef(project.tenantId(), "p "), ProjectAction.VIEW));
         member.set(false);
         assertThrows(ProjectAccessDeniedException.class, () -> service.requireAccess(ctx, project, ProjectAction.VIEW));
     }

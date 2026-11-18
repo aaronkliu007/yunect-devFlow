@@ -5,6 +5,7 @@ import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.security.api.*;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -36,6 +37,14 @@ public final class JdbcAiRunStore implements AiRunStore {
             return new AiRun(id, new AiRunRequest(project, rs.getString("skill_id"), sources), new SubjectRef(rs.getString("subject_issuer"), rs.getString("subject_id"), rs.getBoolean("subject_active")), Instant.parse(rs.getString("created_at")), AiRunStatus.valueOf(rs.getString("status")));
         }, id.toString());
         return rows.stream().findFirst();
+    }
+    public List<AiRun> recentMine(ProjectRef project, SubjectRef subject) {
+        var ids = jdbc.query("SELECT id FROM ai_runs WHERE tenant_id=? AND project_id=? AND subject_issuer=? AND subject_id=? ORDER BY created_at DESC, id DESC LIMIT 50",
+                (rs, row) -> UUID.fromString(rs.getString(1)), project.tenantId().value(), project.localId(), subject.issuer(), subject.subject());
+        return ids.stream().map(this::find).flatMap(Optional::stream)
+                .filter(run -> run.request().project().equals(project)
+                        && run.requestedBy().issuer().equals(subject.issuer())
+                        && run.requestedBy().subject().equals(subject.subject())).toList();
     }
     public boolean start(UUID id) {
         return jdbc.update("UPDATE ai_runs SET status=? WHERE id=? AND status=?", AiRunStatus.RUNNING.name(), id.toString(), AiRunStatus.PENDING.name()) == 1;

@@ -322,3 +322,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
+.workspace-history { margin: 12px 0; padding: 12px; border: 1px solid #dbe4ef; border-radius: 8px; background: #f7faff; }
+.workspace-history p { margin: 0 0 8px; color: #61728a; }
+.workspace-history ul { margin: 0; padding: 0; list-style: none; }
+.workspace-history li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid #e4ebf3; }
+.workspace-history li span { min-width: 0; overflow-wrap: anywhere; }

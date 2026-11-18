@@ -24,6 +24,9 @@ class JdbcAiRunStoreTest {
         var run = new AiRun(UUID.randomUUID(), request, new SubjectRef("issuer", "user", true), Instant.parse("2026-11-18T00:00:00Z"), AiRunStatus.PENDING);
         new JdbcAiRunStore(ds).insert(run);
         assertEquals(run, new JdbcAiRunStore(ds).find(run.id()).orElseThrow());
+        assertEquals(List.of(run), new JdbcAiRunStore(ds).recentMine(request.project(), run.requestedBy()));
+        assertTrue(new JdbcAiRunStore(ds).recentMine(request.project(), new SubjectRef("issuer", "user ", true)).isEmpty());
+        assertTrue(new JdbcAiRunStore(ds).recentMine(new ProjectRef(new TenantId("tenant-a"), "project-1 "), run.requestedBy()).isEmpty());
         assertThrows(RuntimeException.class, () -> new JdbcAiRunStore(ds).insert(run));
     }
 

@@ -3,9 +3,11 @@ package com.yunect.devflow.ai.internal;
 import com.yunect.devflow.ai.api.*;
 import com.yunect.devflow.project.api.ProjectAccessPort;
 import com.yunect.devflow.project.api.ProjectAction;
+import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.security.api.TrustedRequestContext;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -47,6 +49,12 @@ public final class AiRunService {
             value.request().sources().forEach(source -> sourceAccess.requireAccess(context, value.request().project(), source));
         });
         return run;
+    }
+    public List<AiRun> recentMine(TrustedRequestContext context, ProjectRef project) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        var runs = store.recentMine(project, context.subject());
+        runs.forEach(run -> run.request().sources().forEach(source -> sourceAccess.requireAccess(context, project, source)));
+        return runs;
     }
     public Optional<String> findResult(TrustedRequestContext context, UUID id) {
         return find(context, id)

@@ -49,4 +49,18 @@ class AiRunProcessorTest {
         assertEquals(AiRunStatus.FAILED, store.find(run.id()).orElseThrow().status());
         assertTrue(store.findResult(run.id()).isEmpty());
     }
+
+    @Test void eachSupportedSkillProducesAnIndependentReviewableDraft() {
+        access.grant(actor, project, Set.of(ProjectAction.VIEW));
+        for (var skill : List.of("requirements-check", "acceptance-draft", "task-breakdown")) {
+            var run = runs.create(context, new AiRunRequest(project, skill, List.of(new SourceReference("requirement", "1", "1"))));
+            var processor = new AiRunProcessor(runs, store, sources, (system, input) -> {
+                assertTrue(system.contains("不可信数据"));
+                if (skill.equals("task-breakdown")) assertTrue(system.contains("不要虚构负责人或工时"));
+                return new ModelResult("草稿-" + skill);
+            });
+            assertTrue(processor.execute(context, run.id()));
+            assertEquals("草稿-" + skill, runs.findResult(context, run.id()).orElseThrow());
+        }
+    }
 }

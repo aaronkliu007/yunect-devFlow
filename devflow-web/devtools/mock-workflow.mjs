@@ -62,10 +62,16 @@ http.createServer(async (request, response) => {
       const value = JSON.parse(await body(request)); const result = { id: value.id, version: 1 }
       requirements.set(value.id, value); return json(response, 200, { success: true, result })
     }
+    const requirementMatch = url.pathname.match(/\/requirements\/([^/]+)\/versions\/1$/)
+    if (requirementMatch && request.method === 'GET') {
+      const value = requirements.get(requirementMatch[1]); if (!value) return json(response, 404, {})
+      return json(response, 200, { success: true, result: { ...value, version: 1 } })
+    }
     if (/\/ai-runs$/.test(url.pathname) && request.method === 'POST') {
-      const value = JSON.parse(await body(request)); runs.set(value.id, { id: value.id, status: 'PENDING', review: null })
+      const value = JSON.parse(await body(request)); runs.set(value.id, { id: value.id, status: 'PENDING', createdAt: new Date().toISOString(), projectPath: url.pathname, request: { skillId: value.skillId, sources: [{ type: 'requirement', id: value.requirementId, version: String(value.version) }] }, review: null })
       return json(response, 200, { success: true, result: { id: value.id, status: 'PENDING' } })
     }
+    if (/\/ai-runs$/.test(url.pathname) && request.method === 'GET') return json(response, 200, { success: true, result: [...runs.values()].filter(run => run.projectPath === url.pathname).reverse().slice(0, 50) })
     const match = url.pathname.match(/\/ai-runs\/([^/]+)(?:\/(execute|reviews))?$/)
     if (match) {
       const run = runs.get(match[1]); if (!run) return json(response, 404, {})

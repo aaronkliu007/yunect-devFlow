@@ -86,6 +86,10 @@ class SecureWorkflowTest {
             mvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"需求\",\"description\":\"内容\"}"))
                     .andExpect(status().isUnauthorized());
             String token = signedToken();
+            mvc.perform(post(url).header("Authorization", "Bearer " + signedToken("alice ")).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"title\":\"需求\",\"description\":\"内容\"}")).andExpect(status().isForbidden());
+            mvc.perform(post("/api/v1/tenants/tenant-a/projects/p1%20/requirements").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"title\":\"需求\",\"description\":\"内容\"}")).andExpect(status().is4xxClientError());
             String requestId = UUID.randomUUID().toString();
             String requirementBody = "{\"id\":\"" + requestId + "\",\"title\":\"需求\",\"description\":\"内容\"}";
             var response = mvc.perform(post(url).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
@@ -94,6 +98,9 @@ class SecureWorkflowTest {
             assertThat(response).contains("需求");
             String requirementId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response).path("result").path("id").asText();
             assertThat(requirementId).isEqualTo(requestId);
+            var requirements = context.getBean(com.yunect.devflow.requirement.internal.JdbcRequirementStore.class);
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> requirements.get(
+                    new com.yunect.devflow.project.api.ProjectRef(tenant, "p1 "), UUID.fromString(requirementId), 1));
             mvc.perform(post(url).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(requirementBody))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(requestId));
             mvc.perform(post(url).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
@@ -107,6 +114,8 @@ class SecureWorkflowTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("PENDING")).andReturn().getResponse().getContentAsString();
             String runId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(runResponse).path("result").path("id").asText();
             assertThat(runId).isEqualTo(runRequestId);
+            mvc.perform(get(runUrl).header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].id").value(runId));
             mvc.perform(post(runUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(runBody))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(runId));
             mvc.perform(post(runUrl + "/" + runId + "/execute").header("Authorization", "Bearer " + token))
@@ -127,6 +136,7 @@ class SecureWorkflowTest {
                             .contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":2,\"content\":\"确认后修改\",\"decision\":\"DRAFT\"}"))
                     .andExpect(status().isConflict());
             jdbc.update("UPDATE tenant_memberships SET status='SUSPENDED' WHERE tenant_id=?", "tenant-a");
+            mvc.perform(get(runUrl).header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
             mvc.perform(get(runUrl + "/" + runId).header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
             mvc.perform(post(url).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"title\":\"需求\",\"description\":\"内容\"}")).andExpect(status().isForbidden());
@@ -135,8 +145,11 @@ class SecureWorkflowTest {
     }
 
     private static String signedToken() throws Exception {
+        return signedToken("alice");
+    }
+    private static String signedToken(String subject) throws Exception {
         var now = Instant.now();
-        var claims = new JWTClaimsSet.Builder().subject("alice").issuer(ISSUER).audience("devflow").claim("client_id", "client")
+        var claims = new JWTClaimsSet.Builder().subject(subject).issuer(ISSUER).audience("devflow").claim("client_id", "client")
                 .jwtID(UUID.randomUUID().toString()).issueTime(Date.from(now.minusSeconds(1))).expirationTime(Date.from(now.plusSeconds(120))).build();
         var token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).type(new JOSEObjectType("at+jwt")).keyID(key.getKeyID()).build(), claims);
         token.sign(new RSASSASigner(key));

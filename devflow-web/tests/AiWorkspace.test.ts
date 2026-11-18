@@ -126,3 +126,19 @@ it('preserves local edits and stops saving when a different review wins', async 
   expect(screen.getByLabelText('人工修订')).toHaveValue('我的修改')
   expect(screen.getByRole('button', { name: '保存草稿' })).toBeDisabled()
 })
+
+it('reopens an authorized saved run and its requirement version', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const savedRun = { id: 'run-1', status: 'SUCCEEDED', createdAt: '2026-11-18T00:00:00Z', request: { skillId: 'acceptance-draft', sources: [{ type: 'requirement', id: 'req-1', version: '1' }] } }
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(respond([savedRun]))
+    .mockResolvedValueOnce(respond({ run: savedRun, draft: '原始建议', review: { revision: 1, content: '已保存的修订', decision: 'DRAFT' } }))
+    .mockResolvedValueOnce(respond({ id: 'req-1', version: 1, title: '历史需求', description: '历史内容' })))
+  render(AiWorkspace, { props: { accessToken: 'token' } })
+  await fireEvent.update(screen.getByLabelText('租户标识'), 'tenant-a')
+  await fireEvent.update(screen.getByLabelText('项目标识'), 'p1')
+  await fireEvent.click(screen.getByRole('button', { name: '查看我的生成记录' }))
+  await fireEvent.click(await screen.findByRole('button', { name: /打开.*run-1/ }))
+  expect(await screen.findByDisplayValue('历史需求')).toBeVisible()
+  expect(screen.getByLabelText('人工修订')).toHaveValue('已保存的修订')
+})

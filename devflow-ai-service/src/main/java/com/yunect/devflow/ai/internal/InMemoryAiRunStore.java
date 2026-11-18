@@ -1,6 +1,10 @@
 package com.yunect.devflow.ai.internal;
 
 import com.yunect.devflow.ai.api.AiRun;
+import com.yunect.devflow.project.api.ProjectRef;
+import com.yunect.devflow.security.api.SubjectRef;
+import java.util.List;
+import java.util.Comparator;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -15,6 +19,11 @@ public final class InMemoryAiRunStore implements AiRunStore {
         if (runs.putIfAbsent(run.id(), run) != null) throw new IllegalStateException("duplicate run");
     }
     public Optional<AiRun> find(UUID id) { return Optional.ofNullable(runs.get(id)); }
+    public List<AiRun> recentMine(ProjectRef project, SubjectRef subject) {
+        return runs.values().stream().filter(run -> run.request().project().equals(project)
+                && run.requestedBy().issuer().equals(subject.issuer()) && run.requestedBy().subject().equals(subject.subject()))
+                .sorted(Comparator.comparing(AiRun::createdAt).thenComparing(AiRun::id).reversed()).limit(50).toList();
+    }
     public synchronized Optional<String> findResult(UUID id) { return Optional.ofNullable(results.get(id)); }
     public synchronized boolean start(UUID id) { return transition(id, AiRunStatus.PENDING, AiRunStatus.RUNNING); }
     public synchronized boolean complete(UUID id, String result) {

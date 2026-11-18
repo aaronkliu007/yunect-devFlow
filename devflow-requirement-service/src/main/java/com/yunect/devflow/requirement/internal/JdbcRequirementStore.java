@@ -24,7 +24,7 @@ public final class JdbcRequirementStore {
     }
     public RequirementVersion revise(RequirementVersion value, long previousVersion) {
         return transactions.execute(status -> {
-            int changed = jdbc.update("UPDATE requirement_heads SET current_version=? WHERE id=? AND tenant_id=? AND project_id=? AND current_version=?", value.version(), value.id().toString(), value.project().tenantId().value(), value.project().localId(), previousVersion);
+            int changed = jdbc.update("UPDATE requirement_heads SET current_version=? WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND current_version=?", value.version(), value.id().toString(), value.project().tenantId().value(), value.project().localId(), previousVersion);
             if (changed != 1) throw new IllegalStateException("requirement missing or version conflict");
             insertVersion(value);
             return value;
@@ -34,7 +34,7 @@ public final class JdbcRequirementStore {
         jdbc.update("INSERT INTO requirement_versions VALUES (?,?,?,?)", value.id().toString(), value.version(), value.title(), value.description());
     }
     public RequirementVersion get(ProjectRef project, UUID id, long version) {
-        var values = jdbc.query("SELECT v.title, v.description FROM requirement_versions v JOIN requirement_heads h ON h.id=v.requirement_id WHERE h.id=? AND h.tenant_id=? AND h.project_id=? AND v.version=?", (rs, n) -> new RequirementVersion(id, project, version, rs.getString(1), rs.getString(2)), id.toString(), project.tenantId().value(), project.localId(), version);
+        var values = jdbc.query("SELECT v.title, v.description FROM requirement_versions v JOIN requirement_heads h ON h.id=v.requirement_id WHERE h.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND v.version=?", (rs, n) -> new RequirementVersion(id, project, version, rs.getString(1), rs.getString(2)), id.toString(), project.tenantId().value(), project.localId(), version);
         return values.stream().findFirst().orElseThrow(() -> new IllegalArgumentException("requirement version not found"));
     }
 }

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 
 const props = defineProps<{ accessToken: string }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 type Requirement = { id: string; version: number }
 type Run = { id: string; status: string }
+type HistoricalRun = Run & { createdAt: string; request: { skillId: string; sources: { type: string; id: string; version: string }[] } }
 type Review = { revision: number; content: string; decision: 'DRAFT' | 'CONFIRMED' }
 type RunView = { run: Run; draft: string | null; review: Review | null }
 
@@ -26,13 +27,46 @@ const runMayHaveStarted = ref(false)
 const reviewConflict = ref(false)
 const requirementRequestId = ref<string | null>(null)
 const runRequestId = ref<string | null>(null)
+const history = ref<HistoricalRun[] | null>(null)
+watch([tenant, project], () => { history.value = null })
 const basePath = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}`)
 const valid = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !!title.value.trim() && !!description.value.trim())
 const confirmed = computed(() => review.value?.decision === 'CONFIRMED')
+const skillName = (value: string): string => ({ 'requirements-check': '需求完整性检查', 'acceptance-draft': '验收标准', 'task-breakdown': '任务拆分' }[value] ?? value)
+const statusName = (value: string): string => ({ PENDING: '待生成', RUNNING: '生成中', SUCCEEDED: '已生成', FAILED: '生成失败', CANCELLED: '已取消' }[value] ?? value)
 
 async function refreshRun(): Promise<RunView> {
   if (!run.value) throw new Error('运行记录不存在')
   return workflowRequest<RunView>(props.accessToken, `${basePath.value}/ai-runs/${encodeURIComponent(run.value.id)}`)
+}
+
+async function loadHistory(): Promise<void> {
+  if (!props.accessToken || !tenant.value.trim() || !project.value.trim() || busy.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try { history.value = await workflowRequest<HistoricalRun[]>(props.accessToken, `${basePath.value}/ai-runs`) }
+  catch (cause) {
+    if (cause instanceof WorkflowError && cause.status === 401) { emit('session-expired'); return }
+    error.value = cause instanceof Error ? cause.message : '无法读取生成记录。'
+  } finally { busy.value = false }
+}
+
+async function openHistory(item: HistoricalRun): Promise<void> {
+  if (busy.value) return
+  if ((title.value || description.value || editedDraft.value) && !window.confirm('打开记录会替换页面上的内容，请确认已保存或复制。继续吗？')) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const view = await workflowRequest<RunView & { run: HistoricalRun }>(props.accessToken, `${basePath.value}/ai-runs/${encodeURIComponent(item.id)}`)
+    const source = view.run.request.sources.find(value => value.type === 'requirement')
+    if (!source) throw new Error('记录缺少需求来源，无法打开。')
+    const saved = await workflowRequest<Requirement & { title: string; description: string }>(props.accessToken, `${basePath.value}/requirements/${encodeURIComponent(source.id)}/versions/${encodeURIComponent(source.version)}`)
+    title.value = saved.title; description.value = saved.description; skill.value = view.run.request.skillId
+    requirement.value = saved; requirementRequestId.value = saved.id; runRequestId.value = view.run.id
+    modelDraft.value = ''; editedDraft.value = ''; review.value = null; reviewConflict.value = false
+    runMayHaveStarted.value = view.run.status !== 'PENDING'; applyView(view); history.value = null
+  } catch (cause) {
+    if (cause instanceof WorkflowError && cause.status === 401) { emit('session-expired'); return }
+    error.value = cause instanceof Error ? cause.message : '无法打开生成记录。'
+  } finally { busy.value = false }
 }
 
 function applyView(view: RunView): void {
@@ -129,6 +163,12 @@ function chooseAnotherSkill(): void {
       <div class="workspace-row">
         <label>租户标识<input v-model="tenant" aria-label="租户标识" :disabled="!!requirementRequestId || busy" autocomplete="off" required /></label>
         <label>项目标识<input v-model="project" aria-label="项目标识" :disabled="!!requirementRequestId || busy" autocomplete="off" required /></label>
+      </div>
+      <button class="button button-secondary" type="button" :disabled="!accessToken || !tenant.trim() || !project.trim() || busy" @click="loadHistory">查看我的生成记录</button>
+      <div v-if="history" class="workspace-history" aria-label="我的生成记录">
+        <p>最近 50 条记录</p>
+        <p v-if="!history.length">该项目暂无我的生成记录。</p>
+        <ul v-else><li v-for="item in history" :key="item.id"><span>{{ new Date(item.createdAt).toLocaleString() }} · {{ skillName(item.request.skillId) }} · {{ statusName(item.status) }}</span><button class="button button-secondary" type="button" :aria-label="`打开 ${item.id}`" :disabled="busy" @click="openHistory(item)">打开</button></li></ul>
       </div>
       <label>需求标题<input v-model="title" aria-label="需求标题" :disabled="!!requirementRequestId || busy" maxlength="255" required /></label>
       <label>需求内容<textarea v-model="description" aria-label="需求内容" :disabled="!!requirementRequestId || busy" rows="5" required></textarea></label>

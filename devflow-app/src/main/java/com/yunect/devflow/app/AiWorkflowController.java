@@ -91,6 +91,13 @@ public final class AiWorkflowController {
     }
     public record RunView(AiRun run, String draft, AiReview review) {}
 
+    @GetMapping("/ai-runs")
+    public ApiResponse<List<AiRun>> recentRuns(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId) {
+        var project = project(tenantId, projectId);
+        return ApiResponse.success(runs.recentMine(context(auth, project), project));
+    }
+
     @PostMapping("/ai-runs/{id}/reviews")
     public ApiResponse<AiReview> review(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID id, @RequestBody ReviewInput input) {
