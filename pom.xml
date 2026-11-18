@@ -23,6 +23,7 @@
         <module>devflow-requirement-service</module>
         <module>devflow-tenant-api</module>
         <module>devflow-tenant-service</module>
+        <module>devflow-security-oidc</module>
         <module>devflow-ai-api</module>
         <module>devflow-ai-service</module>
         <module>devflow-app</module>
