@@ -1,0 +1,25 @@
+package com.yunect.devflow.workitem.internal;
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.project.internal.*;
+import com.yunect.devflow.security.api.*;
+import com.yunect.devflow.workitem.api.*;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import java.util.Set;
+import java.util.UUID;
+import static org.junit.jupiter.api.Assertions.*;
+
+@Testcontainers class WorkItemTargetVersionServiceTest {
+ @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.13").withDatabaseName("work_target_test").withUsername("target_test").withPassword("test_password");
+ @Test void linksVersionsWithProjectIsolationRetriesAndAudit(){
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());ProjectSchemaMigrator.migrate(ds);WorkItemSchemaMigrator.migrate(ds);var tenant=new TenantId("t");var project=new ProjectRef(tenant,"p");var manager=new SubjectRef("iss","manager",true);var reader=new SubjectRef("iss","reader",true);var actor=new TrustedRequestContext(manager,tenant,"r");var viewer=new TrustedRequestContext(reader,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(manager,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM,ProjectAction.MANAGE_PROJECT));access.grant(reader,project,Set.of(ProjectAction.VIEW));var items=new JdbcWorkItemService(ds,access,(s,p)->true);var versions=new JdbcProjectReleaseVersion(ds,access);var service=new WorkItemTargetVersionService(ds,access,items,versions);var item=items.create(actor,new CreateWorkItemCommand(project,"任务"));var target=UUID.randomUUID();versions.create(actor,project,target,"V1",null);var request=UUID.randomUUID();
+  assertEquals(0,service.get(actor,project,item.id()).revision());var linked=service.change(actor,project,item.id(),1,0,request,target,1L);assertEquals("V1",linked.targetName());assertEquals(linked,service.change(actor,project,item.id(),1,0,request,target,1L));assertThrows(ProjectAccessDeniedException.class,()->service.change(viewer,project,item.id(),1,1,UUID.randomUUID(),null,null));var other=new ProjectRef(tenant,"other");assertThrows(ProjectAccessDeniedException.class,()->service.get(actor,other,item.id()));access.grant(manager,other,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM,ProjectAction.MANAGE_PROJECT));items.create(actor,item.id(),new CreateWorkItemCommand(other,"同标识任务"));assertEquals(0,service.get(actor,other,item.id()).revision());assertTrue(service.history(actor,other,item.id(),null,10).items().isEmpty());assertThrows(RuntimeException.class,()->service.change(actor,other,item.id(),1,0,request,null,null));versions.transition(actor,project,target,1,UUID.randomUUID(),"ARCHIVED");assertEquals(target,service.get(viewer,project,item.id()).targetId());assertThrows(RuntimeException.class,()->service.change(actor,project,item.id(),1,1,UUID.randomUUID(),target,2L));assertNull(service.change(actor,project,item.id(),1,1,UUID.randomUUID(),null,null).targetId());assertEquals(linked,service.change(actor,project,item.id(),1,0,request,target,1L));assertEquals(2,service.history(actor,project,item.id(),null,10).items().size());access.revoke(reader,project);assertThrows(ProjectAccessDeniedException.class,()->service.get(viewer,project,item.id()));
+ }
+ @Test void concurrentIdenticalRequestsReturnOneAuditedResult() throws Exception {
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());ProjectSchemaMigrator.migrate(ds);WorkItemSchemaMigrator.migrate(ds);var tenant=new TenantId("concurrent");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("iss","user",true);var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM,ProjectAction.MANAGE_PROJECT));var items=new JdbcWorkItemService(ds,access,(s,p)->true);var versions=new JdbcProjectReleaseVersion(ds,access);var service=new WorkItemTargetVersionService(ds,access,items,versions);var item=items.create(actor,new CreateWorkItemCommand(project,"任务"));var version=UUID.randomUUID();versions.create(actor,project,version,"V1",null);var request=UUID.randomUUID();var start=new java.util.concurrent.CountDownLatch(1);var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+  try{java.util.concurrent.Callable<WorkItemTargetVersion> action=()->{start.await();return service.change(actor,project,item.id(),1,0,request,version,1L);};var first=pool.submit(action);var second=pool.submit(action);start.countDown();assertEquals(first.get(10,java.util.concurrent.TimeUnit.SECONDS),second.get(10,java.util.concurrent.TimeUnit.SECONDS));assertEquals(1,service.history(actor,project,item.id(),null,10).items().size());}finally{pool.shutdownNow();}
+ }
+}
