@@ -820,6 +820,8 @@ class SecureWorkflowTest {
                     mvc.perform(post(subWorkPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(createSubWork)).andExpect(status().isOk()).andExpect(jsonPath("$.result.type").value("DEFECT"));
                     mvc.perform(post(subWorkPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(createSubWork)).andExpect(status().isOk());
                     mvc.perform(get(subWorkPath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(subDefectId));
+                    mvc.perform(get(path+"/tree/roots").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].id.value",org.hamcrest.Matchers.hasItem(itemId))).andExpect(jsonPath("$.result.items[*].id.value",org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem(subWorkId))));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/tree/roots").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                 });
     }
     private static String signedToken(String subject) throws Exception {

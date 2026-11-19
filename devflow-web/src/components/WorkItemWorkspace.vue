@@ -8,10 +8,12 @@ import DefectVerification from './DefectVerification.vue'
 import DefectHandoff from './DefectHandoff.vue'
 import RequirementTargetVersion from './RequirementTargetVersion.vue'
 import WorkItemHierarchy from './WorkItemHierarchy.vue'
+import RequirementTree from './RequirementTree.vue'
 import { formatRecoveryDraft } from '../formatRecoveryDraft'
 
 const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; requirementLinksEnabled?: boolean; timeEnabled?: boolean; estimateEnabled?: boolean; defectVerificationEnabled?: boolean; targetVersionEnabled?: boolean; hierarchyEnabled?: boolean; compact?: boolean; active?: boolean }>()
 const createOpen = ref(false)
+const treeView=ref<InstanceType<typeof RequirementTree>|null>(null);const viewMode=ref<'list'|'tree'>('list');const treeNeedsRefresh=ref(false);let treeEphemeralId:string|null=null
 const expandedActionsId = ref<string | null>(null)
 let detailOpener: HTMLElement | null = null
 function focusDetailClose(): void { document.querySelector<HTMLButtonElement>('.detail-panel .detail-close')?.focus() }
@@ -88,14 +90,17 @@ const initialTimeEdit = ref<PersonalTimeEdit | null>(null)
 const estimateDirty = ref(false); const estimateDraft = ref<string | null>(null)
 const verificationDirty = ref(false); const verificationDraft = ref<string | null>(null)
 const handoffId = ref<string | null>(null); const handoffDirty = ref(false); const handoffDraft = ref<string | null>(null)
-const filteredItems = computed(() => items.value?.filter(item => appliedCriteria.value.type === 'ALL' || (item.type ?? 'TASK') === appliedCriteria.value.type) ?? [])
+const filteredItems = computed(() => items.value?.filter(item => (viewMode.value==='tree' && item.id.value===detailsId.value) || appliedCriteria.value.type === 'ALL' || (item.type ?? 'TASK') === appliedCriteria.value.type) ?? [])
 const externalTasksChanged = ref(false)
+watch(items,()=>{if(viewMode.value==='list' || detailsId.value)treeNeedsRefresh.value=true})
+function showView(mode:'list'|'tree'):void {if(!canSwitchProject() || detailsId.value)return;viewMode.value=mode;if(mode==='tree' && treeNeedsRefresh.value){treeNeedsRefresh.value=false;void nextTick(()=>treeView.value?.refresh())}}
+function treeDenied(status:number):void{failed(new WorkflowError(status))}
 let lastOpenDenied = false
 let externalTaskGeneration = 0
 function notifyExternalTasks(scope: { tenant: string; project: string }): void {
   if (scope.tenant === tenant.value.trim() && scope.project === project.value.trim()) {
     externalTaskGeneration++
-    externalTasksChanged.value = true
+    externalTasksChanged.value = true; treeNeedsRefresh.value = true
   }
 }
 function estimateChanged(result: { id: { value: string }; version: number }): void {
@@ -122,14 +127,22 @@ async function openAssigned(id: string, timeEdit?: PersonalTimeEdit): Promise<bo
   try {
     const item = await workflowRequest<Item>(token, `${requestPath}/${encodeURIComponent(id)}`)
     if (props.accessToken !== token || path.value !== requestPath) return false
-    typeFilter.value = 'ALL'; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''
-    appliedFilter.value = 'ALL'; appliedCriteria.value = { type: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '' }
-    items.value = [item]; itemCursor.value = null; detailsId.value = null
+    if (viewMode.value==='tree') {
+      if (treeEphemeralId) items.value = items.value?.filter(entry=>entry.id.value!==treeEphemeralId) ?? null
+      treeEphemeralId = items.value?.some(entry=>entry.id.value===id) ? null : id
+      items.value = [...(items.value ?? []).filter(entry=>entry.id.value!==id),item]
+      detailsId.value = null
+    } else {
+      typeFilter.value = 'ALL'; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''
+      appliedFilter.value = 'ALL'; appliedCriteria.value = { type: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '' }
+      items.value = [item]; itemCursor.value = null; detailsId.value = null
+    }
     busy.value = false; await openDetails(item)
     if (detailsId.value === id) {
       if (timeEdit && props.timeEnabled && timeEdit.entry.workItemId.value === id && props.selection?.permissions?.includes('LOG_TIME')) { initialTimeEdit.value = timeEdit; timeItem.value = item }
       notice.value = `正在查看这条工作项；选择“${props.compact ? '刷新列表' : '查看工作项'}”可返回项目列表。`; return true
     }
+    if(treeEphemeralId){items.value=items.value?.filter(entry=>entry.id.value!==treeEphemeralId) ?? null;treeEphemeralId=null}
     return false
   } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause); return false } finally { busy.value = false }
 }
@@ -512,6 +525,8 @@ function closeDetails(): void {
   if (busy.value || hierarchyDirty.value || targetVersionDirty.value || detailsDirty.value || planDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value) return
   if (timeItem.value?.id.value === detailsId.value) timeItem.value = null
   detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; handoffId.value = null
+  if(treeEphemeralId){items.value=items.value?.filter(entry=>entry.id.value!==treeEphemeralId) ?? null;treeEphemeralId=null}
+  if(viewMode.value==='tree' && treeNeedsRefresh.value){treeNeedsRefresh.value=false;void nextTick(()=>treeView.value?.refresh())}
   const opener = detailOpener; detailOpener = null
   if (opener?.isConnected) void nextTick(() => opener.focus())
 }
@@ -619,7 +634,7 @@ async function showPlanHistory(item: Item): Promise<void> {
   <section id="work-item-workspace" class="content-panel ai-workspace" aria-labelledby="work-items-title">
     <h3 id="work-items-title" :class="{ 'sr-only': !!selection }">工作项</h3>
     <div v-if="compact" class="work-item-toolbar">
-      <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" @click="refresh">刷新列表</button>
+      <button v-if="viewMode==='list'" class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" @click="refresh">刷新列表</button>
       <button v-if="canCreate" class="button button-primary" type="button" :aria-expanded="createOpen" @click="createOpen = !createOpen">{{ createOpen ? '收起新建' : '新建工作项' }}</button>
     </div>
     <form v-show="!compact || createOpen" class="workspace-form" @submit.prevent="create">
@@ -637,11 +652,13 @@ async function showPlanHistory(item: Item): Promise<void> {
     </form>
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
     <p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
-    <p v-if="externalTasksChanged && items" class="workspace-notice" role="status">工作项可能有变化，点击“{{ compact ? '刷新列表' : '查看工作项' }}”或重新应用筛选后更新列表；当前草稿会保留。</p>
+    <p v-if="viewMode==='list' && externalTasksChanged && items" class="workspace-notice" role="status">工作项可能有变化，点击“{{ compact ? '刷新列表' : '查看工作项' }}”或重新应用筛选后更新列表；当前草稿会保留。</p>
     <button v-if="timeEnabled && selection?.permissions?.includes('VIEW_PROJECT_TIME')" class="button button-secondary" type="button" :disabled="timeDirty" @click="timeItem = null; projectTimeOpen = true">项目工时管理</button>
     <TimeEntryPanel v-if="(timeItem || projectTimeOpen) && timeEnabled && !(compact && detailsId && timeItem?.id.value === detailsId)" :key="timeItem?.id.value ?? 'project-time'" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="timeItem?.id.value ?? ''" :title="timeItem?.title ?? '项目工时'" :can-log="!!timeItem && (!selection?.permissions || selection.permissions.includes('LOG_TIME'))" :can-manage="!!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :can-manage-records="!!selection?.permissions?.includes('MANAGE_PROJECT_TIME')" @dirty-change="timeDirty = $event" @draft-change="timeDraft = $event" @close="timeItem = null; projectTimeOpen = false" @session-expired="emit('session-expired')" />
     <div v-if="recoveredDraft && (!compact || !detailsId)" class="workspace-form"><p>访问状态发生变化，未保存内容仅留在当前页面，请及时复制保存。</p><label>未保存草稿<textarea :value="formatRecoveryDraft(recoveredDraft)" aria-label="未保存草稿" readonly rows="6" /></label><div class="review-actions"><button v-if="!reauthenticationRequired" class="button button-secondary" type="button" @click="recoveredDraft = ''">清除本地草稿</button><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('login-requested')">重新登录</button></div></div>
-    <div v-if="items" class="workspace-history" aria-label="工作项列表">
+    <div v-if="hierarchyEnabled && selection" class="requirement-view-tabs" role="group" aria-label="工作项视图"><button class="button button-secondary" :aria-pressed="viewMode==='list'" :disabled="!canSwitchProject() || !!detailsId" @click="showView('list')">列表</button><button class="button button-secondary" :aria-pressed="viewMode==='tree'" :disabled="!canSwitchProject() || !!detailsId" @click="showView('tree')">工作项树</button></div>
+    <RequirementTree v-if="hierarchyEnabled && selection" v-show="viewMode==='tree'" ref="treeView" :access-token="accessToken" :selection="selection" :active="!!active && viewMode==='tree'" kind="work-item" @open="openAssigned($event.id)" @access-denied="treeDenied" />
+    <div v-if="items" v-show="viewMode==='list' || !!detailsId" class="workspace-history" aria-label="工作项列表">
       <p v-if="!compact">工作项（按创建时间从新到旧）</p>
       <div class="workspace-form" :class="{ 'compact-filters': compact }">
       <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>

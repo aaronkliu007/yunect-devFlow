@@ -574,3 +574,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .requirement-view-tabs .button[aria-pressed="true"] { color:#1769dc; border-color:#1769dc; background:#edf4ff; }
 
 .subwork-type { max-width:220px; }
+
+.requirement-tree-row.work-tree-row { grid-template-columns:minmax(0,1fr) 100px 120px 100px; }
+
+.requirement-tree-row.work-tree-row > [role="cell"] { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
