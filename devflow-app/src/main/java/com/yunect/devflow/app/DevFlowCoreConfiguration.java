@@ -76,7 +76,7 @@ public class DevFlowCoreConfiguration {
     AssemblyStatus assemblyStatus(AssemblyPlan plan, Environment environment) {
         var capabilities = new java.util.ArrayList<String>();
         if (environment.getProperty("devflow.api.enabled", Boolean.class, false)) capabilities.add("ai-workflow");
-        if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("work-item-api"); capabilities.add("work-item-estimate"); capabilities.add("defect-verification"); }
+        if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("work-item-api"); capabilities.add("work-item-estimate"); capabilities.add("defect-verification"); capabilities.add("work-item-hierarchy"); }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("project-directory");capabilities.add("project-versions");}
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("personal-portfolio"); capabilities.add("personal-portfolio-server"); }
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) { capabilities.add("requirement-api"); capabilities.add("requirement-hierarchy"); }
@@ -197,6 +197,9 @@ public class DevFlowCoreConfiguration {
     @Bean
     @ConditionalOnExpression("'${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
     com.yunect.devflow.workitem.internal.WorkItemTargetVersionService workItemTargetVersions(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService items,com.yunect.devflow.project.api.ProjectReleaseVersionReadPort versions){return new com.yunect.devflow.workitem.internal.WorkItemTargetVersionService(dataSource,access,items,versions);}
+    @Bean
+    @ConditionalOnProperty(prefix="devflow.work-item.api",name="enabled",havingValue="true")
+    com.yunect.devflow.workitem.internal.WorkItemHierarchyService workItemHierarchy(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService items){return new com.yunect.devflow.workitem.internal.WorkItemHierarchyService(dataSource,access,items);}
 
     @Bean
     JdbcTenantRegistryRepository tenantRegistry(DataSource dataSource) {

@@ -807,6 +807,14 @@ class SecureWorkflowTest {
                     mvc.perform(get(childrenPath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(nestedId));
                     mvc.perform(get(requirements+"/tree/roots").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].id",org.hamcrest.Matchers.hasItem(requirementId))).andExpect(jsonPath("$.result.items[*].id",org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem(hierarchyChildId))));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/tree/roots").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    String subWorkId=UUID.randomUUID().toString();mvc.perform(post(path).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+subWorkId+"\",\"title\":\"子任务\"}")).andExpect(status().isOk());
+                    String workParent=path+"/"+subWorkId+"/parent",workParentBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedItemRevision\":1,\"expectedLinkRevision\":0,\"parentId\":\""+itemId+"\"}";
+                    mvc.perform(put(workParent).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(workParentBody)).andExpect(status().isForbidden());
+                    mvc.perform(put(workParent).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(workParentBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.parentId").value(itemId));
+                    mvc.perform(put(workParent).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(workParentBody)).andExpect(status().isOk());
+                    mvc.perform(get(workParent+"/detail").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.id.value").value(itemId));
+                    mvc.perform(get(path+"/"+itemId+"/children").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(subWorkId));
+                    mvc.perform(get(workParent+"/history").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].parentTitle").isNotEmpty());
                 });
     }
     private static String signedToken(String subject) throws Exception {

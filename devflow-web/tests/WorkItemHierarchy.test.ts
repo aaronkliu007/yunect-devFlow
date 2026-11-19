@@ -1,0 +1,12 @@
+import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
+import {afterEach,expect,it,vi} from 'vitest'
+import WorkItemHierarchy from '../src/components/WorkItemHierarchy.vue'
+afterEach(()=>vi.unstubAllGlobals())
+const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+const props={accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},item:{id:'child',version:2}}
+it('sets a parent and retains the same request on an uncertain result',async()=>{
+ const parent={id:{value:'parent'},title:'上级任务',status:'TODO',type:'TASK',version:1};const mock=vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce(ok({items:[parent],nextCursor:null})).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({revision:1,parentId:'parent'})).mockResolvedValueOnce(ok({revision:1,parentId:'parent'})).mockResolvedValueOnce(ok(parent)).mockResolvedValueOnce(ok({items:[],nextCursor:null}));vi.stubGlobal('fetch',mock);render(WorkItemHierarchy,{props});await waitFor(()=>expect(screen.getByRole('button',{name:'设置上级工作项'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'设置上级工作项'}));await fireEvent.click(await screen.findByRole('button',{name:'选择上级工作项 上级任务'}));await fireEvent.click(screen.getByRole('button',{name:'保存上级工作项'}));expect(await screen.findByText(/结果尚未确认/)).toBeVisible();const body=JSON.parse(mock.mock.calls[3]![1].body as string);expect(body).toMatchObject({expectedItemRevision:2,expectedLinkRevision:0,parentId:'parent'});await fireEvent.click(screen.getByRole('button',{name:'重试保存'}));expect(await screen.findByRole('button',{name:'上级任务'})).toBeVisible();expect(JSON.parse(mock.mock.calls[4]![1].body as string)).toEqual(body)
+})
+it('allows read-only members to view child items without editing',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[{id:{value:'c1'},title:'子任务',status:'TODO',type:'TASK',version:1}],nextCursor:null})));const view=render(WorkItemHierarchy,{props:{...props,selection:{...props.selection,permissions:['VIEW']}}});await fireEvent.click(await screen.findByRole('button',{name:'子任务'}));expect(view.emitted().open?.[0]).toEqual(['c1']);expect(screen.queryByRole('button',{name:'设置上级工作项'})).not.toBeInTheDocument()
+})

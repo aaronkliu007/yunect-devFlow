@@ -1,0 +1,23 @@
+package com.yunect.devflow.workitem.internal;
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.project.internal.InMemoryProjectAccessService;
+import com.yunect.devflow.security.api.*;
+import com.yunect.devflow.workitem.api.*;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+@Testcontainers class WorkItemHierarchyServiceTest {
+ @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.13").withDatabaseName("work_tree").withUsername("work_tree").withPassword("test_password");
+ @Test void isolatesRelationsAndProtectsAgainstCyclesAndRetries(){
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);var tenant=new TenantId("t");var project=new ProjectRef(tenant,"p");var other=new ProjectRef(tenant,"other");var user=new SubjectRef("iss","editor",true);var viewer=new SubjectRef("iss","reader",true);var actor=new TrustedRequestContext(user,tenant,"r");var read=new TrustedRequestContext(viewer,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));access.grant(user,other,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));access.grant(viewer,project,Set.of(ProjectAction.VIEW));var items=new JdbcWorkItemService(ds,access,(s,p)->true);var tree=new WorkItemHierarchyService(ds,access,items);var a=items.create(actor,new CreateWorkItemCommand(project,"父任务"));var b=items.create(actor,new CreateWorkItemCommand(project,"子任务"));var outsider=items.create(actor,new CreateWorkItemCommand(other,"其他项目任务"));items.create(actor,b.id(),new CreateWorkItemCommand(other,"同编号任务"));var request=UUID.randomUUID();
+  var linked=tree.change(actor,project,b.id(),1,0,request,a.id());assertEquals(a.id().value(),linked.parentId());assertEquals(linked,tree.change(actor,project,b.id(),1,0,request,a.id()));assertEquals(b.id(),tree.children(read,project,a.id(),null,10).items().getFirst().id());assertNull(tree.get(actor,other,b.id()).parentId());assertThrows(WorkItemConflictException.class,()->tree.change(actor,other,b.id(),1,0,request,null));assertThrows(RuntimeException.class,()->tree.change(actor,project,a.id(),1,0,UUID.randomUUID(),outsider.id()));assertThrows(WorkItemConflictException.class,()->tree.change(actor,project,a.id(),1,0,UUID.randomUUID(),b.id()));assertThrows(ProjectAccessDeniedException.class,()->tree.change(read,project,b.id(),1,1,UUID.randomUUID(),null));assertNull(tree.change(actor,project,b.id(),1,1,UUID.randomUUID(),null).parentId());assertEquals(2,tree.history(actor,project,b.id(),null,10).items().size());access.revoke(viewer,project);assertThrows(ProjectAccessDeniedException.class,()->tree.get(read,project,b.id()));
+ }
+ @Test void concurrentOppositeChangesCannotFormCycles() throws Exception{
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);var tenant=new TenantId("race");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("iss","editor",true);var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));var items=new JdbcWorkItemService(ds,access,(s,p)->true);var tree=new WorkItemHierarchyService(ds,access,items);var a=items.create(actor,new CreateWorkItemCommand(project,"A"));var b=items.create(actor,new CreateWorkItemCommand(project,"B"));var gate=new java.util.concurrent.CountDownLatch(1);var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+  try{java.util.concurrent.Callable<Boolean> x=()->{gate.await();try{tree.change(actor,project,a.id(),1,0,UUID.randomUUID(),b.id());return true;}catch(WorkItemConflictException e){return false;}};java.util.concurrent.Callable<Boolean> y=()->{gate.await();try{tree.change(actor,project,b.id(),1,0,UUID.randomUUID(),a.id());return true;}catch(WorkItemConflictException e){return false;}};var one=pool.submit(x);var two=pool.submit(y);gate.countDown();assertNotEquals(one.get(10,java.util.concurrent.TimeUnit.SECONDS),two.get(10,java.util.concurrent.TimeUnit.SECONDS));}finally{pool.shutdownNow();}
+ }
+}
