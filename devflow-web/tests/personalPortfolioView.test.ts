@@ -4,6 +4,10 @@ import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('quickly filters personal work by actual workflow state',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'};const entry=(id:string,title:string,status:string)=>({project,item:{id:{value:id},title,status,type:'TASK'}});vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[entry('1','未开始','TODO'),entry('2','研发中','IN_PROGRESS'),entry('3','等依赖','BLOCKED'),entry('4','待验收复测','READY_FOR_TEST'),entry('5','已结束','DONE')],incomplete:false}})}));render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true}});await screen.findByText('研发中');await fireEvent.click(screen.getByRole('button',{name:'已阻塞'}));expect(screen.getByText('等依赖')).toBeVisible();expect(screen.queryByText('研发中')).not.toBeInTheDocument();await fireEvent.click(screen.getByRole('button',{name:'待复测'}));expect(screen.getByText('待验收复测')).toBeVisible();expect(screen.queryByText('等依赖')).not.toBeInTheDocument();await fireEvent.click(screen.getByRole('button',{name:'进行中'}));expect(screen.getByText('研发中')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'待处理'}));expect(screen.getByText('未开始')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'清除筛选'}));expect(screen.getByText('研发中')).toBeVisible();expect(screen.queryByText('已结束')).not.toBeInTheDocument()
+})
+
 it('sorts and filters using actual priority and planned dates, leaving unknown dates last', async () => {
   const project = { project: { tenantId: { value: 't' }, localId: 'p' }, name: '项目' }
   const entry = (id: string, title: string, priority?: string, dueDate?: string | null) => ({ project, item: { id: { value: id }, title, status: 'TODO', type: 'TASK' }, priority, dueDate })

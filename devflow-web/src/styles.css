@@ -483,7 +483,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .personal-time-table th:nth-child(6) { width: 8%; }
 .personal-time-table th:nth-child(7) { width: 20%; }
 .personal-time-actions { display: flex; gap: 4px; flex-wrap: wrap; }
-.portfolio-filters { display: flex; gap: 4px; margin-bottom: 12px; }
+.portfolio-filters { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
 .portfolio-filters button { border: 0; border-radius: 4px; background: transparent; color: #576b84; padding: 6px 12px; cursor: pointer; }
 .portfolio-filters button.active { background: #eaf2ff; color: #1769e8; }
 .portfolio-filters button:focus-visible { outline: 2px solid #1769e8; outline-offset: 2px; }
