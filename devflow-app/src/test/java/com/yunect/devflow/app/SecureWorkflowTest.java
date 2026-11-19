@@ -284,6 +284,13 @@ class SecureWorkflowTest {
                             .andExpect(jsonPath("$.result.length()").value(1));
                     mvc.perform(get(details).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     String plan = path + "/" + defectId + "/plan";
+                    String comments = path + "/" + defectId + "/comments";
+                    String comment = "{\"id\":\"" + UUID.randomUUID() + "\",\"body\":\"请核对保存问题\"}";
+                    mvc.perform(post(comments).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(comment))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.body").value("请核对保存问题"));
+                    mvc.perform(get(comments).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.length()").value(1));
+                    mvc.perform(get(comments).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(put(plan).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"expectedVersion\":2,\"title\":\"保存失败待修复\",\"priority\":\"HIGH\",\"startDate\":\"2026-11-20\",\"dueDate\":\"2026-11-25\"}"))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(3));

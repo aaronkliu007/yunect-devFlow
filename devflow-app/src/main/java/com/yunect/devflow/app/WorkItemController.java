@@ -22,14 +22,27 @@ public final class WorkItemController {
     private final WorkItemAssignmentService assignments;
     private final WorkItemDetailsService details;
     private final WorkItemPlanService plans;
-    public WorkItemController(ProjectContextFactory contexts, IdempotentWorkItemCommandService commands, WorkItemQueryService queries, WorkItemStatusService statuses, WorkItemAssignmentService assignments, WorkItemDetailsService details, WorkItemPlanService plans) {
-        this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses; this.assignments = assignments; this.details = details; this.plans = plans;
+    private final WorkItemCommentService comments;
+    public WorkItemController(ProjectContextFactory contexts, IdempotentWorkItemCommandService commands, WorkItemQueryService queries, WorkItemStatusService statuses, WorkItemAssignmentService assignments, WorkItemDetailsService details, WorkItemPlanService plans, WorkItemCommentService comments) {
+        this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses; this.assignments = assignments; this.details = details; this.plans = plans; this.comments = comments;
     }
     public record CreateInput(UUID id, String title, WorkItemType type) {}
     public record TransitionInput(long expectedVersion, WorkItemStatus status) {}
     public record AssignmentInput(long expectedVersion, String issuer, String subject) {}
     public record DetailInput(long expectedVersion, String description, String reproduction, String expected, String actual) {}
     public record PlanInput(long expectedVersion, String title, WorkItemPriority priority, java.time.LocalDate startDate, java.time.LocalDate dueDate) {}
+    public record CommentInput(UUID id, String body) {}
+    @PostMapping("/{id}/comments") public ApiResponse<WorkItemComment> addComment(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id, @RequestBody CommentInput input) {
+        if (input.id() == null) throw new IllegalArgumentException("comment id required");
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(comments.addComment(contexts.forProject(auth, project), project, new WorkItemId(id), input.id(), input.body()));
+    }
+    @GetMapping("/{id}/comments") public ApiResponse<List<WorkItemComment>> comments(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(comments.comments(contexts.forProject(auth, project), project, new WorkItemId(id)));
+    }
     @PostMapping public ApiResponse<WorkItemView> create(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @RequestBody CreateInput input) {
         if (input.id() == null || input.title() == null) throw new IllegalArgumentException("id and title required");

@@ -14,7 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-public final class JdbcWorkItemService implements IdempotentWorkItemCommandService, WorkItemQueryService, WorkItemStatusService, WorkItemAssignmentService, WorkItemRequirementLinkService, WorkItemDetailsService, WorkItemPlanService {
+public final class JdbcWorkItemService implements IdempotentWorkItemCommandService, WorkItemQueryService, WorkItemStatusService, WorkItemAssignmentService, WorkItemRequirementLinkService, WorkItemDetailsService, WorkItemPlanService, WorkItemCommentService {
     private final JdbcTemplate jdbc;
     private final ProjectAccessPort access;
     private final ProjectSubjectEligibilityPort eligibility;
@@ -231,6 +231,28 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         access.requireAccess(context, project, ProjectAction.VIEW);
         return jdbc.query("SELECT version,old_title,old_priority,old_start,old_due,new_title,new_priority,new_start,new_due,actor_issuer,actor_subject,occurred_at FROM work_item_plan_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",
                 (rs,n) -> new WorkItemPlanHistoryEntry(rs.getLong(1), new WorkItemPlan(rs.getString(2), WorkItemPriority.valueOf(rs.getString(3)), rs.getObject(4, java.time.LocalDate.class), rs.getObject(5, java.time.LocalDate.class)), new WorkItemPlan(rs.getString(6), WorkItemPriority.valueOf(rs.getString(7)), rs.getObject(8, java.time.LocalDate.class), rs.getObject(9, java.time.LocalDate.class)), rs.getString(10), rs.getString(11), rs.getTimestamp(12, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), id.value().toString());
+    }
+    @Override public WorkItemComment addComment(TrustedRequestContext context, ProjectRef project, WorkItemId item, UUID id, String body) {
+        Objects.requireNonNull(project); Objects.requireNonNull(item); Objects.requireNonNull(id);
+        if (body == null || body.isBlank() || body.getBytes(StandardCharsets.UTF_8).length > 65535) throw new IllegalArgumentException("invalid comment");
+        access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
+        return transactions.execute(tx -> {
+            var exists = jdbc.queryForObject("SELECT COUNT(*) FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?", Integer.class, project.tenantId().value(), project.localId(), item.value().toString());
+            if (exists == null || exists != 1) throw new IllegalArgumentException("work item not found");
+            access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
+            try {
+                jdbc.update("INSERT INTO work_item_comments VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", project.tenantId().value(), project.localId(), item.value().toString(), id.toString(), body, context.subject().issuer(), context.subject().subject());
+            } catch (DuplicateKeyException ignored) { }
+            var row = jdbc.queryForObject("SELECT body,actor_issuer,actor_subject,created_at FROM work_item_comments WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? AND id=? FOR UPDATE",
+                (rs,n) -> new WorkItemComment(id, rs.getString(1), rs.getString(2), rs.getString(3), rs.getTimestamp(4, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), item.value().toString(), id.toString());
+            if (row == null || !body.equals(row.body()) || !context.subject().issuer().equals(row.actorIssuer()) || !context.subject().subject().equals(row.actorSubject())) throw new WorkItemConflictException();
+            return row;
+        });
+    }
+    @Override public List<WorkItemComment> comments(TrustedRequestContext context, ProjectRef project, WorkItemId item) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return jdbc.query("SELECT id,body,actor_issuer,actor_subject,created_at FROM work_item_comments WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY created_at DESC,id DESC LIMIT 100",
+            (rs,n) -> new WorkItemComment(UUID.fromString(rs.getString(1)), rs.getString(2), rs.getString(3), rs.getString(4), rs.getTimestamp(5, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), item.value().toString());
     }
     @Override public List<WorkItemHistoryEntry> history(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
         access.requireAccess(context, project, ProjectAction.VIEW);

@@ -17,6 +17,34 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void commentsAreScopedAuthorizedAndIdempotent() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "commenter", true); var tenant = new TenantId("comments");
+        var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "request");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access); var item = service.create(context, new CreateWorkItemCommand(project, "工作项"));
+        var commentId = UUID.randomUUID();
+        var created = service.addComment(context, project, item.id(), commentId, "沟通记录");
+        assertEquals(created, service.addComment(context, project, item.id(), commentId, "沟通记录"));
+        assertThrows(WorkItemConflictException.class, () -> service.addComment(context, project, item.id(), commentId, "不同内容"));
+        assertEquals(1, service.comments(context, project, item.id()).size());
+        assertEquals("commenter", created.actorSubject());
+        assertThrows(IllegalArgumentException.class, () -> service.addComment(context, project, item.id(), UUID.randomUUID(), " "));
+        assertThrows(IllegalArgumentException.class, () -> service.addComment(context, project, item.id(), UUID.randomUUID(), "测".repeat(21846)));
+        var otherWriter = new SubjectRef("issuer", "other-writer", true); var otherContext = new TrustedRequestContext(otherWriter, tenant, "other");
+        access.grant(otherWriter, project, Set.of(ProjectAction.VIEW, ProjectAction.UPDATE_WORK_ITEM));
+        assertThrows(WorkItemConflictException.class, () -> service.addComment(otherContext, project, item.id(), commentId, "沟通记录"));
+        var reader = new SubjectRef("issuer", "reader", true); var readerContext = new TrustedRequestContext(reader, tenant, "reader");
+        access.grant(reader, project, Set.of(ProjectAction.VIEW));
+        assertEquals(1, service.comments(readerContext, project, item.id()).size());
+        assertThrows(ProjectAccessDeniedException.class, () -> service.addComment(readerContext, project, item.id(), UUID.randomUUID(), "不能写"));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.comments(context, new ProjectRef(tenant, "other"), item.id()));
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.comments(context, project, item.id()));
+    }
+
     @Test void planUpdatesAreAuthorizedVersionedAndAudited() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);

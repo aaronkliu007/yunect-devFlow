@@ -4,6 +4,75 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('lists and adds comments to a work item without changing its version', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '任务', status: 'TODO', type: 'TASK', version: 1 }
+  const comment = { id: 'c1', body: '请核对', actorSubject: '同事', createdAt: '2026-11-19T02:00:00Z' }
+  const fetchMock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond([]))
+    .mockResolvedValueOnce(respond(comment)).mockResolvedValueOnce(respond([comment]))
+  vi.stubGlobal('fetch', fetchMock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看评论 任务' }))
+  await fireEvent.update(await screen.findByLabelText('评论内容'), '请核对')
+  await fireEvent.click(screen.getByRole('button', { name: '发表评论' }))
+  expect(await screen.findByText('请核对')).toBeVisible()
+  expect(JSON.parse(fetchMock.mock.calls[2]?.[1].body as string)).toMatchObject({ body: '请核对' })
+})
+
+it('retries an uncertain comment submission with the original request id', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '任务', status: 'TODO', version: 1 }
+  const fetchMock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond([]))
+    .mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce(respond({ id: 'c1', body: '保留内容', actorSubject: '同事', createdAt: '2026-11-19T02:00:00Z' })).mockResolvedValueOnce(respond([]))
+  vi.stubGlobal('fetch', fetchMock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看评论 任务' }))
+  await fireEvent.update(await screen.findByLabelText('评论内容'), '保留内容')
+  await fireEvent.click(screen.getByRole('button', { name: '发表评论' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '重试发表评论' }))
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5))
+  expect(JSON.parse(fetchMock.mock.calls[2]?.[1].body as string).id).toBe(JSON.parse(fetchMock.mock.calls[3]?.[1].body as string).id)
+})
+
+it('allows copying an unsent comment before reauthentication', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([{ id: { value: 'i1' }, title: '任务', status: 'TODO', version: 1 }]))
+    .mockResolvedValueOnce(respond([])).mockResolvedValueOnce({ ok: false, status: 401 }))
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看评论 任务' }))
+  await fireEvent.update(await screen.findByLabelText('评论内容'), '需要保存的评论')
+  await fireEvent.click(screen.getByRole('button', { name: '发表评论' }))
+  expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('需要保存的评论')
+  expect(view.emitted('session-expired')).toBeUndefined()
+})
+
+it('prevents changing the project while a comment draft exists', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([{ id: { value: 'i1' }, title: '任务', status: 'TODO', version: 1 }])).mockResolvedValueOnce(respond([])))
+  render(WorkItemWorkspace, { props: { accessToken: 'token' } })
+  await fireEvent.update(screen.getByLabelText('工作项租户标识'), 'a')
+  await fireEvent.update(screen.getByLabelText('工作项项目标识'), 'p')
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看评论 任务' }))
+  await fireEvent.update(await screen.findByLabelText('评论内容'), '未保存')
+  expect(screen.getByLabelText('工作项项目标识')).toBeDisabled()
+  expect(screen.getByRole('button', { name: '查看工作项' })).toBeDisabled()
+})
+
+it('lets a read-only member view comments without offering a submit form', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([{ id: { value: 'i1' }, title: '任务', status: 'TODO', version: 1 }]))
+    .mockResolvedValueOnce(respond([{ id: 'c1', body: '查看记录', actorSubject: '同事', createdAt: '2026-11-19T02:00:00Z' }])))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW'] } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看评论 任务' }))
+  expect(await screen.findByText('查看记录')).toBeVisible()
+  expect(screen.queryByLabelText('评论内容')).not.toBeInTheDocument()
+})
+
 it('edits a work item title, priority, and planned dates', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const item = { id: { value: 'i1' }, title: '原任务', status: 'TODO', type: 'TASK', version: 1 }
