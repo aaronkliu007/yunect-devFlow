@@ -17,6 +17,29 @@ import static org.junit.jupiter.api.Assertions.*;
 class RequirementServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("requirements_test").withUsername("requirements_test").withPassword("test_password");
 
+    @Test void pagesAllRequirementsAndChecksProjectAccessOnEveryPage() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        RequirementSchemaMigrator.migrate(ds);
+        var subject = new SubjectRef("issuer", "paging", true);
+        var tenant = new TenantId("paging");
+        var project = new ProjectRef(tenant, "project");
+        var context = new TrustedRequestContext(subject, tenant, "request");
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        access.grant(subject, project, Set.of(ProjectAction.VIEW, ProjectAction.EDIT_REQUIREMENT));
+        var service = new RequirementService(access, new JdbcRequirementStore(ds));
+        for (int i = 0; i < 101; i++) service.create(context, new UUID(0, i + 1), project, "需求" + i, "内容");
+        var first = service.listPage(context, project, null, 100);
+        assertEquals(100, first.items().size());
+        assertNotNull(first.nextCursor());
+        var second = service.listPage(context, project, first.nextCursor(), 100);
+        assertEquals(1, second.items().size());
+        assertNull(second.nextCursor());
+        assertNotEquals(first.items().getLast().id(), second.items().getFirst().id());
+        assertThrows(IllegalArgumentException.class, () -> service.listPage(context, project, null, 101));
+        access.revoke(subject, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.listPage(context, project, first.nextCursor(), 100));
+    }
+
     @Test void listsCurrentProjectRequirementsAndHistoryWithoutAi() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         RequirementSchemaMigrator.migrate(ds);

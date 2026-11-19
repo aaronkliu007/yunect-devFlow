@@ -4,6 +4,33 @@ import RequirementWorkspace from '../src/components/RequirementWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('loads further requirements and removes them if access is revoked', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const first = Array.from({ length: 100 }, (_, i) => ({ id: `id-${i}`, version: 1, title: `需求 ${i}`, description: '' }))
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok(first)).mockResolvedValueOnce(ok({ items: [{ id: 'last', version: 1, title: '第 101 条', description: '' }], nextCursor: 'last' })).mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ message: '无权限' }) })
+  vi.stubGlobal('fetch', fetchMock)
+  render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '加载更多' }))
+  expect(await screen.findByText('第 101 条')).toBeVisible()
+  expect(fetchMock.mock.calls[1]?.[0]).toContain('/requirements/page?after=id-99')
+  await fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
+  await waitFor(() => expect(screen.queryByText('第 101 条')).not.toBeInTheDocument())
+})
+
+it('ignores a page returned for a previous identity', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const first = Array.from({ length: 100 }, (_, i) => ({ id: `id-${i}`, version: 1, title: `旧需求 ${i}`, description: '' }))
+  let finish!: (value: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok(first)).mockReturnValueOnce(delayed).mockResolvedValueOnce(ok([{ id: 'new', version: 1, title: '新账号需求', description: '' }])))
+  const view = render(RequirementWorkspace, { props: { accessToken: 'old', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '加载更多' }))
+  await view.rerender({ accessToken: 'new' })
+  finish(ok({ items: [{ id: 'secret', version: 1, title: '旧账号后续需求', description: '' }], nextCursor: null }))
+  expect(await screen.findByText('新账号需求')).toBeVisible()
+  expect(screen.queryByText('旧账号后续需求')).not.toBeInTheDocument()
+})
+
 it('loads the current project on entry without displaying a previous identity response', async () => {
   let finish!: (value: unknown) => void
   const oldRequest = new Promise(resolve => { finish = resolve })

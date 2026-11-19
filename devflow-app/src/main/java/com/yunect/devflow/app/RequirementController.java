@@ -2,6 +2,7 @@ package com.yunect.devflow.app;
 
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.requirement.api.RequirementVersion;
+import com.yunect.devflow.requirement.api.RequirementPage;
 import com.yunect.devflow.requirement.internal.RequirementService;
 import com.yunect.devflow.security.api.TenantId;
 import java.util.List;
@@ -29,6 +30,11 @@ public final class RequirementController {
     @GetMapping public ApiResponse<List<RequirementVersion>> list(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(requirements.list(contexts.forProject(auth, project), project));
+    }
+    @GetMapping("/page") public ApiResponse<RequirementPage> page(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
+            @RequestParam(required = false) String after, @RequestParam(defaultValue = "100") int limit) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(requirements.listPage(contexts.forProject(auth, project), project, after, limit));
     }
     @PutMapping("/{id}") public ApiResponse<RequirementVersion> revise(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID id, @RequestBody RevisionInput input) {

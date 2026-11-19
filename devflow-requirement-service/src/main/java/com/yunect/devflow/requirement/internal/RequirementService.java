@@ -42,6 +42,14 @@ public final class RequirementService implements RequirementReadPort {
         access.requireAccess(context, project, ProjectAction.VIEW);
         return store.list(project);
     }
+    public RequirementPage listPage(TrustedRequestContext context, ProjectRef project, String after, int limit) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("limit must be between 1 and 100");
+        var cursor = after == null ? null : UUID.fromString(after);
+        var rows = store.listPage(project, cursor, limit + 1);
+        var items = rows.subList(0, Math.min(limit, rows.size()));
+        return new RequirementPage(items, rows.size() > limit ? items.getLast().id().toString() : null);
+    }
     public List<RequirementVersion> history(TrustedRequestContext context, ProjectRef project, UUID id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         return store.history(project, id);

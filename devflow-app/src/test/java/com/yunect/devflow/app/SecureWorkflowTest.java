@@ -459,6 +459,10 @@ class SecureWorkflowTest {
                             .andExpect(status().isForbidden());
                     mvc.perform(get(requirements).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
                             .andExpect(jsonPath("$.result[0].title").value("人工需求"));
+                    mvc.perform(get(requirements + "/page").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.items[0].id").value(requirementId));
+                    mvc.perform(get(requirements + "/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk());
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(put(requirements + "/" + requirementId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"expectedVersion\":1,\"title\":\"人工修改\",\"description\":\"第二版\"}"))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
