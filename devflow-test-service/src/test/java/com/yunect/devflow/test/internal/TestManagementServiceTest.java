@@ -235,6 +235,14 @@ class TestManagementServiceTest {
         assertEquals(extended,service.dispatchPlan(actor,project,id,secondRequest,6,second,null));
         assertThrows(TestManagementConflictException.class,()->service.reassign(actor,project,newId,UUID.randomUUID(),UUID.randomUUID(),second,"避免重复"));
         assertThrows(TestManagementConflictException.class,()->service.dispatchPlan(actor,project,id,UUID.randomUUID(),7,second,null));
+        var closeRequest=UUID.randomUUID(); assertThrows(TestManagementConflictException.class,()->service.completePlan(actor,project,id,closeRequest,7));
+        for(var a:service.planAssignments(actor,project,id)) if(a.status().equals("PENDING")) service.cancelAssignment(actor,project,a.id(),UUID.randomUUID(),"计划收尾");
+        var closed=service.completePlan(actor,project,id,closeRequest,7); assertEquals("CLOSED",closed.status()); assertEquals(8,closed.version());
+        assertEquals(closed,service.completePlan(actor,project,id,closeRequest,7));
+        assertEquals("plan-manager",service.planClosure(actor,project,id).getFirst().actorSubject());
+        assertThrows(TestManagementConflictException.class,()->service.dispatchPlan(actor,project,id,UUID.randomUUID(),8,tester,null));
+        assertThrows(TestManagementConflictException.class,()->service.completePlan(actor,project,id,UUID.randomUUID(),8));
+
 
 
         assertThrows(TestManagementConflictException.class,()->service.addPlanCase(actor,project,id,c1,2,5));

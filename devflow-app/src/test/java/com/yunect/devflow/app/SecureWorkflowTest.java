@@ -659,6 +659,10 @@ class SecureWorkflowTest {
                     String secondDispatch="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedVersion\":3,\"assigneeIssuer\":\""+ISSUER+"\",\"assigneeSubject\":\"alice\"}";
                     mvc.perform(post(testCases+"/plans/"+planId+"/dispatch").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(secondDispatch)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(4));
                     mvc.perform(get(testCases+"/plans/"+planId+"/assignments/page").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(2));
+                    String closePlanBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedVersion\":4}";
+                    mvc.perform(post(testCases+"/plans/"+planId+"/close").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(closePlanBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(testCases+"/plans/"+planId+"/close").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(closePlanBody)).andExpect(status().isConflict());
+
 
                     mvc.perform(get("/api/v1/my/test-assignments").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
                     String revokedAssignment = UUID.randomUUID().toString();

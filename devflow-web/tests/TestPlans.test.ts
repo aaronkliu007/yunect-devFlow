@@ -48,3 +48,21 @@ it('adds another executor to an active plan without changing its scope', async()
  await fireEvent.update(screen.getByLabelText('搜索执行人'),'second');await fireEvent.click(screen.getByRole('button',{name:'搜索执行人'}));await fireEvent.click(await screen.findByRole('button',{name:'选择执行人 second（iss）'}));await fireEvent.click(screen.getByRole('button',{name:'确认追加执行人'}))
  expect(await screen.findByText(/测试待办已生成/)).toBeVisible();expect(JSON.parse(mock.mock.calls[3]![1].body as string)).toMatchObject({expectedVersion:4,assigneeSubject:'second'})
 })
+
+it('closes a finished plan with a safe retry and keeps its outcome visible', async()=>{
+ const plan={id:'plan1',title:'回归',status:'ACTIVE',version:4}
+ const mock=vi.fn().mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([{caseId:'c1',caseVersion:1,title:'登录'}])).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({...plan,status:'CLOSED',version:5})).mockResolvedValueOnce(ok({items:[{...plan,status:'CLOSED',version:5}],nextCursor:null}))
+ vi.stubGlobal('fetch',mock);render(TestPlans,{props})
+ await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'结束计划'}));await fireEvent.click(screen.getByRole('button',{name:'确认结束计划'}))
+ expect(await screen.findByText(/结果尚未确认/)).toBeVisible();const body=JSON.parse(mock.mock.calls[2]![1].body as string)
+ await fireEvent.click(screen.getByRole('button',{name:'重试结束'}));expect(await screen.findByText(/计划已结束/)).toBeVisible();expect(JSON.parse(mock.mock.calls[3]![1].body as string)).toEqual(body)
+ expect(screen.queryByRole('button',{name:'追加执行人'})).not.toBeInTheDocument()
+})
+
+it('shows who closed a plan without treating closure as test success', async()=>{
+ const plan={id:'plan1',title:'回归',status:'CLOSED',version:5}
+ const mock=vi.fn().mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([{caseId:'c1',caseVersion:1,title:'登录'}])).mockResolvedValueOnce(ok([{requestId:'r',actorIssuer:'iss',actorSubject:'manager',closedAt:'2026-11-20T00:00:00'}]))
+ vi.stubGlobal('fetch',mock);render(TestPlans,{props})
+ await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'查看结束记录'}))
+ expect(await screen.findByText(/manager.*2026-11-20/)).toBeVisible()
+})

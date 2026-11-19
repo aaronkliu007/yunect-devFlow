@@ -220,6 +220,23 @@ public final class TestManagementService implements TestAssignmentQueryPort {
             jdbc.update("UPDATE test_plans SET status='ACTIVE',version=version+1 WHERE id=?",id.toString()); return planUnchecked(project,id,false);
         }); } catch(DuplicateKeyException duplicate) { throw new TestManagementConflictException(); }
     }
+    public List<TestPlanClosure> planClosure(TrustedRequestContext actor, ProjectRef project, UUID id) {
+        authorize(actor,project,ProjectAction.VIEW); planUnchecked(project,id,false);
+        return jdbc.query("SELECT request_id,actor_issuer,actor_subject,created_at FROM test_plan_closures WHERE plan_id=?",(rs,n)->new TestPlanClosure(UUID.fromString(rs.getString(1)),rs.getString(2),rs.getString(3),rs.getTimestamp(4).toLocalDateTime()),id.toString());
+    }
+    public TestPlan completePlan(TrustedRequestContext actor, ProjectRef project, UUID id, UUID requestId, long expectedVersion) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); if(id==null || requestId==null || expectedVersion<1) throw new IllegalArgumentException("invalid plan closure");
+        try { return tx.execute(status->{
+            authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); var plan=planUnchecked(project,id,true);
+            var previous=jdbc.query("SELECT plan_id,expected_version,actor_issuer,actor_subject FROM test_plan_closures WHERE request_id=? FOR UPDATE",(rs,n)->new Object[]{rs.getString(1),rs.getLong(2),rs.getString(3),rs.getString(4)},requestId.toString());
+            if(!previous.isEmpty()) { var row=previous.getFirst(); if(!row[0].equals(id.toString()) || !Objects.equals(row[1],expectedVersion) || !row[2].equals(actor.subject().issuer()) || !row[3].equals(actor.subject().subject())) throw new TestManagementConflictException(); return plan; }
+            if(!plan.status().equals("ACTIVE") || plan.version()!=expectedVersion) throw new TestManagementConflictException();
+            var pending=jdbc.queryForObject("SELECT COUNT(*) FROM test_plan_assignment_links l JOIN test_assignments a ON a.id=l.assignment_id WHERE l.plan_id=? AND a.status='PENDING'",Integer.class,id.toString());
+            if(pending>0) throw new TestManagementConflictException();
+            jdbc.update("INSERT INTO test_plan_closures VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))",requestId.toString(),id.toString(),expectedVersion,actor.subject().issuer(),actor.subject().subject());
+            jdbc.update("UPDATE test_plans SET status='CLOSED',version=version+1 WHERE id=?",id.toString()); return planUnchecked(project,id,false);
+        }); } catch(DuplicateKeyException duplicate) { throw new TestManagementConflictException(); }
+    }
     public List<TestAssignmentTransition> assignmentTransitions(TrustedRequestContext actor, ProjectRef project, UUID caseId, UUID assignmentId) {
         authorize(actor,project,ProjectAction.MANAGE_TEST_CASES);
         return jdbc.query("SELECT t.request_id,t.action,t.new_assignment_id,t.actor_issuer,t.actor_subject,t.reason,t.created_at FROM test_assignment_transitions t JOIN test_assignments a ON a.id=t.assignment_id JOIN test_case_heads h ON h.id=a.case_id WHERE a.id=? AND a.case_id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY t.created_at,t.request_id",(rs,n) -> new TestAssignmentTransition(UUID.fromString(rs.getString(1)),assignmentId,rs.getString(2),rs.getString(3)==null ? null : UUID.fromString(rs.getString(3)),rs.getString(4),rs.getString(5),rs.getString(6),rs.getTimestamp(7).toLocalDateTime()),assignmentId.toString(),caseId.toString(),project.tenantId().value(),project.localId());
