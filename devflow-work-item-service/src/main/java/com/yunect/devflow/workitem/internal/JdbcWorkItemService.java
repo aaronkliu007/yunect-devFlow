@@ -60,6 +60,35 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         return jdbc.query("SELECT id,title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? ORDER BY created_at DESC,id DESC LIMIT 100",
                 (rs, n) -> new WorkItemView(new WorkItemId(UUID.fromString(rs.getString(1))), project, rs.getString(2), WorkItemStatus.valueOf(rs.getString(3)), rs.getLong(4), rs.getString(5), rs.getString(6), WorkItemType.valueOf(rs.getString(7))), project.tenantId().value(), project.localId());
     }
+    @Override public WorkItemPage workItemPage(TrustedRequestContext context, ProjectRef project, WorkItemType type, UUID before, int limit) {
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid page size");
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        String tenant = project.tenantId().value(), projectId = project.localId();
+        if (before != null) {
+            var valid = jdbc.query("SELECT item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?",
+                    (rs,n) -> rs.getString(1), tenant, projectId, before.toString());
+            if (valid.size() != 1 || (type != null && !type.name().equals(valid.getFirst()))) throw new IllegalArgumentException("invalid cursor");
+        }
+        var args = new java.util.ArrayList<Object>(); args.add(tenant); args.add(projectId);
+        String filter = "";
+        if (type != null) { filter = " AND item_type=?"; args.add(type.name()); }
+        String position = "";
+        if (before != null) {
+            position = " AND (created_at,id) < (SELECT created_at,id FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?)";
+            args.add(tenant); args.add(projectId); args.add(before.toString());
+        }
+        args.add(limit + 1);
+        var rows = jdbc.query("SELECT id,title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?" + filter + position + " ORDER BY created_at DESC,id DESC LIMIT ?",
+                (rs,n) -> new WorkItemView(new WorkItemId(UUID.fromString(rs.getString(1))), project, rs.getString(2), WorkItemStatus.valueOf(rs.getString(3)), rs.getLong(4), rs.getString(5), rs.getString(6), WorkItemType.valueOf(rs.getString(7))), args.toArray());
+        var selected = rows.subList(0, Math.min(limit, rows.size()));
+        return new WorkItemPage(selected, rows.size() > limit ? selected.getLast().id().value() : null);
+    }
+    @Override public WorkItemView get(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?",
+                (rs,n) -> new WorkItemView(id, project, rs.getString(1), WorkItemStatus.valueOf(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5), WorkItemType.valueOf(rs.getString(6))), project.tenantId().value(), project.localId(), id.value().toString());
+        return rows.stream().findFirst().orElseThrow(() -> new IllegalArgumentException("work item not found"));
+    }
     @Override public WorkItemView transition(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, WorkItemStatus next) {
         Objects.requireNonNull(next); Objects.requireNonNull(id);
         if (expectedVersion < 1) throw new IllegalArgumentException("invalid version");

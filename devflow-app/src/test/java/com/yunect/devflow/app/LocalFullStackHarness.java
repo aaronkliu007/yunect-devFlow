@@ -82,6 +82,13 @@ class LocalFullStackHarness {
                 jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "local-project", ISSUER, "local-user", "EDIT_REQUIREMENT");
                 jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "local-project", ISSUER, "local-user", "CREATE_WORK_ITEM");
                 jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "local-project", ISSUER, "local-user", "UPDATE_WORK_ITEM");
+                if ("1".equals(System.getenv("DEVFLOW_LOCAL_ITEM_FIXTURES"))) {
+                    jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,original_title,creator_issuer,creator_subject,item_type,created_at) VALUES (?,?,?,?,?,?,?,?,?)", java.util.UUID.randomUUID().toString(), tenant.value(), "local-project", "早期测试缺陷", "早期测试缺陷", ISSUER, "local-user", "DEFECT", java.sql.Timestamp.valueOf("2026-01-01 00:00:00"));
+                    for (int n = 1; n <= 105; n++) {
+                        String title = "本地任务 " + n;
+                        jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,original_title,creator_issuer,creator_subject,item_type,created_at) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", java.util.UUID.randomUUID().toString(), tenant.value(), "local-project", title, title, ISSUER, "local-user", "TASK");
+                    }
+                }
                 if ("1".equals(System.getenv("DEVFLOW_LOCAL_COMMENT_FIXTURES"))) {
                     String itemId = "00000000-0000-0000-0000-000000000001";
                     jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,original_title,creator_issuer,creator_subject,item_type,created_at) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", itemId, tenant.value(), "local-project", "本地评论分页验证", "本地评论分页验证", ISSUER, "local-user", "TASK");

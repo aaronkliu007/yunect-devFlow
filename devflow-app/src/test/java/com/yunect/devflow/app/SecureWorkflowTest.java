@@ -272,6 +272,12 @@ class SecureWorkflowTest {
                     String defect = "{\"id\":\"" + defectId + "\",\"title\":\"保存失败\",\"type\":\"DEFECT\"}";
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(defect))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.type").value("DEFECT"));
+                    mvc.perform(get(path + "/page?type=DEFECT&limit=1").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.items.length()").value(1)).andExpect(jsonPath("$.result.items[0].type").value("DEFECT"));
+                    mvc.perform(get(path + "/page?limit=101").header("Authorization", "Bearer " + signedToken())).andExpect(status().isBadRequest());
+                    mvc.perform(get(path + "/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(get(path + "/" + defectId).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk());
+                    mvc.perform(get(path + "/" + defectId).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(defect.replace("DEFECT", "TASK")))
                             .andExpect(status().isConflict());
                     String details = path + "/" + defectId + "/details";

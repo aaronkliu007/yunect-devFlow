@@ -8,6 +8,7 @@ const emit = defineEmits<{ 'session-expired': [] }>()
 type Status = 'TODO' | 'IN_PROGRESS' | 'DONE'
 type ItemType = 'TASK' | 'DEFECT'
 type Item = { id: { value: string }; title: string; status: Status; version: number; type?: ItemType; assigneeIssuer?: string | null; assigneeSubject?: string | null }
+type ItemPage = { items: Item[]; nextCursor: string | null }
 type Event = { version: number; from: Status; to: Status; actorSubject: string; occurredAt: string }
 type AssignmentEvent = { version: number; oldSubject: string | null; newSubject: string | null; actorSubject: string; occurredAt: string }
 type RequirementChoice = { id: string; version: number; title: string }
@@ -26,8 +27,10 @@ const tenant = ref('')
 const project = ref('')
 const title = ref('')
 const itemType = ref<ItemType>('TASK'); const typeFilter = ref<'ALL' | ItemType>('ALL')
+const appliedFilter = ref<'ALL' | ItemType>('ALL')
 const requestId = ref<string | null>(null)
 const items = ref<Item[] | null>(null)
+const itemCursor = ref<string | null>(null)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -58,7 +61,7 @@ const canCreate = computed(() => !props.selection?.permissions || props.selectio
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
 const filteredItems = computed(() => items.value?.filter(item => typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value) ?? [])
 defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value })
-watch([tenant, project], () => { items.value = null; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
+watch([tenant, project], () => { items.value = null; itemCursor.value = null; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
   if (!value) return
   if (requestId.value || title.value.trim() || assigningId.value || linkingId.value || detailsDirty.value || planDirty.value || commentDirty.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
@@ -84,9 +87,33 @@ function failed(cause: unknown): void {
 async function refresh(): Promise<void> {
   if (!canQuery.value || commentDirty.value) return
   busy.value = true; error.value = ''; notice.value = ''
-  try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value); links.value = {}; linkHistoryId.value = null; planCache.value = {}; planId.value = null; editPlan.value = null; originalPlan.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null }
-  catch (cause) { failed(cause) }
+  try { await loadFirstItems(); links.value = {}; linkHistoryId.value = null; planCache.value = {}; planId.value = null; editPlan.value = null; originalPlan.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; commentsId.value = null }
+  catch (cause) { typeFilter.value = appliedFilter.value; failed(cause) }
   finally { busy.value = false }
+}
+async function loadFirstItems(): Promise<void> {
+  if (typeFilter.value === 'ALL') {
+    const rows = await workflowRequest<Item[]>(props.accessToken, path.value)
+    items.value = rows; itemCursor.value = rows.length === 100 ? rows[rows.length - 1]!.id.value : null
+  } else {
+    const page = await workflowRequest<ItemPage>(props.accessToken, `${path.value}/page?type=${encodeURIComponent(typeFilter.value)}`)
+    items.value = page.items; itemCursor.value = page.nextCursor
+  }
+  appliedFilter.value = typeFilter.value
+}
+async function loadOlderItems(): Promise<void> {
+  if (!canQuery.value || !itemCursor.value || commentDirty.value || detailsDirty.value || planDirty.value || assigningId.value || linkingId.value) return
+  busy.value = true; error.value = ''
+  try {
+    const type = typeFilter.value === 'ALL' ? '' : `&type=${encodeURIComponent(typeFilter.value)}`
+    const page = await workflowRequest<ItemPage>(props.accessToken, `${path.value}/page?before=${encodeURIComponent(itemCursor.value)}${type}`)
+    const known = new Set((items.value ?? []).map(item => item.id.value))
+    items.value = [...(items.value ?? []), ...page.items.filter(item => !known.has(item.id.value))]; itemCursor.value = page.nextCursor
+  } catch (cause) { failed(cause) } finally { busy.value = false }
+}
+async function refreshItem(item: Item): Promise<void> {
+  const updated = await workflowRequest<Item>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}`)
+  items.value = items.value?.map(value => value.id.value === updated.id.value ? updated : value) ?? []
 }
 async function showComments(item: Item): Promise<void> {
   if (!canQuery.value || (commentDirty.value && commentsId.value !== item.id.value)) return
@@ -121,9 +148,10 @@ async function create(): Promise<void> {
   busy.value = true; error.value = ''; notice.value = ''
   requestId.value ??= crypto.randomUUID()
   try {
-    await workflowRequest<Item>(props.accessToken, path.value, 'POST', { id: requestId.value, title: title.value, type: itemType.value })
-    requestId.value = null; title.value = ''; itemType.value = 'TASK'; notice.value = '工作项已创建'
-    try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value) }
+    const createdType = itemType.value
+    await workflowRequest<Item>(props.accessToken, path.value, 'POST', { id: requestId.value, title: title.value, type: createdType })
+    requestId.value = null; title.value = ''; itemType.value = 'TASK'; notice.value = typeFilter.value !== 'ALL' && typeFilter.value !== createdType ? '工作项已创建，当前筛选不包含该类型。' : '工作项已创建'
+    try { await loadFirstItems() }
     catch (cause) { failed(cause) }
   } catch (cause) {
     if (cause instanceof WorkflowError && [400, 403, 409].includes(cause.status)) requestId.value = null
@@ -140,7 +168,7 @@ async function changeStatus(item: Item): Promise<void> {
     historyId.value = null; notice.value = '状态已更新'
   } catch (cause) {
     if (cause instanceof WorkflowError && cause.status === 409) {
-      try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value); error.value = '状态已被其他人更新，已显示最新结果，请核对后操作。' }
+      try { await refreshItem(item); error.value = '状态已被其他人更新，已显示最新结果，请核对后操作。' }
       catch (refreshError) { failed(refreshError) }
     } else { failed(cause) }
   } finally { busy.value = false }
@@ -172,7 +200,7 @@ async function saveAssignee(item: Item, clear = false): Promise<void> {
     assigningId.value = null; assignmentHistoryId.value = null; notice.value = '负责人已更新'
   } catch (cause) {
     if (cause instanceof WorkflowError && cause.status === 409) {
-      try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value); assigningId.value = null; error.value = '工作项已被更新，已显示最新结果，请核对后重新分派。' } catch (refreshError) { failed(refreshError) }
+      try { await refreshItem(item); assigningId.value = null; error.value = '工作项已被更新，已显示最新结果，请核对后重新分派。' } catch (refreshError) { failed(refreshError) }
     } else if (cause instanceof WorkflowError && cause.status === 400) { error.value = '无法分派，请确认账号当前有权查看此项目。' }
     else failed(cause)
   } finally { busy.value = false }
@@ -219,7 +247,7 @@ async function saveLink(item: Item, unlink = false): Promise<void> {
     links.value = { ...links.value, [item.id.value]: result.link ? { ...result.link, title: selected?.title } : null }
   } catch (cause) {
     if (cause instanceof WorkflowError && cause.status === 409) {
-      try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value); linkingId.value = null; error.value = '工作项已被更新，请核对后重新关联。' } catch (refreshError) { failed(refreshError) }
+      try { await refreshItem(item); linkingId.value = null; error.value = '工作项已被更新，请核对后重新关联。' } catch (refreshError) { failed(refreshError) }
     } else if (cause instanceof WorkflowError && cause.status === 400) { error.value = '需求版本不可用，请重新查看需求后选择。' }
     else failed(cause)
   } finally { busy.value = false }
@@ -351,18 +379,18 @@ async function showPlanHistory(item: Item): Promise<void> {
     <p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
     <div v-if="recoveredDraft" class="workspace-form"><p>访问状态发生变化，未保存内容仅留在当前页面，请及时复制保存。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存草稿" readonly rows="6" /></label><div class="review-actions"><button v-if="!reauthenticationRequired" class="button button-secondary" type="button" @click="recoveredDraft = ''">清除本地草稿</button><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button></div></div>
     <div v-if="items" class="workspace-history" aria-label="工作项列表">
-      <p>最近 100 条工作项</p>
-      <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
-      <p v-if="!items.length">当前项目暂无工作项。</p><p v-else-if="!filteredItems.length">已加载的工作项中没有匹配类型。</p>
+      <p>工作项（按创建时间从新到旧）</p>
+      <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @change="refresh"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
+      <p v-if="!items.length">当前筛选条件下暂无工作项。</p><p v-else-if="!filteredItems.length">当前筛选条件下暂无工作项。</p>
       <ul v-else><li v-for="item in filteredItems" :key="item.id.value" class="work-item-row">
         <div class="work-item-main"><strong>{{ item.title }}</strong><span class="count-chip">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><span class="count-chip">{{ statusLabel(item.status) }}</span><span :title="item.assigneeIssuer ?? ''">负责人：{{ item.assigneeSubject ?? '未分派' }}</span><span v-if="planCache[item.id.value]">优先级：{{ priorityText(planCache[item.id.value]!.priority) }} · 计划：{{ planCache[item.id.value]!.startDate ?? '未定' }} 至 {{ planCache[item.id.value]!.dueDate ?? '未定' }}</span></div>
         <div class="work-item-buttons">
           <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId" :aria-label="`查看详情 ${item.title}`" @click="openDetails(item)">{{ detailsId === item.id.value ? '收起详情' : '查看详情' }}</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId" :aria-label="`查看计划 ${item.title}`" @click="openPlan(item)">{{ planId === item.id.value ? '收起计划' : '查看计划' }}</button>
           <button class="button button-secondary" type="button" :disabled="busy || (commentDirty && commentsId !== item.id.value)" :aria-label="`查看评论 ${item.title}`" @click="showComments(item)">{{ commentsId === item.id.value ? '收起评论' : '查看评论' }}</button>
-          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken || detailsDirty || planDirty" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
-          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || detailsDirty || planDirty" :aria-label="`分派负责人 ${item.title}`" @click="editAssignee(item)">分派负责人</button>
-          <button v-if="requirementLinksEnabled && canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || detailsDirty || planDirty" :aria-label="`关联需求 ${item.title}`" @click="editLink(item)">关联需求</button>
+          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken || detailsDirty || planDirty || commentDirty" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
+          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || detailsDirty || planDirty || commentDirty" :aria-label="`分派负责人 ${item.title}`" @click="editAssignee(item)">分派负责人</button>
+          <button v-if="requirementLinksEnabled && canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || detailsDirty || planDirty || commentDirty" :aria-label="`关联需求 ${item.title}`" @click="editLink(item)">关联需求</button>
           <button v-if="requirementLinksEnabled" class="button button-secondary" type="button" :disabled="busy || !!linkingId || !!assigningId" :aria-label="`查看关联 ${item.title}`" @click="showLink(item)">查看关联</button>
           <button v-if="requirementLinksEnabled" class="button button-secondary" type="button" :disabled="busy || !!linkingId || !!assigningId" :aria-label="`查看关联记录 ${item.title}`" @click="showLinkHistory(item)">关联记录</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`查看记录 ${item.title}`" @click="showHistory(item)">{{ historyId === item.id.value ? '收起记录' : '查看记录' }}</button>
@@ -399,6 +427,7 @@ async function showPlanHistory(item: Item): Promise<void> {
           <p v-for="event in events" :key="event.version">{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · {{ statusLabel(event.from) }} → {{ statusLabel(event.to) }}</p>
         </div>
       </li></ul>
+      <button v-if="itemCursor" class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @click="loadOlderItems">加载更早工作项</button>
     </div>
   </section>
 </template>

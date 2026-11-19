@@ -4,6 +4,53 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('searches the full project by type and loads older work items', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const task = { id: { value: 'task' }, title: '新任务', status: 'TODO', type: 'TASK', version: 1 }
+  const defect = { id: { value: 'd1' }, title: '早期缺陷', status: 'TODO', type: 'DEFECT', version: 1 }
+  const older = { id: { value: 'd2' }, title: '更早缺陷', status: 'TODO', type: 'DEFECT', version: 1 }
+  const fetchMock = vi.fn().mockResolvedValueOnce(respond([task]))
+    .mockResolvedValueOnce(respond({ items: [defect], nextCursor: 'd1' }))
+    .mockResolvedValueOnce(respond({ items: [older], nextCursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await screen.findByText('新任务')
+  await fireEvent.update(screen.getByLabelText('筛选工作项类型'), 'DEFECT')
+  expect(await screen.findByText('早期缺陷')).toBeVisible()
+  expect(fetchMock.mock.calls[1]?.[0]).toContain('type=DEFECT')
+  await fireEvent.click(screen.getByRole('button', { name: '加载更早工作项' }))
+  expect(await screen.findByText('更早缺陷')).toBeVisible()
+  expect(screen.getByText('早期缺陷')).toBeVisible()
+  expect(fetchMock.mock.calls[2]?.[0]).toContain('before=d1')
+})
+
+it('keeps loaded pages when an older item has a concurrent status update', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const recent = Array.from({ length: 100 }, (_, i) => ({ id: { value: `r${i}` }, title: `新任务${i}`, status: 'TODO', type: 'TASK', version: 1 }))
+  const older = { id: { value: 'old' }, title: '历史任务', status: 'TODO', type: 'TASK', version: 1 }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond(recent)).mockResolvedValueOnce(respond({ items: [older], nextCursor: null }))
+    .mockResolvedValueOnce({ ok: false, status: 409 }).mockResolvedValueOnce(respond({ ...older, status: 'IN_PROGRESS', version: 2 })))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '加载更早工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '开始处理 历史任务' }))
+  expect(await screen.findByRole('button', { name: '完成 历史任务' })).toBeVisible()
+  expect(screen.getByText('新任务0')).toBeVisible()
+}, 15000)
+
+it('restores the previously applied filter if a new filter request fails', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([{ id: { value: 'i1' }, title: '任务', status: 'TODO', type: 'TASK', version: 1 }]))
+    .mockRejectedValueOnce(new Error('network')))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.update(await screen.findByLabelText('筛选工作项类型'), 'DEFECT')
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.getByLabelText('筛选工作项类型')).toHaveValue('ALL')
+  expect(screen.getByRole('button', { name: '查看计划 任务' })).toBeVisible()
+})
+
 it('loads older comments without discarding the current page or a draft', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const comment = (id: string, body: string) => ({ id, body, actorSubject: '成员', createdAt: '2026-11-19T02:00:00Z' })
@@ -264,10 +311,11 @@ it('shows defect details read-only to a guest without update permission', async 
   expect(screen.queryByRole('button', { name: '保存详情' })).not.toBeInTheDocument()
 })
 
-it('creates a defect and filters the currently loaded work items by type', async () => {
+it('creates a defect and filters work items by type', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const fetchMock = vi.fn().mockResolvedValueOnce(respond({ id: { value: 'i1' }, title: '保存失败', type: 'DEFECT', status: 'TODO', version: 1 }))
     .mockResolvedValueOnce(respond([{ id: { value: 'i1' }, title: '保存失败', type: 'DEFECT', status: 'TODO', version: 1 }, { id: { value: 'i2' }, title: '交付任务', type: 'TASK', status: 'TODO', version: 1 }]))
+    .mockResolvedValueOnce(respond({ items: [{ id: { value: 'i1' }, title: '保存失败', type: 'DEFECT', status: 'TODO', version: 1 }], nextCursor: null }))
   vi.stubGlobal('fetch', fetchMock)
   render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
   await fireEvent.update(screen.getByLabelText('工作项类型'), 'DEFECT')
@@ -276,8 +324,8 @@ it('creates a defect and filters the currently loaded work items by type', async
   expect(await screen.findByText('保存失败')).toBeVisible()
   expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body as string).type).toBe('DEFECT')
   await fireEvent.update(screen.getByLabelText('筛选工作项类型'), 'DEFECT')
-  expect(screen.getByText('保存失败')).toBeVisible()
-  expect(screen.queryByText('交付任务')).not.toBeInTheDocument()
+  expect(await screen.findByText('保存失败')).toBeVisible()
+  await waitFor(() => expect(screen.queryByText('交付任务')).not.toBeInTheDocument())
 })
 
 it('links a work item to a selected project requirement version without AI', async () => {
@@ -390,7 +438,7 @@ it('reloads the latest state after a concurrent update instead of overwriting it
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const item = { id: { value: 'item-1' }, title: '并发事项', status: 'TODO', version: 1 }
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce({ ok: false, status: 409 })
-    .mockResolvedValueOnce(respond([{ ...item, status: 'IN_PROGRESS', version: 2 }])))
+    .mockResolvedValueOnce(respond({ ...item, status: 'IN_PROGRESS', version: 2 })))
   render(WorkItemWorkspace, { props: { accessToken: 'token' } })
   await fireEvent.update(screen.getByLabelText('工作项租户标识'), 'a')
   await fireEvent.update(screen.getByLabelText('工作项项目标识'), 'p')

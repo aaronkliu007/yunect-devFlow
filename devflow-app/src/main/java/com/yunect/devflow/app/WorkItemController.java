@@ -59,6 +59,15 @@ public final class WorkItemController {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(queries.list(contexts.forProject(auth, project), project));
     }
+    @GetMapping("/page") public ApiResponse<WorkItemPage> page(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
+            @RequestParam(required = false) WorkItemType type, @RequestParam(required = false) UUID before, @RequestParam(defaultValue = "50") int limit) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(queries.workItemPage(contexts.forProject(auth, project), project, type, before, limit));
+    }
+    @GetMapping("/{id}") public ApiResponse<WorkItemView> get(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(queries.get(contexts.forProject(auth, project), project, new WorkItemId(id)));
+    }
     @PatchMapping("/{id}/status") public ApiResponse<WorkItemView> transition(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID id, @RequestBody TransitionInput input) {
         if (input.status() == null) throw new IllegalArgumentException("status required");

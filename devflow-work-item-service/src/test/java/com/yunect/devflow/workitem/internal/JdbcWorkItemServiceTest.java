@@ -17,6 +17,39 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void workItemPagesFilterAcrossWholeProjectAndAreStable() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "pager", true); var tenant = new TenantId("item-pages");
+        var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "r");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access);
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
+        var oldDefect = new WorkItemId(UUID.randomUUID());
+        service.create(context, oldDefect, new CreateWorkItemCommand(project, "较早缺陷", WorkItemType.DEFECT));
+        for (int i = 0; i < 105; i++) service.create(context, new CreateWorkItemCommand(project, "任务" + i));
+        jdbc.update("UPDATE work_items SET created_at='2026-01-01 00:00:00' WHERE tenant_id=?", tenant.value());
+        var filtered = service.workItemPage(context, project, WorkItemType.DEFECT, null, 2);
+        assertEquals(oldDefect, service.get(context, project, oldDefect).id());
+        assertThrows(IllegalArgumentException.class, () -> service.get(context, project, new WorkItemId(UUID.randomUUID())));
+        assertEquals(java.util.List.of(oldDefect), filtered.items().stream().map(WorkItemView::id).toList());
+        var seen = new java.util.HashSet<WorkItemId>(); UUID cursor = null; int pages = 0;
+        do {
+            var page = service.workItemPage(context, project, null, cursor, 50);
+            page.items().forEach(item -> assertTrue(seen.add(item.id())));
+            if (pages == 0) service.create(context, new CreateWorkItemCommand(project, "分页期间新增"));
+            cursor = page.nextCursor(); pages++;
+        } while (cursor != null && pages < 5);
+        assertEquals(106, seen.size()); assertEquals(3, pages); assertNull(cursor);
+        assertThrows(IllegalArgumentException.class, () -> service.workItemPage(context, project, WorkItemType.TASK, oldDefect.value(), 10));
+        assertThrows(IllegalArgumentException.class, () -> service.workItemPage(context, project, null, UUID.randomUUID(), 10));
+        assertThrows(IllegalArgumentException.class, () -> service.workItemPage(context, project, null, null, 101));
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.get(context, project, oldDefect));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.workItemPage(context, project, null, null, 10));
+    }
+
     @Test void commentPagesRemainStableWhenNewCommentsArriveAndTimestampsTie() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);
