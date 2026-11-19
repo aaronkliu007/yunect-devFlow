@@ -4,6 +4,8 @@ import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.security.api.TrustedRequestContext;
 import com.yunect.devflow.security.api.SubjectRef;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.sql.Timestamp;
 import com.yunect.devflow.test.api.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -77,6 +79,31 @@ public final class TestManagementService implements TestAssignmentQueryPort {
     public List<TestExecution> executions(TrustedRequestContext actor, ProjectRef project, UUID id) {
         authorize(actor, project, ProjectAction.VIEW);
         return jdbc.query("SELECT e.id,e.case_version,e.result,e.notes,e.actor_issuer,e.actor_subject,e.executed_at FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id WHERE e.case_id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY e.executed_at DESC,e.id DESC LIMIT 100", (rs,n) -> new TestExecution(UUID.fromString(rs.getString(1)), id, rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getTimestamp(7).toLocalDateTime()), id.toString(), project.tenantId().value(), project.localId());
+    }
+    private record HistoryCursor(LocalDateTime time, UUID id) {
+        static HistoryCursor parse(String value) {
+            if (value == null) return null;
+            try { var parts=value.split("\\|",-1); if (parts.length!=2) throw new IllegalArgumentException(); return new HistoryCursor(LocalDateTime.parse(parts[0]),UUID.fromString(parts[1])); }
+            catch (RuntimeException invalid) { throw new IllegalArgumentException("invalid history cursor",invalid); }
+        }
+        @Override public String toString() { return time.toString()+"|"+id; }
+    }
+    private record HistoryRow<T>(T item, HistoryCursor cursor) {}
+    private static <T> TestHistoryPage<T> historyPage(List<HistoryRow<T>> rows, int limit) {
+        boolean more=rows.size()>limit; var selected=more ? rows.subList(0,limit) : rows;
+        return new TestHistoryPage<>(selected.stream().map(HistoryRow::item).toList(),more ? selected.getLast().cursor().toString() : null);
+    }
+    public TestHistoryPage<TestExecution> executionPage(TrustedRequestContext actor, ProjectRef project, UUID id, String before, int limit) {
+        authorize(actor,project,ProjectAction.VIEW); if (limit<1 || limit>100) throw new IllegalArgumentException("invalid page size");
+        var c=HistoryCursor.parse(before); var time=c==null ? null : Timestamp.valueOf(c.time()); var cursorId=c==null ? null : c.id().toString();
+        var rows=jdbc.query("SELECT e.id,e.case_version,e.result,e.notes,e.actor_issuer,e.actor_subject,e.executed_at FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id WHERE e.case_id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR e.executed_at<? OR (e.executed_at=? AND e.id<?)) ORDER BY e.executed_at DESC,e.id DESC LIMIT ?", (rs,n) -> { var runId=UUID.fromString(rs.getString(1)); var at=rs.getTimestamp(7).toLocalDateTime(); return new HistoryRow<>(new TestExecution(runId,id,rs.getLong(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),at),new HistoryCursor(at,runId)); },id.toString(),project.tenantId().value(),project.localId(),time,time,time,cursorId,limit+1);
+        return historyPage(rows,limit);
+    }
+    public TestHistoryPage<TestAssignment> assignmentPage(TrustedRequestContext actor, ProjectRef project, UUID caseId, String before, int limit) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); if (limit<1 || limit>100) throw new IllegalArgumentException("invalid page size");
+        var c=HistoryCursor.parse(before); var time=c==null ? null : Timestamp.valueOf(c.time()); var cursorId=c==null ? null : c.id().toString();
+        var rows=jdbc.query("SELECT a.id,a.case_version,v.title,a.assignee_issuer,a.assignee_subject,a.due_date,a.status,a.execution_id,e.result,a.created_at FROM test_assignments a JOIN test_case_heads h ON h.id=a.case_id JOIN test_case_versions v ON v.case_id=a.case_id AND v.version=a.case_version LEFT JOIN test_executions e ON e.id=a.execution_id WHERE a.case_id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR a.created_at<? OR (a.created_at=? AND a.id<?)) ORDER BY a.created_at DESC,a.id DESC LIMIT ?", (rs,n) -> { var assignmentId=UUID.fromString(rs.getString(1)); var at=rs.getTimestamp(10).toLocalDateTime(); return new HistoryRow<>(new TestAssignment(assignmentId,caseId,rs.getLong(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getObject(6,LocalDate.class),rs.getString(7),rs.getString(8)==null ? null : UUID.fromString(rs.getString(8)),rs.getString(9)),new HistoryCursor(at,assignmentId)); },caseId.toString(),project.tenantId().value(),project.localId(),time,time,time,cursorId,limit+1);
+        return historyPage(rows,limit);
     }
     private TestAssignment assignment(ProjectRef project, UUID id, boolean lock) {
         String sql = "SELECT a.case_id,a.case_version,v.title,a.assignee_issuer,a.assignee_subject,a.due_date,a.status,a.execution_id,e.result FROM test_assignments a JOIN test_case_heads h ON h.id=a.case_id JOIN test_case_versions v ON v.case_id=a.case_id AND v.version=a.case_version LEFT JOIN test_executions e ON e.id=a.execution_id WHERE a.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?" + (lock ? " FOR UPDATE" : "");

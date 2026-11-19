@@ -145,4 +145,23 @@ class TestManagementServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.page(actor, project, null, 0));
         access.revoke(subject, project); assertThrows(ProjectAccessDeniedException.class, () -> service.page(actor, project, page1.nextCursor(), 2));
     }
+    @Test void historyPagesRemainStableForEqualTimestampsAndRecheckPermissions() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); TestManagementSchemaMigrator.migrate(ds);
+        var user = new SubjectRef("issuer", "history", true); var tenant = new TenantId("history"); var project = new ProjectRef(tenant, "p");
+        var actor = new TrustedRequestContext(user, tenant, "request"); var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        access.grant(user, project, Set.of(ProjectAction.VIEW, ProjectAction.MANAGE_TEST_CASES, ProjectAction.EXECUTE_TESTS));
+        var eligibility = new ProjectSubjectEligibilityPort() { public boolean canView(SubjectRef s, ProjectRef p) { return true; } public boolean canPerform(SubjectRef s, ProjectRef p, ProjectAction a) { return true; } };
+        var service = new TestManagementService(ds, access, (a,p,id,v) -> {}, eligibility);
+        var id = UUID.randomUUID(); service.create(actor, project, id, "用例", "步骤", "预期", null, null);
+        for (int n=0; n<5; n++) { service.execute(actor, project, id, UUID.randomUUID(), 1, "PASS", ""); service.assign(actor, project, id, UUID.randomUUID(), 1, user, null); }
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
+        jdbc.update("UPDATE test_executions SET executed_at='2026-11-20 00:00:00.123456' WHERE case_id=?", id.toString());
+        jdbc.update("UPDATE test_assignments SET created_at='2026-11-20 00:00:00.123456' WHERE case_id=?", id.toString());
+        var e1=service.executionPage(actor,project,id,null,2); var e2=service.executionPage(actor,project,id,e1.nextCursor(),2); var e3=service.executionPage(actor,project,id,e2.nextCursor(),2);
+        assertEquals(5, java.util.stream.Stream.of(e1,e2,e3).flatMap(p -> p.items().stream()).map(e -> e.id()).distinct().count()); assertNull(e3.nextCursor());
+        var a1=service.assignmentPage(actor,project,id,null,2); var a2=service.assignmentPage(actor,project,id,a1.nextCursor(),2); var a3=service.assignmentPage(actor,project,id,a2.nextCursor(),2);
+        assertEquals(5, java.util.stream.Stream.of(a1,a2,a3).flatMap(p -> p.items().stream()).map(a -> a.id()).distinct().count()); assertNull(a3.nextCursor());
+        assertThrows(IllegalArgumentException.class, () -> service.executionPage(actor,project,id,"invalid",2));
+        access.revoke(user, project); assertThrows(ProjectAccessDeniedException.class, () -> service.assignmentPage(actor,project,id,a1.nextCursor(),2));
+    }
 }

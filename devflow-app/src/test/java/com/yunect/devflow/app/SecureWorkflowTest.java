@@ -602,6 +602,7 @@ class SecureWorkflowTest {
                     mvc.perform(post(testRun).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(testRunBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.actorSubject").value("alice"));
                     mvc.perform(post(testRun).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(testRunBody)).andExpect(status().isOk());
                     mvc.perform(get(testRun).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(1));
+                    mvc.perform(get(testRun + "/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
                     String assignmentId = UUID.randomUUID().toString();
                     String assignmentBody = "{\"id\":\"" + assignmentId + "\",\"caseVersion\":1,\"assigneeIssuer\":\"" + ISSUER + "\",\"assigneeSubject\":\"bob\",\"dueDate\":\"2026-11-25\"}";
                     mvc.perform(post(testCases + "/" + testId + "/assignments").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(assignmentBody)).andExpect(status().isBadRequest());
@@ -622,6 +623,8 @@ class SecureWorkflowTest {
                     mvc.perform(get(testCases + "/assignments/mine/" + assignmentId).header("Authorization", "Bearer " + signedToken())).andExpect(status().isForbidden());
                     mvc.perform(get(testCases + "/" + testId + "/assignments").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(get(testCases + "/" + testId + "/assignments").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].status").value("PENDING"));
+                    mvc.perform(get(testCases + "/" + testId + "/assignments/page").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].status").value("PENDING"));
+                    mvc.perform(get(testCases + "/" + testId + "/assignments/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     String assignmentRun = testCases + "/assignments/" + assignmentId + "/execute";
                     String assignedRunBody = "{\"id\":\"" + UUID.randomUUID() + "\",\"result\":\"FAIL\",\"notes\":\"实际失败\"}";
                     mvc.perform(post(assignmentRun).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(assignedRunBody)).andExpect(status().isForbidden());

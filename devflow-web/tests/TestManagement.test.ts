@@ -6,7 +6,7 @@ afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear() })
 const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
 const item = { id: 'r1', version: 2, title: '登录校验', steps: '输入错误密码', expected: '提示错误', requirementId: null, requirementVersion: null }
 it('shows cases and records a real execution with idempotent retry', async () => {
-  const mock = vi.fn().mockResolvedValueOnce(ok([item])).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({ id: 'e', caseVersion: 2, result: 'FAIL', notes: '页面无提示', actorSubject: 'tester', executedAt: '2026-11-20T00:00:00' })).mockResolvedValueOnce(ok([]))
+  const mock = vi.fn().mockResolvedValueOnce(ok([item])).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({ id: 'e', caseVersion: 2, result: 'FAIL', notes: '页面无提示', actorSubject: 'tester', executedAt: '2026-11-20T00:00:00' })).mockResolvedValueOnce(ok({items:[],nextCursor:null}))
   vi.stubGlobal('fetch', mock)
   render(TestManagement, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'EXECUTE_TESTS'] }, active: true } })
   await fireEvent.click(await screen.findByRole('button', { name: '执行 登录校验' }))
@@ -85,7 +85,7 @@ it('selects an authorized requirement and pins its version for a new test case',
 it('opens the historical case version used for a recorded execution', async () => {
   const old = { ...item, version: 1, steps: '旧版步骤', expected: '旧版预期' }
   const execution = { id: 'e1', caseVersion: 1, result: 'PASS', notes: '通过', actorSubject: '测试', actorIssuer: 'issuer', executedAt: '2026-11-20T00:00:00' }
-  const mock = vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok([execution])).mockResolvedValueOnce(ok(old))
+  const mock = vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({items:[execution],nextCursor:null})).mockResolvedValueOnce(ok(old))
   vi.stubGlobal('fetch', mock)
   render(TestManagement, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW'] }, active: true } })
   await fireEvent.click(await screen.findByRole('button', { name: '执行记录 登录校验' }))
@@ -131,7 +131,7 @@ it('assigns a pinned case version to a project member with execution permission'
 it('opens an assigned historical version and records its result against the assignment', async () => {
   const old={...item,version:1,steps:'历史测试步骤'}
   const assignment={id:'a1',caseId:item.id,caseVersion:1,title:item.title,status:'PENDING'}
-  const mock=vi.fn().mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok(assignment)).mockResolvedValueOnce(ok(old)).mockResolvedValueOnce(ok({...assignment,status:'COMPLETED'})).mockResolvedValueOnce(ok([]))
+  const mock=vi.fn().mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok(assignment)).mockResolvedValueOnce(ok(old)).mockResolvedValueOnce(ok({...assignment,status:'COMPLETED'})).mockResolvedValueOnce(ok({items:[],nextCursor:null}))
   vi.stubGlobal('fetch',mock)
   let component: {openAssignment:(id:string)=>Promise<boolean>} | null = null
   const wrapper=defineComponent({setup(){return ()=>h(TestManagement,{ref:(value:unknown)=>{component=value as typeof component},accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EXECUTE_TESTS']},active:true})}})
@@ -148,7 +148,7 @@ it('opens an assigned historical version and records its result against the assi
 })
 it('lets the manager inspect pending and completed assignments', async () => {
   const rows=[{id:'a1',caseId:'r1',caseVersion:2,title:'登录校验',assigneeSubject:'tester',assigneeIssuer:'issuer',dueDate:null,status:'COMPLETED',outcome:'FAIL'},{id:'a2',caseId:'r1',caseVersion:2,title:'登录校验',assigneeSubject:'another',assigneeIssuer:'issuer',dueDate:null,status:'PENDING',outcome:'BLOCKED'}]
-  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok(rows)))
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({items:rows,nextCursor:null})))
   render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
   await fireEvent.click(await screen.findByRole('button',{name:'分派记录 登录校验'}))
   expect(await screen.findByText(/tester/)).toBeVisible()
@@ -157,7 +157,7 @@ it('lets the manager inspect pending and completed assignments', async () => {
 })
 it('clears manager assignment records if project permission is revoked', async () => {
   const rows=[{id:'a1',caseId:'r1',caseVersion:2,title:'登录校验',assigneeSubject:'秘密人员',assigneeIssuer:'issuer',dueDate:null,status:'PENDING'}]
-  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok(rows)).mockResolvedValueOnce({ok:false,status:403}))
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({items:rows,nextCursor:null})).mockResolvedValueOnce({ok:false,status:403}))
   render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
   await fireEvent.click(await screen.findByRole('button',{name:'分派记录 登录校验'}))
   expect(await screen.findByText(/秘密人员/)).toBeVisible()
@@ -205,4 +205,18 @@ it('searches requirements by title and clears project data on denied pagination'
   expect((await screen.findByLabelText('未保存测试草稿') as HTMLTextAreaElement).value).toContain('草稿')
   expect(screen.queryByText('登录校验')).not.toBeInTheDocument()
   expect(screen.queryByText('搜索目标')).not.toBeInTheDocument()
+})
+
+it('loads further execution and assignment history pages', async () => {
+  const run={id:'run1',caseVersion:1,result:'PASS',notes:'第一页',actorSubject:'tester',actorIssuer:'issuer',executedAt:'2026-11-20T00:00:00'}
+  const row={id:'a1',caseId:'r1',caseVersion:1,title:'登录校验',assigneeIssuer:'issuer',assigneeSubject:'tester',dueDate:null,status:'PENDING'}
+  const mock=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({items:[run],nextCursor:'runs-next'})).mockResolvedValueOnce(ok({items:[{...run,id:'run2',notes:'第二页'}],nextCursor:null})).mockResolvedValueOnce(ok({items:[row],nextCursor:'assign-next'})).mockResolvedValueOnce(ok({items:[{...row,id:'a2',assigneeSubject:'other'}],nextCursor:null}))
+  vi.stubGlobal('fetch',mock)
+  render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+  await fireEvent.click(await screen.findByRole('button',{name:'执行记录 登录校验'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'加载更多执行记录'}))
+  expect(await screen.findByText('第二页')).toBeVisible()
+  await fireEvent.click(screen.getByRole('button',{name:'分派记录 登录校验'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'加载更多分派记录'}))
+  expect(await screen.findByText(/other/)).toBeVisible()
 })
