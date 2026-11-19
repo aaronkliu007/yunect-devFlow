@@ -192,6 +192,14 @@ class TestManagementServiceTest {
             var a=pool.submit(cancel); var b=pool.submit(reassign); gate.countDown(); assertNotEquals(a.get(),b.get());
             assertEquals(1,service.assignmentTransitions(actor,project,caseId,contested).size());
         } catch (Exception failure) { throw new AssertionError(failure); } finally { pool.shutdownNow(); }
-
+        var executing=UUID.randomUUID(); service.assign(actor,project,caseId,executing,1,tester,null);
+        var gate2=new java.util.concurrent.CountDownLatch(1); var pool2=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Boolean> cancel=() -> { gate2.await(); try { service.cancelAssignment(actor,project,executing,UUID.randomUUID(),"计划调整"); return true; } catch (TestManagementConflictException expected) { return false; } };
+            java.util.concurrent.Callable<Boolean> run=() -> { gate2.await(); try { service.executeAssignment(new TrustedRequestContext(tester,tenant,"t"),project,executing,UUID.randomUUID(),"PASS",""); return true; } catch (TestManagementConflictException expected) { return false; } };
+            var a=pool2.submit(cancel); var b=pool2.submit(run); gate2.countDown(); assertNotEquals(a.get(),b.get());
+            var recorded=jdbc.queryForObject("SELECT COUNT(*) FROM test_assignment_execution_links WHERE assignment_id=?",Integer.class,executing.toString());
+            assertEquals(b.get() ? 1 : 0,recorded);
+        } catch (Exception failure) { throw new AssertionError(failure); } finally { pool2.shutdownNow(); }
     }
 }
