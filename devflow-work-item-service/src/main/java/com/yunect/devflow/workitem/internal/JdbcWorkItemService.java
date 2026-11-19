@@ -190,6 +190,16 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         access.requireAccess(context, project, ProjectAction.VIEW);
         return findRequirementLink(project, id);
     }
+    @Override public RequirementWorkItemPage linkedWorkItems(TrustedRequestContext context, ProjectRef project, UUID requirementId, UUID after, int limit) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        Objects.requireNonNull(requirementId);
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid page size");
+        var cursor = after == null ? null : after.toString();
+        var rows = jdbc.query("SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,l.requirement_version FROM work_item_requirement_links l JOIN work_items w ON w.tenant_id=l.tenant_id AND w.project_id=l.project_id AND w.id=l.item_id WHERE BINARY l.tenant_id=BINARY ? AND BINARY l.project_id=BINARY ? AND l.requirement_id=? AND (? IS NULL OR l.item_id > ?) ORDER BY l.item_id LIMIT ?",
+                (rs,n) -> new RequirementWorkItemPage.Entry(new WorkItemView(new WorkItemId(UUID.fromString(rs.getString(1))), project, rs.getString(2), WorkItemStatus.valueOf(rs.getString(3)), rs.getLong(4), rs.getString(5), rs.getString(6), WorkItemType.valueOf(rs.getString(7))), rs.getLong(8)), project.tenantId().value(), project.localId(), requirementId.toString(), cursor, cursor, limit + 1);
+        var selected = rows.subList(0, Math.min(limit, rows.size()));
+        return new RequirementWorkItemPage(selected, rows.size() > limit ? selected.getLast().item().id().value() : null);
+    }
     private WorkItemRequirementLink findRequirementLink(ProjectRef project, WorkItemId id) {
         return jdbc.query("SELECT requirement_id,requirement_version FROM work_item_requirement_links WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=?",
                 (rs,n) -> new WorkItemRequirementLink(UUID.fromString(rs.getString(1)), rs.getLong(2)), project.tenantId().value(), project.localId(), id.value().toString()).stream().findFirst().orElse(null);

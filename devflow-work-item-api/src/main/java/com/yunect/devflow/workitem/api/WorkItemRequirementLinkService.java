@@ -10,4 +10,5 @@ public interface WorkItemRequirementLinkService {
     WorkItemView unlinkRequirement(TrustedRequestContext actor, ProjectRef project, WorkItemId id, long expectedVersion);
     WorkItemRequirementLink requirementLink(TrustedRequestContext actor, ProjectRef project, WorkItemId id);
     List<WorkItemRequirementLinkEvent> requirementLinkHistory(TrustedRequestContext actor, ProjectRef project, WorkItemId id);
+    RequirementWorkItemPage linkedWorkItems(TrustedRequestContext actor, ProjectRef project, UUID requirementId, UUID after, int limit);
 }

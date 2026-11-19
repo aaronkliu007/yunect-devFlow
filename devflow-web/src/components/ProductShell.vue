@@ -45,6 +45,14 @@ async function openAssigned(id: string): Promise<void> {
   navigate('work-items')
   if (!opened) return
 }
+async function openRequirementWorkItem(id: string): Promise<void> {
+  if (!canSwitchProject()) { scopeError.value = '当前内容尚未保存，请先处理后再打开工作项。'; return }
+  const token = props.accessToken; const project = selectedProject.value
+  const opened = await workItemWorkspace.value?.openAssigned(id)
+  if (props.accessToken !== token || selectedProject.value !== project) return
+  if (opened) navigate('work-items')
+  else scopeError.value = '工作项未能打开，请检查项目权限后重试。'
+}
 const portfolioOpening = ref(false)
 async function openPortfolioItem(item: PortfolioItem): Promise<void> {
   if (portfolioOpening.value) return
@@ -104,7 +112,7 @@ async function openPortfolioItem(item: PortfolioItem): Promise<void> {
         <PersonalPortfolio v-if="hasPortfolio" v-show="route === 'my-work'" ref="personalPortfolio" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
         <PersonalWork v-else v-show="route === 'my-work'" :enabled="hasWorkItemApi" :can-choose-project="hasProjectApi" :access-token="accessToken ?? ''" :selection="selectedProject" @choose-project="navigate('projects')" @open="openAssigned" @session-expired="emit('session-expired')" @scope-denied="clearRevokedProject" />
         <ProjectWorkspace v-if="hasProjectApi" v-show="route === 'projects'" :key="scopeEpoch" :access-token="accessToken ?? ''" :allow-selection="canSwitchProject" :active="route === 'projects'" discover-tenants @select="selectProject" @session-expired="emit('session-expired')" />
-        <RequirementWorkspace v-if="hasRequirementApi" v-show="route === 'requirements' && !!selectedProject" :key="scopeEpoch" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :manual-decomposition-enabled="hasWorkItemApi && capabilities.has('requirement-work-item-link')" :active="route === 'requirements' && !!selectedProject" compact @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @tasks-may-have-changed="workItemWorkspace?.notifyExternalTasks($event)" />
+        <RequirementWorkspace v-if="hasRequirementApi" v-show="route === 'requirements' && !!selectedProject" :key="scopeEpoch" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :manual-decomposition-enabled="hasWorkItemApi && capabilities.has('requirement-work-item-link')" :active="route === 'requirements' && !!selectedProject" compact @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @tasks-may-have-changed="workItemWorkspace?.notifyExternalTasks($event)" @open-work-item="openRequirementWorkItem" />
         <WorkItemWorkspace v-if="hasWorkItemApi" v-show="route === 'work-items' && !!selectedProject" :key="scopeEpoch" ref="workItemWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :requirement-links-enabled="capabilities.has('requirement-work-item-link')" :time-enabled="capabilities.has('time-entry-api')" :active="route === 'work-items' && !!selectedProject" compact @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" />
         <AiWorkspace v-if="hasAi" v-show="route === 'ai' && !!selectedProject" :key="scopeEpoch" ref="aiWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" @session-expired="emit('session-expired')" />
         <section v-if="!selectedProject && ((route === 'requirements' && hasRequirementApi) || (route === 'work-items' && hasWorkItemApi) || (route === 'ai' && hasAi))" class="content-panel personal-empty"><div><h2>先选择一个项目</h2><p>选择项目后，可以查看对应的工作内容。</p></div><button v-if="hasProjectApi" class="button button-primary" type="button" @click="navigate('projects')">选择项目</button></section>

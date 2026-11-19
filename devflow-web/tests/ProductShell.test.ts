@@ -18,6 +18,35 @@ function stubFetch(mock: (...args: any[]) => any): void {
   }))
 }
 describe('personal-first navigation', () => {
+ it('opens a linked work item from requirement details', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '实现核验接口', status: 'TODO', type: 'TASK', version: 1 }
+  const requirement = { id: 'r1', version: 2, title: '身份核验', description: '需求说明' }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/v1/my/tenants') return ok(orgs)
+    if (url.endsWith('/my-permissions')) return ok(['VIEW', 'UPDATE_WORK_ITEM'])
+    if (url.includes('/projects/page?')) return ok({ items: [{ project: { localId: 'p' }, name: '项目' }], nextCursor: null })
+    if (url.endsWith('/work-items/mine')) return ok({ items: [], nextCursor: null })
+    if (url.endsWith('/requirements/r1/versions/2')) return ok(requirement)
+    if (url.includes('/requirements/r1/work-items')) return ok({ items: [{ item, requirementVersion: 1 }], nextCursor: null })
+    if (url.endsWith('/requirements')) return ok([requirement])
+    if (url.endsWith('/work-items/i1/details')) return ok({ version: 1, details: { description: '接口实现', reproduction: '', expected: '', actual: '' } })
+    if (url.endsWith('/work-items/i1')) return ok(item)
+    throw new Error(`unexpected ${url}`)
+  }))
+  render(ProductShell, { props: base })
+  await fireEvent.click(within(screen.getByRole('navigation', { name: '工作空间导航' })).getByRole('link', { name: '项目' }))
+  await waitFor(() => expect(screen.getByLabelText('选择所属组织')).toHaveValue('t'))
+  await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 项目' }))
+  await waitFor(() => expect(location.hash).toBe('#/my-work'))
+  await fireEvent.click(screen.getByRole('link', { name: '需求' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 身份核验' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看关联工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '打开工作项 实现核验接口' }))
+  expect(await screen.findByRole('dialog', { name: '实现核验接口' })).toBeVisible()
+  expect(location.hash).toBe('#/work-items')
+ })
  it('passes a reauthentication request from a work-item draft to the application', async () => {
   const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', type: 'TASK', version: 1 }
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })

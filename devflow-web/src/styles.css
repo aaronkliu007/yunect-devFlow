@@ -359,6 +359,10 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .requirement-search button { flex: none; }
 .requirement-list-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin: .8rem 0; }
 .requirement-list-filters label { flex: 0 1 260px; min-width: 0; }
+.requirement-linked-list { list-style: none; margin: .75rem 0; padding: 0; }
+.requirement-linked-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .6rem 0; border-bottom: 1px solid #e4ebf3; }
+.requirement-linked-list li button { min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.requirement-linked-list li span { color: #61728a; font-size: .875rem; }
 .workspace-history li > button { flex: none; white-space: nowrap; }
 .workspace-history li.work-item-row { display: block; }
 .work-item-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }

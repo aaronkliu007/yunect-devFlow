@@ -494,6 +494,11 @@ class SecureWorkflowTest {
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
                     mvc.perform(get(path + "/" + childId + "/requirement-link").header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.link.requirementVersion").value(2));
+                    mvc.perform(get(requirements + "/" + requirementId + "/work-items").header("Authorization", "Bearer " + signedToken()))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(childId))
+                            .andExpect(jsonPath("$.result.items[0].requirementVersion").value(2));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/" + requirementId + "/work-items").header("Authorization", "Bearer " + signedToken("bob")))
+                            .andExpect(status().isForbidden());
                     mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content(batch.replace("\"requirementVersion\":2", "\"requirementVersion\":1")))
                             .andExpect(status().isConflict());

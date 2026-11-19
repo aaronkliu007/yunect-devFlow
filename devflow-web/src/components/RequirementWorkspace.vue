@@ -8,8 +8,11 @@ const props = defineProps<{ accessToken: string; selection?: ProjectSelection | 
 const createOpen = ref(false)
 const detail = ref<Requirement | null>(null)
 let detailOpener: HTMLElement | null = null
-const emit = defineEmits<{ 'session-expired': []; 'login-requested': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }] }>()
+const emit = defineEmits<{ 'session-expired': []; 'login-requested': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }]; 'open-work-item': [id: string] }>()
 type Requirement = { id: string; version: number; title: string; description: string }
+type LinkedItem = { item: { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'; type: 'TASK' | 'DEFECT' }; requirementVersion: number }
+const linkedItems = ref<LinkedItem[] | null>(null); const linkedCursor = ref<string | null>(null)
+const linkedStatus: Record<LinkedItem['item']['status'], string> = { TODO: '待处理', IN_PROGRESS: '进行中', BLOCKED: '已阻塞', DONE: '已完成' }
 const tenant = ref(''); const project = ref(''); const title = ref(''); const description = ref('')
 const editing = ref<Requirement | null>(null); const requestId = ref<string | null>(null)
 const decomposing = ref<Requirement | null>(null)
@@ -28,7 +31,7 @@ const canDecompose = computed(() => !!props.manualDecompositionEnabled && (!prop
 const dirty = computed(() => !!requestId.value || !!editing.value || !!decomposing.value || !!title.value.trim() || !!description.value.trim())
 const changed = computed(() => !!editing.value && (title.value !== editing.value.title || description.value !== editing.value.description))
 defineExpose({ canSwitchProject: () => !busy.value && !dirty.value })
-function clearHistory(): void { versions.value = null; historyId.value = null; historyBefore.value = null; latest.value = null }
+function clearHistory(): void { versions.value = null; historyId.value = null; historyBefore.value = null; latest.value = null; linkedItems.value = null; linkedCursor.value = null }
 watch([tenant, project], () => { items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; clearHistory(); detail.value = null; detailOpener = null })
 watch([title, description], () => { previewing.value = false })
 watch(() => props.selection, value => {
@@ -157,13 +160,26 @@ async function showDetail(item: Requirement, opener: HTMLElement): Promise<void>
   try {
     const result = await workflowRequest<Requirement>(token, `${requestPath}/${encodeURIComponent(item.id)}/versions/${item.version}`)
     if (props.accessToken !== token || path.value !== requestPath) return
-    detailOpener = opener; detail.value = result
+    detailOpener = opener; linkedItems.value = null; linkedCursor.value = null; detail.value = result
     await nextTick(); document.querySelector<HTMLButtonElement>('.requirement-detail .detail-close')?.focus()
   } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) }
   finally { busy.value = false }
 }
+async function loadLinkedItems(more = false): Promise<void> {
+  if (!canQuery.value || !detail.value || (more && !linkedCursor.value)) return
+  const token = props.accessToken; const requestPath = path.value; const id = detail.value.id; const cursor = more ? linkedCursor.value : null
+  const query = new URLSearchParams(); if (cursor) query.set('after', cursor)
+  busy.value = true; error.value = ''
+  try {
+    const page = await workflowRequest<{ items: LinkedItem[]; nextCursor: string | null }>(token, `${requestPath}/${encodeURIComponent(id)}/work-items?${query}`)
+    if (props.accessToken !== token || path.value !== requestPath || detail.value?.id !== id) return
+    linkedItems.value = more ? [...(linkedItems.value ?? []), ...page.items] : page.items
+    linkedCursor.value = page.nextCursor
+  } catch (cause) { if (props.accessToken === token && path.value === requestPath && detail.value?.id === id) failed(cause) }
+  finally { busy.value = false }
+}
 function closeDetail(): void {
-  detail.value = null
+  detail.value = null; linkedItems.value = null; linkedCursor.value = null
   const opener = detailOpener; detailOpener = null
   if (opener?.isConnected) void nextTick(() => opener.focus())
 }
@@ -200,6 +216,7 @@ function trapDetailFocus(event: KeyboardEvent): void {
         <section class="workspace-form detail-panel requirement-detail" role="dialog" aria-modal="true" :aria-label="detail.title">
           <div class="detail-panel-header"><div><span class="workspace-meta">需求 · 第 {{ detail.version }} 版</span><h2>{{ detail.title }}</h2></div><button class="detail-close" type="button" aria-label="关闭需求详情" @click="closeDetail">×</button></div>
           <div><strong>需求描述</strong><p class="requirement-detail-description">{{ detail.description || '暂无描述' }}</p></div>
+          <section v-if="manualDecompositionEnabled" class="requirement-linked" aria-label="关联工作项"><div class="section-heading"><strong>关联工作项</strong><button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLinkedItems()">{{ linkedItems ? '刷新关联工作项' : '查看关联工作项' }}</button></div><p v-if="linkedItems && !linkedItems.length">暂无关联工作项。</p><ul v-if="linkedItems?.length" class="requirement-linked-list"><li v-for="entry in linkedItems" :key="entry.item.id.value"><button class="record-title-button" type="button" :aria-label="`打开工作项 ${entry.item.title}`" :title="entry.item.title" :disabled="busy" @click="emit('open-work-item', entry.item.id.value)">{{ entry.item.title }}</button><span>{{ linkedStatus[entry.item.status] }} · 关联需求第 {{ entry.requirementVersion }} 版</span></li></ul><button v-if="linkedCursor" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLinkedItems(true)">加载更多关联工作项</button></section>
         </section>
       </div>
       <div v-if="versions" class="workspace-history"><p>需求版本</p><ul><li v-for="version in versions" :key="version.version"><span><strong>第 {{ version.version }} 版 · {{ version.title }}</strong><br />{{ version.description }}</span></li></ul><button v-if="historyBefore" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="loadOlderVersions">加载更早版本</button></div>

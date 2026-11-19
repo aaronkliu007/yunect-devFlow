@@ -17,6 +17,37 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void pagesLinkedWorkItemsWithinProjectAndRechecksAccess() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "linked-items", true); var tenant = new TenantId("linked-items");
+        var project = new ProjectRef(tenant, "p"); var other = new ProjectRef(tenant, "other");
+        var context = new TrustedRequestContext(actor, tenant, "r");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        access.grant(actor, other, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access, (subject, scope) -> true, (a, p, id, version) -> {});
+        var requirement = UUID.randomUUID();
+        for (int i = 1; i <= 3; i++) {
+            var id = new WorkItemId(new UUID(2, i));
+            service.create(context, id, new CreateWorkItemCommand(project, "任务" + i));
+            service.linkRequirement(context, project, id, 1, requirement, i);
+        }
+        var foreign = service.create(context, new CreateWorkItemCommand(other, "其他项目"));
+        service.linkRequirement(context, other, foreign.id(), 1, requirement, 1);
+        var first = service.linkedWorkItems(context, project, requirement, null, 2);
+        assertEquals(2, first.items().size());
+        assertEquals(1, first.items().getFirst().requirementVersion());
+        var last = service.linkedWorkItems(context, project, requirement, first.nextCursor(), 2);
+        assertEquals(1, last.items().size()); assertEquals(3, last.items().getFirst().requirementVersion());
+        assertNull(last.nextCursor());
+        service.unlinkRequirement(context, project, new WorkItemId(new UUID(2, 1)), 2);
+        assertEquals(2, service.linkedWorkItems(context, project, requirement, null, 10).items().size());
+        assertThrows(IllegalArgumentException.class, () -> service.linkedWorkItems(context, project, requirement, null, 101));
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.linkedWorkItems(context, project, requirement, first.nextCursor(), 2));
+    }
+
     @Test void blockingRequiresAReasonAndKeepsAnAuditableHistory() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);

@@ -9,7 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-@RestControllerAdvice(assignableTypes = {WorkItemController.class, WorkItemRequirementLinkController.class, ManualDecompositionController.class, TimeEntryController.class})
+@RestControllerAdvice(assignableTypes = {WorkItemController.class, WorkItemRequirementLinkController.class, RequirementWorkItemsController.class, ManualDecompositionController.class, TimeEntryController.class})
 public final class WorkItemExceptionHandler {
     @ExceptionHandler({ProjectAccessDeniedException.class, TenantAccessDeniedException.class, SecurityException.class})
     ResponseEntity<Void> denied() { return ResponseEntity.status(HttpStatus.FORBIDDEN).build(); }

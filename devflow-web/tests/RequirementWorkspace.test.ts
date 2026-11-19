@@ -4,6 +4,39 @@ import RequirementWorkspace from '../src/components/RequirementWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('shows linked work items with their pinned requirement version and opens a selected item', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const requirement = { id: 'r1', version: 3, title: '身份核验', description: '验收条件' }
+  const linked = { item: { id: { value: 'i1' }, title: '实现核验接口', status: 'IN_PROGRESS', type: 'TASK' }, requirementVersion: 2 }
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok([requirement])).mockResolvedValueOnce(ok(requirement)).mockResolvedValueOnce(ok({ items: [linked], nextCursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const view = render(RequirementWorkspace, { props: { accessToken: 'token', manualDecompositionEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW'] }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 身份核验' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看关联工作项' }))
+  expect(await screen.findByText(/关联需求第 2 版/)).toBeVisible()
+  await fireEvent.click(screen.getByRole('button', { name: '打开工作项 实现核验接口' }))
+  expect(view.emitted()['open-work-item']?.[0]).toEqual(['i1'])
+  expect(fetchMock.mock.calls[2]?.[0]).toContain('/requirements/r1/work-items')
+})
+
+it('loads linked work items page by page and removes them on permission revocation', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const requirement = { id: 'r1', version: 3, title: '身份核验', description: '' }
+  const linked = (id: string) => ({ item: { id: { value: id }, title: `任务 ${id}`, status: 'TODO', type: 'TASK' }, requirementVersion: 1 })
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok([requirement])).mockResolvedValueOnce(ok(requirement))
+    .mockResolvedValueOnce(ok({ items: [linked('i1')], nextCursor: 'i1' })).mockResolvedValueOnce(ok({ items: [linked('i2')], nextCursor: 'i2' })).mockResolvedValueOnce({ ok: false, status: 403 })
+  vi.stubGlobal('fetch', fetchMock)
+  render(RequirementWorkspace, { props: { accessToken: 'token', manualDecompositionEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 身份核验' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看关联工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '加载更多关联工作项' }))
+  expect(await screen.findByText('任务 i2')).toBeVisible()
+  expect(fetchMock.mock.calls[3]?.[0]).toContain('after=i1')
+  await fireEvent.click(screen.getByRole('button', { name: '加载更多关联工作项' }))
+  await waitFor(() => expect(screen.queryByText('任务 i2')).not.toBeInTheDocument())
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
 it('searches the full requirement list and keeps the applied keyword while paging', async () => {
   const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const fetchMock = vi.fn().mockResolvedValueOnce(ok([{ id: 'r0', version: 1, title: '其他需求', description: '' }]))
