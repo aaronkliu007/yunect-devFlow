@@ -42,31 +42,31 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         if (command.title().length() > 255 || command.title().getBytes(StandardCharsets.UTF_8).length > 1020)
             throw new IllegalArgumentException("title too long");
         try {
-            jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,creator_issuer,creator_subject,created_at) VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6))", id.value().toString(), command.project().tenantId().value(),
-                    command.project().localId(), command.title(), context.subject().issuer(), context.subject().subject());
+            jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,creator_issuer,creator_subject,item_type,created_at) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", id.value().toString(), command.project().tenantId().value(),
+                    command.project().localId(), command.title(), context.subject().issuer(), context.subject().subject(), command.type().name());
         } catch (DuplicateKeyException duplicate) {
-            record Existing(boolean same, WorkItemStatus status, long version, String issuer, String subject) {}
-            var same = jdbc.query("SELECT tenant_id,project_id,title,creator_issuer,creator_subject,status,version,assignee_issuer,assignee_subject FROM work_items WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?", (rs, n) -> new Existing(
+            record Existing(boolean same, WorkItemStatus status, long version, String issuer, String subject, WorkItemType type) {}
+            var same = jdbc.query("SELECT tenant_id,project_id,title,creator_issuer,creator_subject,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?", (rs, n) -> new Existing(
                     command.project().tenantId().value().equals(rs.getString(1)) && command.project().localId().equals(rs.getString(2))
                     && command.title().equals(rs.getString(3)) && context.subject().issuer().equals(rs.getString(4))
-                    && context.subject().subject().equals(rs.getString(5)), WorkItemStatus.valueOf(rs.getString(6)), rs.getLong(7), rs.getString(8), rs.getString(9)), id.value().toString(), command.project().tenantId().value(), command.project().localId());
+                    && context.subject().subject().equals(rs.getString(5)) && command.type().name().equals(rs.getString(10)), WorkItemStatus.valueOf(rs.getString(6)), rs.getLong(7), rs.getString(8), rs.getString(9), WorkItemType.valueOf(rs.getString(10))), id.value().toString(), command.project().tenantId().value(), command.project().localId());
             if (same.size() != 1 || !same.getFirst().same()) throw new WorkItemConflictException();
-            return new WorkItemView(id, command.project(), command.title(), same.getFirst().status(), same.getFirst().version(), same.getFirst().issuer(), same.getFirst().subject());
+            return new WorkItemView(id, command.project(), command.title(), same.getFirst().status(), same.getFirst().version(), same.getFirst().issuer(), same.getFirst().subject(), same.getFirst().type());
         }
-        return new WorkItemView(id, command.project(), command.title());
+        return new WorkItemView(id, command.project(), command.title(), WorkItemStatus.TODO, 1, null, null, command.type());
     }
     @Override public List<WorkItemView> list(TrustedRequestContext context, ProjectRef project) {
         access.requireAccess(context, project, ProjectAction.VIEW);
-        return jdbc.query("SELECT id,title,status,version,assignee_issuer,assignee_subject FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? ORDER BY created_at DESC,id DESC LIMIT 100",
-                (rs, n) -> new WorkItemView(new WorkItemId(UUID.fromString(rs.getString(1))), project, rs.getString(2), WorkItemStatus.valueOf(rs.getString(3)), rs.getLong(4), rs.getString(5), rs.getString(6)), project.tenantId().value(), project.localId());
+        return jdbc.query("SELECT id,title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? ORDER BY created_at DESC,id DESC LIMIT 100",
+                (rs, n) -> new WorkItemView(new WorkItemId(UUID.fromString(rs.getString(1))), project, rs.getString(2), WorkItemStatus.valueOf(rs.getString(3)), rs.getLong(4), rs.getString(5), rs.getString(6), WorkItemType.valueOf(rs.getString(7))), project.tenantId().value(), project.localId());
     }
     @Override public WorkItemView transition(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, WorkItemStatus next) {
         Objects.requireNonNull(next); Objects.requireNonNull(id);
         if (expectedVersion < 1) throw new IllegalArgumentException("invalid version");
         access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
         return transactions.execute(tx -> {
-            var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?",
-                    (rs, n) -> new WorkItemView(id, project, rs.getString(1), WorkItemStatus.valueOf(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5)),
+            var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?",
+                    (rs, n) -> new WorkItemView(id, project, rs.getString(1), WorkItemStatus.valueOf(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5), WorkItemType.valueOf(rs.getString(6))),
                     project.tenantId().value(), project.localId(), id.value().toString());
             if (rows.isEmpty()) throw new IllegalArgumentException("work item not found");
             var previous = rows.getFirst();
@@ -78,7 +78,7 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
             if (changed != 1) throw new WorkItemConflictException();
             jdbc.update("INSERT INTO work_item_history VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", project.tenantId().value(), project.localId(),
                     id.value().toString(), version, previous.status().name(), next.name(), context.subject().issuer(), context.subject().subject());
-            return new WorkItemView(id, project, previous.title(), next, version, previous.assigneeIssuer(), previous.assigneeSubject());
+            return new WorkItemView(id, project, previous.title(), next, version, previous.assigneeIssuer(), previous.assigneeSubject(), previous.type());
         });
     }
     @Override public WorkItemView assign(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, SubjectRef assignee) {
@@ -88,8 +88,8 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         if (assignee != null && (!assignee.active() || assignee.issuer().length() > 255 || assignee.subject().length() > 255 || !eligibility.canView(assignee, project)))
             throw new IllegalArgumentException("assignee unavailable");
         return transactions.execute(tx -> {
-            var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=? FOR UPDATE",
-                    (rs,n) -> new WorkItemView(id, project, rs.getString(1), WorkItemStatus.valueOf(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5)),
+            var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=? FOR UPDATE",
+                    (rs,n) -> new WorkItemView(id, project, rs.getString(1), WorkItemStatus.valueOf(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5), WorkItemType.valueOf(rs.getString(6))),
                     project.tenantId().value(), project.localId(), id.value().toString());
             if (rows.isEmpty()) throw new IllegalArgumentException("work item not found");
             var old = rows.getFirst();
@@ -101,7 +101,7 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
             long version = Math.addExact(expectedVersion, 1);
             jdbc.update("UPDATE work_items SET assignee_issuer=?,assignee_subject=?,version=? WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=? AND version=?", issuer, subject, version, project.tenantId().value(), project.localId(), id.value().toString(), expectedVersion);
             jdbc.update("INSERT INTO work_item_assignment_history VALUES (?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", project.tenantId().value(), project.localId(), id.value().toString(), version, old.assigneeIssuer(), old.assigneeSubject(), issuer, subject, context.subject().issuer(), context.subject().subject());
-            return new WorkItemView(id, project, old.title(), old.status(), version, issuer, subject);
+            return new WorkItemView(id, project, old.title(), old.status(), version, issuer, subject, old.type());
         });
     }
     @Override public List<WorkItemAssignmentEntry> assignmentHistory(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
@@ -125,8 +125,8 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         Objects.requireNonNull(id); Objects.requireNonNull(project);
         if (expectedVersion < 1) throw new IllegalArgumentException("invalid version");
         return transactions.execute(tx -> {
-            var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=? FOR UPDATE",
-                    (rs,n) -> new WorkItemView(id, project, rs.getString(1), WorkItemStatus.valueOf(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5)), project.tenantId().value(), project.localId(), id.value().toString());
+            var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=? FOR UPDATE",
+                    (rs,n) -> new WorkItemView(id, project, rs.getString(1), WorkItemStatus.valueOf(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5), WorkItemType.valueOf(rs.getString(6))), project.tenantId().value(), project.localId(), id.value().toString());
             if (rows.isEmpty()) throw new IllegalArgumentException("work item not found");
             var item = rows.getFirst();
             if (item.version() != expectedVersion) throw new WorkItemConflictException();
@@ -140,7 +140,7 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
             if (next != null) jdbc.update("INSERT INTO work_item_requirement_links VALUES (?,?,?,?,?)", project.tenantId().value(), project.localId(), id.value().toString(), next.requirementId().toString(), next.requirementVersion());
             jdbc.update("INSERT INTO work_item_requirement_link_history VALUES (?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", project.tenantId().value(), project.localId(), id.value().toString(), version,
                     old == null ? null : old.requirementId().toString(), old == null ? null : old.requirementVersion(), next == null ? null : next.requirementId().toString(), next == null ? null : next.requirementVersion(), context.subject().issuer(), context.subject().subject());
-            return new WorkItemView(id, project, item.title(), item.status(), version, item.assigneeIssuer(), item.assigneeSubject());
+            return new WorkItemView(id, project, item.title(), item.status(), version, item.assigneeIssuer(), item.assigneeSubject(), item.type());
         });
     }
     @Override public WorkItemRequirementLink requirementLink(TrustedRequestContext context, ProjectRef project, WorkItemId id) {

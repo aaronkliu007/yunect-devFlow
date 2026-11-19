@@ -30,7 +30,7 @@ public final class InMemoryWorkItemCommandService implements WorkItemCommandServ
         var created = new WorkItemView(
                 new WorkItemId(UUID.randomUUID()),
                 command.project(),
-                command.title());
+                command.title(), com.yunect.devflow.workitem.api.WorkItemStatus.TODO, 1, null, null, command.type());
         workItems.put(created.id(), created);
         return created;
     }

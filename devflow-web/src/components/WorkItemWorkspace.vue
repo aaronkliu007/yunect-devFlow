@@ -6,7 +6,8 @@ import type { ProjectSelection } from '../types'
 const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; requirementLinksEnabled?: boolean }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 type Status = 'TODO' | 'IN_PROGRESS' | 'DONE'
-type Item = { id: { value: string }; title: string; status: Status; version: number; assigneeIssuer?: string | null; assigneeSubject?: string | null }
+type ItemType = 'TASK' | 'DEFECT'
+type Item = { id: { value: string }; title: string; status: Status; version: number; type?: ItemType; assigneeIssuer?: string | null; assigneeSubject?: string | null }
 type Event = { version: number; from: Status; to: Status; actorSubject: string; occurredAt: string }
 type AssignmentEvent = { version: number; oldSubject: string | null; newSubject: string | null; actorSubject: string; occurredAt: string }
 type RequirementChoice = { id: string; version: number; title: string }
@@ -15,6 +16,7 @@ type LinkEvent = { version: number; oldRequirementId: string | null; oldRequirem
 const tenant = ref('')
 const project = ref('')
 const title = ref('')
+const itemType = ref<ItemType>('TASK'); const typeFilter = ref<'ALL' | ItemType>('ALL')
 const requestId = ref<string | null>(null)
 const items = ref<Item[] | null>(null)
 const busy = ref(false)
@@ -33,6 +35,7 @@ const path = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.t
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value)
 const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
+const filteredItems = computed(() => items.value?.filter(item => typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value) ?? [])
 defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value })
 watch([tenant, project], () => { items.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null })
 watch(() => props.selection, value => {
@@ -58,8 +61,8 @@ async function create(): Promise<void> {
   busy.value = true; error.value = ''; notice.value = ''
   requestId.value ??= crypto.randomUUID()
   try {
-    await workflowRequest<Item>(props.accessToken, path.value, 'POST', { id: requestId.value, title: title.value })
-    requestId.value = null; title.value = ''; notice.value = '工作项已创建'
+    await workflowRequest<Item>(props.accessToken, path.value, 'POST', { id: requestId.value, title: title.value, type: itemType.value })
+    requestId.value = null; title.value = ''; itemType.value = 'TASK'; notice.value = '工作项已创建'
     try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value) }
     catch (cause) { failed(cause) }
   } catch (cause) {
@@ -177,6 +180,7 @@ async function showLinkHistory(item: Item): Promise<void> {
         <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId" required /></label>
         <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId" required /></label>
       </div>
+      <label v-if="canCreate">工作项类型<select v-model="itemType" aria-label="工作项类型" :disabled="busy || !!requestId"><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
       <label v-if="canCreate">工作项标题<input v-model="title" aria-label="工作项标题" :disabled="busy || !!requestId" maxlength="255" required /></label>
       <div class="review-actions">
         <button v-if="canCreate" class="button button-primary" type="submit" :disabled="!canQuery || !title.trim()">{{ busy ? '处理中…' : requestId ? '重试创建' : '创建工作项' }}</button>
@@ -188,9 +192,10 @@ async function showLinkHistory(item: Item): Promise<void> {
     <p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
     <div v-if="items" class="workspace-history" aria-label="工作项列表">
       <p>最近 100 条工作项</p>
-      <p v-if="!items.length">当前项目暂无工作项。</p>
-      <ul v-else><li v-for="item in items" :key="item.id.value" class="work-item-row">
-        <div class="work-item-main"><strong>{{ item.title }}</strong><span class="count-chip">{{ statusLabel(item.status) }}</span><span :title="item.assigneeIssuer ?? ''">负责人：{{ item.assigneeSubject ?? '未分派' }}</span></div>
+      <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!assigningId || !!linkingId"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
+      <p v-if="!items.length">当前项目暂无工作项。</p><p v-else-if="!filteredItems.length">已加载的工作项中没有匹配类型。</p>
+      <ul v-else><li v-for="item in filteredItems" :key="item.id.value" class="work-item-row">
+        <div class="work-item-main"><strong>{{ item.title }}</strong><span class="count-chip">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><span class="count-chip">{{ statusLabel(item.status) }}</span><span :title="item.assigneeIssuer ?? ''">负责人：{{ item.assigneeSubject ?? '未分派' }}</span></div>
         <div class="work-item-buttons">
           <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
           <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId" :aria-label="`分派负责人 ${item.title}`" @click="editAssignee(item)">分派负责人</button>

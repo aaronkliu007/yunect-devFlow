@@ -4,6 +4,22 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('creates a defect and filters the currently loaded work items by type', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const fetchMock = vi.fn().mockResolvedValueOnce(respond({ id: { value: 'i1' }, title: '保存失败', type: 'DEFECT', status: 'TODO', version: 1 }))
+    .mockResolvedValueOnce(respond([{ id: { value: 'i1' }, title: '保存失败', type: 'DEFECT', status: 'TODO', version: 1 }, { id: { value: 'i2' }, title: '交付任务', type: 'TASK', status: 'TODO', version: 1 }]))
+  vi.stubGlobal('fetch', fetchMock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.update(screen.getByLabelText('工作项类型'), 'DEFECT')
+  await fireEvent.update(screen.getByLabelText('工作项标题'), '保存失败')
+  await fireEvent.click(screen.getByRole('button', { name: '创建工作项' }))
+  expect(await screen.findByText('保存失败')).toBeVisible()
+  expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body as string).type).toBe('DEFECT')
+  await fireEvent.update(screen.getByLabelText('筛选工作项类型'), 'DEFECT')
+  expect(screen.getByText('保存失败')).toBeVisible()
+  expect(screen.queryByText('交付任务')).not.toBeInTheDocument()
+})
+
 it('links a work item to a selected project requirement version without AI', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const item = { id: { value: 'i1' }, title: '实施事项', status: 'TODO', version: 1 }

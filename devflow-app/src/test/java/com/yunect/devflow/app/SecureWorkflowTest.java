@@ -266,7 +266,13 @@ class SecureWorkflowTest {
                     String path = "/api/v1/tenants/work-without-requirement/projects/p/work-items";
                     String id = UUID.randomUUID().toString();
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"id\":\"" + id + "\",\"title\":\"独立工作项\"}")).andExpect(status().isOk());
+                            .content("{\"id\":\"" + id + "\",\"title\":\"独立工作项\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.type").value("TASK"));
+                    String defectId = UUID.randomUUID().toString();
+                    String defect = "{\"id\":\"" + defectId + "\",\"title\":\"保存失败\",\"type\":\"DEFECT\"}";
+                    mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(defect))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.type").value("DEFECT"));
+                    mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(defect.replace("DEFECT", "TASK")))
+                            .andExpect(status().isConflict());
                     mvc.perform(get(path + "/" + id + "/requirement-link").header("Authorization", "Bearer " + signedToken())).andExpect(status().isNotFound());
                 });
     }

@@ -17,6 +17,23 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void itemTypeSurvivesRetriesAndStatusUpdates() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var person = new SubjectRef("issuer", "developer", true); var tenant = new TenantId("types");
+        var project = new ProjectRef(tenant, "project"); var context = new TrustedRequestContext(person, tenant, "r");
+        access.grant(person, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access); var id = new WorkItemId(UUID.randomUUID());
+        var defect = service.create(context, id, new CreateWorkItemCommand(project, "按钮不能保存", WorkItemType.DEFECT));
+        assertEquals(WorkItemType.DEFECT, defect.type());
+        assertEquals(defect, service.create(context, id, new CreateWorkItemCommand(project, "按钮不能保存", WorkItemType.DEFECT)));
+        assertThrows(WorkItemConflictException.class, () -> service.create(context, id, new CreateWorkItemCommand(project, "按钮不能保存", WorkItemType.TASK)));
+        assertEquals(WorkItemType.DEFECT, service.transition(context, project, id, 1, WorkItemStatus.IN_PROGRESS).type());
+        assertEquals(WorkItemType.DEFECT, service.list(context, project).getFirst().type());
+        assertEquals(WorkItemType.TASK, service.create(context, new CreateWorkItemCommand(project, "旧客户端任务")).type());
+    }
+
     @Test void requirementLinksAreVerifiedVersionedAndAudited() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);
@@ -28,10 +45,11 @@ class JdbcWorkItemServiceTest {
         UUID requirement = UUID.randomUUID();
         var service = new JdbcWorkItemService(ds, access, (person, scope) -> false,
                 (who, scope, id, version) -> { if (!scope.equals(project) || !id.equals(requirement) || version != 1) throw new IllegalArgumentException("unavailable"); });
-        var item = service.create(context, new CreateWorkItemCommand(project, "实施事项"));
+        var item = service.create(context, new CreateWorkItemCommand(project, "实施事项", WorkItemType.DEFECT));
         assertThrows(IllegalArgumentException.class, () -> service.linkRequirement(context, project, item.id(), 1, UUID.randomUUID(), 1));
         var linked = service.linkRequirement(context, project, item.id(), 1, requirement, 1);
         assertEquals(2, linked.version());
+        assertEquals(WorkItemType.DEFECT, linked.type());
         assertEquals(requirement, service.requirementLink(context, project, item.id()).requirementId());
         assertThrows(WorkItemConflictException.class, () -> service.unlinkRequirement(context, project, item.id(), 1));
         var unlinked = service.unlinkRequirement(context, project, item.id(), 2);
@@ -53,10 +71,11 @@ class JdbcWorkItemServiceTest {
         var context = new TrustedRequestContext(actor, tenant, "request");
         access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
         var service = new JdbcWorkItemService(ds, access, (person, scope) -> person.equals(target) && scope.equals(project));
-        var item = service.create(context, new CreateWorkItemCommand(project, "分派测试"));
+        var item = service.create(context, new CreateWorkItemCommand(project, "分派测试", WorkItemType.DEFECT));
         assertThrows(IllegalArgumentException.class, () -> service.assign(context, project, item.id(), 1, new SubjectRef("issuer", "outsider", true)));
         var assigned = service.assign(context, project, item.id(), 1, target);
         assertEquals(2, assigned.version());
+        assertEquals(WorkItemType.DEFECT, assigned.type());
         assertEquals("developer", assigned.assigneeSubject());
         assertEquals("developer", service.list(context, project).getFirst().assigneeSubject());
         assertThrows(WorkItemConflictException.class, () -> service.assign(context, project, item.id(), 1, null));

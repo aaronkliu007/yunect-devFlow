@@ -23,7 +23,7 @@ public final class WorkItemController {
     public WorkItemController(ProjectContextFactory contexts, IdempotentWorkItemCommandService commands, WorkItemQueryService queries, WorkItemStatusService statuses, WorkItemAssignmentService assignments) {
         this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses; this.assignments = assignments;
     }
-    public record CreateInput(UUID id, String title) {}
+    public record CreateInput(UUID id, String title, WorkItemType type) {}
     public record TransitionInput(long expectedVersion, WorkItemStatus status) {}
     public record AssignmentInput(long expectedVersion, String issuer, String subject) {}
     @PostMapping public ApiResponse<WorkItemView> create(JwtAuthenticationToken auth, @PathVariable String tenantId,
@@ -31,7 +31,7 @@ public final class WorkItemController {
         if (input.id() == null || input.title() == null) throw new IllegalArgumentException("id and title required");
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         var context = contexts.forProject(auth, project);
-        return ApiResponse.success(commands.create(context, new WorkItemId(input.id()), new CreateWorkItemCommand(project, input.title())));
+        return ApiResponse.success(commands.create(context, new WorkItemId(input.id()), new CreateWorkItemCommand(project, input.title(), input.type() == null ? WorkItemType.TASK : input.type())));
     }
     @GetMapping public ApiResponse<List<WorkItemView>> list(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
