@@ -274,6 +274,9 @@ class SecureWorkflowTest {
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.type").value("DEFECT"));
                     mvc.perform(get(path + "/page?type=DEFECT&limit=1").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
                             .andExpect(jsonPath("$.result.items.length()").value(1)).andExpect(jsonPath("$.result.items[0].type").value("DEFECT"));
+                    mvc.perform(get(path + "/page?type=DEFECT&status=TODO&keyword=保存").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.items.length()").value(1));
+                    mvc.perform(get(path + "/page?assigneeSubject=alex").header("Authorization", "Bearer " + signedToken())).andExpect(status().isBadRequest());
                     mvc.perform(get(path + "/page?limit=101").header("Authorization", "Bearer " + signedToken())).andExpect(status().isBadRequest());
                     mvc.perform(get(path + "/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(get(path + "/" + defectId).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk());

@@ -61,17 +61,24 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
                 (rs, n) -> new WorkItemView(new WorkItemId(UUID.fromString(rs.getString(1))), project, rs.getString(2), WorkItemStatus.valueOf(rs.getString(3)), rs.getLong(4), rs.getString(5), rs.getString(6), WorkItemType.valueOf(rs.getString(7))), project.tenantId().value(), project.localId());
     }
     @Override public WorkItemPage workItemPage(TrustedRequestContext context, ProjectRef project, WorkItemType type, UUID before, int limit) {
+        return searchWorkItems(context, project, new WorkItemFilter(type, null, null, null, null), before, limit);
+    }
+    @Override public WorkItemPage searchWorkItems(TrustedRequestContext context, ProjectRef project, WorkItemFilter criteria, UUID before, int limit) {
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid page size");
         access.requireAccess(context, project, ProjectAction.VIEW);
+        Objects.requireNonNull(criteria);
         String tenant = project.tenantId().value(), projectId = project.localId();
-        if (before != null) {
-            var valid = jdbc.query("SELECT item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?",
-                    (rs,n) -> rs.getString(1), tenant, projectId, before.toString());
-            if (valid.size() != 1 || (type != null && !type.name().equals(valid.getFirst()))) throw new IllegalArgumentException("invalid cursor");
-        }
         var args = new java.util.ArrayList<Object>(); args.add(tenant); args.add(projectId);
-        String filter = "";
-        if (type != null) { filter = " AND item_type=?"; args.add(type.name()); }
+        var filter = new StringBuilder();
+        if (criteria.type() != null) { filter.append(" AND item_type=?"); args.add(criteria.type().name()); }
+        if (criteria.status() != null) { filter.append(" AND status=?"); args.add(criteria.status().name()); }
+        if (criteria.assigneeIssuer() != null) { filter.append(" AND BINARY assignee_issuer=BINARY ? AND BINARY assignee_subject=BINARY ?"); args.add(criteria.assigneeIssuer()); args.add(criteria.assigneeSubject()); }
+        if (criteria.keyword() != null) { filter.append(" AND title LIKE ? ESCAPE '!'"); args.add("%" + criteria.keyword().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"); }
+        if (before != null) {
+            var anchorArgs = new java.util.ArrayList<Object>(args); anchorArgs.add(before.toString());
+            Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?" + filter + " AND id=?", Integer.class, anchorArgs.toArray());
+            if (count == null || count != 1) throw new IllegalArgumentException("invalid cursor");
+        }
         String position = "";
         if (before != null) {
             position = " AND (created_at,id) < (SELECT created_at,id FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?)";

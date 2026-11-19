@@ -4,6 +4,67 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('applies status, exact assignee identity and literal keyword on the server', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(respond([])).mockResolvedValueOnce(respond({ items: [{ id: { value: 'd1' }, title: '修复 100%', status: 'TODO', type: 'DEFECT', version: 1 }], nextCursor: null }))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.update(await screen.findByLabelText('工作项状态筛选'), 'TODO')
+  await fireEvent.update(screen.getByLabelText('负责人身份签发方筛选'), 'issuer-a')
+  await fireEvent.update(screen.getByLabelText('负责人账号筛选'), 'alex')
+  await fireEvent.update(screen.getByLabelText('工作项关键字'), '100%')
+  await fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
+  expect(await screen.findByText('修复 100%')).toBeVisible()
+  const url = new URL(mock.mock.calls[1]?.[0] as string, 'http://localhost')
+  expect(Object.fromEntries(url.searchParams)).toMatchObject({ status: 'TODO', assigneeIssuer: 'issuer-a', assigneeSubject: 'alex', keyword: '100%' })
+})
+
+it('does not run an ambiguous assignee filter with an incomplete identity', async () => {
+  const mock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ success: true, result: [] }) })
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.update(await screen.findByLabelText('负责人账号筛选'), 'alex')
+  await fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('同时填写')
+  expect(mock).toHaveBeenCalledTimes(1)
+})
+
+it('clears all filters and reloads the unfiltered list', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(respond([])).mockResolvedValueOnce(respond({ items: [], nextCursor: null })).mockResolvedValueOnce(respond([]))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.update(await screen.findByLabelText('工作项关键字'), '待处理')
+  await fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(screen.getByRole('button', { name: '清除筛选' })).toBeEnabled())
+  await fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(3))
+  expect(screen.getByLabelText('工作项关键字')).toHaveValue('')
+  expect(mock.mock.calls[2]?.[0]).not.toContain('/page?')
+})
+
+it('continues pagination with the applied filter when an input is edited', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(respond([]))
+    .mockResolvedValueOnce(respond({ items: [{ id: { value: 'd1' }, title: '旧关键字结果', status: 'TODO', type: 'TASK', version: 1 }], nextCursor: 'd1' }))
+    .mockResolvedValueOnce(respond({ items: [], nextCursor: null }))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.update(await screen.findByLabelText('工作项关键字'), '旧')
+  await fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
+  await screen.findByText('旧关键字结果')
+  await fireEvent.update(screen.getByLabelText('工作项关键字'), '新')
+  await fireEvent.click(screen.getByRole('button', { name: '加载更早工作项' }))
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(3))
+  const url = new URL(mock.mock.calls[2]?.[0] as string, 'http://localhost')
+  expect(url.searchParams.get('keyword')).toBe('旧')
+})
+
 it('searches the full project by type and loads older work items', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const task = { id: { value: 'task' }, title: '新任务', status: 'TODO', type: 'TASK', version: 1 }
@@ -445,7 +506,7 @@ it('reloads the latest state after a concurrent update instead of overwriting it
   await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
   await fireEvent.click(await screen.findByRole('button', { name: '开始处理 并发事项' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('已显示最新结果')
-  expect(screen.getByText('进行中')).toBeVisible()
+  expect(screen.getByRole('button', { name: '完成 并发事项' })).toBeVisible()
 })
 
 it('applies project selection only when there is no unsaved title', async () => {

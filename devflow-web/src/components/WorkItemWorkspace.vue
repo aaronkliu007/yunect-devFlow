@@ -28,6 +28,10 @@ const project = ref('')
 const title = ref('')
 const itemType = ref<ItemType>('TASK'); const typeFilter = ref<'ALL' | ItemType>('ALL')
 const appliedFilter = ref<'ALL' | ItemType>('ALL')
+type ItemFilters = { type: 'ALL' | ItemType; status: 'ALL' | Status; issuer: string; subject: string; keyword: string }
+const statusFilter = ref<'ALL' | Status>('ALL'); const issuerFilter = ref(''); const subjectFilter = ref(''); const keywordFilter = ref('')
+const appliedCriteria = ref<ItemFilters>({ type: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '' })
+const filtersPending = computed(() => statusFilter.value !== appliedCriteria.value.status || issuerFilter.value.trim() !== appliedCriteria.value.issuer || subjectFilter.value.trim() !== appliedCriteria.value.subject || keywordFilter.value.trim() !== appliedCriteria.value.keyword || typeFilter.value !== appliedCriteria.value.type)
 const requestId = ref<string | null>(null)
 const items = ref<Item[] | null>(null)
 const itemCursor = ref<string | null>(null)
@@ -91,25 +95,41 @@ async function refresh(): Promise<void> {
   catch (cause) { typeFilter.value = appliedFilter.value; failed(cause) }
   finally { busy.value = false }
 }
+function clearFilters(): void {
+  if (!canQuery.value || requestId.value || assigningId.value || linkingId.value || detailsDirty.value || planDirty.value || commentDirty.value) return
+  typeFilter.value = 'ALL'; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''
+  void refresh()
+}
 async function loadFirstItems(): Promise<void> {
-  if (typeFilter.value === 'ALL') {
+  const criteria: ItemFilters = { type: typeFilter.value, status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), keyword: keywordFilter.value.trim() }
+  if (!!criteria.issuer !== !!criteria.subject) throw new Error('筛选负责人时，请同时填写身份签发方和账号标识。')
+  if (criteria.type === 'ALL' && criteria.status === 'ALL' && !criteria.issuer && !criteria.keyword) {
     const rows = await workflowRequest<Item[]>(props.accessToken, path.value)
     items.value = rows; itemCursor.value = rows.length === 100 ? rows[rows.length - 1]!.id.value : null
   } else {
-    const page = await workflowRequest<ItemPage>(props.accessToken, `${path.value}/page?type=${encodeURIComponent(typeFilter.value)}`)
+    const page = await workflowRequest<ItemPage>(props.accessToken, `${path.value}/page?${itemFilterParams(criteria)}`)
     items.value = page.items; itemCursor.value = page.nextCursor
   }
   appliedFilter.value = typeFilter.value
+  appliedCriteria.value = criteria
+}
+function itemFilterParams(criteria: ItemFilters): string {
+  const query = new URLSearchParams()
+  if (criteria.type !== 'ALL') query.set('type', criteria.type)
+  if (criteria.status !== 'ALL') query.set('status', criteria.status)
+  if (criteria.issuer) { query.set('assigneeIssuer', criteria.issuer); query.set('assigneeSubject', criteria.subject) }
+  if (criteria.keyword) query.set('keyword', criteria.keyword)
+  return query.toString()
 }
 async function loadOlderItems(): Promise<void> {
   if (!canQuery.value || !itemCursor.value || commentDirty.value || detailsDirty.value || planDirty.value || assigningId.value || linkingId.value) return
   busy.value = true; error.value = ''
   try {
-    const type = typeFilter.value === 'ALL' ? '' : `&type=${encodeURIComponent(typeFilter.value)}`
-    const page = await workflowRequest<ItemPage>(props.accessToken, `${path.value}/page?before=${encodeURIComponent(itemCursor.value)}${type}`)
+    const filter = itemFilterParams(appliedCriteria.value)
+    const page = await workflowRequest<ItemPage>(props.accessToken, `${path.value}/page?before=${encodeURIComponent(itemCursor.value)}${filter ? `&${filter}` : ''}`)
     const known = new Set((items.value ?? []).map(item => item.id.value))
     items.value = [...(items.value ?? []), ...page.items.filter(item => !known.has(item.id.value))]; itemCursor.value = page.nextCursor
-  } catch (cause) { failed(cause) } finally { busy.value = false }
+  } catch (cause) { if (cause instanceof WorkflowError && cause.status === 400) error.value = '列表已发生变化，请重新应用筛选后再查看。'; else failed(cause) } finally { busy.value = false }
 }
 async function refreshItem(item: Item): Promise<void> {
   const updated = await workflowRequest<Item>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}`)
@@ -150,7 +170,7 @@ async function create(): Promise<void> {
   try {
     const createdType = itemType.value
     await workflowRequest<Item>(props.accessToken, path.value, 'POST', { id: requestId.value, title: title.value, type: createdType })
-    requestId.value = null; title.value = ''; itemType.value = 'TASK'; notice.value = typeFilter.value !== 'ALL' && typeFilter.value !== createdType ? '工作项已创建，当前筛选不包含该类型。' : '工作项已创建'
+    requestId.value = null; title.value = ''; itemType.value = 'TASK'; notice.value = typeFilter.value !== 'ALL' || statusFilter.value !== 'ALL' || !!issuerFilter.value.trim() || !!keywordFilter.value.trim() ? '工作项已创建，列表按当前筛选条件显示。' : '工作项已创建'
     try { await loadFirstItems() }
     catch (cause) { failed(cause) }
   } catch (cause) {
@@ -165,7 +185,7 @@ async function changeStatus(item: Item): Promise<void> {
   try {
     const updated = await workflowRequest<Item>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/status`, 'PATCH', { expectedVersion: item.version, status: nextStatus(item.status) })
     items.value = items.value?.map(value => value.id.value === updated.id.value ? updated : value) ?? []
-    historyId.value = null; notice.value = '状态已更新'
+    historyId.value = null; notice.value = appliedCriteria.value.status !== 'ALL' ? '状态已更新；筛选结果可能变化，请重新应用筛选。' : '状态已更新'
   } catch (cause) {
     if (cause instanceof WorkflowError && cause.status === 409) {
       try { await refreshItem(item); error.value = '状态已被其他人更新，已显示最新结果，请核对后操作。' }
@@ -380,7 +400,13 @@ async function showPlanHistory(item: Item): Promise<void> {
     <div v-if="recoveredDraft" class="workspace-form"><p>访问状态发生变化，未保存内容仅留在当前页面，请及时复制保存。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存草稿" readonly rows="6" /></label><div class="review-actions"><button v-if="!reauthenticationRequired" class="button button-secondary" type="button" @click="recoveredDraft = ''">清除本地草稿</button><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button></div></div>
     <div v-if="items" class="workspace-history" aria-label="工作项列表">
       <p>工作项（按创建时间从新到旧）</p>
+      <div class="workspace-form">
       <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @change="refresh"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
+      <div class="workspace-row"><label>状态<select v-model="statusFilter" aria-label="工作项状态筛选" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty"><option value="ALL">全部状态</option><option value="TODO">待处理</option><option value="IN_PROGRESS">进行中</option><option value="DONE">已完成</option></select></label><label>关键字<input v-model="keywordFilter" aria-label="工作项关键字" maxlength="120" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" /></label></div>
+      <div class="workspace-row"><label>筛选：身份签发方<input v-model="issuerFilter" aria-label="负责人身份签发方筛选" maxlength="255" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" /></label><label>筛选：负责人账号<input v-model="subjectFilter" aria-label="负责人账号筛选" maxlength="255" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" /></label></div>
+      <div class="review-actions"><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @click="refresh">应用筛选</button><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @click="clearFilters">清除筛选</button></div>
+      <p v-if="filtersPending" class="workspace-meta">筛选条件已修改，当前列表仍显示上次应用的结果。</p>
+      </div>
       <p v-if="!items.length">当前筛选条件下暂无工作项。</p><p v-else-if="!filteredItems.length">当前筛选条件下暂无工作项。</p>
       <ul v-else><li v-for="item in filteredItems" :key="item.id.value" class="work-item-row">
         <div class="work-item-main"><strong>{{ item.title }}</strong><span class="count-chip">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><span class="count-chip">{{ statusLabel(item.status) }}</span><span :title="item.assigneeIssuer ?? ''">负责人：{{ item.assigneeSubject ?? '未分派' }}</span><span v-if="planCache[item.id.value]">优先级：{{ priorityText(planCache[item.id.value]!.priority) }} · 计划：{{ planCache[item.id.value]!.startDate ?? '未定' }} 至 {{ planCache[item.id.value]!.dueDate ?? '未定' }}</span></div>

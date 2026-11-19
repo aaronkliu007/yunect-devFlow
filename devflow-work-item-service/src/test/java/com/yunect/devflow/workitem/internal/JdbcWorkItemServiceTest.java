@@ -17,6 +17,27 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void workItemFiltersApplyBeforePaginationAndUseExactIdentity() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "filter-user", true); var tenant = new TenantId("item-filter");
+        var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "r");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access, (subject, scope) -> true);
+        var wanted = service.create(context, new CreateWorkItemCommand(project, "修复 100% 保存", WorkItemType.DEFECT));
+        service.assign(context, project, wanted.id(), 1, new SubjectRef("issuer-a", "alex", true));
+        var other = service.create(context, new CreateWorkItemCommand(project, "修复 100x 保存", WorkItemType.DEFECT));
+        service.assign(context, project, other.id(), 1, new SubjectRef("issuer-b", "alex", true));
+        var filter = new WorkItemFilter(WorkItemType.DEFECT, WorkItemStatus.TODO, "issuer-a", "alex", "100%");
+        assertEquals(java.util.List.of(wanted.id()), service.searchWorkItems(context, project, filter, null, 50).items().stream().map(WorkItemView::id).toList());
+        assertTrue(service.searchWorkItems(context, project, new WorkItemFilter(null, WorkItemStatus.DONE, null, null, null), null, 50).items().isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> new WorkItemFilter(null, null, null, "alex", null));
+        assertThrows(IllegalArgumentException.class, () -> new WorkItemFilter(null, null, null, null, "x".repeat(121)));
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.searchWorkItems(context, project, filter, null, 50));
+    }
+
     @Test void workItemPagesFilterAcrossWholeProjectAndAreStable() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);
