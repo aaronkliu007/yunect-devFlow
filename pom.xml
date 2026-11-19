@@ -30,6 +30,8 @@
         <module>devflow-ai-service</module>
         <module>devflow-test-api</module>
         <module>devflow-test-service</module>
+        <module>devflow-design-api</module>
+        <module>devflow-design-service</module>
         <module>devflow-app</module>
     </modules>
 

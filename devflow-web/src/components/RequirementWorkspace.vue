@@ -3,10 +3,12 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import type { ProjectSelection } from '../types'
 import ManualDecomposition from './ManualDecomposition.vue'
+import DesignArtifacts from './DesignArtifacts.vue'
 
-const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean; compact?: boolean; active?: boolean }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean; designEnabled?: boolean; compact?: boolean; active?: boolean }>()
 const createOpen = ref(false)
 const detail = ref<Requirement | null>(null)
+const designView=ref<InstanceType<typeof DesignArtifacts>|null>(null); const detailNotice=ref(''); const designRecovery=ref(false)
 let detailOpener: HTMLElement | null = null
 const emit = defineEmits<{ 'session-expired': []; 'login-requested': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }]; 'open-work-item': [id: string] }>()
 type Requirement = { id: string; version: number; title: string; description: string }
@@ -62,7 +64,7 @@ const canEdit = computed(() => !props.selection?.permissions || props.selection.
 const canDecompose = computed(() => !!props.manualDecompositionEnabled && (!props.selection?.permissions || (props.selection.permissions.includes('CREATE_WORK_ITEM') && props.selection.permissions.includes('UPDATE_WORK_ITEM'))))
 const dirty = computed(() => !!requestId.value || !!editing.value || !!decomposing.value || !!title.value.trim() || !!description.value.trim())
 const changed = computed(() => !!editing.value && (conclusionMode.value ? !!conclusion.value.trim() : (title.value !== editing.value.title || description.value !== editing.value.description)))
-defineExpose({ canSwitchProject: () => !busy.value && !dirty.value })
+defineExpose({ canSwitchProject: () => !busy.value && !dirty.value && !recoveredDraft.value && (designView.value?.canClose() ?? true) })
 function clearHistory(): void { conclusionRecords.value = null; conclusionHistoryId.value = null; conclusionBefore.value = null; versions.value = null; historyId.value = null; historyBefore.value = null; latest.value = null; linkedItems.value = null; linkedCursor.value = null }
 watch([tenant, project], () => { items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; clearHistory(); detail.value = null; detailOpener = null })
 watch([title, description, conclusion, conclusionSource], () => { previewing.value = false })
@@ -106,7 +108,7 @@ async function loadMore(): Promise<void> {
   finally { busy.value = false }
 }
 let automaticAttempt = ''
-watch(() => props.accessToken, (token, previous) => { if (token && token !== previous && recoveredConclusion.value) { recoveredDraft.value = ''; recoveredConclusion.value = false; reauthenticationRequired.value = false } if (conclusionMode.value) { if (previous && !token && conclusion.value.trim()) { recoveredConclusion.value = true; recoveredDraft.value = JSON.stringify({ conclusion: conclusion.value, source: conclusionSource.value, requestId: conclusionRequestId.value }, null, 2) } else if (token) recoveredDraft.value = ''; clear() } items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; clearHistory(); detail.value = null; detailOpener = null; automaticAttempt = '' })
+watch(() => props.accessToken, (token, previous) => { const designCopy=previous && !token ? designView.value?.draftSnapshot() : ''; if(designCopy){recoveredDraft.value=designCopy;reauthenticationRequired.value=true;designRecovery.value=true} if(token && token!==previous && designRecovery.value){recoveredDraft.value='';reauthenticationRequired.value=false;designRecovery.value=false} if (token && token !== previous && recoveredConclusion.value) { recoveredDraft.value = ''; recoveredConclusion.value = false; reauthenticationRequired.value = false } if (conclusionMode.value) { if (previous && !token && conclusion.value.trim()) { recoveredConclusion.value = true; recoveredDraft.value = JSON.stringify({ conclusion: conclusion.value, source: conclusionSource.value, requestId: conclusionRequestId.value }, null, 2) } else if (token) recoveredDraft.value = ''; clear() } items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; clearHistory(); detail.value = null; detailOpener = null; automaticAttempt = '' })
 async function loadOnEntry(): Promise<void> {
   if (!props.active || !props.selection || !canQuery.value || items.value || dirty.value) return
   const requestPath = path.value; const token = props.accessToken
@@ -248,8 +250,15 @@ async function loadLinkedItems(more = false): Promise<void> {
   } catch (cause) { if (props.accessToken === token && path.value === requestPath && detail.value?.id === id) failed(cause) }
   finally { busy.value = false }
 }
+function designDenied(status:number,copy:string):void {
+  items.value=null;nextCursor.value=null;clearHistory();detail.value=null;detailOpener=null
+  if(copy){recoveredDraft.value=copy;reauthenticationRequired.value=status===401;designRecovery.value=true}
+  else if(status===401){emit('session-expired');return}
+  error.value=status===401 ? '登录已失效，请重新登录。' : '当前账号无权访问该项目或资料。'
+}
 function closeDetail(): void {
-  detail.value = null; linkedItems.value = null; linkedCursor.value = null
+  if (!(designView.value?.canClose() ?? true)) { detailNotice.value='请先保存或取消设计成果的修改。'; return }
+  detailNotice.value=''; detail.value = null; linkedItems.value = null; linkedCursor.value = null
   const opener = detailOpener; detailOpener = null
   if (opener?.isConnected) void nextTick(() => opener.focus())
 }
@@ -289,6 +298,8 @@ function trapDetailFocus(event: KeyboardEvent): void {
         <section class="workspace-form detail-panel requirement-detail" role="dialog" aria-modal="true" :aria-label="detail.title">
           <div class="detail-panel-header"><div><span class="workspace-meta">需求 · 第 {{ detail.version }} 版</span><h2>{{ detail.title }}</h2></div><button class="detail-close" type="button" aria-label="关闭需求详情" @click="closeDetail">×</button></div>
           <div><strong>需求描述</strong><p class="requirement-detail-description">{{ detail.description || '暂无描述' }}</p></div>
+          <p v-if="detailNotice && !(designView?.canClose() ?? true)" class="workspace-alert" role="alert">{{ detailNotice }}</p>
+          <DesignArtifacts v-if="designEnabled && selection" ref="designView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" />
           <section v-if="manualDecompositionEnabled" class="requirement-linked" aria-label="关联工作项"><div class="section-heading"><strong>关联工作项</strong><button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLinkedItems()">{{ linkedItems ? '刷新关联工作项' : '查看关联工作项' }}</button></div><p v-if="linkedItems && !linkedItems.length">暂无关联工作项。</p><ul v-if="linkedItems?.length" class="requirement-linked-list"><li v-for="entry in linkedItems" :key="entry.item.id.value"><button class="record-title-button" type="button" :aria-label="`打开工作项 ${entry.item.title}`" :title="entry.item.title" :disabled="busy" @click="emit('open-work-item', entry.item.id.value)">{{ entry.item.title }}</button><span>{{ linkedStatus[entry.item.status] }} · 关联需求第 {{ entry.requirementVersion }} 版</span></li></ul><button v-if="linkedCursor" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLinkedItems(true)">加载更多关联工作项</button></section>
         </section>
       </div>

@@ -1,0 +1,34 @@
+package com.yunect.devflow.design.internal;
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.project.internal.InMemoryProjectAccessService;
+import com.yunect.devflow.security.api.*;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import java.util.Set;
+import java.util.UUID;
+import static org.junit.jupiter.api.Assertions.*;
+@Testcontainers class DesignArtifactServiceTest {
+ @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.13").withDatabaseName("design_test").withUsername("design_test").withPassword("test_password");
+ @Test void preservesVersionedReferencesAndProjectPermissions() {
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());DesignArtifactSchemaMigrator.migrate(ds);
+  var subject=new SubjectRef("issuer","designer",true);var tenant=new TenantId("t");var project=new ProjectRef(tenant,"p");var context=new TrustedRequestContext(subject,tenant,"req");
+  var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(subject,project,Set.of(ProjectAction.VIEW,ProjectAction.EDIT_REQUIREMENT));
+  var requirement=UUID.randomUUID();var service=new DesignArtifactService(ds,access,(a,p,id,version)->{if(!id.equals(requirement) || version!=2)throw new IllegalArgumentException("unavailable requirement");});
+  var id=UUID.randomUUID();var first=service.create(context,project,id,requirement,2,"登录原型","https://design.example.com/v1","初版");
+  assertEquals(1,first.version());assertEquals(first,service.create(context,project,id,requirement,2,"登录原型","https://design.example.com/v1","初版"));
+  assertThrows(RuntimeException.class,()->service.create(context,project,id,requirement,2,"不同","https://design.example.com/v1","初版"));
+  assertThrows(IllegalArgumentException.class,()->service.create(context,project,UUID.randomUUID(),requirement,2,"非法","javascript:alert(1)",""));
+  assertThrows(IllegalArgumentException.class,()->service.create(context,project,UUID.randomUUID(),requirement,1,"非法","https://design.example.com",""));
+  var second=service.revise(context,project,id,1,requirement,2,"登录原型","https://design.example.com/v2","修订");assertEquals(2,second.version());
+  assertThrows(RuntimeException.class,()->service.revise(context,project,id,1,requirement,2,"冲突","https://design.example.com",""));
+  assertEquals(first,service.get(context,project,id,1));assertEquals(2,service.history(context,project,id,null,10).items().size());
+  var h1=service.history(context,project,id,null,1);var h2=service.history(context,project,id,h1.nextCursor(),1);assertEquals(2,h1.items().getFirst().version());assertEquals(1,h2.items().getFirst().version());assertNull(h2.nextCursor());
+  assertEquals(1,service.forRequirement(context,project,requirement,null,10).items().size());
+  service.create(context,project,UUID.randomUUID(),requirement,2,"更多","https://example.com/2","");var p1=service.forRequirement(context,project,requirement,null,1);var p2=service.forRequirement(context,project,requirement,p1.nextCursor(),1);assertNotEquals(p1.items().getFirst().id(),p2.items().getFirst().id());assertNull(p2.nextCursor());
+  assertThrows(ProjectAccessDeniedException.class,()->service.forRequirement(context,new ProjectRef(tenant,"other"),requirement,null,10));
+  access.revoke(subject,project);assertThrows(ProjectAccessDeniedException.class,()->service.get(context,project,id,1));
+ }
+}

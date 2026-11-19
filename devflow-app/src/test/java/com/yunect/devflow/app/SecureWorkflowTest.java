@@ -293,7 +293,7 @@ class SecureWorkflowTest {
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api")
-                            .doesNotContain("personal-portfolio", "requirement-api", "requirement-work-item-link", "ai-workflow");
+                            .doesNotContain("personal-portfolio", "requirement-api", "requirement-work-item-link", "ai-workflow", "design-artifact-api");
                     var tenant = new TenantId("work-without-requirement");
                     context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "独立测试"));
                     var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
@@ -302,6 +302,7 @@ class SecureWorkflowTest {
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "CREATE_WORK_ITEM");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "UPDATE_WORK_ITEM");
                     var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
+                    mvc.perform(get("/api/v1/tenants/work-without-requirement/projects/p/design-artifacts").param("requirementId",UUID.randomUUID().toString()).header("Authorization", "Bearer " + signedToken())).andExpect(status().isNotFound());
                     String path = "/api/v1/tenants/work-without-requirement/projects/p/work-items";
                     String id = UUID.randomUUID().toString();
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
@@ -380,10 +381,10 @@ class SecureWorkflowTest {
                         "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
                         "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER,
                         "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK, "devflow.authorization.mode=database",
-                        "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true")
+                        "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true", "devflow.modules.design-artifact.enabled=true")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "personal-portfolio", "test-management-api").doesNotContain("ai-workflow");
+                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "personal-portfolio", "test-management-api", "design-artifact-api").doesNotContain("ai-workflow");
                     var tenant = new TenantId("work-only");
                     context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "测试中心"));
                     var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
@@ -525,6 +526,21 @@ class SecureWorkflowTest {
                     String initial = "{\"id\":\"" + requirementId + "\",\"title\":\"人工需求\",\"description\":\"无 AI 也可使用\"}";
                     mvc.perform(post(requirements).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(initial))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(1));
+                    String designs="/api/v1/tenants/work-only/projects/p/design-artifacts", designId=UUID.randomUUID().toString();
+                    String designBody="{\"id\":\""+designId+"\",\"requirementId\":\""+requirementId+"\",\"requirementVersion\":1,\"title\":\"登录原型\",\"url\":\"https://design.example.com/v1\",\"notes\":\"初版\"}";
+                    mvc.perform(post(designs).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(designBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(designs).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(designBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(1));
+                    mvc.perform(get(designs).param("requirementId",requirementId).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].title").value("登录原型"));
+                    String designUpdate="{\"expectedVersion\":1,\"requirementId\":\""+requirementId+"\",\"requirementVersion\":1,\"title\":\"登录原型\",\"url\":\"https://design.example.com/v2\",\"notes\":\"第二版\"}";
+                    mvc.perform(put(designs+"/"+designId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(designUpdate)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+                    mvc.perform(put(designs+"/"+designId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(designUpdate)).andExpect(status().isConflict());
+                    mvc.perform(get(designs+"/"+designId+"/versions").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(2));
+                    mvc.perform(get(designs+"/"+designId+"/versions/1").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.url").value("https://design.example.com/v1"));
+                    mvc.perform(post(designs).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(designBody.replace(designId,UUID.randomUUID().toString()).replace("\"requirementVersion\":1","\"requirementVersion\":999"))).andExpect(status().isBadRequest());
+
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/design-artifacts").param("requirementId",requirementId).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(post(designs).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(designBody.replace(designId,UUID.randomUUID().toString()).replace("https://design.example.com/v1","javascript:alert(1)"))).andExpect(status().isBadRequest());
+
                     mvc.perform(post(requirements).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(initial))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(requirementId));
                     mvc.perform(post(requirements).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(initial))

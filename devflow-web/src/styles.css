@@ -525,3 +525,18 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .test-review-actions .button:disabled { color:#a6b2c3; opacity:1; cursor:not-allowed; }
 .test-review-audit { margin:0 12px 10px; color:#65748b; overflow-wrap:anywhere; }
 @media (max-width:850px) { .test-review-header, .test-review-row { grid-template-columns:minmax(110px,1fr) 60px 80px minmax(120px,1.5fr) 100px; gap:8px; } }
+
+.design-artifact-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:16px; align-items:start; padding:12px 0; border-bottom:1px solid #e8edf4; }
+.design-artifact-info { min-width:0; }
+.design-artifact-info > a, .design-artifact-info > strong { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.design-artifact-info > small { display:block; color:#8a9ab2; margin-top:4px; }
+.design-artifact-notes { margin:6px 0 0; color:#65748b; overflow-wrap:anywhere; white-space:pre-wrap; }
+.design-artifact-actions { display:flex; gap:12px; }
+.design-artifact-actions .button { appearance:none; border:0; background:transparent; color:#246bfe; padding:4px 0; min-height:0; font-weight:400; box-shadow:none; }
+.design-artifact-actions .button:hover:not(:disabled) { background:transparent; color:#1556d5; text-decoration:underline; }
+.design-artifact-actions .button:focus-visible { outline:2px solid #246bfe; outline-offset:2px; }
+.design-artifact-actions .button:disabled { color:#a6b2c3; opacity:1; cursor:not-allowed; }
+
+.design-artifact-info > a { color:#246bfe; text-decoration:none; }
+.design-artifact-info > a:hover { color:#1556d5; text-decoration:underline; }
+.design-artifact-info > a:focus-visible { outline:2px solid #246bfe; outline-offset:2px; }

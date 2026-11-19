@@ -632,3 +632,27 @@ it('only discards an uncertain local retry after explicit confirmation', async (
   expect(sessionStorage.getItem(key)).toBeNull()
   expect(screen.queryByRole('button', { name: '恢复未确认结论' })).not.toBeInTheDocument()
 })
+
+const designOk=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+it('keeps a design draft inside the requirement detail until it is saved or cancelled',async()=>{
+ const item={id:'r1',version:2,title:'身份核验',description:'内容'}
+ const mock=vi.fn().mockResolvedValueOnce(designOk([item])).mockResolvedValueOnce(designOk(item)).mockResolvedValueOnce(designOk({items:[],nextCursor:null}))
+ vi.stubGlobal('fetch',mock);render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},compact:true,active:true,designEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 身份核验'}));await waitFor(()=>expect(screen.getByRole('button',{name:'添加设计成果'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'添加设计成果'}));await fireEvent.update(screen.getByLabelText('成果名称'),'未完成成果');await fireEvent.click(screen.getByRole('button',{name:'关闭需求详情'}))
+ expect(await screen.findByRole('dialog',{name:'身份核验'})).toBeVisible();expect(screen.getByText(/请先保存或取消设计成果/)).toBeVisible();expect(screen.getByLabelText('成果名称')).toHaveValue('未完成成果')
+})
+it('clears requirement contents and keeps the design draft when access is revoked',async()=>{
+ const item={id:'r1',version:2,title:'身份核验',description:'秘密需求内容'}
+ const mock=vi.fn().mockResolvedValueOnce(designOk([item])).mockResolvedValueOnce(designOk(item)).mockResolvedValueOnce(designOk({items:[],nextCursor:null})).mockResolvedValueOnce({ok:false,status:403});vi.stubGlobal('fetch',mock)
+ render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},compact:true,active:true,designEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 身份核验'}));await waitFor(()=>expect(screen.getByRole('button',{name:'添加设计成果'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'添加设计成果'}));await fireEvent.update(screen.getByLabelText('成果名称'),'我的草稿');await fireEvent.update(screen.getByLabelText('成果链接'),'https://example.com');await fireEvent.click(screen.getByRole('button',{name:'保存成果'}))
+ expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('我的草稿');expect(screen.queryByText('秘密需求内容')).not.toBeInTheDocument()
+})
+
+it('keeps a design draft on external session expiry while hiding the requirement',async()=>{
+ const item={id:'r1',version:2,title:'身份核验',description:'秘密需求内容'}
+ const mock=vi.fn().mockResolvedValueOnce(designOk([item])).mockResolvedValueOnce(designOk(item)).mockResolvedValueOnce(designOk({items:[],nextCursor:null}));vi.stubGlobal('fetch',mock)
+ const view=render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},compact:true,active:true,designEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 身份核验'}));await waitFor(()=>expect(screen.getByRole('button',{name:'添加设计成果'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'添加设计成果'}));await fireEvent.update(screen.getByLabelText('成果名称'),'我的外部草稿');await view.rerender({accessToken:''})
+ expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('我的外部草稿');expect(screen.queryByText('秘密需求内容')).not.toBeInTheDocument()
+})
