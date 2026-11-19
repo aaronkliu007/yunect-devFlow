@@ -69,6 +69,39 @@ it('allows a user with update permission to advance work from its detail panel',
   expect(within(panel).getByRole('button', { name: '完成' })).toBeVisible()
 })
 
+it('registers work time in the detail panel and protects the draft from closing', async () => {
+  const item = { id: { value: 'i1' }, title: '接口任务', status: 'IN_PROGRESS', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond({ id: 'entry' }))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'LOG_TIME'] }, compact: true, active: true, timeEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 接口任务' }))
+  const panel = await screen.findByRole('dialog', { name: '接口任务' })
+  await fireEvent.click(within(panel).getByRole('button', { name: '登记工时' }))
+  expect(within(panel).getByRole('heading', { name: '工时登记' })).toBeVisible()
+  expect(within(panel).queryByText('登记当前工作项的实际工时，可查询本项目的个人记录。')).not.toBeInTheDocument()
+  await fireEvent.update(within(panel).getByLabelText('工作日期'), '2026-11-19')
+  await fireEvent.update(within(panel).getByLabelText('登记小时'), '2')
+  expect(within(panel).getByRole('button', { name: '关闭详情' })).toBeDisabled()
+  await fireEvent.click(within(panel).getByRole('button', { name: '登记工时' }))
+  await waitFor(() => expect(JSON.parse(mock.mock.calls[2]![1].body as string)).toMatchObject({ workItemId: 'i1', workDate: '2026-11-19', hours: 2 }))
+  expect(await within(panel).findByText('工时已登记。')).toBeVisible()
+})
+
+it('keeps a time-entry draft when another work-item detail is requested', async () => {
+  const items = [{ id: { value: 'i1' }, title: '任务一', status: 'TODO', version: 1, type: 'TASK' }, { id: { value: 'i2' }, title: '任务二', status: 'TODO', version: 1, type: 'TASK' }]
+  const mock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, result: items }) })
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'LOG_TIME'] }, compact: true, active: true, timeEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '更多操作 任务一' }))
+  await fireEvent.click(screen.getByRole('button', { name: '工时 任务一' }))
+  await fireEvent.update(screen.getByLabelText('工作内容'), '尚未提交')
+  await fireEvent.click(screen.getByRole('button', { name: '查看详情 任务二' }))
+  expect(screen.getByRole('alert')).toHaveTextContent('请先保存或放弃')
+  expect(screen.getByLabelText('工作内容')).toHaveValue('尚未提交')
+  expect(mock).toHaveBeenCalledTimes(1)
+})
+
 it('does not show a delayed work-item detail from a previous identity', async () => {
   const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
   const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })

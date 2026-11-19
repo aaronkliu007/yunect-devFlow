@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
-const props = defineProps<{ accessToken: string; tenant: string; project: string; workItemId: string; title: string; canLog: boolean; canManage?: boolean; canManageRecords?: boolean }>()
+const props = defineProps<{ accessToken: string; tenant: string; project: string; workItemId: string; title: string; canLog: boolean; canManage?: boolean; canManageRecords?: boolean; compact?: boolean }>()
 const emit = defineEmits<{ 'session-expired': []; 'dirty-change': [value: boolean]; close: [] }>()
 type Entry = { id: string; workItemId: { value: string }; workDate: string; hours: number; activity: string; description: string; version: number; voided: boolean }
 type Row = { entry: Entry; actorIssuer: string; actorSubject: string }
@@ -132,8 +132,8 @@ function abandonPending() {
 </script>
 <template>
   <section class="workspace-form time-entry-panel" aria-label="工时登记">
-    <h4>工时 · {{ title }}</h4>
-    <p class="workspace-meta">登记当前工作项的实际工时，可查询本项目的个人记录。</p>
+    <h4>{{ compact ? '工时登记' : `工时 · ${title}` }}</h4>
+    <p v-if="!compact" class="workspace-meta">登记当前工作项的实际工时，可查询本项目的个人记录。</p>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
     <form v-if="canLog" class="workspace-form" @submit.prevent="save">
       <div class="workspace-row"><label>工作日期<input v-model="date" aria-label="工作日期" type="date" :disabled="busy || !!pending" required /></label><label>登记小时<input v-model="hours" aria-label="登记小时" type="number" min="0.01" max="24" step="0.01" :disabled="busy || !!pending" required /></label></div>
