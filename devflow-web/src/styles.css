@@ -485,3 +485,26 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 @media (max-width: 760px) { .product-shell .global-header { padding: 0 16px; gap: 1rem; } .product-shell .main-content { padding: 20px 16px 30px; } .project-navigation { padding: 0 16px; gap: 14px; } .project-navigation-context { max-width: 190px; } }
 
 .test-assignment-search { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+
+/* Test management uses the same compact list and active-tab hierarchy as project lists. */
+.test-management-tabs { display:flex; align-items:center; gap:28px; border-bottom:1px solid #e8edf4; margin-bottom:16px; }
+.test-management-tab { appearance:none; border:0; border-bottom:2px solid transparent; background:transparent; color:#60718b; padding:10px 2px; font:inherit; cursor:pointer; }
+.test-management-tab[aria-current="page"] { color:#246bfe; border-bottom-color:#246bfe; font-weight:600; }
+.test-management-tab:hover:not(:disabled) { color:#246bfe; }
+.test-management-tab:focus-visible { outline:2px solid #246bfe; outline-offset:2px; }
+.test-management-tab:disabled { cursor:not-allowed; opacity:.55; }
+.test-management .record-requirement { grid-template-columns:minmax(0,1fr) 90px minmax(300px, 340px); }
+.test-management .record-actions { gap:4px 12px; }
+.test-management .record-actions .button { appearance:none; background:transparent; border:0; color:#246bfe; padding:4px 0; min-height:0; box-shadow:none; font-weight:400; }
+.test-management .record-actions .button:hover:not(:disabled) { background:transparent; color:#1556d5; text-decoration:underline; }
+.test-management .record-actions .button:focus-visible { outline:2px solid #246bfe; outline-offset:2px; }
+.test-management .record-actions .button:disabled { color:#a6b2c3; opacity:1; cursor:not-allowed; }
+@media (max-width:700px) { .test-management .record-requirement { grid-template-columns:minmax(0,1fr) 65px minmax(180px,220px); } }
+
+.test-plan-header, .test-plan-row { display:grid; grid-template-columns:minmax(0,1fr) 100px 100px; align-items:center; gap:16px; padding:12px; border-bottom:1px solid #e8edf4; }
+.test-plan-header { color:#8a9ab2; background:#f8fafd; font-size:13px; }
+.test-plan-row:last-of-type { border-bottom:0; }
+.test-plan-row.is-selected { background:#edf4ff; }
+.test-plan-row .record-title { min-width:0; }
+.test-plan-row .record-title-button { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (max-width:700px) { .test-plan-header, .test-plan-row { grid-template-columns:minmax(0,1fr) 70px 70px; gap:8px; } }

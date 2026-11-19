@@ -238,8 +238,8 @@ async function saveRun(): Promise<void> {
 }
 </script>
 <template>
-  <section class="content-panel" aria-label="测试用例">
-    <nav class="workspace-tabs" aria-label="测试管理视图"><button class="button button-secondary" :aria-current="selectedView === 'cases' ? 'page' : undefined" :disabled="busy || dirty || !canLeavePlan()" @click="selectedView='cases'">测试用例</button><button class="button button-secondary" :aria-current="selectedView === 'plans' ? 'page' : undefined" :disabled="busy || dirty || !canLeavePlan()" @click="selectedView='plans'">测试计划</button></nav>
+  <section class="content-panel test-management" aria-label="测试用例">
+    <nav class="test-management-tabs" aria-label="测试管理视图"><button class="test-management-tab" :aria-current="selectedView === 'cases' ? 'page' : undefined" :disabled="busy || dirty || !canLeavePlan()" @click="selectedView='cases'">测试用例</button><button class="test-management-tab" :aria-current="selectedView === 'plans' ? 'page' : undefined" :disabled="busy || dirty || !canLeavePlan()" @click="selectedView='plans'">测试计划</button></nav>
     <TestPlans v-if="selectedView === 'plans'" ref="planView" :access-token="accessToken" :selection="selection" :active="!!active" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @assignments-changed="emit('assignments-changed')" />
     <div v-show="selectedView === 'cases'">
     <div class="work-item-toolbar"><button class="button button-secondary" :disabled="busy || dirty" @click="load">刷新列表</button><button v-if="canManage" class="button button-primary" :disabled="busy || dirty" @click="edit()">新建用例</button></div>

@@ -22,6 +22,7 @@ it('shows execution progress with outcomes for an active plan', async()=>{
  const mock=vi.fn().mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([{caseId:'c1',caseVersion:1,title:'登录'}])).mockResolvedValueOnce(ok({items:[{id:'a1',caseId:'c1',caseVersion:1,title:'登录',assigneeSubject:'tester',status:'COMPLETED',outcome:'FAIL'}],nextCursor:null}))
  vi.stubGlobal('fetch',mock);render(TestPlans,{props})
  await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}))
+ await waitFor(()=>expect(screen.getByRole('button',{name:'打开计划 回归'}).closest('.test-plan-row')).toHaveClass('is-selected'))
  await fireEvent.click(await screen.findByRole('button',{name:'查看计划执行'}))
  expect(await screen.findByText(/tester.*失败/)).toBeVisible()
 })
