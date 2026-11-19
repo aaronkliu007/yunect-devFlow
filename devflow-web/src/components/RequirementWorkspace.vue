@@ -73,7 +73,7 @@ const canEdit = computed(() => !props.selection?.permissions || props.selection.
 const canDecompose = computed(() => !!props.manualDecompositionEnabled && (!props.selection?.permissions || (props.selection.permissions.includes('CREATE_WORK_ITEM') && props.selection.permissions.includes('UPDATE_WORK_ITEM'))))
 const dirty = computed(() => !!requestId.value || !!editing.value || !!decomposing.value || !!title.value.trim() || !!description.value.trim())
 const changed = computed(() => !!editing.value && (conclusionMode.value ? !!conclusion.value.trim() : (title.value !== editing.value.title || description.value !== editing.value.description)))
-defineExpose({ canSwitchProject: () => !busy.value && !dirty.value && !recoveredDraft.value && (designView.value?.canClose() ?? true) && (attachmentView.value?.canClose() ?? true) && (targetVersionView.value?.canClose() ?? true) && (hierarchyView.value?.canClose() ?? true) })
+defineExpose({ openReferenced: (item: {id:string;version:number;title:string}) => showDetail({...item,description:''}, document.activeElement as HTMLElement), canSwitchProject: () => !busy.value && !dirty.value && !recoveredDraft.value && (designView.value?.canClose() ?? true) && (attachmentView.value?.canClose() ?? true) && (targetVersionView.value?.canClose() ?? true) && (hierarchyView.value?.canClose() ?? true) })
 function clearHistory(): void { conclusionRecords.value = null; conclusionHistoryId.value = null; conclusionBefore.value = null; versions.value = null; historyId.value = null; historyBefore.value = null; latest.value = null; linkedItems.value = null; linkedCursor.value = null }
 watch([tenant, project], () => { items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; clearHistory(); detail.value = null; detailOpener = null })
 watch([title, description, conclusion, conclusionSource], () => { previewing.value = false })
@@ -234,16 +234,16 @@ async function showConclusions(item: Requirement, more = false): Promise<void> {
     conclusionHistoryId.value = item.id; conclusionBefore.value = page.nextBefore
   } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) } finally { busy.value = false }
 }
-async function showDetail(item: Requirement, opener: HTMLElement): Promise<void> {
-  if (!canQuery.value || dirty.value || !(hierarchyView.value?.canClose() ?? true) || !(designView.value?.canClose() ?? true) || !(attachmentView.value?.canClose() ?? true) || !(targetVersionView.value?.canClose() ?? true)) return
+async function showDetail(item: Requirement, opener: HTMLElement): Promise<boolean> {
+  if (!canQuery.value || dirty.value || !(hierarchyView.value?.canClose() ?? true) || !(designView.value?.canClose() ?? true) || !(attachmentView.value?.canClose() ?? true) || !(targetVersionView.value?.canClose() ?? true)) return false
   const token = props.accessToken; const requestPath = path.value
   busy.value = true; error.value = ''
   try {
     const result = await workflowRequest<Requirement>(token, `${requestPath}/${encodeURIComponent(item.id)}/versions/${item.version}`)
-    if (props.accessToken !== token || path.value !== requestPath) return
+    if (props.accessToken !== token || path.value !== requestPath) return false
     detailOpener = opener; linkedItems.value = null; linkedCursor.value = null; detail.value = result
-    await nextTick(); document.querySelector<HTMLButtonElement>('.requirement-detail .detail-close')?.focus()
-  } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) }
+    await nextTick(); document.querySelector<HTMLButtonElement>('.requirement-detail .detail-close')?.focus(); return true
+  } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause); return false }
   finally { busy.value = false }
 }
 async function loadLinkedItems(more = false): Promise<void> {

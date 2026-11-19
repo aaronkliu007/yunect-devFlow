@@ -545,6 +545,11 @@ class SecureWorkflowTest {
                     mvc.perform(put(targetPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(targetBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.targetId").value(versionId));
                     mvc.perform(put(targetPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(targetBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(1));
                     mvc.perform(get(targetPath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.targetId").value(versionId));
+                    String versionRequirements=requirements+"/by-target-version/"+versionId;
+                    mvc.perform(get(versionRequirements).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(requirementId)).andExpect(jsonPath("$.result.items[0].title").value("人工需求"));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/by-target-version/"+versionId).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(get(versionRequirements).param("limit","101").header("Authorization","Bearer "+signedToken())).andExpect(status().isBadRequest());
+
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/"+requirementId+"/target-version").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     String designs="/api/v1/tenants/work-only/projects/p/design-artifacts", designId=UUID.randomUUID().toString();
                     String designBody="{\"id\":\""+designId+"\",\"requirementId\":\""+requirementId+"\",\"requirementVersion\":1,\"title\":\"登录原型\",\"url\":\"https://design.example.com/v1\",\"notes\":\"初版\"}";
