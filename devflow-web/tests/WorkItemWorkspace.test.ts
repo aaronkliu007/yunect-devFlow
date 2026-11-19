@@ -4,6 +4,37 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('records a blocker with a reason and resumes the work item', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '等待接口', status: 'TODO', type: 'TASK', version: 1 }
+  const mock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ ...item, status: 'BLOCKED', version: 2 }))
+    .mockResolvedValueOnce(respond({ ...item, status: 'IN_PROGRESS', version: 3 }))
+    .mockResolvedValueOnce(respond([{ version: 2, from: 'TODO', to: 'BLOCKED', actorSubject: '同事', occurredAt: '2026-11-19T02:00:00Z', reason: '接口尚未开放' }]))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '标记阻塞 等待接口' }))
+  expect(screen.getByRole('button', { name: '确认阻塞' })).toBeDisabled()
+  await fireEvent.update(screen.getByLabelText('阻塞原因'), '接口尚未开放')
+  await fireEvent.click(screen.getByRole('button', { name: '确认阻塞' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '恢复处理 等待接口' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看记录 等待接口' }))
+  expect(await screen.findByText(/接口尚未开放/)).toBeVisible()
+  expect(JSON.parse(mock.mock.calls[1]?.[1].body as string)).toMatchObject({ status: 'BLOCKED', reason: '接口尚未开放', expectedVersion: 1 })
+})
+
+it('keeps a blocker reason available when project access is revoked', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([{ id: { value: 'i1' }, title: '等待接口', status: 'TODO', version: 1 }]))
+    .mockResolvedValueOnce({ ok: false, status: 403 }))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '标记阻塞 等待接口' }))
+  await fireEvent.update(screen.getByLabelText('阻塞原因'), '重要依赖暂不可用')
+  await fireEvent.click(screen.getByRole('button', { name: '确认阻塞' }))
+  expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('重要依赖暂不可用')
+})
+
 it('selects an authorized project member for the assignee filter', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const mock = vi.fn().mockResolvedValueOnce(respond([])).mockResolvedValueOnce(respond({ members: [{ issuer: 'issuer-a', subject: 'alex' }], incomplete: false }))

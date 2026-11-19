@@ -5,11 +5,11 @@ import type { ProjectSelection } from '../types'
 
 const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; requirementLinksEnabled?: boolean }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
-type Status = 'TODO' | 'IN_PROGRESS' | 'DONE'
+type Status = 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'
 type ItemType = 'TASK' | 'DEFECT'
 type Item = { id: { value: string }; title: string; status: Status; version: number; type?: ItemType; assigneeIssuer?: string | null; assigneeSubject?: string | null }
 type ItemPage = { items: Item[]; nextCursor: string | null }
-type Event = { version: number; from: Status; to: Status; actorSubject: string; occurredAt: string }
+type Event = { version: number; from: Status; to: Status; actorSubject: string; occurredAt: string; reason?: string | null }
 type AssignmentEvent = { version: number; oldSubject: string | null; newSubject: string | null; actorSubject: string; occurredAt: string }
 type RequirementChoice = { id: string; version: number; title: string }
 type RequirementLink = { requirementId: string; requirementVersion: number; title?: string }
@@ -34,6 +34,7 @@ const statusFilter = ref<'ALL' | Status>('ALL'); const issuerFilter = ref(''); c
 const appliedCriteria = ref<ItemFilters>({ type: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '' })
 const memberQuery = ref(''); const memberChoices = ref<ProjectMember[] | null>(null); const membersIncomplete = ref(false)
 const assignmentMemberQuery = ref(''); const assignmentMemberChoices = ref<ProjectMember[] | null>(null); const assignmentMembersIncomplete = ref(false)
+const blockingId = ref<string | null>(null); const blockReason = ref('')
 const filtersPending = computed(() => statusFilter.value !== appliedCriteria.value.status || issuerFilter.value.trim() !== appliedCriteria.value.issuer || subjectFilter.value.trim() !== appliedCriteria.value.subject || keywordFilter.value.trim() !== appliedCriteria.value.keyword || typeFilter.value !== appliedCriteria.value.type)
 const requestId = ref<string | null>(null)
 const items = ref<Item[] | null>(null)
@@ -59,19 +60,19 @@ const commentsId = ref<string | null>(null); const comments = ref<Comment[]>([])
 const commentCursor = ref<string | null>(null)
 const commentDirty = computed(() => !!commentBody.value.trim() || !!commentRequestId.value)
 const priorityText = (value: Priority): string => ({ LOW: '低', NORMAL: '普通', HIGH: '高', URGENT: '紧急' }[value])
-const statusLabel = (status: Status): string => ({ TODO: '待处理', IN_PROGRESS: '进行中', DONE: '已完成' }[status] ?? '未知')
-const actionLabel = (status: Status): string => ({ TODO: '开始处理', IN_PROGRESS: '完成', DONE: '重新打开' }[status] ?? '状态不可用')
+const statusLabel = (status: Status): string => ({ TODO: '待处理', IN_PROGRESS: '进行中', BLOCKED: '已阻塞', DONE: '已完成' }[status] ?? '未知')
+const actionLabel = (status: Status): string => ({ TODO: '开始处理', IN_PROGRESS: '完成', BLOCKED: '恢复处理', DONE: '重新打开' }[status] ?? '状态不可用')
 const nextStatus = (status: Status): Status => status === 'IN_PROGRESS' ? 'DONE' : 'IN_PROGRESS'
 const path = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}/work-items`)
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value && !reauthenticationRequired.value)
 const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
 const filteredItems = computed(() => items.value?.filter(item => typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value) ?? [])
-defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value })
+defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !blockingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value })
 watch([tenant, project], () => { items.value = null; itemCursor.value = null; memberChoices.value = null; membersIncomplete.value = false; memberQuery.value = ''; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
   if (!value) return
-  if (requestId.value || title.value.trim() || assigningId.value || linkingId.value || detailsDirty.value || planDirty.value || commentDirty.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
+  if (requestId.value || title.value.trim() || assigningId.value || linkingId.value || blockingId.value || detailsDirty.value || planDirty.value || commentDirty.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
   tenant.value = value.tenant; project.value = value.project; notice.value = `已选择项目：${value.name}`
 }, { immediate: true })
 
@@ -84,28 +85,29 @@ function failed(cause: unknown): void {
     if (assigningId.value) draft.assignment = { itemId: assigningId.value, issuer: assigneeIssuer.value, subject: assigneeSubject.value }
     if (linkingId.value) draft.requirementLink = { itemId: linkingId.value, selection: chosenRequirement.value }
     if (commentDirty.value) draft.comment = { itemId: commentsId.value, body: commentBody.value, requestId: commentRequestId.value }
+    if (blockingId.value && blockReason.value.trim()) draft.block = { itemId: blockingId.value, reason: blockReason.value }
     if (Object.keys(draft).length) recoveredDraft.value = JSON.stringify(draft, null, 2)
     if (cause.status === 401 && !recoveredDraft.value) { emit('session-expired'); return }
     if (cause.status === 401) reauthenticationRequired.value = true
   }
-  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; memberChoices.value = null; historyId.value = null; events.value = []; assigningId.value = null; assignmentHistoryId.value = null; assignmentEvents.value = []; linkingId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; planCache.value = {}; editPlan.value = null; originalPlan.value = null }
+  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; blockingId.value = null; blockReason.value = ''; memberChoices.value = null; historyId.value = null; events.value = []; assigningId.value = null; assignmentHistoryId.value = null; assignmentEvents.value = []; linkingId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; planCache.value = {}; editPlan.value = null; originalPlan.value = null }
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
 async function refresh(): Promise<void> {
-  if (!canQuery.value || commentDirty.value) return
+  if (!canQuery.value || commentDirty.value || blockingId.value) return
   busy.value = true; error.value = ''; notice.value = ''
   try { await loadFirstItems(); links.value = {}; linkHistoryId.value = null; planCache.value = {}; planId.value = null; editPlan.value = null; originalPlan.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; commentsId.value = null }
   catch (cause) { typeFilter.value = appliedFilter.value; failed(cause) }
   finally { busy.value = false }
 }
 function clearFilters(): void {
-  if (!canQuery.value || requestId.value || assigningId.value || linkingId.value || detailsDirty.value || planDirty.value || commentDirty.value) return
+  if (!canQuery.value || requestId.value || assigningId.value || linkingId.value || blockingId.value || detailsDirty.value || planDirty.value || commentDirty.value) return
   typeFilter.value = 'ALL'; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''
   memberQuery.value = ''; memberChoices.value = null; membersIncomplete.value = false
   void refresh()
 }
 async function searchMembers(): Promise<void> {
-  if (!canQuery.value) return
+  if (!canQuery.value || blockingId.value) return
   busy.value = true; error.value = ''
   try {
     const base = `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}`
@@ -150,7 +152,7 @@ function itemFilterParams(criteria: ItemFilters): string {
   return query.toString()
 }
 async function loadOlderItems(): Promise<void> {
-  if (!canQuery.value || !itemCursor.value || commentDirty.value || detailsDirty.value || planDirty.value || assigningId.value || linkingId.value) return
+  if (!canQuery.value || !itemCursor.value || commentDirty.value || detailsDirty.value || planDirty.value || assigningId.value || linkingId.value || blockingId.value) return
   busy.value = true; error.value = ''
   try {
     const filter = itemFilterParams(appliedCriteria.value)
@@ -192,7 +194,7 @@ async function addComment(item: Item): Promise<void> {
   } finally { busy.value = false }
 }
 async function create(): Promise<void> {
-  if (!canQuery.value || !canCreate.value || !title.value.trim() || assigningId.value || linkingId.value || detailsDirty.value || planDirty.value || commentDirty.value) return
+  if (!canQuery.value || !canCreate.value || !title.value.trim() || assigningId.value || linkingId.value || blockingId.value || detailsDirty.value || planDirty.value || commentDirty.value) return
   busy.value = true; error.value = ''; notice.value = ''
   requestId.value ??= crypto.randomUUID()
   try {
@@ -207,8 +209,21 @@ async function create(): Promise<void> {
   }
   finally { busy.value = false }
 }
+async function saveBlock(item: Item): Promise<void> {
+  if (!canQuery.value || !canUpdate.value || blockingId.value !== item.id.value || !blockReason.value.trim() || item.status === 'BLOCKED' || item.status === 'DONE') return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const updated = await workflowRequest<Item>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/status`, 'PATCH', { expectedVersion: item.version, status: 'BLOCKED', reason: blockReason.value })
+    items.value = items.value?.map(value => value.id.value === updated.id.value ? updated : value) ?? []
+    blockingId.value = null; blockReason.value = ''; historyId.value = null; notice.value = '已记录阻塞原因'
+  } catch (cause) {
+    if (cause instanceof WorkflowError && cause.status === 409) {
+      try { await refreshItem(item); error.value = '工作项已更新，请核对最新状态后再提交阻塞。' } catch (refreshError) { failed(refreshError) }
+    } else { failed(cause) }
+  } finally { busy.value = false }
+}
 async function changeStatus(item: Item): Promise<void> {
-  if (!canQuery.value || !canUpdate.value || requestId.value) return
+  if (!canQuery.value || !canUpdate.value || requestId.value || blockingId.value) return
   busy.value = true; error.value = ''; notice.value = ''
   try {
     const updated = await workflowRequest<Item>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/status`, 'PATCH', { expectedVersion: item.version, status: nextStatus(item.status) })
@@ -412,14 +427,14 @@ async function showPlanHistory(item: Item): Promise<void> {
     <div class="section-heading"><div><p class="panel-kicker">项目协作</p><h3 id="work-items-title">工作项</h3><p>创建和查看当前项目的工作项。</p></div></div>
     <form class="workspace-form" @submit.prevent="create">
       <div class="workspace-row">
-        <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" required /></label>
-        <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" required /></label>
+        <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" required /></label>
+        <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" required /></label>
       </div>
       <label v-if="canCreate">工作项类型<select v-model="itemType" aria-label="工作项类型" :disabled="busy || !!requestId"><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
       <label v-if="canCreate">工作项标题<input v-model="title" aria-label="工作项标题" :disabled="busy || !!requestId" maxlength="255" required /></label>
       <div class="review-actions">
-        <button v-if="canCreate" class="button button-primary" type="submit" :disabled="!canQuery || !title.trim() || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty">{{ busy ? '处理中…' : requestId ? '重试创建' : '创建工作项' }}</button>
-        <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @click="refresh">查看工作项</button>
+        <button v-if="canCreate" class="button button-primary" type="submit" :disabled="!canQuery || !title.trim() || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty">{{ busy ? '处理中…' : requestId ? '重试创建' : '创建工作项' }}</button>
+        <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" @click="refresh">查看工作项</button>
       </div>
       <p v-if="requestId && error" class="workspace-meta">请求结果尚未确认，请重试以核对，避免重复创建。</p>
     </form>
@@ -429,29 +444,31 @@ async function showPlanHistory(item: Item): Promise<void> {
     <div v-if="items" class="workspace-history" aria-label="工作项列表">
       <p>工作项（按创建时间从新到旧）</p>
       <div class="workspace-form">
-      <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @change="refresh"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
-      <div class="workspace-row"><label>状态<select v-model="statusFilter" aria-label="工作项状态筛选" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty"><option value="ALL">全部状态</option><option value="TODO">待处理</option><option value="IN_PROGRESS">进行中</option><option value="DONE">已完成</option></select></label><label>关键字<input v-model="keywordFilter" aria-label="工作项关键字" maxlength="120" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" /></label></div>
-      <div class="workspace-row"><label>筛选：身份签发方<input v-model="issuerFilter" aria-label="负责人身份签发方筛选" maxlength="255" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" /></label><label>筛选：负责人账号<input v-model="subjectFilter" aria-label="负责人账号筛选" maxlength="255" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" /></label></div>
-      <div class="workspace-row"><label>搜索负责人<input v-model="memberQuery" aria-label="搜索负责人" maxlength="120" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" /></label><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @click="searchMembers">搜索项目成员</button></div>
+      <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" @change="refresh"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
+      <div class="workspace-row"><label>状态<select v-model="statusFilter" aria-label="工作项状态筛选" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty"><option value="ALL">全部状态</option><option value="TODO">待处理</option><option value="IN_PROGRESS">进行中</option><option value="BLOCKED">已阻塞</option><option value="DONE">已完成</option></select></label><label>关键字<input v-model="keywordFilter" aria-label="工作项关键字" maxlength="120" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" /></label></div>
+      <div class="workspace-row"><label>筛选：身份签发方<input v-model="issuerFilter" aria-label="负责人身份签发方筛选" maxlength="255" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" /></label><label>筛选：负责人账号<input v-model="subjectFilter" aria-label="负责人账号筛选" maxlength="255" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" /></label></div>
+      <div class="workspace-row"><label>搜索负责人<input v-model="memberQuery" aria-label="搜索负责人" maxlength="120" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" /></label><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" @click="searchMembers">搜索项目成员</button></div>
       <div v-if="memberChoices" class="workspace-history"><p v-if="!memberChoices.length && !membersIncomplete">没有找到可选成员。</p><p v-if="membersIncomplete">结果较多，请输入更完整的账号或身份来源缩小范围。</p><div class="review-actions"><button v-for="member in memberChoices" :key="JSON.stringify([member.issuer, member.subject])" class="button button-secondary member-choice" type="button" :aria-label="`选择成员 ${member.subject}（${member.issuer}）`" :title="member.issuer" @click="chooseFilterMember(member)">{{ member.subject }} · {{ member.issuer }}</button></div></div>
-      <div class="review-actions"><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @click="refresh">应用筛选</button><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @click="clearFilters">清除筛选</button></div>
+      <div class="review-actions"><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" @click="refresh">应用筛选</button><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" @click="clearFilters">清除筛选</button></div>
       <p v-if="filtersPending" class="workspace-meta">筛选条件已修改，当前列表仍显示上次应用的结果。</p>
       </div>
       <p v-if="!items.length">当前筛选条件下暂无工作项。</p><p v-else-if="!filteredItems.length">当前筛选条件下暂无工作项。</p>
       <ul v-else><li v-for="item in filteredItems" :key="item.id.value" class="work-item-row">
         <div class="work-item-main"><strong>{{ item.title }}</strong><span class="count-chip">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><span class="count-chip">{{ statusLabel(item.status) }}</span><span :title="item.assigneeIssuer ?? ''">负责人：{{ item.assigneeSubject ?? '未分派' }}</span><span v-if="planCache[item.id.value]">优先级：{{ priorityText(planCache[item.id.value]!.priority) }} · 计划：{{ planCache[item.id.value]!.startDate ?? '未定' }} 至 {{ planCache[item.id.value]!.dueDate ?? '未定' }}</span></div>
         <div class="work-item-buttons">
-          <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId" :aria-label="`查看详情 ${item.title}`" @click="openDetails(item)">{{ detailsId === item.id.value ? '收起详情' : '查看详情' }}</button>
-          <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId" :aria-label="`查看计划 ${item.title}`" @click="openPlan(item)">{{ planId === item.id.value ? '收起计划' : '查看计划' }}</button>
+          <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId" :aria-label="`查看详情 ${item.title}`" @click="openDetails(item)">{{ detailsId === item.id.value ? '收起详情' : '查看详情' }}</button>
+          <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId" :aria-label="`查看计划 ${item.title}`" @click="openPlan(item)">{{ planId === item.id.value ? '收起计划' : '查看计划' }}</button>
           <button class="button button-secondary" type="button" :disabled="busy || (commentDirty && commentsId !== item.id.value)" :aria-label="`查看评论 ${item.title}`" @click="showComments(item)">{{ commentsId === item.id.value ? '收起评论' : '查看评论' }}</button>
-          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken || detailsDirty || planDirty || commentDirty" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
-          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || detailsDirty || planDirty || commentDirty" :aria-label="`分派负责人 ${item.title}`" @click="editAssignee(item)">分派负责人</button>
-          <button v-if="requirementLinksEnabled && canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || detailsDirty || planDirty || commentDirty" :aria-label="`关联需求 ${item.title}`" @click="editLink(item)">关联需求</button>
+          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !!blockingId || !accessToken || detailsDirty || planDirty || commentDirty" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
+          <button v-if="canUpdate && (item.status === 'TODO' || item.status === 'IN_PROGRESS')" class="button button-secondary" type="button" :disabled="busy || !!requestId || !!blockingId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" :aria-label="`标记阻塞 ${item.title}`" @click="blockingId = item.id.value; blockReason = ''">标记阻塞</button>
+          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !!blockingId || detailsDirty || planDirty || commentDirty" :aria-label="`分派负责人 ${item.title}`" @click="editAssignee(item)">分派负责人</button>
+          <button v-if="requirementLinksEnabled && canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !!blockingId || detailsDirty || planDirty || commentDirty" :aria-label="`关联需求 ${item.title}`" @click="editLink(item)">关联需求</button>
           <button v-if="requirementLinksEnabled" class="button button-secondary" type="button" :disabled="busy || !!linkingId || !!assigningId" :aria-label="`查看关联 ${item.title}`" @click="showLink(item)">查看关联</button>
           <button v-if="requirementLinksEnabled" class="button button-secondary" type="button" :disabled="busy || !!linkingId || !!assigningId" :aria-label="`查看关联记录 ${item.title}`" @click="showLinkHistory(item)">关联记录</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`查看记录 ${item.title}`" @click="showHistory(item)">{{ historyId === item.id.value ? '收起记录' : '查看记录' }}</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!assigningId" :aria-label="`查看分派记录 ${item.title}`" @click="showAssignmentHistory(item)">{{ assignmentHistoryId === item.id.value ? '收起分派记录' : '分派记录' }}</button>
         </div>
+        <div v-if="blockingId === item.id.value" class="workspace-form"><label>阻塞原因<textarea v-model="blockReason" aria-label="阻塞原因" maxlength="1000" :disabled="busy" rows="3" /></label><div class="review-actions"><button class="button button-primary" type="button" :disabled="!canQuery || !blockReason.trim() || item.status === 'BLOCKED' || item.status === 'DONE'" @click="saveBlock(item)">确认阻塞</button><button class="button button-secondary" type="button" :disabled="busy" @click="blockingId = null; blockReason = ''">取消阻塞</button></div></div>
         <div v-if="planId === item.id.value && editPlan" class="workspace-form">
           <label>标题<input v-model="editPlan.title" aria-label="计划标题" :disabled="busy || !canUpdate || detailsDirty" maxlength="255" /></label>
           <label>优先级<select v-model="editPlan.priority" aria-label="优先级" :disabled="busy || !canUpdate || detailsDirty"><option value="LOW">低</option><option value="NORMAL">普通</option><option value="HIGH">高</option><option value="URGENT">紧急</option></select></label>
@@ -482,10 +499,10 @@ async function showPlanHistory(item: Item): Promise<void> {
         <div v-if="assignmentHistoryId === item.id.value" class="work-item-events"><p v-if="!assignmentEvents.length">暂无分派记录。</p><p v-for="event in assignmentEvents" :key="event.version">{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · {{ event.oldSubject ?? '未分派' }} → {{ event.newSubject ?? '未分派' }}</p></div>
         <div v-if="historyId === item.id.value" class="work-item-events">
           <p v-if="!events.length">暂无状态变更记录。</p>
-          <p v-for="event in events" :key="event.version">{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · {{ statusLabel(event.from) }} → {{ statusLabel(event.to) }}</p>
+          <p v-for="event in events" :key="event.version">{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · {{ statusLabel(event.from) }} → {{ statusLabel(event.to) }}<template v-if="event.reason"> · 原因：{{ event.reason }}</template></p>
         </div>
       </li></ul>
-      <button v-if="itemCursor" class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @click="loadOlderItems">加载更早工作项</button>
+      <button v-if="itemCursor" class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" @click="loadOlderItems">加载更早工作项</button>
     </div>
   </section>
 </template>

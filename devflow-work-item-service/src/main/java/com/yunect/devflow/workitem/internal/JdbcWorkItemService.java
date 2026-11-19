@@ -97,8 +97,14 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         return rows.stream().findFirst().orElseThrow(() -> new IllegalArgumentException("work item not found"));
     }
     @Override public WorkItemView transition(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, WorkItemStatus next) {
+        return transition(context, project, id, expectedVersion, next, null);
+    }
+    @Override public WorkItemView transition(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, WorkItemStatus next, String reason) {
         Objects.requireNonNull(next); Objects.requireNonNull(id);
         if (expectedVersion < 1) throw new IllegalArgumentException("invalid version");
+        if (next == WorkItemStatus.BLOCKED && (reason == null || reason.isBlank() || reason.strip().length() > 1000)) throw new IllegalArgumentException("block reason required");
+        if (next != WorkItemStatus.BLOCKED && reason != null && !reason.isBlank()) throw new IllegalArgumentException("reason is only for blocked status");
+        String recordedReason = next == WorkItemStatus.BLOCKED ? reason.strip() : null;
         access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
         return transactions.execute(tx -> {
             var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?",
@@ -108,12 +114,13 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
             var previous = rows.getFirst();
             if (previous.version() != expectedVersion) throw new WorkItemConflictException();
             if (!previous.status().canMoveTo(next)) throw new IllegalArgumentException("invalid transition");
+            access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
             long version = Math.addExact(expectedVersion, 1);
             int changed = jdbc.update("UPDATE work_items SET status=?,version=? WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=? AND version=?",
                     next.name(), version, project.tenantId().value(), project.localId(), id.value().toString(), expectedVersion);
             if (changed != 1) throw new WorkItemConflictException();
-            jdbc.update("INSERT INTO work_item_history VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", project.tenantId().value(), project.localId(),
-                    id.value().toString(), version, previous.status().name(), next.name(), context.subject().issuer(), context.subject().subject());
+            jdbc.update("INSERT INTO work_item_history (tenant_id,project_id,item_id,version,old_status,new_status,actor_issuer,actor_subject,occurred_at,reason) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6),?)", project.tenantId().value(), project.localId(),
+                    id.value().toString(), version, previous.status().name(), next.name(), context.subject().issuer(), context.subject().subject(), recordedReason);
             return new WorkItemView(id, project, previous.title(), next, version, previous.assigneeIssuer(), previous.assigneeSubject(), previous.type());
         });
     }
@@ -308,9 +315,9 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
     }
     @Override public List<WorkItemHistoryEntry> history(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
-        return jdbc.query("SELECT version,old_status,new_status,actor_issuer,actor_subject,occurred_at FROM work_item_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",
+        return jdbc.query("SELECT version,old_status,new_status,actor_issuer,actor_subject,occurred_at,reason FROM work_item_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",
                 (rs, n) -> new WorkItemHistoryEntry(rs.getLong(1), WorkItemStatus.valueOf(rs.getString(2)), WorkItemStatus.valueOf(rs.getString(3)),
-                        rs.getString(4), rs.getString(5), rs.getTimestamp(6, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()),
+                        rs.getString(4), rs.getString(5), rs.getTimestamp(6, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant(), rs.getString(7)),
                 project.tenantId().value(), project.localId(), id.value().toString());
     }
 }

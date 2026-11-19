@@ -6,5 +6,6 @@ import java.util.List;
 
 public interface WorkItemStatusService {
     WorkItemView transition(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, WorkItemStatus next);
+    WorkItemView transition(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, WorkItemStatus next, String reason);
     List<WorkItemHistoryEntry> history(TrustedRequestContext context, ProjectRef project, WorkItemId id);
 }

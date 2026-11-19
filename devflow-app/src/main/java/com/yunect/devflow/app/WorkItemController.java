@@ -27,7 +27,7 @@ public final class WorkItemController {
         this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses; this.assignments = assignments; this.details = details; this.plans = plans; this.comments = comments;
     }
     public record CreateInput(UUID id, String title, WorkItemType type) {}
-    public record TransitionInput(long expectedVersion, WorkItemStatus status) {}
+    public record TransitionInput(long expectedVersion, WorkItemStatus status, String reason) {}
     public record AssignmentInput(long expectedVersion, String issuer, String subject) {}
     public record DetailInput(long expectedVersion, String description, String reproduction, String expected, String actual) {}
     public record PlanInput(long expectedVersion, String title, WorkItemPriority priority, java.time.LocalDate startDate, java.time.LocalDate dueDate) {}
@@ -75,7 +75,7 @@ public final class WorkItemController {
         if (input.status() == null) throw new IllegalArgumentException("status required");
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(statuses.transition(contexts.forProject(auth, project),
-                project, new WorkItemId(id), input.expectedVersion(), input.status()));
+                project, new WorkItemId(id), input.expectedVersion(), input.status(), input.reason()));
     }
     @GetMapping("/{id}/history") public ApiResponse<List<WorkItemHistoryEntry>> history(JwtAuthenticationToken auth,
             @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {

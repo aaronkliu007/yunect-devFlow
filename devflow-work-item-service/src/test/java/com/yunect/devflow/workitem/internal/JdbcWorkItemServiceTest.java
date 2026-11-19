@@ -17,6 +17,28 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void blockingRequiresAReasonAndKeepsAnAuditableHistory() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "blocker", true); var tenant = new TenantId("blocked-items");
+        var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "request");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access); var item = service.create(context, new CreateWorkItemCommand(project, "等待接口"));
+        assertThrows(IllegalArgumentException.class, () -> service.transition(context, project, item.id(), 1, WorkItemStatus.BLOCKED, " "));
+        var blocked = service.transition(context, project, item.id(), 1, WorkItemStatus.BLOCKED, "依赖接口尚未开放");
+        assertEquals(WorkItemStatus.BLOCKED, blocked.status()); assertEquals(2, blocked.version());
+        assertEquals("依赖接口尚未开放", service.history(context, project, item.id()).getFirst().reason());
+        assertThrows(WorkItemConflictException.class, () -> service.transition(context, project, item.id(), 1, WorkItemStatus.IN_PROGRESS));
+        assertThrows(IllegalArgumentException.class, () -> service.transition(context, project, item.id(), 2, WorkItemStatus.DONE));
+        var resumed = service.transition(context, project, item.id(), 2, WorkItemStatus.IN_PROGRESS);
+        assertEquals(WorkItemStatus.IN_PROGRESS, resumed.status());
+        assertEquals("依赖接口尚未开放", service.history(context, project, item.id()).getFirst().reason());
+        assertNull(service.history(context, project, item.id()).getLast().reason());
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.transition(context, project, item.id(), 3, WorkItemStatus.BLOCKED, "仍有风险"));
+    }
+
     @Test void workItemFiltersApplyBeforePaginationAndUseExactIdentity() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);

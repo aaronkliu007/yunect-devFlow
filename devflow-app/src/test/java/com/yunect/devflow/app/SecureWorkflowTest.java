@@ -283,6 +283,22 @@ class SecureWorkflowTest {
                     mvc.perform(get(path + "/page?assigneeSubject=alex").header("Authorization", "Bearer " + signedToken())).andExpect(status().isBadRequest());
                     mvc.perform(get(path + "/page?limit=101").header("Authorization", "Bearer " + signedToken())).andExpect(status().isBadRequest());
                     mvc.perform(get(path + "/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+                    String blockedId = UUID.randomUUID().toString();
+                    mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"id\":\"" + blockedId + "\",\"title\":\"等待依赖\"}")).andExpect(status().isOk());
+                    String blockPath = path + "/" + blockedId + "/status";
+                    mvc.perform(patch(blockPath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedVersion\":1,\"status\":\"BLOCKED\"}")).andExpect(status().isBadRequest());
+                    mvc.perform(patch(blockPath).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedVersion\":1,\"status\":\"BLOCKED\",\"reason\":\"等待接口\"}")).andExpect(status().isForbidden());
+                    mvc.perform(patch(blockPath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedVersion\":1,\"status\":\"BLOCKED\",\"reason\":\"等待接口\"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("BLOCKED"));
+                    mvc.perform(get(path + "/" + blockedId + "/history").header("Authorization", "Bearer " + signedToken()))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].reason").value("等待接口"));
+                    mvc.perform(patch(blockPath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedVersion\":2,\"status\":\"IN_PROGRESS\"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("IN_PROGRESS"));
                     mvc.perform(get(path + "/" + defectId).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk());
                     mvc.perform(get(path + "/" + defectId).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(defect.replace("DEFECT", "TASK")))
