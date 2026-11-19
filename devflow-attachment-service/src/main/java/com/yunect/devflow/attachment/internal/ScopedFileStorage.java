@@ -22,7 +22,7 @@ final class ScopedFileStorage {
  InputStream open(ProjectRef project,UUID uploadId,FileReference reference){return storage.open(reference,context(project,uploadId));}
  void delete(ProjectRef project,UUID uploadId,FileReference reference){storage.delete(reference,context(project,uploadId));}
  private AccessContext context(ProjectRef project,UUID uploadId){return new AccessContext("attachment-service",scope(project,uploadId),Set.of());}
- private String scope(ProjectRef project,UUID uploadId){
+ static String scope(ProjectRef project,UUID uploadId){
   try{var digest=MessageDigest.getInstance("SHA-256");byte[] tenant=project.tenantId().value().getBytes(StandardCharsets.UTF_8);byte[] local=project.localId().getBytes(StandardCharsets.UTF_8);digest.update(java.nio.ByteBuffer.allocate(4).putInt(tenant.length).array());digest.update(tenant);digest.update(java.nio.ByteBuffer.allocate(4).putInt(local.length).array());digest.update(local);digest.update(java.util.Objects.requireNonNull(uploadId).toString().getBytes(StandardCharsets.US_ASCII));return "p-"+HexFormat.of().formatHex(digest.digest());}
   catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
  }

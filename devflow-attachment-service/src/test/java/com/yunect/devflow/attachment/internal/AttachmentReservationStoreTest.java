@@ -7,15 +7,24 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
+import org.junit.jupiter.api.io.TempDir;
+import org.yunect.foundation.file.FileUpload;
+import java.nio.file.Path;
 import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Testcontainers class AttachmentReservationStoreTest {
  @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.13").withDatabaseName("attachment_test").withUsername("attachment_test").withPassword("test_password");
+ @TempDir Path root;
  @Test void reservesIdempotentlyAndScopesRecoveryToProjectAndOriginalPayload(){
   var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());AttachmentSchemaMigrator.migrate(ds);var db=new AttachmentReservationStore(ds);
   var project=new ProjectRef(new TenantId("t"),"p");var other=new ProjectRef(new TenantId("t"),"q");var id=UUID.randomUUID();var requirement=UUID.randomUUID();String sha="a".repeat(64);
   var row=db.reserve(project,id,requirement,2,"notes.txt","text/plain",5,sha,"iss","user");assertEquals("PENDING",row.status());assertEquals(row,db.reserve(project,id,requirement,2,"notes.txt","text/plain",5,sha,"iss","user"));
   assertThrows(RuntimeException.class,()->db.reserve(other,id,requirement,2,"notes.txt","text/plain",5,sha,"iss","user"));assertThrows(RuntimeException.class,()->db.reserve(project,id,requirement,2,"notes.txt","text/plain",5,"b".repeat(64),"iss","user"));assertThrows(RuntimeException.class,()->db.reserve(project,id,requirement,2,"notes.txt","text/plain",5,sha,"iss","other"));
+ }
+ @Test void confirmsOnlyMatchingFileReferencesAndDoesNotReplaceReadyFiles(){
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());AttachmentSchemaMigrator.migrate(ds);var db=new AttachmentReservationStore(ds);var files=new ScopedFileStorage(root,1024);var project=new ProjectRef(new TenantId("ready"),"p");var id=UUID.randomUUID();var requirement=UUID.randomUUID();var upload=FileUpload.fromBytes("notes.txt","text/plain","hello".getBytes(java.nio.charset.StandardCharsets.UTF_8));var ref=files.store(project,id,upload);
+  String sha="2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";db.reserve(project,id,requirement,1,"notes.txt","text/plain",5,sha,"iss","owner");assertThrows(RuntimeException.class,()->db.confirm(project,id,ref,"a".repeat(64)));assertEquals("READY",db.confirm(project,id,ref,sha).status());assertEquals("READY",db.confirm(project,id,ref,sha).status());
+  var different=files.store(project,id,upload);assertThrows(RuntimeException.class,()->db.confirm(project,id,different,sha));assertThrows(RuntimeException.class,()->db.confirm(new ProjectRef(new TenantId("ready"),"other"),id,ref,sha));
  }
 }
