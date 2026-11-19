@@ -2,6 +2,24 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import ProductShell from '../src/components/ProductShell.vue'
 afterEach(() => { vi.unstubAllGlobals(); history.replaceState(null, '', location.pathname) })
+it('opens a work item from personal time after checking project permission', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const project = { project: { tenantId: { value: 't' }, localId: 'p' }, name: '项目' }
+  const item = { id: { value: 'i' }, title: '工时对应任务', status: 'TODO', type: 'TASK', version: 1 }
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/api/v1/my/time-entries') return ok({ items: [{ project, entry: { id: 'e', workItemId: { value: 'i' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '接口', voided: false } }], incomplete: false })
+    if (path === '/api/v1/my/work-items') return ok({ items: [], incomplete: false })
+    if (path.endsWith('/my-permissions')) return ok(['VIEW'])
+    if (path.endsWith('/work-items/i')) return ok(item)
+    if (path.endsWith('/work-items/i/details')) return ok({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } })
+    throw new Error(`unexpected ${path}`)
+  }))
+  render(ProductShell, { props: { productVersion: 'test', modules: ['project', 'work-item'], capabilities: ['project-directory', 'work-item-api', 'personal-portfolio', 'personal-portfolio-server', 'personal-time-portfolio'], projectName: '', projectIdentifier: '', accessToken: 'token' } })
+  await fireEvent.click(screen.getByRole('link', { name: '我的工时' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看工作项 i' }))
+  expect(await screen.findByRole('dialog', { name: '工时对应任务' })).toBeVisible()
+  expect(location.hash).toBe('#/work-items')
+})
 it('does not restore revoked work from a portfolio request that finished later', async () => {
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
   const item = { id: { value: 'i' }, title: '撤权中的任务', status: 'TODO', type: 'TASK', version: 1 }

@@ -1,0 +1,54 @@
+package com.yunect.devflow.app;
+
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.security.oidc.OidcContextFactory;
+import com.yunect.devflow.tenant.api.TenantMembershipDirectoryPort;
+import com.yunect.devflow.time.api.*;
+import java.time.LocalDate;
+import java.util.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.bind.annotation.*;
+import org.yunect.foundation.web.ApiResponse;
+
+@RestController
+@RequestMapping("/api/v1/my/time-entries")
+@ConditionalOnExpression("'${devflow.project.api.enabled:false}' == 'true' && '${devflow.modules.time.enabled:false}' == 'true'")
+public final class PersonalTimeController {
+    private static final Logger LOG = LoggerFactory.getLogger(PersonalTimeController.class);
+    private static final int MAX_PAGES = 20, PAGE_SIZE = 100, MAX_ENTRIES = 10000;
+    private final OidcContextFactory identities; private final ProjectContextFactory contexts;
+    private final TenantMembershipDirectoryPort memberships; private final ProjectDirectoryPort projects;
+    private final ProjectInvitationPort invitations; private final TimeEntryService entries;
+    public PersonalTimeController(OidcContextFactory identities, ProjectContextFactory contexts, TenantMembershipDirectoryPort memberships,
+            ProjectDirectoryPort projects, ProjectInvitationPort invitations, TimeEntryService entries) {
+        this.identities = identities; this.contexts = contexts; this.memberships = memberships; this.projects = projects; this.invitations = invitations; this.entries = entries;
+    }
+    public record Row(ProjectSummary project, TimeEntryView entry) {}
+    public record Result(List<Row> items, boolean incomplete) { public Result { items = List.copyOf(items); } }
+    @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth, @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to) {
+        var filter = new TimeEntryFilter(from, to, null, null, null);
+        var discovery = PersonalProjectDiscovery.discover(auth, identities, memberships, projects, invitations);
+        boolean incomplete = discovery.incomplete(); var result = new ArrayList<Row>();
+        for (var project : discovery.projects()) {
+            var projectRows = new ArrayList<TimeEntryView>();
+            try {
+                var context = contexts.forProject(auth, project); var summary = projects.get(context, project); String cursor = null;
+                for (int pageNo = 0; pageNo < MAX_PAGES; pageNo++) {
+                    var page = entries.myPage(context, project, filter, cursor, PAGE_SIZE);
+                    for (var entry : page.items()) projectRows.add(entry.entry());
+                    if (page.nextCursor() == null) break;
+                    if (Objects.equals(cursor, page.nextCursor()) || pageNo == MAX_PAGES - 1) { incomplete = true; break; }
+                    cursor = page.nextCursor();
+                }
+                projects.get(contexts.forProject(auth, project), project);
+                for (var entry : projectRows) { if (result.size() >= MAX_ENTRIES) { incomplete = true; break; } result.add(new Row(summary, entry)); }
+                if (result.size() >= MAX_ENTRIES) { incomplete = true; break; }
+            } catch (RuntimeException failure) { LOG.warn("Personal time project read failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
+        }
+        result.sort(Comparator.comparing((Row row) -> row.entry().workDate()).reversed().thenComparing(row -> row.entry().id()));
+        return ApiResponse.success(new Result(result, incomplete));
+    }
+}

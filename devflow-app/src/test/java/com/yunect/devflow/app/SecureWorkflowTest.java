@@ -397,6 +397,7 @@ class SecureWorkflowTest {
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "UPDATE_WORK_ITEM");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "EDIT_REQUIREMENT");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "VIEW");
+                    jdbc.update("INSERT INTO project_catalog VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))", tenant.value(), "p", "测试项目", ISSUER, "alice");
                     var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
                     mvc.perform(get("/api/v1/my/tenants")).andExpect(status().isUnauthorized());
                     mvc.perform(get("/api/v1/my/tenants").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value("work-only"));
@@ -416,6 +417,24 @@ class SecureWorkflowTest {
                     mvc.perform(get(timePath).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(0));
                     mvc.perform(get(timePath).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(1));
                     mvc.perform(get(timePath + "/page?from=2026-11-01&to=2026-11-30").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
+                    mvc.perform(get("/api/v1/my/time-entries")).andExpect(status().isUnauthorized());
+                    mvc.perform(get("/api/v1/my/time-entries").param("from", "2026-11-01").param("to", "2026-11-30").header("Authorization", "Bearer " + signedToken()))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].entry.id").value(timeId)).andExpect(jsonPath("$.result.items[0].project.name").value("测试项目"));
+                    mvc.perform(get("/api/v1/my/time-entries").header("Authorization", "Bearer " + signedToken("bob")))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    jdbc.update("INSERT INTO project_catalog VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))", secondTenant.value(), "q", "第二项目", ISSUER, "alice");
+                    for (var permission : List.of("VIEW", "CREATE_WORK_ITEM", "LOG_TIME")) jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", secondTenant.value(), "q", ISSUER, "alice", permission);
+                    String secondItem = UUID.randomUUID().toString(); String secondEntry = UUID.randomUUID().toString();
+                    mvc.perform(post("/api/v1/tenants/zz-private/projects/q/work-items").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"id\":\"" + secondItem + "\",\"title\":\"第二项目任务\"}")).andExpect(status().isOk());
+                    mvc.perform(post("/api/v1/tenants/zz-private/projects/q/time-entries").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content(timeBody.replace(timeId, secondEntry).replace(itemId, secondItem).replace("2026-11-19", "2026-11-20"))).andExpect(status().isOk());
+                    mvc.perform(get("/api/v1/my/time-entries").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.items.length()").value(2)).andExpect(jsonPath("$.result.items[0].entry.id").value(secondEntry));
+                    mvc.perform(get("/api/v1/my/time-entries").param("to", "2026-11-19").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.items.length()").value(1)).andExpect(jsonPath("$.result.items[0].entry.id").value(timeId));
+                    jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?", secondTenant.value(), "q", ISSUER, "alice", "VIEW");
+                    mvc.perform(get("/api/v1/my/time-entries").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
                     String correction = "{\"expectedVersion\":1,\"workDate\":\"2026-11-19\",\"hours\":2,\"activity\":\"研发\",\"description\":\"更正内容\",\"reason\":\"遗漏工时\"}";
                     mvc.perform(put(timePath + "/" + timeId).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(correction)).andExpect(status().isForbidden());
                     mvc.perform(put(timePath + "/" + timeId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(correction)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));

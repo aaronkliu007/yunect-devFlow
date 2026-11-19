@@ -18,7 +18,7 @@ import org.yunect.foundation.web.ApiResponse;
 @ConditionalOnExpression("'${devflow.project.api.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true'")
 public final class PersonalPortfolioController {
     private static final Logger LOG = LoggerFactory.getLogger(PersonalPortfolioController.class);
-    private static final int MAX_PAGES = 20, MAX_PROJECTS = 200, PAGE_SIZE = 100, MAX_ITEMS = 10000;
+    private static final int MAX_PAGES = 20, PAGE_SIZE = 100, MAX_ITEMS = 10000;
     private final OidcContextFactory identities;
     private final ProjectContextFactory contexts;
     private final TenantMembershipDirectoryPort memberships;
@@ -36,42 +36,10 @@ public final class PersonalPortfolioController {
     Result collect(JwtAuthenticationToken auth) {
         var actor = identities.authenticatedSubject(auth);
         if (!actor.issuer().equals(actor.issuer().strip()) || !actor.subject().equals(actor.subject().strip())) throw new SecurityException("identity cannot be normalized for filtering");
-        var tenants = memberships.choices(actor);
-        boolean incomplete = tenants.incomplete();
-        var discovered = new LinkedHashMap<ProjectRef, ProjectSummary>();
-        for (var tenant : tenants.items()) {
-            try {
-                var context = identities.create(auth, tenant.id(), UUID.randomUUID().toString());
-                String cursor = null;
-                for (int pageNo = 0; pageNo < MAX_PAGES; pageNo++) {
-                    var page = projects.listPage(context, tenant.id(), cursor, PAGE_SIZE);
-                    for (var project : page.items()) {
-                        if (!discovered.containsKey(project.project()) && discovered.size() >= MAX_PROJECTS) { incomplete = true; break; }
-                        discovered.putIfAbsent(project.project(), project);
-                    }
-                    if (page.nextCursor() == null) break;
-                    if (Objects.equals(cursor, page.nextCursor()) || pageNo == MAX_PAGES - 1 || discovered.size() >= MAX_PROJECTS) { incomplete = true; break; }
-                    cursor = page.nextCursor();
-                }
-            } catch (RuntimeException failure) { LOG.warn("Personal portfolio project discovery failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
-            try {
-                var context = identities.create(auth, tenant.id(), UUID.randomUUID().toString());
-                ProjectInvitationCursor cursor = null;
-                for (int pageNo = 0; pageNo < MAX_PAGES; pageNo++) {
-                    var page = invitations.incomingPage(context, tenant.id(), cursor, PAGE_SIZE);
-                    for (var invitation : page.items()) {
-                        if (invitation.status() != InvitationStatus.ACCEPTED) continue;
-                        if (!discovered.containsKey(invitation.project()) && discovered.size() >= MAX_PROJECTS) { incomplete = true; break; }
-                        discovered.putIfAbsent(invitation.project(), new ProjectSummary(invitation.project(), ""));
-                    }
-                    if (page.nextCursor() == null) break;
-                    if (Objects.equals(cursor, page.nextCursor()) || pageNo == MAX_PAGES - 1 || discovered.size() >= MAX_PROJECTS) { incomplete = true; break; }
-                    cursor = page.nextCursor();
-                }
-            } catch (RuntimeException failure) { LOG.warn("Personal portfolio invitation discovery failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
-        }
+        var discovery = PersonalProjectDiscovery.discover(auth, identities, memberships, projects, invitations);
+        boolean incomplete = discovery.incomplete();
         var result = new ArrayList<Entry>();
-        for (var project : discovered.keySet()) {
+        for (var project : discovery.projects()) {
             var projectRows = new ArrayList<PersonalWorkPage.Entry>();
             try {
                 var context = contexts.forProject(auth, project);
