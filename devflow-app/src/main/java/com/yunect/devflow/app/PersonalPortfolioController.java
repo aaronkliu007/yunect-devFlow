@@ -30,7 +30,7 @@ public final class PersonalPortfolioController {
         this.identities = identities; this.contexts = contexts; this.memberships = memberships;
         this.projects = projects; this.invitations = invitations; this.workItems = workItems;
     }
-    public record Entry(ProjectSummary project, WorkItemView item) {}
+    public record Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate) {}
     public record Result(List<Entry> items, boolean incomplete) { public Result { items = List.copyOf(items); } }
     @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth) { return ApiResponse.success(collect(auth)); }
     Result collect(JwtAuthenticationToken auth) {
@@ -71,15 +71,14 @@ public final class PersonalPortfolioController {
             } catch (RuntimeException failure) { LOG.warn("Personal portfolio invitation discovery failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
         }
         var result = new ArrayList<Entry>();
-        var filter = new WorkItemFilter(null, null, actor.issuer(), actor.subject(), null);
         for (var project : discovered.keySet()) {
-            var projectRows = new ArrayList<WorkItemView>();
+            var projectRows = new ArrayList<PersonalWorkPage.Entry>();
             try {
                 var context = contexts.forProject(auth, project);
                 var summary = projects.get(context, project);
                 UUID cursor = null;
                 for (int pageNo = 0; pageNo < MAX_PAGES; pageNo++) {
-                    var page = workItems.searchWorkItems(context, project, filter, cursor, PAGE_SIZE);
+                    var page = workItems.personalWorkPage(context, project, cursor, PAGE_SIZE);
                     projectRows.addAll(page.items());
                     if (page.nextCursor() == null) break;
                     if (Objects.equals(cursor, page.nextCursor()) || pageNo == MAX_PAGES - 1) { incomplete = true; break; }
@@ -88,7 +87,7 @@ public final class PersonalPortfolioController {
                 projects.get(contexts.forProject(auth, project), project);
                 for (var item : projectRows) {
                     if (result.size() >= MAX_ITEMS) { incomplete = true; break; }
-                    result.add(new Entry(summary, item));
+                    result.add(new Entry(summary, item.item(), item.priority(), item.dueDate()));
                 }
                 if (result.size() >= MAX_ITEMS) { incomplete = true; break; }
             } catch (RuntimeException failure) { LOG.warn("Personal portfolio project read failed: {}", failure.getClass().getSimpleName()); incomplete = true; }

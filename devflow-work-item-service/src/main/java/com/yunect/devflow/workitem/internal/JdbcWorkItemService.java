@@ -90,6 +90,27 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         var selected = rows.subList(0, Math.min(limit, rows.size()));
         return new WorkItemPage(selected, rows.size() > limit ? selected.getLast().id().value() : null);
     }
+    @Override public PersonalWorkPage personalWorkPage(TrustedRequestContext context, ProjectRef project, UUID before, int limit) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid page size");
+        var actor = context.subject();
+        if (!actor.issuer().equals(actor.issuer().strip()) || !actor.subject().equals(actor.subject().strip())) throw new SecurityException("identity cannot be normalized for filtering");
+        var args = new java.util.ArrayList<Object>();
+        args.add(project.tenantId().value()); args.add(project.localId()); args.add(actor.issuer()); args.add(actor.subject());
+        String position = "";
+        if (before != null) {
+            Integer found = jdbc.queryForObject("SELECT COUNT(*) FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY assignee_issuer=BINARY ? AND BINARY assignee_subject=BINARY ? AND id=?", Integer.class,
+                    project.tenantId().value(), project.localId(), actor.issuer(), actor.subject(), before.toString());
+            if (found == null || found != 1) throw new IllegalArgumentException("invalid cursor");
+            position = " AND (w.created_at,w.id) < (SELECT created_at,id FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?)";
+            args.add(project.tenantId().value()); args.add(project.localId()); args.add(before.toString());
+        }
+        args.add(limit + 1);
+        var rows = jdbc.query("SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,p.priority,p.due_date FROM work_items w LEFT JOIN work_item_plans p ON p.tenant_id=w.tenant_id AND p.project_id=w.project_id AND p.item_id=w.id WHERE BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ? AND BINARY w.assignee_issuer=BINARY ? AND BINARY w.assignee_subject=BINARY ?" + position + " ORDER BY w.created_at DESC,w.id DESC LIMIT ?",
+                (rs,n) -> new PersonalWorkPage.Entry(new WorkItemView(new WorkItemId(UUID.fromString(rs.getString(1))), project, rs.getString(2), WorkItemStatus.valueOf(rs.getString(3)), rs.getLong(4), rs.getString(5), rs.getString(6), WorkItemType.valueOf(rs.getString(7))), rs.getString(8) == null ? WorkItemPriority.NORMAL : WorkItemPriority.valueOf(rs.getString(8)), rs.getObject(9, java.time.LocalDate.class)), args.toArray());
+        var selected = rows.subList(0, Math.min(limit, rows.size()));
+        return new PersonalWorkPage(selected, rows.size() > limit ? selected.getLast().item().id().value() : null);
+    }
     @Override public WorkItemView get(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?",

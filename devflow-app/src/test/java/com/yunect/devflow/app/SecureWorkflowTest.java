@@ -205,7 +205,8 @@ class SecureWorkflowTest {
             mvc.perform(get("/api/v1/my/work-items")).andExpect(status().isUnauthorized());
             mvc.perform(get("/api/v1/my/work-items").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(guestItem))
-                    .andExpect(jsonPath("$.result.items[0].project.name").value("交付项目"));
+                    .andExpect(jsonPath("$.result.items[0].project.name").value("交付项目"))
+                    .andExpect(jsonPath("$.result.items[0].priority").value("NORMAL"));
             mvc.perform(get(invitedProject + "/work-items/" + guestItem + "/assignment-history").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].newSubject").value("carol"));
             mvc.perform(post(invitedProject + "/requirements").header("Authorization", "Bearer " + guestToken).contentType(MediaType.APPLICATION_JSON)

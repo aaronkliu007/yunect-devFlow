@@ -1,7 +1,7 @@
 import { WorkflowError, workflowRequest } from './workflow'
 import type { ProjectSelection } from '../types'
 
-export type PortfolioItem = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'; type?: 'TASK' | 'DEFECT'; project: ProjectSelection }
+export type PortfolioItem = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'; type?: 'TASK' | 'DEFECT'; priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'; dueDate?: string | null; project: ProjectSelection }
 type Page<T, C> = { items: T[]; nextCursor: C | null }
 type TenantChoices = { items: { id: { value: string } }[]; incomplete: boolean }
 type ProjectSummary = { project: { localId: string }; name: string }
@@ -15,9 +15,9 @@ const maxProjects = 200
 export async function loadPersonalPortfolio(token: string, current: () => boolean, serverAggregation = false): Promise<{ items: PortfolioItem[]; incomplete: boolean }> {
   if (serverAggregation) {
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
-    const result = await workflowRequest<{ items: { project: { project: { tenantId: { value: string }; localId: string }; name: string }; item: WorkItem }[]; incomplete: boolean }>(token, '/api/v1/my/work-items')
+    const result = await workflowRequest<{ items: { project: { project: { tenantId: { value: string }; localId: string }; name: string }; item: WorkItem; priority?: PortfolioItem['priority']; dueDate?: string | null }[]; incomplete: boolean }>(token, '/api/v1/my/work-items')
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
-    return { items: result.items.map(entry => ({ ...entry.item, project: { tenant: entry.project.project.tenantId.value, project: entry.project.project.localId, name: entry.project.name } })), incomplete: result.incomplete }
+    return { items: result.items.map(entry => ({ ...entry.item, priority: entry.priority, dueDate: entry.dueDate, project: { tenant: entry.project.project.tenantId.value, project: entry.project.project.localId, name: entry.project.name } })), incomplete: result.incomplete }
   }
   let incomplete = false
   let fatal: unknown = null

@@ -29,10 +29,10 @@ class PersonalPortfolioControllerTest {
         when(invitations.incomingPage(context, tenant, null, 100)).thenReturn(new ProjectInvitationPage(List.of(), null));
         when(contexts.forProject(eq(auth), any())).thenReturn(context);
         when(projects.get(eq(context), any())).thenAnswer(call -> new ProjectSummary(call.getArgument(1), "项目"));
-        when(workItems.searchWorkItems(eq(context), any(), any(), isNull(), eq(100))).thenReturn(new WorkItemPage(List.of(), null));
+        when(workItems.personalWorkPage(eq(context), any(), isNull(), eq(100))).thenReturn(new PersonalWorkPage(List.of(), null));
         var result = new PersonalPortfolioController(identities, contexts, memberships, projects, invitations, workItems).collect(auth);
         assertTrue(result.incomplete()); assertTrue(result.items().isEmpty());
-        verify(workItems, times(200)).searchWorkItems(eq(context), any(), any(), isNull(), eq(100));
+        verify(workItems, times(200)).personalWorkPage(eq(context), any(), isNull(), eq(100));
     }
     @Test void discardsAllPagesForAProjectWhenAccessFailsOnALaterPage() {
         var identities = mock(OidcContextFactory.class); var contexts = mock(ProjectContextFactory.class);
@@ -48,8 +48,8 @@ class PersonalPortfolioControllerTest {
         when(invitations.incomingPage(context, tenant, null, 100)).thenReturn(new ProjectInvitationPage(List.of(), null));
         when(contexts.forProject(auth, project)).thenReturn(context);
         when(projects.get(context, project)).thenReturn(new ProjectSummary(project, "项目"));
-        when(workItems.searchWorkItems(eq(context), eq(project), any(), isNull(), eq(100))).thenReturn(new WorkItemPage(List.of(new WorkItemView(new WorkItemId(cursor), project, "敏感工作")), cursor));
-        when(workItems.searchWorkItems(eq(context), eq(project), any(), eq(cursor), eq(100))).thenThrow(new ProjectAccessDeniedException("revoked"));
+        when(workItems.personalWorkPage(eq(context), eq(project), isNull(), eq(100))).thenReturn(new PersonalWorkPage(List.of(new PersonalWorkPage.Entry(new WorkItemView(new WorkItemId(cursor), project, "敏感工作"), WorkItemPriority.NORMAL, null)), cursor));
+        when(workItems.personalWorkPage(eq(context), eq(project), eq(cursor), eq(100))).thenThrow(new ProjectAccessDeniedException("revoked"));
         var controller = new PersonalPortfolioController(identities, contexts, memberships, projects, invitations, workItems);
         var result = controller.collect(auth);
         assertTrue(result.incomplete()); assertTrue(result.items().isEmpty());

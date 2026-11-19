@@ -17,6 +17,36 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void personalWorkPageReturnsActualPlansAndRechecksAccess() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "personal-plan", true); var tenant = new TenantId("personal-plan");
+        var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "request");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access, (subject, scope) -> true);
+        var planned = service.create(context, new CreateWorkItemCommand(project, "重要任务"));
+        service.assign(context, project, planned.id(), 1, actor);
+        service.updatePlan(context, project, planned.id(), 2, new WorkItemPlan("重要任务", WorkItemPriority.HIGH, null, java.time.LocalDate.of(2026, 12, 1)));
+        var unplanned = service.create(context, new CreateWorkItemCommand(project, "普通任务"));
+        service.assign(context, project, unplanned.id(), 1, actor);
+        var page = service.personalWorkPage(context, project, null, 10);
+        var first = page.items().stream().filter(row -> row.item().id().equals(planned.id())).findFirst().orElseThrow();
+        var second = page.items().stream().filter(row -> row.item().id().equals(unplanned.id())).findFirst().orElseThrow();
+        assertEquals(WorkItemPriority.HIGH, first.priority()); assertEquals(java.time.LocalDate.of(2026, 12, 1), first.dueDate());
+        assertEquals(WorkItemPriority.NORMAL, second.priority()); assertNull(second.dueDate());
+        var one = service.personalWorkPage(context, project, null, 1);
+        var two = service.personalWorkPage(context, project, one.nextCursor(), 1);
+        assertEquals(1, one.items().size()); assertEquals(1, two.items().size());
+        assertNotEquals(one.items().getFirst().item().id(), two.items().getFirst().item().id()); assertNull(two.nextCursor());
+        assertThrows(IllegalArgumentException.class, () -> service.personalWorkPage(context, project, UUID.randomUUID(), 1));
+        var otherActor = new SubjectRef("issuer", "other-user", true);
+        access.grant(otherActor, project, Set.of(ProjectAction.VIEW));
+        assertTrue(service.personalWorkPage(new TrustedRequestContext(otherActor, tenant, "other"), project, null, 10).items().isEmpty());
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.personalWorkPage(context, project, null, 10));
+    }
+
     @Test void pagesLinkedWorkItemsWithinProjectAndRechecksAccess() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);

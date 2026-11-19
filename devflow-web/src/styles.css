@@ -452,10 +452,12 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .personal-table th:first-child { width: 65%; }
 .personal-table th:nth-child(2) { width: 20%; }
 .personal-table th:last-child { width: 15%; }
-.portfolio-table th:first-child { width: 50%; }
-.portfolio-table th:nth-child(2) { width: 26%; }
-.portfolio-table th:nth-child(3) { width: 12%; }
-.portfolio-table th:last-child { width: 12%; }
+.portfolio-table { min-width: 780px; }
+.portfolio-table th:first-child { width: 36%; }
+.portfolio-table th:nth-child(2) { width: 22%; }
+.portfolio-table th:nth-child(3), .portfolio-table th:nth-child(4) { width: 10%; }
+.portfolio-table th:nth-child(5) { width: 13%; }
+.portfolio-table th:last-child { width: 9%; }
 .portfolio-filters { display: flex; gap: 4px; margin-bottom: 12px; }
 .portfolio-filters button { border: 0; border-radius: 4px; background: transparent; color: #576b84; padding: 6px 12px; cursor: pointer; }
 .portfolio-filters button.active { background: #eaf2ff; color: #1769e8; }

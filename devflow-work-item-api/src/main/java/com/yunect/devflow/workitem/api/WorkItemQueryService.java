@@ -10,4 +10,5 @@ public interface WorkItemQueryService {
     WorkItemView get(TrustedRequestContext context, ProjectRef project, WorkItemId item);
     WorkItemPage workItemPage(TrustedRequestContext context, ProjectRef project, WorkItemType type, UUID before, int limit);
     WorkItemPage searchWorkItems(TrustedRequestContext context, ProjectRef project, WorkItemFilter filter, UUID before, int limit);
+    PersonalWorkPage personalWorkPage(TrustedRequestContext context, ProjectRef project, UUID before, int limit);
 }

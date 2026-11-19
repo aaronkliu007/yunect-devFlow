@@ -29,6 +29,7 @@ watch([statusFilter, projectFilter, typeFilter, keyword], () => { visibleLimit.v
 function clearFilters(): void { statusFilter.value = 'unfinished'; projectFilter.value = ''; typeFilter.value = 'ALL'; keyword.value = '' }
 let generation = 0
 const labels: Record<PortfolioItem['status'], string> = { TODO: '待处理', IN_PROGRESS: '进行中', BLOCKED: '已阻塞', DONE: '已完成' }
+const priorityLabels: Record<NonNullable<PortfolioItem['priority']>, string> = { LOW: '低', NORMAL: '普通', HIGH: '高', URGENT: '紧急' }
 async function load(): Promise<void> {
   if (!props.active || !props.accessToken) return
   const current = ++generation
@@ -63,7 +64,7 @@ watch(() => props.accessToken, () => { clearFilters() })
       <p v-if="incomplete" class="workspace-alert" role="status">部分项目或工作项未能汇总，当前结果可能不完整。</p>
       <p v-if="items && !items.length && !incomplete">暂无分配给你的工作项。</p>
       <p v-else-if="items?.length && !visibleItems.length && !incomplete">当前筛选条件下没有工作项。</p>
-      <div v-if="shownItems.length" class="personal-table-wrap"><table class="personal-table portfolio-table" aria-label="分配给我的工作项"><thead><tr><th scope="col">工作项</th><th scope="col">所属项目</th><th scope="col">状态</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="item in shownItems" :key="JSON.stringify([item.project.tenant, item.project.project, item.id.value])"><td><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span> <strong :title="item.title">{{ item.title }}</strong></td><td :title="item.project.name">{{ item.project.name }}</td><td><span class="personal-status">{{ labels[item.status] }}</span></td><td><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`处理 ${item.title}`" @click="emit('open', item)">处理</button></td></tr></tbody></table></div>
+      <div v-if="shownItems.length" class="personal-table-wrap"><table class="personal-table portfolio-table" aria-label="分配给我的工作项"><thead><tr><th scope="col">工作项</th><th scope="col">所属项目</th><th scope="col">状态</th><th scope="col">优先级</th><th scope="col">计划完成</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="item in shownItems" :key="JSON.stringify([item.project.tenant, item.project.project, item.id.value])"><td><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span> <strong :title="item.title">{{ item.title }}</strong></td><td :title="item.project.name">{{ item.project.name }}</td><td><span class="personal-status">{{ labels[item.status] }}</span></td><td>{{ item.priority ? priorityLabels[item.priority] : '—' }}</td><td>{{ item.dueDate || '—' }}</td><td><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`处理 ${item.title}`" @click="emit('open', item)">处理</button></td></tr></tbody></table></div>
       <button v-if="shownItems.length < visibleItems.length" class="button button-secondary" type="button" @click="visibleLimit += 50">显示更多</button>
     </section>
   </section>
