@@ -656,6 +656,10 @@ class SecureWorkflowTest {
                     mvc.perform(post(testCases+"/plans/"+planId+"/dispatch").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(planDispatch)).andExpect(status().isOk());
                     mvc.perform(get(testCases+"/plans/"+planId+"/assignments/page").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
                     mvc.perform(get(testCases+"/plans/"+planId+"/assignments/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+                    String secondDispatch="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedVersion\":3,\"assigneeIssuer\":\""+ISSUER+"\",\"assigneeSubject\":\"alice\"}";
+                    mvc.perform(post(testCases+"/plans/"+planId+"/dispatch").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(secondDispatch)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(4));
+                    mvc.perform(get(testCases+"/plans/"+planId+"/assignments/page").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(2));
+
                     mvc.perform(get("/api/v1/my/test-assignments").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
                     String revokedAssignment = UUID.randomUUID().toString();
                     mvc.perform(post(testCases + "/" + testId + "/assignments").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(assignmentBody.replace(assignmentId, revokedAssignment))).andExpect(status().isOk());

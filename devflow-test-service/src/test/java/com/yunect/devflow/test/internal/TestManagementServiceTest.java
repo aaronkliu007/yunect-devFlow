@@ -209,7 +209,7 @@ class TestManagementServiceTest {
         var manager=new SubjectRef("issuer","plan-manager",true); var tester=new SubjectRef("issuer","plan-tester",true);
         var tenant=new TenantId("plans"); var project=new ProjectRef(tenant,"p"); var actor=new TrustedRequestContext(manager,tenant,"m"); var testerContext=new TrustedRequestContext(tester,tenant,"t");
         var access=new InMemoryProjectAccessService(new TenantBoundaryGuard()); access.grant(manager,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES)); access.grant(tester,project,Set.of(ProjectAction.VIEW,ProjectAction.EXECUTE_TESTS));
-        var eligibility=new ProjectSubjectEligibilityPort() { public boolean canView(SubjectRef s,ProjectRef p) { return s.equals(tester) || s.subject().equals("plan-replacement"); } public boolean canPerform(SubjectRef s,ProjectRef p,ProjectAction a) { return s.equals(tester) || s.subject().equals("plan-replacement"); } };
+        var eligibility=new ProjectSubjectEligibilityPort() { public boolean canView(SubjectRef s,ProjectRef p) { return s.equals(tester) || (s.subject().equals("plan-replacement") || s.subject().equals("plan-second")); } public boolean canPerform(SubjectRef s,ProjectRef p,ProjectAction a) { return s.equals(tester) || (s.subject().equals("plan-replacement") || s.subject().equals("plan-second")); } };
         var service=new TestManagementService(ds,access,(a,p,id,v)->{},eligibility);
         var c1=UUID.randomUUID(); var c2=UUID.randomUUID(); service.create(actor,project,c1,"用例一","步骤","预期",null,null); service.create(actor,project,c2,"用例二","步骤","预期",null,null);
         var id=UUID.randomUUID(); var plan=service.createPlan(actor,project,id,"回归测试"); assertEquals("DRAFT",plan.status()); assertEquals(plan,service.createPlan(actor,project,id,"回归测试"));
@@ -228,6 +228,14 @@ class TestManagementServiceTest {
         var replacement=new SubjectRef("issuer","plan-replacement",true); access.grant(replacement,project,Set.of(ProjectAction.VIEW,ProjectAction.EXECUTE_TESTS));
         var newId=UUID.randomUUID(); service.reassign(actor,project,original.id(),UUID.randomUUID(),newId,replacement,"人员变动");
         assertEquals(3,service.planAssignments(actor,project,id).size()); assertTrue(service.planAssignments(actor,project,id).stream().anyMatch(a->a.id().equals(newId)));
+        assertThrows(TestManagementConflictException.class,()->service.dispatchPlan(actor,project,id,UUID.randomUUID(),6,replacement,null));
+        var second=new SubjectRef("issuer","plan-second",true); access.grant(second,project,Set.of(ProjectAction.VIEW,ProjectAction.EXECUTE_TESTS));
+        var secondRequest=UUID.randomUUID(); var extended=service.dispatchPlan(actor,project,id,secondRequest,6,second,null); assertEquals(7,extended.version());
+        assertEquals(2,service.myAssignments(new TrustedRequestContext(second,tenant,"s"),project).size()); assertEquals(5,service.planAssignments(actor,project,id).size());
+        assertEquals(extended,service.dispatchPlan(actor,project,id,secondRequest,6,second,null));
+        assertThrows(TestManagementConflictException.class,()->service.reassign(actor,project,newId,UUID.randomUUID(),UUID.randomUUID(),second,"避免重复"));
+        assertThrows(TestManagementConflictException.class,()->service.dispatchPlan(actor,project,id,UUID.randomUUID(),7,second,null));
+
 
         assertThrows(TestManagementConflictException.class,()->service.addPlanCase(actor,project,id,c1,2,5));
         assertThrows(TestManagementConflictException.class,()->service.dispatchPlan(actor,project,id,request,5,tester,null));
@@ -238,6 +246,15 @@ class TestManagementServiceTest {
         service.assign(actor,project,collisionCase,collisionId,1,tester,null);
         assertThrows(TestManagementConflictException.class,()->service.dispatchPlan(actor,project,retryPlan,collisionRequest,3,tester,null));
         assertEquals("DRAFT",service.plan(actor,project,retryPlan).status()); assertTrue(service.planAssignments(actor,project,retryPlan).isEmpty());
+        var racePlan=UUID.randomUUID(); service.createPlan(actor,project,racePlan,"并发测试"); service.addPlanCase(actor,project,racePlan,c1,1,1); service.dispatchPlan(actor,project,racePlan,UUID.randomUUID(),2,tester,null);
+        var originalRace=service.planAssignments(actor,project,racePlan).getFirst(); var gate=new java.util.concurrent.CountDownLatch(1); var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Boolean> dispatch=()->{gate.await(); try { service.dispatchPlan(actor,project,racePlan,UUID.randomUUID(),3,second,null); return true; } catch(RuntimeException conflict) { return false; }};
+            java.util.concurrent.Callable<Boolean> handover=()->{gate.await(); try { service.reassign(actor,project,originalRace.id(),UUID.randomUUID(),UUID.randomUUID(),second,"并发交接"); return true; } catch(RuntimeException conflict) { return false; }};
+            var a=pool.submit(dispatch);var b=pool.submit(handover);gate.countDown();assertNotEquals(a.get(),b.get());
+            assertEquals(1,service.planAssignments(actor,project,racePlan).stream().filter(x->x.assigneeSubject().equals("plan-second") && x.status().equals("PENDING")).count());
+        } catch(Exception failure) { throw new AssertionError(failure); } finally {pool.shutdownNow();}
+
 
     }
 }

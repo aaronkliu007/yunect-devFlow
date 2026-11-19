@@ -39,3 +39,12 @@ it('does not continuously retry an unauthorized plan list', async()=>{
  const mock=vi.fn().mockResolvedValue({ok:false,status:403});vi.stubGlobal('fetch',mock);render(TestPlans,{props})
  expect(await screen.findByRole('alert')).toBeVisible();await new Promise(resolve=>setTimeout(resolve,30));expect(mock).toHaveBeenCalledTimes(1)
 })
+
+it('adds another executor to an active plan without changing its scope', async()=>{
+ const plan={id:'plan1',title:'回归',status:'ACTIVE',version:4}
+ const mock=vi.fn().mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([{caseId:'c1',caseVersion:1,title:'登录'}])).mockResolvedValueOnce(ok({members:[{issuer:'iss',subject:'second'}],incomplete:false})).mockResolvedValueOnce(ok({...plan,version:5})).mockResolvedValueOnce(ok({items:[{...plan,version:5}],nextCursor:null}))
+ vi.stubGlobal('fetch',mock);render(TestPlans,{props})
+ await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'追加执行人'}))
+ await fireEvent.update(screen.getByLabelText('搜索执行人'),'second');await fireEvent.click(screen.getByRole('button',{name:'搜索执行人'}));await fireEvent.click(await screen.findByRole('button',{name:'选择执行人 second（iss）'}));await fireEvent.click(screen.getByRole('button',{name:'确认追加执行人'}))
+ expect(await screen.findByText(/测试待办已生成/)).toBeVisible();expect(JSON.parse(mock.mock.calls[3]![1].body as string)).toMatchObject({expectedVersion:4,assigneeSubject:'second'})
+})

@@ -206,9 +206,11 @@ public final class TestManagementService implements TestAssignmentQueryPort {
         authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); if(id==null || requestId==null || expectedVersion<1 || target==null || !target.active()) throw new IllegalArgumentException("invalid dispatch");
         try { return tx.execute(status->{
             authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); var plan=planUnchecked(project,id,true);
-            var previous=jdbc.query("SELECT request_id,assignee_issuer,assignee_subject,due_date,actor_issuer,actor_subject,expected_version FROM test_plan_dispatches WHERE plan_id=? FOR UPDATE",(rs,n)->new Object[]{rs.getString(1),rs.getString(2),rs.getString(3),rs.getObject(4,LocalDate.class),rs.getString(5),rs.getString(6),rs.getLong(7)},id.toString());
-            if(!previous.isEmpty()) { var row=previous.getFirst(); if(!Objects.equals(row[6],expectedVersion) || !row[0].equals(requestId.toString()) || !row[1].equals(target.issuer()) || !row[2].equals(target.subject()) || !Objects.equals(row[3],dueDate) || !row[4].equals(actor.subject().issuer()) || !row[5].equals(actor.subject().subject())) throw new TestManagementConflictException(); return plan; }
-            if(!plan.status().equals("DRAFT") || plan.version()!=expectedVersion) throw new TestManagementConflictException();
+            var previous=jdbc.query("SELECT request_id,assignee_issuer,assignee_subject,due_date,actor_issuer,actor_subject,expected_version,plan_id FROM test_plan_dispatches WHERE request_id=? FOR UPDATE",(rs,n)->new Object[]{rs.getString(1),rs.getString(2),rs.getString(3),rs.getObject(4,LocalDate.class),rs.getString(5),rs.getString(6),rs.getLong(7),rs.getString(8)},requestId.toString());
+            if(!previous.isEmpty()) { var row=previous.getFirst(); if(!row[7].equals(id.toString()) || !Objects.equals(row[6],expectedVersion) || !row[0].equals(requestId.toString()) || !row[1].equals(target.issuer()) || !row[2].equals(target.subject()) || !Objects.equals(row[3],dueDate) || !row[4].equals(actor.subject().issuer()) || !row[5].equals(actor.subject().subject())) throw new TestManagementConflictException(); return plan; }
+            if((!plan.status().equals("DRAFT") && !plan.status().equals("ACTIVE")) || plan.version()!=expectedVersion) throw new TestManagementConflictException();
+            if(jdbc.queryForObject("SELECT COUNT(*) FROM test_plan_dispatches WHERE plan_id=? AND BINARY assignee_issuer=BINARY ? AND BINARY assignee_subject=BINARY ?",Integer.class,id.toString(),target.issuer(),target.subject())>0) throw new TestManagementConflictException();
+            if(jdbc.queryForObject("SELECT COUNT(*) FROM test_plan_assignment_links l JOIN test_assignments a ON a.id=l.assignment_id WHERE l.plan_id=? AND BINARY a.assignee_issuer=BINARY ? AND BINARY a.assignee_subject=BINARY ? AND a.status IN ('PENDING','COMPLETED')",Integer.class,id.toString(),target.issuer(),target.subject())>0) throw new TestManagementConflictException();
             if(!eligibility.canPerform(target,project,ProjectAction.EXECUTE_TESTS)) throw new IllegalArgumentException("invalid assignee");
             var cases=planCases(actor,project,id); if(cases.isEmpty()) throw new IllegalArgumentException("empty plan");
             for(var item:cases) { var assignmentId=UUID.nameUUIDFromBytes(("test-plan:"+requestId+":"+item.caseId()).getBytes(StandardCharsets.UTF_8));
@@ -247,6 +249,11 @@ public final class TestManagementService implements TestAssignmentQueryPort {
             if (!current.status().equals("PENDING")) throw new TestManagementConflictException();
             if (target!=null) {
                 if ((current.assigneeIssuer().equals(target.issuer()) && current.assigneeSubject().equals(target.subject())) || !eligibility.canPerform(target,project,ProjectAction.EXECUTE_TESTS)) throw new IllegalArgumentException("invalid assignee");
+                var linkedPlans=jdbc.query("SELECT p.id FROM test_plan_assignment_links l JOIN test_plans p ON p.id=l.plan_id WHERE l.assignment_id=? FOR UPDATE",(rs,n)->rs.getString(1),assignmentId.toString());
+                for (var linkedPlan:linkedPlans) {
+                    var duplicates=jdbc.queryForObject("SELECT COUNT(*) FROM test_plan_assignment_links l JOIN test_assignments a ON a.id=l.assignment_id WHERE l.plan_id=? AND a.case_id=? AND BINARY a.assignee_issuer=BINARY ? AND BINARY a.assignee_subject=BINARY ? AND a.status IN ('PENDING','COMPLETED')",Integer.class,linkedPlan,current.caseId().toString(),target.issuer(),target.subject());
+                    if (duplicates>0) throw new TestManagementConflictException();
+                }
                 jdbc.update("INSERT INTO test_assignments VALUES (?,?,?,?,?,?,?,?,?,NULL,UTC_TIMESTAMP(6))",newId.toString(),current.caseId().toString(),current.caseVersion(),target.issuer(),target.subject(),actor.subject().issuer(),actor.subject().subject(),current.dueDate(),"PENDING");
                 jdbc.update("INSERT INTO test_plan_assignment_links (plan_id,assignment_id) SELECT plan_id,? FROM test_plan_assignment_links WHERE assignment_id=?",newId.toString(),assignmentId.toString());
             }
