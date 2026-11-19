@@ -12,6 +12,7 @@ const viewState = ref<ViewState>('loading')
 const assembly = ref<AssemblyStatus | null>(null)
 const accessToken = ref('')
 const sessionHasExpired = ref(false)
+const loginError = ref(false)
 let identity: UserManager | null = null
 let requestController: AbortController | null = null
 
@@ -52,7 +53,11 @@ async function initialize(): Promise<void> {
 }
 
 async function login(): Promise<void> {
-  try { await identity?.signinRedirect() } catch { viewState.value = 'error' }
+  loginError.value = false
+  try {
+    if (!identity) throw new Error('identity unavailable')
+    await identity.signinRedirect()
+  } catch { if (viewState.value === 'ready') loginError.value = true; else viewState.value = 'error' }
 }
 
 async function sessionExpired(): Promise<void> {
@@ -97,6 +102,7 @@ onBeforeUnmount(() => requestController?.abort())
     登录已过期，当前输入仍保留在页面上。重新登录会离开此页面，请先复制尚未保存的内容。
     <button class="button button-primary" type="button" @click="login">重新登录</button>
   </div>
+  <p v-if="loginError && viewState === 'ready'" class="workspace-alert" role="alert">无法打开登录页面，请保留草稿并稍后重试。</p>
   <ProductShell
     v-if="viewState === 'ready' && assembly"
     :product-version="assembly.productVersion"
@@ -106,5 +112,6 @@ onBeforeUnmount(() => requestController?.abort())
     project-identifier="devflow-g1-local-candidate"
     :access-token="accessToken"
     @session-expired="sessionExpired"
+    @login-requested="login"
   />
 </template>

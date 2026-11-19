@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 
 const props = defineProps<{ accessToken: string; tenant: string; project: string; requirement: { id: string; version: number; title: string } }>()
-const emit = defineEmits<{ close: []; 'session-expired': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }] }>()
+const emit = defineEmits<{ close: []; 'session-expired': []; 'login-requested': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }] }>()
 type Task = { id: string; title: string }
 type Result = { id: string; outcome: 'LINKED' | 'LINK_PENDING' | 'LINK_CONFLICT' | 'CREATE_FAILED' | 'LINKED_SOURCE_CHANGED' | 'SOURCE_CHANGED' | 'LINKED_SOURCE_UNVERIFIED' | 'SOURCE_UNVERIFIED' }
 const text = ref(''); const candidates = ref<Task[]>([]); const results = ref<Result[] | null>(null)
@@ -47,6 +47,6 @@ async function submit(): Promise<void> {
       <div class="review-actions"><button class="button button-primary" type="button" :disabled="busy || expired || stale || !!results?.every(result => result.outcome === 'LINKED')" @click="submit">{{ frozen ? '重试核对结果' : '确认创建任务' }}</button><button v-if="results" class="button button-secondary" type="button" :disabled="busy" @click="emit('close')">结束并关闭</button></div>
     </div>
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
-    <div v-if="frozen && (error || results?.some(result => result.outcome !== 'LINKED'))" class="workspace-form"><p>部分任务可能已经创建，请先复制编号和结果，核对后再结束。</p><textarea :value="JSON.stringify({ tenant, project, requirement: requirement.id, version: requirement.version, tasks: candidates, results }, null, 2)" aria-label="分解草稿备份" readonly rows="6" /><button v-if="expired" class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button><button v-else-if="!results" class="button button-secondary" type="button" :disabled="busy" @click="emit('close')">放弃重试并关闭</button></div>
+    <div v-if="frozen && (error || results?.some(result => result.outcome !== 'LINKED'))" class="workspace-form"><p>部分任务可能已经创建，请先复制编号和结果，核对后再结束。</p><textarea :value="JSON.stringify({ tenant, project, requirement: requirement.id, version: requirement.version, tasks: candidates, results }, null, 2)" aria-label="分解草稿备份" readonly rows="6" /><button v-if="expired" class="button button-primary" type="button" @click="emit('login-requested')">重新登录</button><button v-else-if="!results" class="button button-secondary" type="button" :disabled="busy" @click="emit('close')">放弃重试并关闭</button></div>
   </div>
 </template>

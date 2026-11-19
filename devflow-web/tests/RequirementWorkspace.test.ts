@@ -201,5 +201,5 @@ it('keeps a copyable creation draft and its request id when the session expires'
   expect((screen.getByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('requestId')
   expect(view.emitted()['session-expired']).toBeUndefined()
   await fireEvent.click(screen.getByRole('button', { name: '重新登录' }))
-  expect(view.emitted()['session-expired']).toHaveLength(1)
+  expect(view.emitted()['login-requested']).toHaveLength(1)
 })

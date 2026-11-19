@@ -8,7 +8,7 @@ const props = defineProps<{ accessToken: string; selection?: ProjectSelection | 
 const createOpen = ref(false)
 const detail = ref<Requirement | null>(null)
 let detailOpener: HTMLElement | null = null
-const emit = defineEmits<{ 'session-expired': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }] }>()
+const emit = defineEmits<{ 'session-expired': []; 'login-requested': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }] }>()
 type Requirement = { id: string; version: number; title: string; description: string }
 const tenant = ref(''); const project = ref(''); const title = ref(''); const description = ref('')
 const editing = ref<Requirement | null>(null); const requestId = ref<string | null>(null)
@@ -148,7 +148,7 @@ function trapDetailFocus(event: KeyboardEvent): void {
         <div v-if="latest" class="workspace-history"><p>最新需求（第 {{ latest.version }} 版）</p><p>{{ latest.title }}</p><p>{{ latest.description }}</p><p>你未修改的字段会采用最新值；双方都修改的字段保留你的草稿，保存时会覆盖最新值，请先核对。</p><button class="button button-secondary" type="button" :disabled="busy" @click="rebase">基于最新版本继续编辑</button></div>
       </div>
       <div v-if="items" class="workspace-history" :class="{ 'record-list': compact }" :role="compact ? 'table' : undefined" :aria-label="compact ? '项目需求' : undefined"><p v-if="!compact">项目需求（最多 100 条）</p><div v-if="compact" class="record-head record-requirement" role="row"><span role="columnheader">需求</span><span role="columnheader">版本</span><span role="columnheader">操作</span></div><p v-if="!items.length">当前项目暂无需求。</p><ul v-else :role="compact ? 'rowgroup' : undefined"><li v-for="item in items" :key="item.id" :class="{ 'record-summary record-requirement': compact }" :role="compact ? 'row' : undefined"><span :role="compact ? 'cell' : undefined" class="record-title"><button v-if="compact" class="record-title-button" type="button" :disabled="busy || dirty" :aria-label="`查看详情 ${item.title}`" :title="item.title" @click="showDetail(item, $event.currentTarget as HTMLElement)">{{ item.title }}</button><strong v-else :title="item.title">{{ item.title }}</strong></span><span :role="compact ? 'cell' : undefined">第 {{ item.version }} 版</span><div class="record-actions" :role="compact ? 'cell' : undefined"><button v-if="canEdit" class="button button-secondary" type="button" :disabled="busy || !!decomposing" :aria-label="`编辑 ${item.title}`" @click="edit(item)">编辑</button><button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!decomposing" :aria-label="`查看版本 ${item.title}`" @click="showVersions(item)">查看版本</button><button v-if="canDecompose" class="button button-secondary" type="button" :disabled="busy || dirty" :aria-label="`分解任务 ${item.title}`" @click="decomposing = item">分解任务</button></div></li></ul><p v-if="compact && items.length === 100" class="workspace-meta">当前最多显示 100 条需求。</p></div>
-      <ManualDecomposition v-if="decomposing" :access-token="accessToken" :tenant="tenant" :project="project" :requirement="decomposing" @close="decomposing = null" @session-expired="emit('session-expired')" @tasks-may-have-changed="emit('tasks-may-have-changed', $event)" />
+      <ManualDecomposition v-if="decomposing" :access-token="accessToken" :tenant="tenant" :project="project" :requirement="decomposing" @close="decomposing = null" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @tasks-may-have-changed="emit('tasks-may-have-changed', $event)" />
       <div v-if="detail" class="detail-overlay" @keydown.esc.stop.prevent="closeDetail" @keydown.tab="trapDetailFocus">
         <section class="workspace-form detail-panel requirement-detail" role="dialog" aria-modal="true" :aria-label="detail.title">
           <div class="detail-panel-header"><div><span class="workspace-meta">需求 · 第 {{ detail.version }} 版</span><h2>{{ detail.title }}</h2></div><button class="detail-close" type="button" aria-label="关闭需求详情" @click="closeDetail">×</button></div>
@@ -157,7 +157,7 @@ function trapDetailFocus(event: KeyboardEvent): void {
       </div>
       <div v-if="versions" class="workspace-history"><p>需求版本</p><ul><li v-for="version in versions" :key="version.version"><span><strong>第 {{ version.version }} 版 · {{ version.title }}</strong><br />{{ version.description }}</span></li></ul></div>
     </div>
-    <div v-if="recoveredDraft" class="workspace-form"><p>登录已过期，未保存内容仅留在当前页面，请先复制保存。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存需求草稿" readonly rows="6" /></label><button class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button></div>
+    <div v-if="recoveredDraft" class="workspace-form"><p>登录已过期，未保存内容仅留在当前页面，请先复制保存。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存需求草稿" readonly rows="6" /></label><button class="button button-primary" type="button" @click="emit('login-requested')">重新登录</button></div>
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
   </section>
 </template>

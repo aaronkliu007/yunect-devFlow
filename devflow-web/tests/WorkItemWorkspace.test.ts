@@ -209,7 +209,7 @@ it('allows copying a detail draft and reauthenticating inside the detail panel',
   expect((await within(panel).findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('需要保留的输入')
   expect(view.emitted('session-expired')).toBeUndefined()
   await fireEvent.click(within(panel).getByRole('button', { name: '重新登录' }))
-  expect(view.emitted('session-expired')).toHaveLength(1)
+  expect(view.emitted('login-requested')).toHaveLength(1)
 })
 
 it('opens a specific work item from personal work without discarding an existing draft', async () => {
@@ -630,7 +630,7 @@ it('lets the user copy an unsaved draft before reauthentication', async () => {
   expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('需要保留的输入')
   expect(view.emitted('session-expired')).toBeUndefined()
   await fireEvent.click(screen.getByRole('button', { name: '重新登录' }))
-  expect(view.emitted('session-expired')).toHaveLength(1)
+  expect(view.emitted('login-requested')).toHaveLength(1)
 })
 
 it('preserves a new work item draft if login expires during creation', async () => {

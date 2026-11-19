@@ -18,6 +18,25 @@ function stubFetch(mock: (...args: any[]) => any): void {
   }))
 }
 describe('personal-first navigation', () => {
+ it('passes a reauthentication request from a work-item draft to the application', async () => {
+  const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', type: 'TASK', version: 1 }
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  stubFetch(vi.fn().mockResolvedValueOnce(ok(orgs)).mockResolvedValueOnce(ok([{ project: { localId: 'p' }, name: '项目' }]))
+    .mockResolvedValueOnce(ok({ items: [], nextCursor: null })).mockResolvedValueOnce(ok([item]))
+    .mockResolvedValueOnce(ok({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce({ ok: false, status: 401 }))
+  const view = render(ProductShell, { props: base })
+  await fireEvent.click(within(screen.getByRole('navigation', { name: '工作空间导航' })).getByRole('link', { name: '项目' }))
+  await waitFor(() => expect(screen.getByLabelText('选择所属组织')).toHaveValue('t'))
+  await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 项目' }))
+  await waitFor(() => expect(location.hash).toBe('#/my-work'))
+  await fireEvent.click(screen.getByRole('link', { name: '工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 接口任务' }))
+  await fireEvent.update(await screen.findByLabelText('工作说明'), '需要保存的内容')
+  await fireEvent.click(screen.getByRole('button', { name: '保存详情' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '重新登录' }))
+  expect(view.emitted('login-requested')).toHaveLength(1)
+ })
  it('hides editing actions when a project is selected with read-only permission', async () => {
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
