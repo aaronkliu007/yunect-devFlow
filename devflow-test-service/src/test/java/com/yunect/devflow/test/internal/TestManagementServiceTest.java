@@ -164,4 +164,34 @@ class TestManagementServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.executionPage(actor,project,id,"invalid",2));
         access.revoke(user, project); assertThrows(ProjectAccessDeniedException.class, () -> service.assignmentPage(actor,project,id,a1.nextCursor(),2));
     }
+    @Test void managersCanCancelOrReassignPendingTestsWithAuditedIdempotence() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword()); TestManagementSchemaMigrator.migrate(ds);
+        var manager=new SubjectRef("issuer","handover-manager",true); var tester=new SubjectRef("issuer","handover-tester",true); var replacement=new SubjectRef("issuer","replacement",true);
+        var tenant=new TenantId("handover"); var project=new ProjectRef(tenant,"p"); var actor=new TrustedRequestContext(manager,tenant,"m"); var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        access.grant(manager,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES)); access.grant(tester,project,Set.of(ProjectAction.VIEW,ProjectAction.EXECUTE_TESTS)); access.grant(replacement,project,Set.of(ProjectAction.VIEW,ProjectAction.EXECUTE_TESTS));
+        var eligibility=new ProjectSubjectEligibilityPort() { public boolean canView(SubjectRef s,ProjectRef p) { return true; } public boolean canPerform(SubjectRef s,ProjectRef p,ProjectAction a) { return s.equals(tester) || s.equals(replacement); } };
+        var service=new TestManagementService(ds,access,(a,p,id,v)->{},eligibility); var caseId=UUID.randomUUID(); service.create(actor,project,caseId,"登录","操作","通过",null,null);
+        var old=UUID.randomUUID(); service.assign(actor,project,caseId,old,1,tester,null); var request=UUID.randomUUID(); var next=UUID.randomUUID();
+        var transferred=service.reassign(actor,project,old,request,next,replacement,"人员调整");
+        assertEquals(next,transferred.id()); assertEquals("PENDING",transferred.status()); assertEquals(1,transferred.caseVersion());
+        assertEquals(transferred,service.reassign(actor,project,old,request,next,replacement,"人员调整"));
+        assertThrows(TestManagementConflictException.class,()->service.reassign(actor,project,old,request,next,replacement,"不同原因"));
+        assertTrue(service.myAssignments(new TrustedRequestContext(tester,tenant,"t"),project).isEmpty());
+        assertEquals("CANCELLED",service.assignments(actor,project,caseId).stream().filter(a->a.id().equals(old)).findFirst().orElseThrow().status());
+        var cancelId=UUID.randomUUID(); assertEquals("CANCELLED",service.cancelAssignment(actor,project,next,cancelId,"计划调整").status());
+        assertEquals("CANCELLED",service.cancelAssignment(actor,project,next,cancelId,"计划调整").status());
+        assertThrows(TestManagementConflictException.class,()->service.cancelAssignment(actor,project,next,UUID.randomUUID(),"再次取消"));
+        assertThrows(TestManagementConflictException.class,()->service.executeAssignment(new TrustedRequestContext(replacement,tenant,"r"),project,next,UUID.randomUUID(),"PASS",""));
+        var history=service.assignmentTransitions(actor,project,caseId,old); assertEquals(1,history.size()); assertEquals("人员调整",history.getFirst().reason()); assertEquals(next,history.getFirst().newAssignmentId());
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds); assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM test_assignment_transitions",Integer.class));
+        var contested=UUID.randomUUID(); service.assign(actor,project,caseId,contested,1,tester,null);
+        var gate=new java.util.concurrent.CountDownLatch(1); var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Boolean> cancel=() -> { gate.await(); try { service.cancelAssignment(actor,project,contested,UUID.randomUUID(),"并发取消"); return true; } catch (TestManagementConflictException expected) { return false; } };
+            java.util.concurrent.Callable<Boolean> reassign=() -> { gate.await(); try { service.reassign(actor,project,contested,UUID.randomUUID(),UUID.randomUUID(),replacement,"并发交接"); return true; } catch (TestManagementConflictException expected) { return false; } };
+            var a=pool.submit(cancel); var b=pool.submit(reassign); gate.countDown(); assertNotEquals(a.get(),b.get());
+            assertEquals(1,service.assignmentTransitions(actor,project,caseId,contested).size());
+        } catch (Exception failure) { throw new AssertionError(failure); } finally { pool.shutdownNow(); }
+
+    }
 }

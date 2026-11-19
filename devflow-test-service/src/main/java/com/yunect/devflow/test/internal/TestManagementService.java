@@ -149,6 +149,42 @@ public final class TestManagementService implements TestAssignmentQueryPort {
         if (!value.assigneeIssuer().equals(actor.subject().issuer()) || !value.assigneeSubject().equals(actor.subject().subject()) || !value.status().equals("PENDING")) throw new ProjectAccessDeniedException("assignment unavailable");
         return value;
     }
+    public List<TestAssignmentTransition> assignmentTransitions(TrustedRequestContext actor, ProjectRef project, UUID caseId, UUID assignmentId) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES);
+        return jdbc.query("SELECT t.request_id,t.action,t.new_assignment_id,t.actor_issuer,t.actor_subject,t.reason,t.created_at FROM test_assignment_transitions t JOIN test_assignments a ON a.id=t.assignment_id JOIN test_case_heads h ON h.id=a.case_id WHERE a.id=? AND a.case_id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY t.created_at,t.request_id",(rs,n) -> new TestAssignmentTransition(UUID.fromString(rs.getString(1)),assignmentId,rs.getString(2),rs.getString(3)==null ? null : UUID.fromString(rs.getString(3)),rs.getString(4),rs.getString(5),rs.getString(6),rs.getTimestamp(7).toLocalDateTime()),assignmentId.toString(),caseId.toString(),project.tenantId().value(),project.localId());
+    }
+    public TestAssignment cancelAssignment(TrustedRequestContext actor, ProjectRef project, UUID assignmentId, UUID requestId, String reason) {
+        return transition(actor,project,assignmentId,requestId,null,null,reason);
+    }
+    public TestAssignment reassign(TrustedRequestContext actor, ProjectRef project, UUID assignmentId, UUID requestId, UUID newAssignmentId, SubjectRef target, String reason) {
+        if (newAssignmentId==null || target==null || !target.active()) throw new IllegalArgumentException("invalid assignee");
+        return transition(actor,project,assignmentId,requestId,newAssignmentId,target,reason);
+    }
+    private TestAssignment transition(TrustedRequestContext actor, ProjectRef project, UUID assignmentId, UUID requestId, UUID newId, SubjectRef target, String reason) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES);
+        if (assignmentId==null || requestId==null || reason==null || reason.isBlank() || reason.length()>1000) throw new IllegalArgumentException("reason and request required");
+        String normalized=reason.trim(); String action=newId==null ? "CANCEL" : "REASSIGN";
+        try { return tx.execute(status -> {
+            authorize(actor,project,ProjectAction.MANAGE_TEST_CASES);
+            var current=assignment(project,assignmentId,true);
+            var previous=jdbc.query("SELECT assignment_id,action,new_assignment_id,actor_issuer,actor_subject,reason FROM test_assignment_transitions WHERE request_id=? FOR UPDATE", (rs,n) -> new String[]{rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6)}, requestId.toString());
+            if (!previous.isEmpty()) {
+                var row=previous.getFirst();
+                if (!row[0].equals(assignmentId.toString()) || !row[1].equals(action) || !Objects.equals(row[2],newId==null ? null : newId.toString()) || !row[3].equals(actor.subject().issuer()) || !row[4].equals(actor.subject().subject()) || !row[5].equals(normalized)) throw new TestManagementConflictException();
+                var existing=assignment(project,newId==null ? assignmentId : newId,false);
+                if (target!=null && (!existing.assigneeIssuer().equals(target.issuer()) || !existing.assigneeSubject().equals(target.subject()))) throw new TestManagementConflictException();
+                return existing;
+            }
+            if (!current.status().equals("PENDING")) throw new TestManagementConflictException();
+            if (target!=null) {
+                if ((current.assigneeIssuer().equals(target.issuer()) && current.assigneeSubject().equals(target.subject())) || !eligibility.canPerform(target,project,ProjectAction.EXECUTE_TESTS)) throw new IllegalArgumentException("invalid assignee");
+                jdbc.update("INSERT INTO test_assignments VALUES (?,?,?,?,?,?,?,?,?,NULL,UTC_TIMESTAMP(6))",newId.toString(),current.caseId().toString(),current.caseVersion(),target.issuer(),target.subject(),actor.subject().issuer(),actor.subject().subject(),current.dueDate(),"PENDING");
+            }
+            jdbc.update("UPDATE test_assignments SET status='CANCELLED' WHERE id=?",assignmentId.toString());
+            jdbc.update("INSERT INTO test_assignment_transitions VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",requestId.toString(),assignmentId.toString(),action,newId==null ? null : newId.toString(),actor.subject().issuer(),actor.subject().subject(),normalized);
+            return assignment(project,newId==null ? assignmentId : newId,false);
+        }); } catch (DuplicateKeyException duplicate) { throw new TestManagementConflictException(); }
+    }
     public TestAssignment executeAssignment(TrustedRequestContext actor, ProjectRef project, UUID assignmentId, UUID executionId, String result, String notes) {
         authorize(actor, project, ProjectAction.EXECUTE_TESTS);
         if (assignmentId == null || executionId == null) throw new IllegalArgumentException("assignment and execution required");

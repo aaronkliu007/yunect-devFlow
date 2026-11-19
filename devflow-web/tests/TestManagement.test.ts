@@ -220,3 +220,40 @@ it('loads further execution and assignment history pages', async () => {
   await fireEvent.click(await screen.findByRole('button',{name:'加载更多分派记录'}))
   expect(await screen.findByText(/other/)).toBeVisible()
 })
+
+it('cancels a pending assignment with a reason and refreshes history', async () => {
+  const row={id:'a1',caseId:'r1',caseVersion:2,title:'登录校验',assigneeIssuer:'issuer',assigneeSubject:'tester',dueDate:null,status:'PENDING'}
+  const mock=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({...row,status:'CANCELLED'})).mockResolvedValueOnce(ok({items:[{...row,status:'CANCELLED'}],nextCursor:null}))
+  vi.stubGlobal('fetch',mock)
+  render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+  await fireEvent.click(await screen.findByRole('button',{name:'分派记录 登录校验'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'取消 tester 的测试待办'}))
+  await fireEvent.update(screen.getByLabelText('调整原因'),'计划变更')
+  await fireEvent.click(screen.getByRole('button',{name:'确认取消待办'}))
+  expect(await screen.findByText(/已取消/)).toBeVisible()
+  expect(String(mock.mock.calls[2]![0])).toContain('/assignments/a1/cancel')
+  expect(JSON.parse(mock.mock.calls[2]![1].body as string)).toMatchObject({reason:'计划变更'})
+})
+
+it('reassigns a pending test with an idempotent retry and shows its audit reason', async () => {
+  const row={id:'a1',caseId:'r1',caseVersion:2,title:'登录校验',assigneeIssuer:'issuer',assigneeSubject:'tester',dueDate:null,status:'PENDING'}
+  const changed={...row,status:'CANCELLED'}
+  const mock=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({members:[{issuer:'issuer',subject:'next'}],incomplete:false})).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({...row,id:'a2',assigneeSubject:'next'})).mockResolvedValueOnce(ok({items:[changed],nextCursor:null})).mockResolvedValueOnce(ok([{action:'REASSIGN',actorSubject:'manager',actorIssuer:'issuer',reason:'人员交接',createdAt:'2026-11-20'}]))
+  vi.stubGlobal('fetch',mock)
+  render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+  await fireEvent.click(await screen.findByRole('button',{name:'分派记录 登录校验'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'重新分派 tester 的测试待办'}))
+  await fireEvent.update(screen.getByLabelText('搜索接手人员'),'next')
+  await fireEvent.click(screen.getByRole('button',{name:'搜索接手人员'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'选择接手人员 next（issuer）'}))
+  await fireEvent.update(screen.getByLabelText('调整原因'),'人员交接')
+  await fireEvent.click(screen.getByRole('button',{name:'确认重新分派'}))
+  expect(await screen.findByText(/操作结果尚未确认/)).toBeVisible()
+  const body=JSON.parse(mock.mock.calls[3]![1].body as string)
+  await fireEvent.click(screen.getByRole('button',{name:'重试提交'}))
+  await waitFor(()=>expect(mock).toHaveBeenCalledTimes(6))
+  expect(JSON.parse(mock.mock.calls[4]![1].body as string)).toEqual(body)
+  expect(body).toMatchObject({assigneeSubject:'next',reason:'人员交接'})
+  await fireEvent.click(await screen.findByRole('button',{name:'查看 tester 的调整记录'}))
+  expect(await screen.findByText(/人员交接/)).toBeVisible()
+})
