@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { loadPersonalPortfolio, type PortfolioItem } from '../api/personalPortfolio'
 import { WorkflowError } from '../api/workflow'
 const props = defineProps<{ accessToken: string; active: boolean; opening?: boolean }>()
 const emit = defineEmits<{ 'session-expired': []; open: [item: PortfolioItem] }>()
 const items = ref<PortfolioItem[] | null>(null); const loading = ref(false); const incomplete = ref(false); const error = ref('')
+const statusFilter = ref<'unfinished' | 'all' | 'done'>('unfinished')
+const visibleItems = computed(() => (items.value ?? []).filter(item => statusFilter.value === 'all' || (statusFilter.value === 'done' ? item.status === 'DONE' : item.status !== 'DONE')))
 let generation = 0
 const labels: Record<PortfolioItem['status'], string> = { TODO: '待处理', IN_PROGRESS: '进行中', BLOCKED: '已阻塞', DONE: '已完成' }
 async function load(): Promise<void> {
@@ -32,11 +34,13 @@ watch(() => [props.active, props.accessToken], () => { generation++; items.value
     <div class="personal-heading"><h1 id="portfolio-heading">工作台</h1></div>
     <section class="content-panel personal-list" aria-label="分配给我的工作项">
       <div class="section-heading"><h2>分配给我的工作项</h2><button class="button button-secondary" type="button" :disabled="loading" @click="load">刷新</button></div>
+      <div class="portfolio-filters" aria-label="工作项状态筛选"><button v-for="filter in [{ id: 'unfinished', label: '未完成' }, { id: 'all', label: '全部' }, { id: 'done', label: '已完成' }] as const" :key="filter.id" type="button" :class="{ active: statusFilter === filter.id }" :aria-pressed="statusFilter === filter.id" @click="statusFilter = filter.id">{{ filter.label }}</button></div>
       <p v-if="loading" role="status">正在汇总各项目工作项…</p>
       <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
       <p v-if="incomplete" class="workspace-alert" role="status">部分项目或工作项未能汇总，当前结果可能不完整。</p>
       <p v-if="items && !items.length && !incomplete">暂无分配给你的工作项。</p>
-      <div v-if="items?.length" class="personal-table-wrap"><table class="personal-table portfolio-table" aria-label="分配给我的工作项"><thead><tr><th scope="col">工作项</th><th scope="col">所属项目</th><th scope="col">状态</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="item in items" :key="JSON.stringify([item.project.tenant, item.project.project, item.id.value])"><td><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span> <strong :title="item.title">{{ item.title }}</strong></td><td :title="item.project.name">{{ item.project.name }}</td><td><span class="personal-status">{{ labels[item.status] }}</span></td><td><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`处理 ${item.title}`" @click="emit('open', item)">处理</button></td></tr></tbody></table></div>
+      <p v-else-if="items?.length && !visibleItems.length && !incomplete">当前筛选条件下没有工作项。</p>
+      <div v-if="visibleItems.length" class="personal-table-wrap"><table class="personal-table portfolio-table" aria-label="分配给我的工作项"><thead><tr><th scope="col">工作项</th><th scope="col">所属项目</th><th scope="col">状态</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="item in visibleItems" :key="JSON.stringify([item.project.tenant, item.project.project, item.id.value])"><td><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span> <strong :title="item.title">{{ item.title }}</strong></td><td :title="item.project.name">{{ item.project.name }}</td><td><span class="personal-status">{{ labels[item.status] }}</span></td><td><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`处理 ${item.title}`" @click="emit('open', item)">处理</button></td></tr></tbody></table></div>
     </section>
   </section>
 </template>

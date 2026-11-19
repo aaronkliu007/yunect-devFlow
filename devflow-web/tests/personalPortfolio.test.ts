@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { waitFor } from '@testing-library/vue'
 import { loadPersonalPortfolio } from '../src/api/personalPortfolio'
 afterEach(() => vi.unstubAllGlobals())
 it('collects paged work from authorized and accepted guest projects', async () => {
@@ -30,4 +31,23 @@ it('removes earlier pages when access to a project is revoked', async () => {
   const result = await loadPersonalPortfolio('token', () => true)
   expect(result.items).toEqual([])
   expect(result.incomplete).toBe(true)
+})
+it('loads several projects concurrently with a bounded number of requests', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const pending: Array<(value: unknown) => void> = []
+  const projects = Array.from({ length: 5 }, (_, n) => ({ project: { localId: `p${n}` }, name: `项目${n}` }))
+  const mock = vi.fn(async (path: string) => {
+    if (path === '/api/v1/my/tenants') return ok({ items: [{ id: { value: 't' } }], incomplete: false })
+    if (path.includes('/projects/page')) return ok({ items: projects, nextCursor: null })
+    if (path.includes('/invitations/page')) return ok({ items: [], nextCursor: null })
+    if (path.includes('/p4/')) return ok({ items: [], nextCursor: null })
+    return await new Promise(resolve => { pending.push(resolve) })
+  })
+  vi.stubGlobal('fetch', mock)
+  const loading = loadPersonalPortfolio('token', () => true)
+  await waitFor(() => expect(pending).toHaveLength(4))
+  expect(mock.mock.calls.filter(call => call[0].includes('/work-items/mine'))).toHaveLength(4)
+  for (const complete of pending) complete(ok({ items: [], nextCursor: null }))
+  expect((await loading).incomplete).toBe(false)
+  expect(mock.mock.calls.filter(call => call[0].includes('/work-items/mine'))).toHaveLength(5)
 })

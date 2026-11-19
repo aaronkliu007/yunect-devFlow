@@ -198,6 +198,8 @@ class SecureWorkflowTest {
             mvc.perform(put(assignment).header("Authorization", "Bearer " + guestToken).contentType(MediaType.APPLICATION_JSON).content(assignCarol)).andExpect(status().isForbidden());
             mvc.perform(put(assignment).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(assignCarol))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value("carol"));
+            mvc.perform(get(invitedProject + "/work-items/mine").header("Authorization", "Bearer " + guestToken))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(guestItem));
             mvc.perform(get(invitedProject + "/work-items/" + guestItem + "/assignment-history").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].newSubject").value("carol"));
             mvc.perform(post(invitedProject + "/requirements").header("Authorization", "Bearer " + guestToken).contentType(MediaType.APPLICATION_JSON)
@@ -208,6 +210,7 @@ class SecureWorkflowTest {
             jdbc.update("UPDATE tenant_memberships SET status='ACTIVE' WHERE tenant_id=?", home.value());
             mvc.perform(get(invitedProject + "/work-items").header("Authorization", "Bearer " + guestToken)).andExpect(status().isOk());
             mvc.perform(post(invitations + "/" + invitationId + "/revoke").header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+            mvc.perform(get(invitedProject + "/work-items/mine").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get(invitedProject + "/my-permissions").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get("/api/v1/tenants/guest-home/invitations/page").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));

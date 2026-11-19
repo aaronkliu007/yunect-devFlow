@@ -52,6 +52,23 @@ it('opens a project item in a detail panel and protects unsaved edits', async ()
   expect(opener).toHaveFocus()
 })
 
+it('allows a user with update permission to advance work from its detail panel', async () => {
+  const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond({ ...item, status: 'IN_PROGRESS', version: 2 }))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'UPDATE_WORK_ITEM'] }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 接口任务' }))
+  const panel = await screen.findByRole('dialog', { name: '接口任务' })
+  await fireEvent.update(within(panel).getByLabelText('工作说明'), '未保存内容')
+  expect(within(panel).getByRole('button', { name: '开始处理' })).toBeDisabled()
+  await fireEvent.click(within(panel).getByRole('button', { name: '放弃详情修改' }))
+  await fireEvent.click(within(panel).getByRole('button', { name: '开始处理' }))
+  expect(JSON.parse(mock.mock.calls[2]![1].body as string)).toMatchObject({ expectedVersion: 1, status: 'IN_PROGRESS' })
+  expect(await within(panel).findByText('进行中')).toBeVisible()
+  expect(within(panel).getByRole('button', { name: '完成' })).toBeVisible()
+})
+
 it('does not show a delayed work-item detail from a previous identity', async () => {
   const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
   const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })

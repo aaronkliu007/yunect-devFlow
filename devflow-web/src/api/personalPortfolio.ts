@@ -14,16 +14,18 @@ const maxProjects = 200
 /** Discovers sources through their public APIs; incomplete sources are never reported as a complete portfolio. */
 export async function loadPersonalPortfolio(token: string, current: () => boolean): Promise<{ items: PortfolioItem[]; incomplete: boolean }> {
   let incomplete = false
+  let fatal: unknown = null
   const projects = new Map<string, ProjectSelection>()
   const items: PortfolioItem[] = []
   const request = async <T>(path: string): Promise<T> => {
+    if (fatal) throw fatal
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
     const result = await workflowRequest<T>(token, path)
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
     return result
   }
   const markFailure = (cause: unknown): void => {
-    if ((cause instanceof WorkflowError && cause.status === 401) || (cause instanceof DOMException && cause.name === 'AbortError')) throw cause
+    if ((cause instanceof WorkflowError && cause.status === 401) || (cause instanceof DOMException && cause.name === 'AbortError')) { fatal = cause; throw cause }
     incomplete = true
   }
   const addProject = (project: ProjectSelection): void => {
@@ -60,20 +62,26 @@ export async function loadPersonalPortfolio(token: string, current: () => boolea
       }
     } catch (cause) { markFailure(cause) }
   }
-  for (const project of projects.values()) {
-    const firstItem = items.length
+  const loadProject = async (project: ProjectSelection): Promise<PortfolioItem[]> => {
+    const projectItems: PortfolioItem[] = []
     try {
       let cursor: string | null = null
       const seen = new Set<string>()
       const base = `/api/v1/tenants/${encodeURIComponent(project.tenant)}/projects/${encodeURIComponent(project.project)}/work-items/mine`
       for (let pageNumber = 0; pageNumber < maxPages; pageNumber++) {
         const page: Page<WorkItem, string> = await request(base + (cursor ? `?before=${encodeURIComponent(cursor)}` : ''))
-        for (const item of page.items) if (!seen.has(item.id.value)) { seen.add(item.id.value); items.push({ ...item, project }) }
+        for (const item of page.items) if (!seen.has(item.id.value)) { seen.add(item.id.value); projectItems.push({ ...item, project }) }
         if (!page.nextCursor) break
         if (page.nextCursor === cursor || pageNumber === maxPages - 1) { incomplete = true; break }
         cursor = page.nextCursor
       }
-    } catch (cause) { items.splice(firstItem); markFailure(cause) }
+    } catch (cause) { markFailure(cause); return [] }
+    return projectItems
+  }
+  const discovered = [...projects.values()]
+  for (let index = 0; index < discovered.length; index += 4) {
+    const batch = await Promise.all(discovered.slice(index, index + 4).map(loadProject))
+    for (const projectItems of batch) items.push(...projectItems)
   }
   return { items, incomplete }
 }
