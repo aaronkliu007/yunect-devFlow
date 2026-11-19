@@ -15,6 +15,28 @@ import static org.junit.jupiter.api.Assertions.*;
 @Testcontainers
 class TestManagementServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("tests_test").withUsername("tests_test").withPassword("test_password");
+    @Test void batchDispatchIsAtomicAndIdempotent() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        TestManagementSchemaMigrator.migrate(ds);
+        var manager=new SubjectRef("issuer","batch-manager",true); var one=new SubjectRef("issuer","batch-one",true); var two=new SubjectRef("issuer","batch-two",true); var denied=new SubjectRef("issuer","denied",true);
+        var tenant=new TenantId("batch-dispatch"); var project=new ProjectRef(tenant,"p"); var actor=new TrustedRequestContext(manager,tenant,"m");
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard()); access.grant(manager,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES));
+        var eligible=new ProjectSubjectEligibilityPort(){ public boolean canView(SubjectRef s, ProjectRef p){return !s.equals(denied);} public boolean canPerform(SubjectRef s,ProjectRef p,ProjectAction a){return !s.equals(denied);} };
+        var service=new TestManagementService(ds,access,(a,p,id,v)->{},eligible);
+        var caseId=UUID.randomUUID(); service.create(actor,project,caseId,"测试","步骤","结果",null,null);
+        var plan=UUID.randomUUID(); service.createPlan(actor,project,plan,"多人计划"); service.addPlanCase(actor,project,plan,caseId,1,1);
+        var request=UUID.randomUUID();
+        assertThrows(IllegalArgumentException.class,()->service.dispatchPlanBatch(actor,project,plan,request,2,java.util.List.of(one,denied),null));
+        assertEquals("DRAFT",service.plan(actor,project,plan).status());
+        assertTrue(service.planAssignmentsPage(actor,project,plan,null,100).items().isEmpty());
+        var result=service.dispatchPlanBatch(actor,project,plan,request,2,java.util.List.of(one,two),null);
+        assertEquals(4,result.version()); assertEquals("ACTIVE",result.status());
+        assertEquals(result,service.dispatchPlanBatch(actor,project,plan,request,2,java.util.List.of(one,two),null));
+        assertEquals(2,service.planAssignmentsPage(actor,project,plan,null,100).items().size());
+        assertThrows(TestManagementConflictException.class,()->service.dispatchPlanBatch(actor,project,plan,request,2,java.util.List.of(two,one),null));
+        access.revoke(manager,project);
+        assertThrows(ProjectAccessDeniedException.class,()->service.dispatchPlanBatch(actor,project,plan,request,2,java.util.List.of(one,two),null));
+    }
     @Test void versionsCasesAndRecordsActualExecutionsWithoutCrossProjectAccess() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         TestManagementSchemaMigrator.migrate(ds);

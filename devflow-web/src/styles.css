@@ -549,3 +549,10 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .design-artifact-info > a { color:#246bfe; text-decoration:none; }
 .design-artifact-info > a:hover { color:#1556d5; text-decoration:underline; }
 .design-artifact-info > a:focus-visible { outline:2px solid #246bfe; outline-offset:2px; }
+
+.test-plan-members .button[aria-pressed="true"] { color: #1769dc; border-color: #1769dc; background: #edf4ff; }
+
+.test-plan-dispatch .workspace-row { display:flex; align-items:end; flex-wrap:wrap; max-width:640px; }
+.test-plan-dispatch .workspace-row label { flex:1 1 240px; min-width:0; }
+.test-plan-dispatch > label { max-width:260px; }
+.test-plan-members .button { max-width:100%; overflow-wrap:anywhere; }

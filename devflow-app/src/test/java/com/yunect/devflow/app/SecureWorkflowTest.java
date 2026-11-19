@@ -759,6 +759,18 @@ class SecureWorkflowTest {
                     mvc.perform(get("/api/v1/my/test-assignments").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
                     mvc.perform(get(testCases + "/assignments/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
 
+                    String batchPlan=UUID.randomUUID().toString();
+                    mvc.perform(post(testCases+"/plans").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+batchPlan+"\",\"title\":\"多人回归\"}")).andExpect(status().isOk());
+                    mvc.perform(post(testCases+"/plans/"+batchPlan+"/cases").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"caseId\":\""+testId+"\",\"caseVersion\":1,\"expectedVersion\":1}")).andExpect(status().isOk());
+                    String batchBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedVersion\":2,\"assignees\":[{\"issuer\":\""+ISSUER+"\",\"subject\":\"alice\"},{\"issuer\":\""+ISSUER+"\",\"subject\":\"bob\"}]}";
+                    mvc.perform(post(testCases+"/plans/"+batchPlan+"/dispatch-batch").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(batchBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(testCases+"/plans/"+batchPlan+"/dispatch-batch").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(batchBody)).andExpect(status().isBadRequest());
+                    mvc.perform(get(testCases+"/plans/"+batchPlan).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("DRAFT"));
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "EXECUTE_TESTS");
+                    mvc.perform(post(testCases+"/plans/"+batchPlan+"/dispatch-batch").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(batchBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(4));
+                    mvc.perform(post(testCases+"/plans/"+batchPlan+"/dispatch-batch").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(batchBody)).andExpect(status().isOk());
+                    mvc.perform(get(testCases+"/plans/"+batchPlan+"/assignments/page").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(2));
+
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/test-cases").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     String link = path + "/" + itemId + "/requirement-link";
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "other", ISSUER, "alice", "VIEW");

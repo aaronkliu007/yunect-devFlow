@@ -4,6 +4,21 @@ import TestPlans from '../src/components/TestPlans.vue'
 afterEach(() => vi.unstubAllGlobals())
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 const props={accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}
+it('dispatches to multiple selected testers in one retryable request',async()=>{
+ const plan={id:'plan1',title:'回归',status:'DRAFT',version:2}; const people=[{issuer:'iss',subject:'one'},{issuer:'iss',subject:'two'}]
+ const mock=vi.fn().mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([{caseId:'c1',caseVersion:1,title:'登录'}])).mockResolvedValueOnce(ok({members:people,incomplete:false})).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({...plan,status:'ACTIVE',version:4})).mockResolvedValueOnce(ok({items:[{...plan,status:'ACTIVE',version:4}],nextCursor:null}))
+ vi.stubGlobal('fetch',mock);render(TestPlans,{props})
+ await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'发起测试计划'}));await fireEvent.click(screen.getByRole('button',{name:'搜索执行人'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'选择执行人 one（iss）'}));await fireEvent.click(screen.getByRole('button',{name:'选择执行人 two（iss）'}));await fireEvent.click(screen.getByRole('button',{name:'确认发起计划'}))
+ expect(await screen.findByText(/结果尚未确认/)).toBeVisible();const body=JSON.parse(mock.mock.calls[3]![1].body as string)
+ expect(String(mock.mock.calls[3]![0])).toContain('/dispatch-batch');expect(body).toMatchObject({expectedVersion:2,assignees:people})
+ await fireEvent.click(screen.getByRole('button',{name:'重试提交'}));expect(await screen.findByText(/计划已发起/)).toBeVisible();expect(JSON.parse(mock.mock.calls[4]![1].body as string)).toEqual(body)
+})
+it('retains and removes selected testers across searches',async()=>{
+ const plan={id:'plan1',title:'回归',status:'ACTIVE',version:2}
+ const mock=vi.fn().mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([{caseId:'c1',caseVersion:1,title:'登录'}])).mockResolvedValueOnce(ok({members:[{issuer:'iss',subject:'one'}],incomplete:false})).mockResolvedValueOnce(ok({members:[{issuer:'iss',subject:'two'}],incomplete:false}))
+ vi.stubGlobal('fetch',mock);render(TestPlans,{props});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'追加执行人'}));await fireEvent.click(screen.getByRole('button',{name:'搜索执行人'}));await fireEvent.click(await screen.findByRole('button',{name:'选择执行人 one（iss）'}));await fireEvent.update(screen.getByLabelText('搜索执行人'),'two');await fireEvent.click(screen.getByRole('button',{name:'搜索执行人'}));await fireEvent.click(await screen.findByRole('button',{name:'选择执行人 two（iss）'}));await fireEvent.click(screen.getByRole('button',{name:'移除执行人 one（iss）'}));expect(screen.queryByRole('button',{name:'移除执行人 one（iss）'})).not.toBeInTheDocument();expect(screen.getByRole('button',{name:'移除执行人 two（iss）'})).toBeVisible()
+})
 it('creates a plan, pins a case, then dispatches to a permitted tester', async()=>{
  const plan={id:'plan1',title:'回归测试',status:'DRAFT',version:1}; const caseItem={id:'case1',title:'登录验证',version:2}
  const mock=vi.fn().mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce(ok(plan)).mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok({items:[caseItem],nextCursor:null})).mockResolvedValueOnce(ok({...plan,version:2})).mockResolvedValueOnce(ok([{caseId:'case1',caseVersion:2,title:'登录验证'}])).mockResolvedValueOnce(ok({members:[{issuer:'iss',subject:'tester'}],incomplete:false})).mockResolvedValueOnce(ok({...plan,status:'ACTIVE',version:3})).mockResolvedValueOnce(ok({items:[{...plan,status:'ACTIVE',version:3}],nextCursor:null}))

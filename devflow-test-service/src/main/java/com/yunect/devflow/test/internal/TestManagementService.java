@@ -202,6 +202,25 @@ public final class TestManagementService implements TestAssignmentQueryPort, Tes
             if(jdbc.update("DELETE FROM test_plan_cases WHERE plan_id=? AND case_id=?",id.toString(),caseId.toString())!=1) throw new TestManagementConflictException();
             jdbc.update("UPDATE test_plans SET version=version+1 WHERE id=?",id.toString()); return planUnchecked(project,id,false); });
     }
+    public TestPlan dispatchPlanBatch(TrustedRequestContext actor, ProjectRef project, UUID id, UUID requestId, long expectedVersion, java.util.List<SubjectRef> targets, LocalDate dueDate) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES);
+        if(id==null || requestId==null || expectedVersion<1 || targets==null || targets.isEmpty() || targets.size()>50 || targets.stream().anyMatch(t->t==null || !t.active()) || new java.util.HashSet<>(targets).size()!=targets.size()) throw new IllegalArgumentException("invalid dispatch batch");
+        var payload=new StringBuilder();
+        for(var target:targets) for(var value:java.util.List.of(target.issuer(),target.subject())) payload.append(value.length()).append(':').append(value);
+        payload.append('|').append(dueDate==null ? "" : dueDate.toString());
+        final String hash;
+        try { hash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(payload.toString().getBytes(StandardCharsets.UTF_8))); }
+        catch(java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+        try { return tx.execute(status->{
+            authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); var plan=planUnchecked(project,id,true);
+            var previous=jdbc.query("SELECT plan_id,expected_version,actor_issuer,actor_subject,payload_hash FROM test_plan_batch_dispatches WHERE request_id=? FOR UPDATE",(rs,n)->new Object[]{rs.getString(1),rs.getLong(2),rs.getString(3),rs.getString(4),rs.getString(5)},requestId.toString());
+            if(!previous.isEmpty()) { var row=previous.getFirst(); if(!row[0].equals(id.toString()) || !row[1].equals(expectedVersion) || !row[2].equals(actor.subject().issuer()) || !row[3].equals(actor.subject().subject()) || !row[4].equals(hash)) throw new TestManagementConflictException(); return plan; }
+            jdbc.update("INSERT INTO test_plan_batch_dispatches VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6))",requestId.toString(),id.toString(),expectedVersion,actor.subject().issuer(),actor.subject().subject(),hash);
+            TestPlan result=plan;
+            for(int i=0;i<targets.size();i++) { var memberRequest=UUID.nameUUIDFromBytes(("test-plan-batch:"+requestId+":"+i).getBytes(StandardCharsets.UTF_8)); result=dispatchPlan(actor,project,id,memberRequest,expectedVersion+i,targets.get(i),dueDate); }
+            return result;
+        }); } catch(DuplicateKeyException duplicate) { throw new TestManagementConflictException(); }
+    }
     public TestPlan dispatchPlan(TrustedRequestContext actor, ProjectRef project, UUID id, UUID requestId, long expectedVersion, SubjectRef target, LocalDate dueDate) {
         authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); if(id==null || requestId==null || expectedVersion<1 || target==null || !target.active()) throw new IllegalArgumentException("invalid dispatch");
         try { return tx.execute(status->{
