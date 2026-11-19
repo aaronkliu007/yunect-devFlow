@@ -215,7 +215,7 @@ function moduleName(id: string): string {
           <a href="#assembly-modules">查看模块证据 <span aria-hidden="true">→</span></a>
         </section>
         <ProjectWorkspace v-if="hasProjectApi" :access-token="accessToken ?? ''" :allow-selection="canSwitchProject" @select="selectedProject = $event" @session-expired="emit('session-expired')" />
-        <RequirementWorkspace v-if="hasRequirementApi" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :manual-decomposition-enabled="hasWorkItemApi && (capabilities ?? []).includes('requirement-work-item-link')" @session-expired="emit('session-expired')" />
+        <RequirementWorkspace v-if="hasRequirementApi" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :manual-decomposition-enabled="hasWorkItemApi && (capabilities ?? []).includes('requirement-work-item-link')" @session-expired="emit('session-expired')" @tasks-may-have-changed="workItemWorkspace?.notifyExternalTasks($event)" />
         <WorkItemWorkspace v-if="hasWorkItemApi" ref="workItemWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :requirement-links-enabled="(capabilities ?? []).includes('requirement-work-item-link')" @session-expired="emit('session-expired')" />
         <AiWorkspace v-if="hasAiCopilot" ref="aiWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" @session-expired="emit('session-expired')" />
       </main>

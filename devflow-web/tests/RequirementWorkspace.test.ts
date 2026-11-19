@@ -56,6 +56,20 @@ it('opens manual decomposition only with task permissions and protects the unfin
   expect(view.getByRole('button', { name: '查看需求' })).toBeDisabled()
 })
 
+it('forwards the project scope when a decomposition request may change work items', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok([{ id: 'r1', version: 2, title: '需求', description: '范围' }]))
+    .mockImplementationOnce(async (_url, options) => ok(JSON.parse(options.body as string).tasks.map((task: { id: string }) => ({ id: task.id, outcome: 'LINKED' }))))
+  vi.stubGlobal('fetch', fetchMock)
+  const view = render(RequirementWorkspace, { props: { accessToken: 'token', manualDecompositionEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'CREATE_WORK_ITEM', 'UPDATE_WORK_ITEM'] } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看需求' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '分解任务 需求' }))
+  await fireEvent.update(screen.getByLabelText('候选任务'), '实现接口')
+  await fireEvent.click(screen.getByRole('button', { name: '预览候选任务' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认创建任务' }))
+  await waitFor(() => expect(view.emitted()['tasks-may-have-changed']?.[0]).toEqual([{ tenant: 'a', project: 'p' }]))
+})
+
 it('creates and edits requirements without an AI service', async () => {
   const response = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const original = { id: 'r1', version: 1, title: '需求一', description: '初始内容' }

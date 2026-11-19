@@ -10,13 +10,14 @@ it('previews manual candidates and retries an uncertain request with the same ta
     return { ok: true, status: 200, json: async () => ({ success: true, result: body.tasks.map(item => ({ id: item.id, outcome: 'LINKED' })) }) }
   })
   vi.stubGlobal('fetch', fetchMock)
-  render(ManualDecomposition, { props: { accessToken: 'token', tenant: 't', project: 'p', requirement: { id: 'r1', version: 2, title: '身份核验' } } })
+  const view = render(ManualDecomposition, { props: { accessToken: 'token', tenant: 't', project: 'p', requirement: { id: 'r1', version: 2, title: '身份核验' } } })
   await fireEvent.update(screen.getByLabelText('候选任务'), '实现接口\n补充测试')
   await fireEvent.click(screen.getByRole('button', { name: '预览候选任务' }))
   expect(screen.getByText('实现接口')).toBeVisible()
   expect(fetchMock).not.toHaveBeenCalled()
   await fireEvent.click(screen.getByRole('button', { name: '确认创建任务' }))
   expect(await screen.findByRole('alert')).toBeVisible()
+  expect(view.emitted()['tasks-may-have-changed']?.[0]).toEqual([{ tenant: 't', project: 'p' }])
   const first = JSON.parse(fetchMock.mock.calls[0]?.[1].body as string)
   await fireEvent.click(screen.getByRole('button', { name: '重试核对结果' }))
   await waitFor(() => expect(screen.getAllByText('已创建并关联')).toHaveLength(2))
@@ -49,4 +50,20 @@ it('keeps candidates and requires the latest requirement when the source version
   expect(await screen.findByRole('alert')).toHaveTextContent('需求版本已变化')
   expect(screen.getByRole('button', { name: '重试核对结果' })).toBeDisabled()
   expect((screen.getByLabelText('分解草稿备份') as HTMLTextAreaElement).value).toContain('接口开发')
+})
+
+it('reports a requirement change during processing and does not claim the whole batch succeeded', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementationOnce(async (_url, options) => {
+    const body = JSON.parse(options.body as string) as { tasks: { id: string }[] }
+    return { ok: true, status: 200, json: async () => ({ success: true, result: [
+      { id: body.tasks[0]?.id, outcome: 'LINKED_SOURCE_CHANGED' }, { id: body.tasks[1]?.id, outcome: 'SOURCE_CHANGED' },
+    ] }) }
+  }))
+  render(ManualDecomposition, { props: { accessToken: 'token', tenant: 't', project: 'p', requirement: { id: 'r1', version: 2, title: '身份核验' } } })
+  await fireEvent.update(screen.getByLabelText('候选任务'), '接口\n测试')
+  await fireEvent.click(screen.getByRole('button', { name: '预览候选任务' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认创建任务' }))
+  expect(await screen.findByText('已创建并关联，但需求版本已变化')).toBeVisible()
+  expect(screen.getByText('本次未处理：需求版本已变化，请核对已有任务')).toBeVisible()
+  expect(screen.getByRole('button', { name: '重试核对结果' })).toBeDisabled()
 })

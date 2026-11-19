@@ -10,7 +10,7 @@ import java.util.*;
 
 /** Coordinates independently committed public module calls; retries use stable task identifiers. */
 final class ManualDecomposition {
-    enum Outcome { LINKED, LINK_PENDING, LINK_CONFLICT, CREATE_FAILED }
+    enum Outcome { LINKED, LINK_PENDING, LINK_CONFLICT, CREATE_FAILED, LINKED_SOURCE_CHANGED, SOURCE_CHANGED, LINKED_SOURCE_UNVERIFIED, SOURCE_UNVERIFIED }
     record Candidate(UUID id, String title) {}
     record ItemResult(UUID id, Outcome outcome) {}
     private final RequirementReadPort requirements;
@@ -30,7 +30,9 @@ final class ManualDecomposition {
         }
         if (requirements.getCurrent(actor, project, requirement).version() != version) throw new RequirementVersionChangedException();
         var results = new ArrayList<ItemResult>();
+        Outcome stop = null;
         for (var candidate : candidates) {
+            if (stop != null) { results.add(new ItemResult(candidate.id(), stop)); continue; }
             var id = new WorkItemId(candidate.id()); WorkItemView item;
             try { item = commands.create(actor, id, new CreateWorkItemCommand(project, candidate.title())); }
             catch (ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied) { throw denied; }
@@ -38,13 +40,21 @@ final class ManualDecomposition {
             try {
                 var existing = links.requirementLink(actor, project, id);
                 if (existing != null) {
-                    results.add(new ItemResult(candidate.id(), existing.equals(new WorkItemRequirementLink(requirement, version)) ? Outcome.LINKED : Outcome.LINK_CONFLICT));
-                    continue;
+                    if (!existing.equals(new WorkItemRequirementLink(requirement, version))) {
+                        results.add(new ItemResult(candidate.id(), Outcome.LINK_CONFLICT));
+                        continue;
+                    }
+                } else {
+                    links.linkRequirement(actor, project, id, item.version(), requirement, version);
                 }
-                links.linkRequirement(actor, project, id, item.version(), requirement, version);
-                results.add(new ItemResult(candidate.id(), Outcome.LINKED));
             } catch (ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied) { throw denied; }
-            catch (RuntimeException failure) { results.add(new ItemResult(candidate.id(), Outcome.LINK_PENDING)); }
+            catch (RuntimeException failure) { results.add(new ItemResult(candidate.id(), Outcome.LINK_PENDING)); continue; }
+            try {
+                if (requirements.getCurrent(actor, project, requirement).version() != version) {
+                    results.add(new ItemResult(candidate.id(), Outcome.LINKED_SOURCE_CHANGED)); stop = Outcome.SOURCE_CHANGED;
+                } else results.add(new ItemResult(candidate.id(), Outcome.LINKED));
+            } catch (ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied) { throw denied; }
+            catch (RuntimeException failure) { results.add(new ItemResult(candidate.id(), Outcome.LINKED_SOURCE_UNVERIFIED)); stop = Outcome.SOURCE_UNVERIFIED; }
         }
         return List.copyOf(results);
     }

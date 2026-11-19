@@ -3,14 +3,14 @@ import { computed, ref } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 
 const props = defineProps<{ accessToken: string; tenant: string; project: string; requirement: { id: string; version: number; title: string } }>()
-const emit = defineEmits<{ close: []; 'session-expired': [] }>()
+const emit = defineEmits<{ close: []; 'session-expired': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }] }>()
 type Task = { id: string; title: string }
-type Result = { id: string; outcome: 'LINKED' | 'LINK_PENDING' | 'LINK_CONFLICT' | 'CREATE_FAILED' }
+type Result = { id: string; outcome: 'LINKED' | 'LINK_PENDING' | 'LINK_CONFLICT' | 'CREATE_FAILED' | 'LINKED_SOURCE_CHANGED' | 'SOURCE_CHANGED' | 'LINKED_SOURCE_UNVERIFIED' | 'SOURCE_UNVERIFIED' }
 const text = ref(''); const candidates = ref<Task[]>([]); const results = ref<Result[] | null>(null)
 const frozen = ref(false); const busy = ref(false); const error = ref(''); const expired = ref(false); const stale = ref(false)
 const canSwitch = computed(() => !busy.value && !frozen.value && !text.value.trim())
 defineExpose({ canSwitch: () => canSwitch.value })
-const outcomeLabel = (outcome: Result['outcome']): string => ({ LINKED: '已创建并关联', LINK_PENDING: '已创建，关联待重试', LINK_CONFLICT: '关联冲突，请检查现有工作项', CREATE_FAILED: '创建未确认，请检查后重试' })[outcome]
+const outcomeLabel = (outcome: Result['outcome']): string => ({ LINKED: '已创建并关联', LINK_PENDING: '已创建，关联待重试', LINK_CONFLICT: '关联冲突，请检查现有工作项', CREATE_FAILED: '创建未确认，请检查后重试', LINKED_SOURCE_CHANGED: '已创建并关联，但需求版本已变化', SOURCE_CHANGED: '本次未处理：需求版本已变化，请核对已有任务', LINKED_SOURCE_UNVERIFIED: '已创建并关联，需求版本核验待重试', SOURCE_UNVERIFIED: '本次未处理：需求版本暂无法核验，请核对已有任务' })[outcome]
 function preview(): void {
   if (busy.value || frozen.value) return
   const lines = text.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean)
@@ -23,14 +23,17 @@ async function submit(): Promise<void> {
   const path = `/api/v1/tenants/${encodeURIComponent(props.tenant)}/projects/${encodeURIComponent(props.project)}/requirements/${encodeURIComponent(props.requirement.id)}/manual-tasks`
   try {
     const received = await workflowRequest<Result[]>(props.accessToken, path, 'POST', { requirementVersion: props.requirement.version, tasks: candidates.value })
-    const allowed = new Set(['LINKED', 'LINK_PENDING', 'LINK_CONFLICT', 'CREATE_FAILED'])
+    const allowed = new Set(['LINKED', 'LINK_PENDING', 'LINK_CONFLICT', 'CREATE_FAILED', 'LINKED_SOURCE_CHANGED', 'SOURCE_CHANGED', 'LINKED_SOURCE_UNVERIFIED', 'SOURCE_UNVERIFIED'])
     if (!Array.isArray(received) || received.length !== candidates.value.length || new Set(received.map(value => value.id)).size !== candidates.value.length || received.some(value => !candidates.value.some(item => item.id === value.id) || !allowed.has(value.outcome))) throw new WorkflowError(0)
     results.value = received
+    if (received.some(value => value.outcome === 'LINKED_SOURCE_CHANGED' || value.outcome === 'SOURCE_CHANGED')) {
+      stale.value = true; error.value = '需求版本在执行期间发生变化，请核对已创建任务并复制结果，重新查看最新需求。'
+    }
   } catch (cause) {
     if (cause instanceof WorkflowError && cause.status === 401) expired.value = true
     if (cause instanceof WorkflowError && cause.status === 409) stale.value = true
     error.value = stale.value ? '需求版本已变化，请复制草稿，重新查看最新需求后再分解。' : cause instanceof WorkflowError && cause.status === 403 ? '当前账号无权继续处理。请保留草稿并联系项目管理员。' : '结果暂未确认；请保留草稿，使用相同任务编号重试核对。'
-  } finally { busy.value = false }
+  } finally { busy.value = false; emit('tasks-may-have-changed', { tenant: props.tenant, project: props.project }) }
 }
 </script>
 

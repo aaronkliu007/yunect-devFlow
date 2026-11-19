@@ -1,8 +1,48 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
+import { defineComponent, h, nextTick } from 'vue'
 import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('marks only the matching project list as potentially changed without overwriting a draft', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(respond([])).mockResolvedValueOnce(respond([]))
+  vi.stubGlobal('fetch', mock)
+  let child: { notifyExternalTasks: (scope: { tenant: string; project: string }) => void } | null = null
+  const Harness = defineComponent({ setup: () => () => h(WorkItemWorkspace, { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' }, ref: (instance: unknown) => { child = instance as typeof child } }) })
+  render(Harness)
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.update(screen.getByLabelText('工作项标题'), '尚未保存的任务')
+  child!.notifyExternalTasks({ tenant: 'a', project: 'other' }); await nextTick()
+  await waitFor(() => expect(screen.queryByText(/需求分解可能改变了工作项/)).not.toBeInTheDocument())
+  child!.notifyExternalTasks({ tenant: 'a', project: 'p' }); await nextTick()
+  expect(screen.getByText(/需求分解可能改变了工作项/)).toBeVisible()
+  expect(screen.getByLabelText('工作项标题')).toHaveValue('尚未保存的任务')
+  expect(mock).toHaveBeenCalledTimes(1)
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await waitFor(() => expect(screen.queryByText(/需求分解可能改变了工作项/)).not.toBeInTheDocument())
+  expect(screen.getByLabelText('工作项标题')).toHaveValue('尚未保存的任务')
+})
+
+it('keeps the refresh warning when an external change arrives during a list request', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  let finish!: (result: unknown) => void
+  const pending = new Promise(resolve => { finish = resolve })
+  const mock = vi.fn().mockResolvedValueOnce(respond([])).mockReturnValueOnce(pending)
+  vi.stubGlobal('fetch', mock)
+  let child: { notifyExternalTasks: (scope: { tenant: string; project: string }) => void } | null = null
+  const Harness = defineComponent({ setup: () => () => h(WorkItemWorkspace, { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' }, ref: (instance: unknown) => { child = instance as typeof child } }) })
+  render(Harness)
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '查看工作项' })).toBeEnabled())
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(2))
+  child!.notifyExternalTasks({ tenant: 'a', project: 'p' }); await nextTick()
+  finish(respond([]))
+  await waitFor(() => expect(screen.getByRole('button', { name: '查看工作项' })).toBeEnabled())
+  expect(screen.getByText(/需求分解可能改变了工作项/)).toBeVisible()
+})
 
 it('records a blocker with a reason and resumes the work item', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })

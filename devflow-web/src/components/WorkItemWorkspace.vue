@@ -68,7 +68,16 @@ const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && 
 const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
 const filteredItems = computed(() => items.value?.filter(item => typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value) ?? [])
-defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !blockingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value })
+const externalTasksChanged = ref(false)
+let externalTaskGeneration = 0
+function notifyExternalTasks(scope: { tenant: string; project: string }): void {
+  if (scope.tenant === tenant.value.trim() && scope.project === project.value.trim()) {
+    externalTaskGeneration++
+    externalTasksChanged.value = true
+  }
+}
+defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !blockingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value, notifyExternalTasks })
+watch([tenant, project], () => { externalTaskGeneration++; externalTasksChanged.value = false })
 watch([tenant, project], () => { items.value = null; itemCursor.value = null; memberChoices.value = null; membersIncomplete.value = false; memberQuery.value = ''; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
   if (!value) return
@@ -96,7 +105,8 @@ function failed(cause: unknown): void {
 async function refresh(): Promise<void> {
   if (!canQuery.value || commentDirty.value || blockingId.value) return
   busy.value = true; error.value = ''; notice.value = ''
-  try { await loadFirstItems(); links.value = {}; linkHistoryId.value = null; planCache.value = {}; planId.value = null; editPlan.value = null; originalPlan.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; commentsId.value = null }
+  const startedGeneration = externalTaskGeneration
+  try { await loadFirstItems(); if (externalTaskGeneration === startedGeneration) externalTasksChanged.value = false; links.value = {}; linkHistoryId.value = null; planCache.value = {}; planId.value = null; editPlan.value = null; originalPlan.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; commentsId.value = null }
   catch (cause) { typeFilter.value = appliedFilter.value; failed(cause) }
   finally { busy.value = false }
 }
@@ -440,6 +450,7 @@ async function showPlanHistory(item: Item): Promise<void> {
     </form>
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
     <p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
+    <p v-if="externalTasksChanged && items" class="workspace-notice" role="status">需求分解可能改变了工作项，点击“查看工作项”或重新应用筛选后更新列表；当前草稿会保留。</p>
     <div v-if="recoveredDraft" class="workspace-form"><p>访问状态发生变化，未保存内容仅留在当前页面，请及时复制保存。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存草稿" readonly rows="6" /></label><div class="review-actions"><button v-if="!reauthenticationRequired" class="button button-secondary" type="button" @click="recoveredDraft = ''">清除本地草稿</button><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button></div></div>
     <div v-if="items" class="workspace-history" aria-label="工作项列表">
       <p>工作项（按创建时间从新到旧）</p>

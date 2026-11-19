@@ -13,6 +13,36 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class ManualDecompositionTest {
+    @Test void stopsWhenTheRequirementCannotBeRecheckedAfterWriting() {
+        var commands = mock(IdempotentWorkItemCommandService.class); var links = mock(WorkItemRequirementLinkService.class);
+        var requirements = mock(RequirementReadPort.class); var project = new ProjectRef(new TenantId("tenant"), "project");
+        var actor = new TrustedRequestContext(new SubjectRef("issuer", "user", true), project.tenantId(), "request");
+        var requirement = UUID.randomUUID(); var first = new WorkItemId(UUID.randomUUID()); var second = new WorkItemId(UUID.randomUUID());
+        when(requirements.getCurrent(actor, project, requirement)).thenReturn(new RequirementVersion(requirement, project, 1, "需求", "内容"))
+                .thenThrow(new IllegalStateException("service unavailable"));
+        when(commands.create(eq(actor), eq(first), any())).thenReturn(new WorkItemView(first, project, "任务一"));
+        var result = new ManualDecomposition(requirements, commands, links).create(actor, project, requirement, 1,
+                List.of(new ManualDecomposition.Candidate(first.value(), "任务一"), new ManualDecomposition.Candidate(second.value(), "任务二")));
+        assertEquals(ManualDecomposition.Outcome.LINKED_SOURCE_UNVERIFIED, result.getFirst().outcome());
+        assertEquals(ManualDecomposition.Outcome.SOURCE_UNVERIFIED, result.getLast().outcome());
+        verify(commands, never()).create(eq(actor), eq(second), any());
+    }
+
+    @Test void flagsTaskWhenRequirementChangesDuringTheBatch() {
+        var commands = mock(IdempotentWorkItemCommandService.class); var links = mock(WorkItemRequirementLinkService.class);
+        var requirements = mock(RequirementReadPort.class); var project = new ProjectRef(new TenantId("tenant"), "project");
+        var actor = new TrustedRequestContext(new SubjectRef("issuer", "user", true), project.tenantId(), "request");
+        var requirement = UUID.randomUUID(); var first = new WorkItemId(UUID.randomUUID()); var second = new WorkItemId(UUID.randomUUID());
+        var v1 = new RequirementVersion(requirement, project, 1, "需求", "旧版"); var v2 = new RequirementVersion(requirement, project, 2, "需求", "新版");
+        when(requirements.getCurrent(actor, project, requirement)).thenReturn(v1, v2);
+        when(commands.create(eq(actor), eq(first), any())).thenReturn(new WorkItemView(first, project, "任务一"));
+        var result = new ManualDecomposition(requirements, commands, links).create(actor, project, requirement, 1,
+                List.of(new ManualDecomposition.Candidate(first.value(), "任务一"), new ManualDecomposition.Candidate(second.value(), "任务二")));
+        assertEquals(ManualDecomposition.Outcome.LINKED_SOURCE_CHANGED, result.getFirst().outcome());
+        assertEquals(ManualDecomposition.Outcome.SOURCE_CHANGED, result.getLast().outcome());
+        verify(commands, never()).create(eq(actor), eq(second), any());
+    }
+
     @Test void rejectsAnOutdatedRequirementBeforeCreatingAnyTask() {
         var commands = mock(IdempotentWorkItemCommandService.class); var links = mock(WorkItemRequirementLinkService.class);
         var requirements = mock(RequirementReadPort.class); var project = new ProjectRef(new TenantId("tenant"), "project");

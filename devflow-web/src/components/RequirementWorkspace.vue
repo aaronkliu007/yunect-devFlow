@@ -5,7 +5,7 @@ import type { ProjectSelection } from '../types'
 import ManualDecomposition from './ManualDecomposition.vue'
 
 const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean }>()
-const emit = defineEmits<{ 'session-expired': [] }>()
+const emit = defineEmits<{ 'session-expired': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }] }>()
 type Requirement = { id: string; version: number; title: string; description: string }
 const tenant = ref(''); const project = ref(''); const title = ref(''); const description = ref('')
 const editing = ref<Requirement | null>(null); const requestId = ref<string | null>(null)
@@ -103,7 +103,7 @@ async function showVersions(item: Requirement): Promise<void> {
         <div v-if="latest" class="workspace-history"><p>最新需求（第 {{ latest.version }} 版）</p><p>{{ latest.title }}</p><p>{{ latest.description }}</p><p>你未修改的字段会采用最新值；双方都修改的字段保留你的草稿，保存时会覆盖最新值，请先核对。</p><button class="button button-secondary" type="button" :disabled="busy" @click="rebase">基于最新版本继续编辑</button></div>
       </div>
       <div v-if="items" class="workspace-history"><p>项目需求（最多 100 条）</p><p v-if="!items.length">当前项目暂无需求。</p><ul v-else><li v-for="item in items" :key="item.id"><span><strong>{{ item.title }}</strong> · 第 {{ item.version }} 版</span><button v-if="canEdit" class="button button-secondary" type="button" :disabled="busy || !!decomposing" :aria-label="`编辑 ${item.title}`" @click="edit(item)">编辑</button><button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!decomposing" :aria-label="`查看版本 ${item.title}`" @click="showVersions(item)">查看版本</button><button v-if="canDecompose" class="button button-secondary" type="button" :disabled="busy || dirty" :aria-label="`分解任务 ${item.title}`" @click="decomposing = item">分解任务</button></li></ul></div>
-      <ManualDecomposition v-if="decomposing" :access-token="accessToken" :tenant="tenant" :project="project" :requirement="decomposing" @close="decomposing = null" @session-expired="emit('session-expired')" />
+      <ManualDecomposition v-if="decomposing" :access-token="accessToken" :tenant="tenant" :project="project" :requirement="decomposing" @close="decomposing = null" @session-expired="emit('session-expired')" @tasks-may-have-changed="emit('tasks-may-have-changed', $event)" />
       <div v-if="versions" class="workspace-history"><p>需求版本</p><ul><li v-for="version in versions" :key="version.version"><span><strong>第 {{ version.version }} 版 · {{ version.title }}</strong><br />{{ version.description }}</span></li></ul></div>
     </div>
     <div v-if="recoveredDraft" class="workspace-form"><p>登录已过期，未保存内容仅留在当前页面，请先复制保存。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存需求草稿" readonly rows="6" /></label><button class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button></div>
