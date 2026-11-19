@@ -17,6 +17,15 @@ it('opens time entry for a work item and protects an unfinished draft from proje
   await waitFor(() => expect(child!.canSwitchProject()).toBe(false))
   expect(screen.getByRole('button', { name: '关闭' })).toBeDisabled()
 })
+it('opens project time management without requiring a work item', async () => {
+  const mock = vi.fn().mockImplementation(async (url: string) => ({ ok: true, json: async () => ({ success: true, result: url.includes('/summary') ? { entryCount: 0, hours: 0, people: [], workItems: [], activities: [] } : { items: [], nextCursor: null } }) }))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', timeEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'VIEW_PROJECT_TIME'] } } })
+  await fireEvent.click(screen.getByRole('button', { name: '项目工时管理' }))
+  expect(screen.queryByRole('button', { name: '登记工时' })).not.toBeInTheDocument()
+  await fireEvent.click(screen.getByRole('button', { name: '查看项目汇总' }))
+  expect(await screen.findByText(/项目有效工时：0 小时/)).toBeVisible()
+})
 
 it('marks only the matching project list as potentially changed without overwriting a draft', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })

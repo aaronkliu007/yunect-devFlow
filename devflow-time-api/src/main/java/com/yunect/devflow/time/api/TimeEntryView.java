@@ -5,4 +5,4 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
 
-public record TimeEntryView(UUID id, WorkItemId workItemId, LocalDate workDate, BigDecimal hours, String activity, String description) {}
+public record TimeEntryView(UUID id, WorkItemId workItemId, LocalDate workDate, BigDecimal hours, String activity, String description, long version, boolean voided) {}

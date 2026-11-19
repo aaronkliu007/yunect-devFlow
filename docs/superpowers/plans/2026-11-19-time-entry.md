@@ -32,5 +32,5 @@
 
 - Enable using `devflow.modules.time.enabled=true` with database authorization, the project/work-item modules, and the normal OIDC resource-server configuration. The module is disabled by default and fails startup if its dependencies are missing.
 - `LOG_TIME` must be granted separately to existing project members. New project creators receive it; existing project grants are not silently altered. Reading one's own entries also requires project `VIEW` access.
-- The project history endpoint returns the caller's latest 100 records only. Editing, deletion, administrator corrections, pagination and reporting are not implemented.
-- Requests retain the same client-generated ID for retry during the current page session. An uncertain result can be abandoned explicitly after recording the ID; closing the browser loses this in-memory retry state.
+- The original history endpoint still returns the caller's latest 100 records. The follow-up work adds filtered keyset paging, audited corrections and voids, as well as separately authorized project reporting and correction; see `2026-11-19-time-management.md`.
+- The follow-up work persists an uncertain creation request in session storage, scoped by identity and project/work item. This permits same-tab refresh and retry; closing the browser session or unavailable session storage may still lose it.

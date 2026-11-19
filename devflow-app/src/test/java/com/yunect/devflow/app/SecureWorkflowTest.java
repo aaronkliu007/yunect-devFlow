@@ -375,6 +375,30 @@ class SecureWorkflowTest {
                     mvc.perform(post(timePath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(timeBody.replace("1.5", "2.5"))).andExpect(status().isConflict());
                     mvc.perform(get(timePath).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(0));
                     mvc.perform(get(timePath).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(1));
+                    mvc.perform(get(timePath + "/page?from=2026-11-01&to=2026-11-30").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
+                    String correction = "{\"expectedVersion\":1,\"workDate\":\"2026-11-19\",\"hours\":2,\"activity\":\"研发\",\"description\":\"更正内容\",\"reason\":\"遗漏工时\"}";
+                    mvc.perform(put(timePath + "/" + timeId).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(correction)).andExpect(status().isForbidden());
+                    mvc.perform(put(timePath + "/" + timeId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(correction)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+                    mvc.perform(put(timePath + "/" + timeId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(correction)).andExpect(status().isConflict());
+                    mvc.perform(get(timePath + "/" + timeId + "/history").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].reason").value("遗漏工时"));
+                    mvc.perform(get(timePath + "/summary").header("Authorization", "Bearer " + signedToken())).andExpect(status().isForbidden());
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "VIEW_PROJECT_TIME");
+                    mvc.perform(get(timePath + "/summary").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.hours").value(2.0));
+                    mvc.perform(post(timePath + "/" + timeId + "/void").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"reason\":\"重复登记\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.voided").value(true));
+                    mvc.perform(get(timePath + "/" + timeId + "/project-history").param("actorIssuer", ISSUER).param("actorSubject", "alice").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(get(timePath + "/" + timeId + "/project-history").param("actorIssuer", ISSUER).param("actorSubject", "alice").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
+                    mvc.perform(get(timePath + "/summary").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.entryCount").value(0));
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "LOG_TIME");
+                    String bobId = UUID.randomUUID().toString(); String bobBody = timeBody.replace(timeId, bobId);
+                    mvc.perform(post(timePath).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(bobBody)).andExpect(status().isOk());
+                    String managedCorrection = correction.substring(0, correction.length() - 1) + ",\"actorIssuer\":\"" + ISSUER + "\",\"actorSubject\":\"bob\"}";
+                    mvc.perform(put(timePath + "/" + bobId + "/project-correction").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(managedCorrection)).andExpect(status().isForbidden());
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "MANAGE_PROJECT_TIME");
+                    mvc.perform(put(timePath + "/" + bobId + "/project-correction").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(managedCorrection)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+                    mvc.perform(get(timePath + "/" + bobId + "/project-history").param("actorIssuer", ISSUER).param("actorSubject", "bob").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].actorSubject").value("alice"));
+                    String managedVoid = "{\"expectedVersion\":2,\"reason\":\"重复登记\",\"actorIssuer\":\"" + ISSUER + "\",\"actorSubject\":\"bob\"}";
+                    mvc.perform(post(timePath + "/" + bobId + "/project-void").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(managedVoid)).andExpect(status().isOk()).andExpect(jsonPath("$.result.voided").value(true));
+                    mvc.perform(get(timePath + "/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].entry.voided").value(true));
                     mvc.perform(put(path + "/" + itemId + "/assignee").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"expectedVersion\":1,\"issuer\":\"" + ISSUER + "\",\"subject\":\"bob\"}"))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value("bob"));

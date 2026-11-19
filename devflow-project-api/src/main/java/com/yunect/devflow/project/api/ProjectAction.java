@@ -6,6 +6,8 @@ public enum ProjectAction {
     UPDATE_WORK_ITEM,
     MANAGE_PROJECT,
     EDIT_REQUIREMENT,
-    LOG_TIME
+    LOG_TIME,
+    VIEW_PROJECT_TIME,
+    MANAGE_PROJECT_TIME
 }
 

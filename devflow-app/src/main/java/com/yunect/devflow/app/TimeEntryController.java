@@ -21,6 +21,10 @@ public final class TimeEntryController {
     private final TimeEntryService entries;
     public TimeEntryController(ProjectContextFactory contexts, TimeEntryService entries) { this.contexts = contexts; this.entries = entries; }
     public record Input(UUID id, UUID workItemId, LocalDate workDate, BigDecimal hours, String activity, String description) {}
+    public record CorrectionInput(long expectedVersion, LocalDate workDate, BigDecimal hours, String activity, String description, String reason) {}
+    public record VoidInput(long expectedVersion, String reason) {}
+    public record ProjectCorrectionInput(String actorIssuer, String actorSubject, long expectedVersion, LocalDate workDate, BigDecimal hours, String activity, String description, String reason) {}
+    public record ProjectVoidInput(String actorIssuer, String actorSubject, long expectedVersion, String reason) {}
     @PostMapping public ApiResponse<TimeEntryView> record(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @RequestBody Input input) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         if (input.id() == null || input.workItemId() == null) throw new IllegalArgumentException("id and work item required");
@@ -29,5 +33,48 @@ public final class TimeEntryController {
     @GetMapping public ApiResponse<List<TimeEntryView>> mine(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(entries.mine(contexts.forProject(auth, project), project));
+    }
+    @PutMapping("/{id}") public ApiResponse<TimeEntryView> correct(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestBody CorrectionInput input) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(entries.correct(contexts.forProject(auth, project), project, id, input.expectedVersion(), new TimeEntryCorrection(input.workDate(),input.hours(),input.activity(),input.description(),input.reason())));
+    }
+    @PostMapping("/{id}/void") public ApiResponse<TimeEntryView> cancel(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestBody VoidInput input) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(entries.voidEntry(contexts.forProject(auth, project), project, id, input.expectedVersion(), input.reason()));
+    }
+    @PutMapping("/{id}/project-correction") public ApiResponse<TimeEntryView> projectCorrection(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestBody ProjectCorrectionInput input) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(entries.correctProject(contexts.forProject(auth, project), project, id, input.actorIssuer(), input.actorSubject(), input.expectedVersion(), new TimeEntryCorrection(input.workDate(),input.hours(),input.activity(),input.description(),input.reason())));
+    }
+    @PostMapping("/{id}/project-void") public ApiResponse<TimeEntryView> projectVoid(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestBody ProjectVoidInput input) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(entries.voidProject(contexts.forProject(auth, project), project, id, input.actorIssuer(), input.actorSubject(), input.expectedVersion(), input.reason()));
+    }
+    @GetMapping("/{id}/history") public ApiResponse<List<TimeEntryHistory>> history(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(entries.history(contexts.forProject(auth, project), project, id));
+    }
+    @GetMapping("/{id}/project-history") public ApiResponse<List<TimeEntryHistory>> projectHistory(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id,
+            @RequestParam String actorIssuer, @RequestParam String actorSubject) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(entries.projectHistory(contexts.forProject(auth, project), project, id, actorIssuer, actorSubject));
+    }
+    @GetMapping("/page") public ApiResponse<TimeEntryPage> page(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
+            @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to, @RequestParam(required = false) UUID workItemId,
+            @RequestParam(required = false) String before, @RequestParam(defaultValue = "50") int limit) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(entries.myPage(contexts.forProject(auth, project), project, new TimeEntryFilter(from,to,workItemId,null,null), before, limit));
+    }
+    @GetMapping("/project-page") public ApiResponse<TimeEntryPage> projectPage(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
+            @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to, @RequestParam(required = false) UUID workItemId,
+            @RequestParam(required = false) String actorIssuer, @RequestParam(required = false) String actorSubject, @RequestParam(required = false) String before, @RequestParam(defaultValue = "50") int limit) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(entries.projectPage(contexts.forProject(auth, project), project, new TimeEntryFilter(from,to,workItemId,actorIssuer,actorSubject), before, limit));
+    }
+    @GetMapping("/summary") public ApiResponse<TimeEntrySummary> summary(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
+            @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to, @RequestParam(required = false) UUID workItemId,
+            @RequestParam(required = false) String actorIssuer, @RequestParam(required = false) String actorSubject) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(entries.summary(contexts.forProject(auth, project), project, new TimeEntryFilter(from,to,workItemId,actorIssuer,actorSubject)));
     }
 }
