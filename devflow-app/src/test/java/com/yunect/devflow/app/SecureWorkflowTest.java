@@ -857,6 +857,8 @@ class SecureWorkflowTest {
                     mvc.perform(put(criteriaPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(criteriaBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
                     mvc.perform(put(criteriaPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(criteriaBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
                     mvc.perform(get(criteriaPath+"/2").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.criteria").value("客户可以登录"));
+                    mvc.perform(get(criteriaPath+"/history").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].criteria").value("客户可以登录"));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/"+nestedId+"/acceptance-criteria/history").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/"+nestedId+"/acceptance-criteria/2").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
 
                 });
