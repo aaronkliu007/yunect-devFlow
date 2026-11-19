@@ -26,6 +26,35 @@ const previewing = ref(false)
 const conclusionMode = ref(false); const conclusion = ref(''); const conclusionSource = ref(''); const conclusionRequestId = ref<string | null>(null)
 type ConclusionRecord = { version: number; body: string; source: string; actorIssuer: string; actorSubject: string; occurredAt: string }
 const conclusionRecords = ref<ConclusionRecord[] | null>(null); const conclusionHistoryId = ref<string | null>(null); const conclusionBefore = ref<number | null>(null)
+type PendingConclusion = { requirementId: string; requestId: string; expectedVersion: number; body: string; source: string }
+const savedPending = ref<PendingConclusion | null>(null); const storageWarning = ref(false)
+function conclusionStorageKey(token: string, tenantId: string, projectId: string): string | null {
+  try {
+    const encoded = token.split('.')[1]; if (!encoded || !tenantId || !projectId) return null
+    const bytes = Uint8Array.from(atob(encoded.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+    const identity = JSON.parse(new TextDecoder().decode(bytes)) as { iss?: unknown; sub?: unknown }
+    if (typeof identity.iss !== 'string' || !identity.iss || typeof identity.sub !== 'string' || !identity.sub) return null
+    return `devflow:conclusion-pending:${JSON.stringify([identity.iss, identity.sub, tenantId, projectId])}`
+  } catch { return null }
+}
+function readPending(key: string | null): PendingConclusion | null {
+  if (!key) return null
+  try {
+    const raw = sessionStorage.getItem(key); if (!raw) return null
+    const value = JSON.parse(raw) as PendingConclusion
+    if (typeof value.requirementId !== 'string' || !value.requirementId || typeof value.requestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(value.requestId) || !Number.isSafeInteger(value.expectedVersion) || value.expectedVersion < 1 || typeof value.body !== 'string' || !value.body.trim() || typeof value.source !== 'string' || value.source.length > 500) return null
+    return value
+  } catch { return null }
+}
+function persistPending(key: string | null, value: PendingConclusion): boolean {
+  if (!key) return false
+  try { sessionStorage.setItem(key, JSON.stringify(value)); return true } catch { return false }
+}
+function removePending(key: string | null, requestId: string): void {
+  if (!key) return
+  try { if (readPending(key)?.requestId === requestId) sessionStorage.removeItem(key) } catch { /* storage unavailable */ }
+}
+watch([tenant, project, () => props.accessToken], () => { savedPending.value = readPending(conclusionStorageKey(props.accessToken, tenant.value.trim(), project.value.trim())); storageWarning.value = false }, { immediate: true })
 const recoveredDraft = ref(''); const reauthenticationRequired = ref(false); const recoveredConclusion = ref(false)
 const path = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}/requirements`)
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value && !reauthenticationRequired.value)
@@ -96,26 +125,49 @@ function edit(item: Requirement): void {
   if (dirty.value) { error.value = '请先保存或清空当前需求内容。'; return }
   editing.value = item; title.value = item.title; description.value = item.description; clearHistory(); error.value = ''
 }
-function startConclusion(item: Requirement): void { if (dirty.value || !canEdit.value) return; edit(item); conclusionMode.value = true; conclusion.value = '' }
+function startConclusion(item: Requirement): void { if (dirty.value || !canEdit.value) return; if (savedPending.value) { error.value = '请先恢复并核对未确认的结论。'; return } edit(item); conclusionMode.value = true; conclusion.value = '' }
+function discardPending(): void {
+  if (!canQuery.value || dirty.value || !savedPending.value) return
+  if (!window.confirm('提交可能已经成功，请先查看结论记录。确定放弃本地重试信息吗？')) return
+  const key = conclusionStorageKey(props.accessToken, tenant.value.trim(), project.value.trim())
+  removePending(key, savedPending.value.requestId)
+  savedPending.value = readPending(key)
+  notice.value = savedPending.value ? '未能清除本地重试信息。' : '已放弃本地核对；服务器记录未改变。'
+}
+async function restorePending(): Promise<void> {
+  if (!canQuery.value || !canEdit.value || dirty.value || !savedPending.value) return
+  const token = props.accessToken; const requestPath = path.value; const pending = { ...savedPending.value }
+  busy.value = true; error.value = ''
+  try {
+    const original = await workflowRequest<Requirement>(token, `${requestPath}/${encodeURIComponent(pending.requirementId)}/versions/${pending.expectedVersion}`)
+    if (props.accessToken !== token || path.value !== requestPath || savedPending.value?.requestId !== pending.requestId) return
+    editing.value = original; title.value = original.title; description.value = original.description; conclusionMode.value = true; conclusion.value = pending.body; conclusionSource.value = pending.source; conclusionRequestId.value = pending.requestId
+    await nextTick(); previewing.value = true
+  } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) } finally { busy.value = false }
+}
 function clear(): void { if (requestId.value) return; conclusionRequestId.value = null; conclusionMode.value = false; conclusion.value = ''; conclusionSource.value = ''; editing.value = null; title.value = ''; description.value = ''; error.value = ''; conflict.value = false; latest.value = null; previewing.value = false }
 async function save(): Promise<void> {
   if (!canQuery.value || !canEdit.value || decomposing.value || !title.value.trim() || conflict.value || (editing.value && (!previewing.value || !changed.value))) return
   const token = props.accessToken; const requestPath = path.value; const filter = appliedKeyword.value
+  const storageKey = conclusionStorageKey(token, tenant.value.trim(), project.value.trim())
+  let sentConclusionId: string | null = null
   busy.value = true; error.value = ''; notice.value = ''
   try {
     if (editing.value) {
-      if (conclusionMode.value) { conclusionRequestId.value ??= crypto.randomUUID(); await workflowRequest<Requirement>(token, `${requestPath}/${encodeURIComponent(editing.value.id)}/conclusions`, 'POST', { requestId: conclusionRequestId.value, expectedVersion: editing.value.version, body: conclusion.value.trim(), source: conclusionSource.value.trim() }) }
+      if (conclusionMode.value) { conclusionRequestId.value ??= crypto.randomUUID(); sentConclusionId = conclusionRequestId.value; const pending = { requirementId: editing.value.id, requestId: sentConclusionId, expectedVersion: editing.value.version, body: conclusion.value.trim(), source: conclusionSource.value.trim() }; const existing = readPending(storageKey); if (existing && existing.requestId !== sentConclusionId) throw new Error('请先恢复并核对未确认的结论。'); storageWarning.value = !persistPending(storageKey, pending); if (!storageWarning.value) savedPending.value = pending; await workflowRequest<Requirement>(token, `${requestPath}/${encodeURIComponent(editing.value.id)}/conclusions`, 'POST', { requestId: sentConclusionId, expectedVersion: pending.expectedVersion, body: pending.body, source: pending.source }) }
       else await workflowRequest<Requirement>(token, `${requestPath}/${encodeURIComponent(editing.value.id)}`, 'PUT', { expectedVersion: editing.value.version, title: title.value, description: description.value })
     } else {
       requestId.value ??= crypto.randomUUID()
       await workflowRequest<Requirement>(token, requestPath, 'POST', { id: requestId.value, title: title.value, description: description.value })
     }
+    if (sentConclusionId) removePending(storageKey, sentConclusionId)
     if (props.accessToken !== token || path.value !== requestPath) return
+    savedPending.value = readPending(storageKey); storageWarning.value = false
     requestId.value = null; conclusionRequestId.value = null; editing.value = null; title.value = ''; description.value = ''; conclusionMode.value = false; conclusion.value = ''; conclusionSource.value = ''; previewing.value = false; clearHistory(); notice.value = '需求已保存'
     try { const page = await firstPage(token, requestPath, filter); if (props.accessToken === token && path.value === requestPath) { items.value = page.items; nextCursor.value = page.nextCursor } } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) }
   } catch (cause) {
     if (props.accessToken !== token || path.value !== requestPath) return
-    if (cause instanceof WorkflowError && [400, 403, 409].includes(cause.status)) { requestId.value = null; if (cause.status !== 403) conclusionRequestId.value = null }
+    if (cause instanceof WorkflowError && [400, 403, 409].includes(cause.status)) { requestId.value = null; if (cause.status !== 403) { if (sentConclusionId) removePending(storageKey, sentConclusionId); savedPending.value = readPending(storageKey); conclusionRequestId.value = null; storageWarning.value = false } }
     if (cause instanceof WorkflowError && cause.status === 409 && editing.value) { previewing.value = false; conflict.value = true; error.value = '需求已发生变化，请保留当前内容并查看最新版本。' }
     else failed(cause)
   } finally { busy.value = false }
@@ -214,10 +266,10 @@ function trapDetailFocus(event: KeyboardEvent): void {
 <template>
   <section id="requirement-workspace" class="content-panel ai-workspace" aria-labelledby="requirements-title">
     <h3 id="requirements-title" :class="{ 'sr-only': !!selection }">需求</h3>
-    <div v-if="compact" class="work-item-toolbar"><button class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="load">刷新列表</button><button v-if="canEdit" class="button button-primary" type="button" :aria-expanded="createOpen || !!editing" :disabled="!!editing" @click="createOpen = !createOpen">{{ createOpen ? '收起新建' : '新建需求' }}</button></div>
+    <div v-if="compact" class="work-item-toolbar"><div class="review-actions"><button v-if="savedPending && canEdit" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="restorePending">恢复未确认结论</button><button v-if="savedPending" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="discardPending">放弃本地核对</button><button class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="load">刷新列表</button></div><button v-if="canEdit" class="button button-primary" type="button" :aria-expanded="createOpen || !!editing" :disabled="!!editing" @click="createOpen = !createOpen">{{ createOpen ? '收起新建' : '新建需求' }}</button></div>
     <div class="workspace-form">
       <div v-if="!selection" class="workspace-row"><label>租户标识<input v-model="tenant" aria-label="需求管理租户标识" :disabled="busy || dirty" /></label><label>项目标识<input v-model="project" aria-label="需求管理项目标识" :disabled="busy || dirty" /></label></div>
-      <button v-if="!compact" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="load">查看需求</button>
+      <button v-if="!compact && savedPending && canEdit" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="restorePending">恢复未确认结论</button><button v-if="!compact && savedPending" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="discardPending">放弃本地核对</button><button v-if="!compact" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="load">查看需求</button>
       <div class="requirement-list-filters"><label>需求标题<input v-model="keyword" aria-label="需求标题筛选" maxlength="120" :disabled="busy || dirty || reauthenticationRequired" @keydown.enter.prevent="load" /></label><button class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="load">搜索需求</button><button v-if="keyword || appliedKeyword" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="clearSearch">清除筛选</button></div>
       <p v-if="keyword.trim() !== appliedKeyword" class="workspace-meta">搜索条件已修改，当前列表仍是上次搜索结果。</p>
       <div v-if="canEdit" v-show="!compact || createOpen || !!editing" class="workspace-form requirement-editor">
@@ -228,7 +280,7 @@ function trapDetailFocus(event: KeyboardEvent): void {
         <label v-if="conclusionMode">结论来源（选填）<input v-model="conclusionSource" aria-label="结论来源" maxlength="500" :disabled="busy || reauthenticationRequired || !!conclusionRequestId" placeholder="如会议纪要或业务确认记录" /></label>
         <div class="review-actions"><button v-if="!editing" class="button button-primary" type="button" :disabled="!canQuery || !title.trim() || !!decomposing" @click="save">{{ requestId ? '重试创建' : '创建需求' }}</button><button v-else-if="!previewing" class="button button-primary" type="button" :disabled="!canQuery || !title.trim() || conflict || !changed" @click="previewing = true">{{ conclusionMode ? '预览结论' : '预览修改' }}</button><button v-if="dirty && !requestId && !conclusionRequestId && !decomposing" class="button button-secondary" type="button" :disabled="busy" @click="clear">清空内容</button><button v-if="conflict" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLatest">查看最新需求</button></div>
         <div v-if="previewing && editing" class="workspace-history requirement-preview" aria-label="需求修改预览"><p>修改预览 · 基于第 {{ editing.version }} 版</p><template v-if="conclusionMode"><p>原需求：{{ editing.description || '暂无描述' }}</p><p>追加结论：</p><p class="requirement-detail-description">{{ conclusion }}</p><p v-if="conclusionSource">来源：{{ conclusionSource }}</p></template><template v-else><p>原标题：{{ editing.title }}</p><p>修改后标题：{{ title }}</p><p>原内容：{{ editing.description }}</p><p>修改后内容：{{ description }}</p></template><div class="review-actions"><button class="button button-primary" type="button" :disabled="!canQuery || conflict" @click="save">{{ conclusionMode ? (conclusionRequestId ? '重试录入结论' : '确认录入结论') : '确认保存修改' }}</button><button v-if="!conclusionRequestId" class="button button-secondary" type="button" :disabled="busy" @click="previewing = false">继续编辑</button></div></div>
-        <p v-if="requestId" class="workspace-meta">创建结果尚未确认，请重试核对。</p><p v-if="conclusionRequestId" class="workspace-meta">结论提交结果尚未确认，请重试同一请求。</p>
+        <p v-if="requestId" class="workspace-meta">创建结果尚未确认，请重试核对。</p><p v-if="conclusionRequestId" class="workspace-meta">结论提交结果尚未确认，请重试同一请求。</p><p v-if="conclusionRequestId && storageWarning" class="workspace-alert">浏览器无法保存本次重试信息，刷新或关闭页面前请先重试核对。</p>
         <div v-if="latest" class="workspace-history"><p>最新需求（第 {{ latest.version }} 版）</p><p>{{ latest.title }}</p><p>{{ latest.description }}</p><p>你未修改的字段会采用最新值；双方都修改的字段保留你的草稿，保存时会覆盖最新值，请先核对。</p><button class="button button-secondary" type="button" :disabled="busy" @click="rebase">基于最新版本继续编辑</button></div>
       </div>
       <div v-if="items" class="workspace-history" :class="{ 'record-list': compact }" :role="compact ? 'table' : undefined" :aria-label="compact ? '项目需求' : undefined"><p v-if="!compact">项目需求</p><div v-if="compact" class="record-head record-requirement" role="row"><span role="columnheader">需求</span><span role="columnheader">版本</span><span role="columnheader">操作</span></div><p v-if="!items.length">{{ appliedKeyword ? '没有找到匹配的需求。' : '当前项目暂无需求。' }}</p><ul v-else :role="compact ? 'rowgroup' : undefined"><li v-for="item in items" :key="item.id" :class="{ 'record-summary record-requirement': compact }" :role="compact ? 'row' : undefined"><span :role="compact ? 'cell' : undefined" class="record-title"><button v-if="compact" class="record-title-button" type="button" :disabled="busy || dirty" :aria-label="`查看详情 ${item.title}`" :title="item.title" @click="showDetail(item, $event.currentTarget as HTMLElement)">{{ item.title }}</button><strong v-else :title="item.title">{{ item.title }}</strong></span><span :role="compact ? 'cell' : undefined">第 {{ item.version }} 版</span><div class="record-actions" :role="compact ? 'cell' : undefined"><button v-if="canEdit" class="button button-secondary" type="button" :disabled="busy || !!decomposing" :aria-label="`编辑 ${item.title}`" @click="edit(item)">编辑</button><button v-if="canEdit" class="button button-secondary" type="button" :disabled="busy || dirty" :aria-label="`录入结论 ${item.title}`" @click="startConclusion(item)">录入结论</button><button class="button button-secondary" type="button" :disabled="busy || dirty" :aria-label="`查看结论 ${item.title}`" @click="showConclusions(item)">查看结论</button><button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!decomposing" :aria-label="`查看版本 ${item.title}`" @click="showVersions(item)">查看版本</button><button v-if="canDecompose" class="button button-secondary" type="button" :disabled="busy || dirty" :aria-label="`分解任务 ${item.title}`" @click="decomposing = item">分解任务</button></div></li></ul><button v-if="nextCursor" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="loadMore">加载更多</button></div>

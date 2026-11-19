@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import RequirementWorkspace from '../src/components/RequirementWorkspace.vue'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); sessionStorage.clear() })
 
 it('shows linked work items with their pinned requirement version and opens a selected item', async () => {
   const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
@@ -536,4 +536,99 @@ it('retries an uncertain conclusion with the same request id and frozen content'
   await waitFor(() => expect(mock).toHaveBeenCalledTimes(4))
   expect(JSON.parse(mock.mock.calls[2]![1].body as string)).toEqual(first)
   expect(await screen.findByText('需求已保存')).toBeVisible()
+})
+
+it('restores an uncertain conclusion after reload only for the same authorized identity', async () => {
+  const token = (sub: string) => `x.${btoa(JSON.stringify({ iss: 'issuer', sub }))}.x`
+  const item = { id: 'r1', version: 3, title: '需求', description: '原始需求' }
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(ok([item])).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok(item)).mockResolvedValueOnce(ok({ ...item, version: 4 })).mockResolvedValueOnce(ok([]))
+  vi.stubGlobal('fetch', mock)
+  const props = { accessToken: token('alice'), selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'EDIT_REQUIREMENT'] }, compact: true, active: true }
+  const first = render(RequirementWorkspace, { props })
+  await fireEvent.click(await screen.findByRole('button', { name: '录入结论 需求' }))
+  await fireEvent.update(screen.getByLabelText('业务结论'), '待核对结论')
+  await fireEvent.click(screen.getByRole('button', { name: '预览结论' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认录入结论' }))
+  await screen.findByText(/结果尚未确认/)
+  const request = JSON.parse(mock.mock.calls[1]![1].body as string)
+  first.unmount()
+  const other = render(RequirementWorkspace, { props: { ...props, accessToken: token('bob') } })
+  await screen.findByRole('button', { name: '录入结论 需求' })
+  expect(screen.queryByRole('button', { name: '恢复未确认结论' })).not.toBeInTheDocument()
+  other.unmount()
+  render(RequirementWorkspace, { props })
+  await waitFor(() => expect(screen.getByRole('button', { name: '恢复未确认结论' })).toBeEnabled())
+  await fireEvent.click(screen.getByRole('button', { name: '恢复未确认结论' }))
+  expect(await screen.findByLabelText('业务结论')).toHaveValue('待核对结论')
+  expect(String(mock.mock.calls[4]![0])).toContain('/requirements/r1/versions/3')
+  await fireEvent.click(await screen.findByRole('button', { name: '重试录入结论' }))
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(7))
+  expect(JSON.parse(mock.mock.calls[5]![1].body as string)).toEqual(request)
+  expect(sessionStorage.length).toBe(0)
+})
+
+it('does not expose a saved conclusion when project access is revoked before recovery', async () => {
+  const token = `x.${btoa(JSON.stringify({ iss: 'issuer', sub: 'alice' }))}.x`
+  const key = `devflow:conclusion-pending:${JSON.stringify(['issuer', 'alice', 'a', 'p'])}`
+  sessionStorage.setItem(key, JSON.stringify({ requirementId: 'r1', requestId: '12345678-1234-4123-8123-123456789012', expectedVersion: 1, body: '秘密结论', source: '秘密来源' }))
+  const item = { id: 'r1', version: 1, title: '需求', description: '旧数据' }
+  const mock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, result: [item] }) }).mockResolvedValueOnce({ ok: false, status: 403 })
+  vi.stubGlobal('fetch', mock)
+  render(RequirementWorkspace, { props: { accessToken: token, selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'EDIT_REQUIREMENT'] }, compact: true, active: true } })
+  await waitFor(() => expect(screen.getByRole('button', { name: '恢复未确认结论' })).toBeEnabled())
+  await fireEvent.click(screen.getByRole('button', { name: '恢复未确认结论' }))
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.queryByDisplayValue('秘密结论')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '查看详情 需求' })).not.toBeInTheDocument()
+  expect(sessionStorage.getItem(key)).toContain('秘密结论')
+})
+
+it('warns when browser storage is unavailable but allows same-page retry', async () => {
+  const item = { id: 'r1', version: 1, title: '需求', description: '' }
+  const mock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, result: [item] }) }).mockRejectedValueOnce(new Error('offline'))
+  vi.stubGlobal('fetch', mock)
+  const token = `x.${btoa(JSON.stringify({ iss: 'issuer', sub: 'alice' }))}.x`
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('storage disabled') })
+  render(RequirementWorkspace, { props: { accessToken: token, selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '录入结论 需求' }))
+  await fireEvent.update(screen.getByLabelText('业务结论'), '测试')
+  await fireEvent.click(screen.getByRole('button', { name: '预览结论' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认录入结论' }))
+  expect(await screen.findByText(/浏览器无法保存本次重试信息/)).toBeVisible()
+  expect(screen.getByRole('button', { name: '重试录入结论' })).toBeEnabled()
+  vi.restoreAllMocks()
+})
+
+
+it('does not overwrite a previous pending conclusion when another one is started', async () => {
+  const token = `x.${btoa(JSON.stringify({ iss: 'issuer', sub: 'alice' }))}.x`
+  const key = `devflow:conclusion-pending:${JSON.stringify(['issuer', 'alice', 'a', 'p'])}`
+  const pending = JSON.stringify({ requirementId: 'r1', requestId: '12345678-1234-4123-8123-123456789012', expectedVersion: 1, body: '已暂存', source: '' })
+  sessionStorage.setItem(key, pending)
+  const item = { id: 'r2', version: 1, title: '另一个需求', description: '' }
+  const mock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, result: [item] }) })
+  vi.stubGlobal('fetch', mock)
+  render(RequirementWorkspace, { props: { accessToken: token, selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '录入结论 另一个需求' }))
+  expect(screen.getByRole('alert')).toHaveTextContent('请先恢复并核对')
+  expect(screen.queryByLabelText('业务结论')).not.toBeInTheDocument()
+  expect(sessionStorage.getItem(key)).toBe(pending)
+})
+
+it('only discards an uncertain local retry after explicit confirmation', async () => {
+  const token = `x.${btoa(JSON.stringify({ iss: 'issuer', sub: 'alice' }))}.x`
+  const key = `devflow:conclusion-pending:${JSON.stringify(['issuer', 'alice', 'a', 'p'])}`
+  sessionStorage.setItem(key, JSON.stringify({ requirementId: 'r1', requestId: '12345678-1234-4123-8123-123456789012', expectedVersion: 1, body: '待核对', source: '' }))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, result: [] }) }))
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+  vi.stubGlobal('confirm', confirm)
+  render(RequirementWorkspace, { props: { accessToken: token, selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await waitFor(() => expect(screen.getByRole('button', { name: '放弃本地核对' })).toBeEnabled())
+  await fireEvent.click(screen.getByRole('button', { name: '放弃本地核对' }))
+  expect(sessionStorage.getItem(key)).not.toBeNull()
+  await fireEvent.click(screen.getByRole('button', { name: '放弃本地核对' }))
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(sessionStorage.getItem(key)).toBeNull()
+  expect(screen.queryByRole('button', { name: '恢复未确认结论' })).not.toBeInTheDocument()
 })
