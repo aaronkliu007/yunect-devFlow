@@ -420,12 +420,15 @@ it('previews and appends a business conclusion as a new requirement version', as
   render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'EDIT_REQUIREMENT'] }, compact: true, active: true } })
   await fireEvent.click(await screen.findByRole('button', { name: '录入结论 身份核验' }))
   await fireEvent.update(screen.getByLabelText('业务结论'), '客户确认本期支持短信验证')
+  await fireEvent.update(screen.getByLabelText('结论来源'), '客户会议纪要')
   await fireEvent.click(screen.getByRole('button', { name: '预览结论' }))
   expect(screen.getByText('客户确认本期支持短信验证')).toBeVisible()
   expect(mock).toHaveBeenCalledTimes(1)
   await fireEvent.click(screen.getByRole('button', { name: '确认录入结论' }))
   await waitFor(() => expect(mock).toHaveBeenCalledTimes(3))
-  expect(JSON.parse(mock.mock.calls[1]![1].body as string)).toMatchObject({ expectedVersion: 3, title: '身份核验', description: '原有需求\n\n业务结论：\n客户确认本期支持短信验证' })
+  expect(mock.mock.calls[1]![0]).toContain('/requirements/r1/conclusions')
+  expect(mock.mock.calls[1]![1].method).toBe('POST')
+  expect(JSON.parse(mock.mock.calls[1]![1].body as string)).toMatchObject({ expectedVersion: 3, body: '客户确认本期支持短信验证', source: '客户会议纪要' })
 })
 
 it('reapplies a conclusion to the latest version after a concurrent edit', async () => {
@@ -445,7 +448,7 @@ it('reapplies a conclusion to the latest version after a concurrent edit', async
   await fireEvent.click(screen.getByRole('button', { name: '预览结论' }))
   await fireEvent.click(screen.getByRole('button', { name: '确认录入结论' }))
   await waitFor(() => expect(mock).toHaveBeenCalledTimes(5))
-  expect(JSON.parse(mock.mock.calls[3]![1].body as string)).toMatchObject({ expectedVersion: 4, description: '其他人更新的内容\n\n业务结论：\n保留的结论' })
+  expect(JSON.parse(mock.mock.calls[3]![1].body as string)).toMatchObject({ expectedVersion: 4, body: '保留的结论' })
 })
 
 it('clears requirement contents but keeps the entered conclusion when edit permission is revoked', async () => {
@@ -495,4 +498,19 @@ it('does not expose a recovered conclusion to the next signed-in identity', asyn
   expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('上一位用户的结论')
   await view.rerender({ accessToken: 'new' })
   await waitFor(() => expect(screen.queryByLabelText('未保存需求草稿')).not.toBeInTheDocument())
+})
+
+
+it('shows auditable conclusion records and clears them after project access is revoked', async () => {
+  const item = { id: 'r1', version: 2, title: '需求', description: '内容' }
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({ items: [{ version: 2, body: '客户确认', source: '会议纪要', actorIssuer: 'issuer', actorSubject: 'alice', occurredAt: '2026-11-19T10:00:00' }], nextBefore: 2 })).mockResolvedValueOnce({ ok: false, status: 403 })
+  vi.stubGlobal('fetch', mock)
+  render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW'] }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看结论 需求' }))
+  expect(await screen.findByText('客户确认')).toBeVisible()
+  expect(screen.getByText(/会议纪要/)).toBeVisible()
+  expect(screen.getByText(/alice/)).toBeVisible()
+  await fireEvent.click(screen.getByRole('button', { name: '加载更早结论' }))
+  await waitFor(() => expect(screen.queryByText('客户确认')).not.toBeInTheDocument())
 })

@@ -574,6 +574,16 @@ class SecureWorkflowTest {
                     mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content(batch.replace("\"requirementVersion\":2", "\"requirementVersion\":1")))
                             .andExpect(status().isConflict());
+                    String conclusionUrl = requirements + "/" + requirementId + "/conclusions";
+                    String conclusionBody = "{\"expectedVersion\":2,\"body\":\"客户已确认\",\"source\":\"项目会议\"}";
+                    mvc.perform(post(conclusionUrl).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(conclusionBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(conclusionUrl).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(conclusionBody))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(3));
+                    mvc.perform(post(conclusionUrl).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(conclusionBody)).andExpect(status().isConflict());
+                    mvc.perform(get(conclusionUrl).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.items[0].body").value("客户已确认")).andExpect(jsonPath("$.result.items[0].source").value("项目会议"))
+                            .andExpect(jsonPath("$.result.items[0].actorSubject").value("alice"));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/" + requirementId + "/conclusions").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     String link = path + "/" + itemId + "/requirement-link";
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "other", ISSUER, "alice", "VIEW");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "other", ISSUER, "alice", "EDIT_REQUIREMENT");

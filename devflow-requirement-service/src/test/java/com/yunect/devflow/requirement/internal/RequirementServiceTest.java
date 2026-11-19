@@ -136,4 +136,46 @@ class RequirementServiceTest {
         assertThrows(RuntimeException.class, () -> service.getVersion(other, project, id, 1));
         assertThrows(RuntimeException.class, () -> service.getVersion(context, new ProjectRef(new TenantId("a"), "other"), id, 1));
     }
+
+    @Test void conclusionIsVersionedAuditedAndScopedToTheAuthorizedProject() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        RequirementSchemaMigrator.migrate(ds);
+        var person = new SubjectRef("issuer", "product", true);
+        var tenant = new TenantId("conclusion");
+        var project = new ProjectRef(tenant, "project");
+        var other = new ProjectRef(tenant, "other");
+        var context = new TrustedRequestContext(person, tenant, "request");
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        access.grant(person, project, Set.of(ProjectAction.VIEW, ProjectAction.EDIT_REQUIREMENT));
+        access.grant(person, other, Set.of(ProjectAction.VIEW, ProjectAction.EDIT_REQUIREMENT));
+        var service = new RequirementService(access, new JdbcRequirementStore(ds));
+        var id = UUID.randomUUID();
+        service.create(context, id, project, "需求", "原内容");
+        var version = service.appendConclusion(context, project, id, 1, "客户确认", "2026-11-19 业务会议");
+        assertEquals("原内容\n\n业务结论：\n客户确认", version.description());
+        var page = service.conclusions(context, project, id, null, 100);
+        assertEquals(1, page.items().size());
+        var entry = page.items().getFirst();
+        assertEquals(2, entry.version());
+        assertEquals("客户确认", entry.body());
+        assertEquals("2026-11-19 业务会议", entry.source());
+        assertEquals("issuer", entry.actorIssuer());
+        assertEquals("product", entry.actorSubject());
+        assertNotNull(entry.occurredAt());
+        assertThrows(RequirementConflictException.class, () -> service.appendConclusion(context, project, id, 1, "过期数据", ""));
+        assertEquals(2, service.getCurrent(context, project, id).version());
+        assertEquals(1, service.conclusions(context, project, id, null, 100).items().size());
+        assertThrows(IllegalArgumentException.class, () -> service.appendConclusion(context, project, id, 2, "超".repeat(100000), ""));
+        assertEquals(2, service.getCurrent(context, project, id).version());
+        service.appendConclusion(context, project, id, 2, "第二条", "");
+        var first = service.conclusions(context, project, id, null, 1);
+        assertEquals(3, first.items().getFirst().version());
+        assertEquals(3, first.nextBefore());
+        assertEquals(2, service.conclusions(context, project, id, first.nextBefore(), 1).items().getFirst().version());
+        assertTrue(service.conclusions(context, other, id, null, 100).items().isEmpty());
+        access.revoke(person, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.conclusions(context, project, id, null, 100));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.appendConclusion(context, project, id, 2, "无权", ""));
+    }
+
 }

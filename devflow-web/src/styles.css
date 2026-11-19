@@ -381,6 +381,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .workspace-form .project-permissions label { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 .workspace-form .project-permissions input[type="checkbox"] { width: 16px; height: 16px; min-width: 16px; padding: 0; flex: none; }
 .requirement-preview p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workspace-history[aria-label="业务结论记录"] p { overflow-wrap: anywhere; }
 
 
 /* Product navigation and workspace shell, aligned with the approved desktop prototype. */

@@ -30,6 +30,18 @@ public final class RequirementService implements RequirementReadPort {
         access.requireAccess(context, project, ProjectAction.EDIT_REQUIREMENT);
         return store.revise(new RequirementVersion(id, project, Math.addExact(previousVersion, 1), title, description), previousVersion);
     }
+    public RequirementVersion appendConclusion(TrustedRequestContext context, ProjectRef project, UUID id, long previousVersion, String body, String source) {
+        access.requireAccess(context, project, ProjectAction.EDIT_REQUIREMENT);
+        if (previousVersion < 1 || body == null || body.isBlank() || source == null || source.length() > 500) throw new IllegalArgumentException("invalid conclusion");
+        return store.appendConclusion(project, id, previousVersion, body.trim(), source.trim(), context.subject());
+    }
+    public RequirementConclusionPage conclusions(TrustedRequestContext context, ProjectRef project, UUID id, Long before, int limit) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        if (limit < 1 || limit > 100 || (before != null && before < 1)) throw new IllegalArgumentException("invalid conclusion cursor or limit");
+        var rows = store.conclusions(project, id, before, limit + 1);
+        var items = rows.subList(0, Math.min(limit, rows.size()));
+        return new RequirementConclusionPage(items, rows.size() > limit ? items.getLast().version() : null);
+    }
     public RequirementVersion getVersion(TrustedRequestContext context, ProjectRef project, UUID id, long version) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         return store.get(project, id, version);

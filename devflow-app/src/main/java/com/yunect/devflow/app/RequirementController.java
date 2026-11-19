@@ -4,6 +4,7 @@ import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.requirement.api.RequirementVersion;
 import com.yunect.devflow.requirement.api.RequirementPage;
 import com.yunect.devflow.requirement.api.RequirementHistoryPage;
+import com.yunect.devflow.requirement.api.RequirementConclusionPage;
 import com.yunect.devflow.requirement.internal.RequirementService;
 import com.yunect.devflow.security.api.TenantId;
 import java.util.List;
@@ -42,6 +43,15 @@ public final class RequirementController {
         if (input.expectedVersion() < 1 || input.title() == null || input.description() == null) throw new IllegalArgumentException("invalid version or content");
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(requirements.revise(contexts.forProject(auth, project), id, project, input.expectedVersion(), input.title(), input.description()));
+    }
+    public record ConclusionInput(long expectedVersion, String body, String source) {}
+    @PostMapping("/{id}/conclusions") public ApiResponse<RequirementVersion> appendConclusion(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestBody ConclusionInput input) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(requirements.appendConclusion(contexts.forProject(auth, project), project, id, input.expectedVersion(), input.body(), input.source() == null ? "" : input.source()));
+    }
+    @GetMapping("/{id}/conclusions") public ApiResponse<RequirementConclusionPage> conclusions(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestParam(required = false) Long before, @RequestParam(defaultValue = "100") int limit) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(requirements.conclusions(contexts.forProject(auth, project), project, id, before, limit));
     }
     @GetMapping("/{id}/versions") public ApiResponse<List<RequirementVersion>> history(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID id) {
