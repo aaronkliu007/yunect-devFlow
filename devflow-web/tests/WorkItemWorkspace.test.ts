@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
@@ -66,6 +66,21 @@ it('does not show a delayed work-item detail from a previous identity', async ()
   await waitFor(() => expect(mock).toHaveBeenCalledTimes(3))
   expect(screen.queryByText('旧身份数据')).not.toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+it('allows copying a detail draft and reauthenticating inside the detail panel', async () => {
+  const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 1, details: { description: '原说明', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce({ ok: false, status: 401 }))
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目' }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 接口任务' }))
+  const panel = await screen.findByRole('dialog', { name: '接口任务' })
+  await fireEvent.update(within(panel).getByLabelText('工作说明'), '需要保留的输入')
+  await fireEvent.click(within(panel).getByRole('button', { name: '保存详情' }))
+  expect((await within(panel).findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('需要保留的输入')
+  expect(view.emitted('session-expired')).toBeUndefined()
+  await fireEvent.click(within(panel).getByRole('button', { name: '重新登录' }))
+  expect(view.emitted('session-expired')).toHaveLength(1)
 })
 
 it('opens a specific work item from personal work without discarding an existing draft', async () => {
