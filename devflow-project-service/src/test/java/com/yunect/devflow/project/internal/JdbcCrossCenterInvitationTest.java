@@ -38,6 +38,19 @@ class JdbcCrossCenterInvitationTest {
         var id = UUID.randomUUID();
         var expiry = Instant.now().plusSeconds(3600);
         var invite = invitations.invite(manager, project, id, bob, home, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM), expiry);
+        var otherProject = new ProjectRef(owner, "other-page");
+        directory.create(manager, otherProject, "第二项目");
+        var otherId = id; // Invitation IDs are only unique within a project.
+        invitations.invite(manager, otherProject, otherId, bob, home, Set.of(ProjectAction.VIEW), expiry);
+        var firstPage = invitations.incomingPage(recipient, home, null, 1);
+        assertEquals(project, firstPage.items().getFirst().project());
+        assertNotNull(firstPage.nextCursor());
+        var secondPage = invitations.incomingPage(recipient, home, firstPage.nextCursor(), 1);
+        assertEquals(otherProject, secondPage.items().getFirst().project());
+        assertNull(secondPage.nextCursor());
+        assertThrows(TenantAccessDeniedException.class, () -> invitations.incomingPage(recipient, owner, null, 1));
+        assertThrows(IllegalArgumentException.class, () -> invitations.incomingPage(recipient, home, null, 101));
+        invitations.revoke(manager, otherProject, otherId);
         assertEquals(InvitationStatus.PENDING, invite.status());
         assertEquals(1, invitations.managed(manager, project).size());
         assertEquals(invite, invitations.invite(manager, project, id, bob, home, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM), expiry));
@@ -68,7 +81,7 @@ class JdbcCrossCenterInvitationTest {
         invitations.revoke(manager, project, id);
         invitations.revoke(manager, project, id);
         assertThrows(ProjectAccessDeniedException.class, () -> directory.searchMembers(guestContext, project, "alice"));
-        assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM project_invitation_history WHERE invitation_id=?", Integer.class, id.toString()));
+        assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM project_invitation_history WHERE tenant_id=? AND project_id=? AND invitation_id=?", Integer.class, owner.value(), project.localId(), id.toString()));
         assertEquals(3, invitations.history(manager, project, id).size());
         assertTrue(invitations.incoming(recipient, home).isEmpty());
         assertThrows(ProjectAccessDeniedException.class, () -> access.requireAccess(guestContext, project, ProjectAction.VIEW));

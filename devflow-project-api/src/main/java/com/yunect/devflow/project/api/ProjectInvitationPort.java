@@ -11,6 +11,7 @@ public interface ProjectInvitationPort {
     ProjectInvitation accept(TrustedRequestContext recipient, ProjectRef project, UUID id);
     void revoke(TrustedRequestContext manager, ProjectRef project, UUID id);
     List<ProjectInvitation> incoming(TrustedRequestContext recipient, TenantId homeTenant);
+    ProjectInvitationPage incomingPage(TrustedRequestContext recipient, TenantId homeTenant, ProjectInvitationCursor after, int limit);
     List<ProjectInvitation> managed(TrustedRequestContext manager, ProjectRef project);
     List<ProjectInvitationEvent> history(TrustedRequestContext manager, ProjectRef project, UUID id);
 }

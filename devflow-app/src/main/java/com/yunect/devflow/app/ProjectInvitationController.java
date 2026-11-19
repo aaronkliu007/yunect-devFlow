@@ -48,6 +48,15 @@ public final class ProjectInvitationController {
         var home = new TenantId(homeTenant);
         return ApiResponse.success(invitations.incoming(identities.create(auth, home, UUID.randomUUID().toString()), home));
     }
+    @GetMapping("/{homeTenant}/invitations/page") public ApiResponse<ProjectInvitationPage> incomingPage(JwtAuthenticationToken auth, @PathVariable String homeTenant,
+            @RequestParam(required = false) String afterTenant, @RequestParam(required = false) String afterProject,
+            @RequestParam(required = false) UUID afterId, @RequestParam(defaultValue = "100") int limit) {
+        boolean supplied = afterTenant != null || afterProject != null || afterId != null;
+        if (supplied && (afterTenant == null || afterProject == null || afterId == null)) throw new IllegalArgumentException("incomplete invitation cursor");
+        var home = new TenantId(homeTenant);
+        var cursor = supplied ? new ProjectInvitationCursor(afterTenant, afterProject, afterId) : null;
+        return ApiResponse.success(invitations.incomingPage(identities.create(auth, home, UUID.randomUUID().toString()), home, cursor, limit));
+    }
     @PostMapping("/{homeTenant}/invitations/{ownerTenant}/{projectId}/{id}/accept") public ApiResponse<ProjectInvitation> accept(JwtAuthenticationToken auth,
             @PathVariable String homeTenant, @PathVariable String ownerTenant, @PathVariable String projectId, @PathVariable UUID id) {
         var home = new TenantId(homeTenant); var project = new ProjectRef(new TenantId(ownerTenant), projectId);

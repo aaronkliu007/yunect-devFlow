@@ -89,6 +89,23 @@ public final class JdbcProjectInvitationService implements ProjectInvitationPort
                         new TenantId(rs.getString(6)), parse(rs.getString(7)), rs.getObject(8, LocalDateTime.class).toInstant(ZoneOffset.UTC), InvitationStatus.valueOf(rs.getString(9))),
                 home.value(), recipient.subject().issuer(), recipient.subject().subject());
     }
+    @Override public ProjectInvitationPage incomingPage(TrustedRequestContext recipient, TenantId home, ProjectInvitationCursor after, int limit) {
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid invitation page size");
+        requireHome(recipient, home);
+        String owner = after == null ? null : after.ownerTenant();
+        var rows = jdbc.query("SELECT tenant_id,project_id,id,target_issuer,target_subject,home_tenant,permissions,expires_at,status FROM project_invitations " +
+                "WHERE BINARY home_tenant=BINARY ? AND BINARY target_issuer=BINARY ? AND BINARY target_subject=BINARY ? " +
+                "AND status IN ('PENDING','ACCEPTED') AND (? IS NULL OR (BINARY tenant_id,BINARY project_id,BINARY id) > (BINARY ?,BINARY ?,BINARY ?)) " +
+                "ORDER BY BINARY tenant_id,BINARY project_id,BINARY id LIMIT ?",
+                (rs, n) -> new ProjectInvitation(new ProjectRef(new TenantId(rs.getString(1)), rs.getString(2)), UUID.fromString(rs.getString(3)), rs.getString(4), rs.getString(5),
+                        new TenantId(rs.getString(6)), parse(rs.getString(7)), rs.getObject(8, LocalDateTime.class).toInstant(ZoneOffset.UTC), InvitationStatus.valueOf(rs.getString(9))),
+                home.value(), recipient.subject().issuer(), recipient.subject().subject(), owner, owner,
+                after == null ? null : after.projectId(), after == null ? null : after.id().toString(), limit + 1);
+        var page = rows.stream().limit(limit).toList();
+        requireHome(recipient, home);
+        var last = page.isEmpty() ? null : page.getLast();
+        return new ProjectInvitationPage(page, rows.size() > limit ? new ProjectInvitationCursor(last.project().tenantId().value(), last.project().localId(), last.id()) : null);
+    }
     @Override public List<ProjectInvitation> managed(TrustedRequestContext manager, ProjectRef project) {
         access.requireAccess(manager, project, ProjectAction.MANAGE_PROJECT);
         return jdbc.query("SELECT id,target_issuer,target_subject,home_tenant,permissions,expires_at,status FROM project_invitations WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? ORDER BY created_at DESC LIMIT 100",
