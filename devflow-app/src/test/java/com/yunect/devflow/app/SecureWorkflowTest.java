@@ -534,6 +534,12 @@ class SecureWorkflowTest {
                     String initial = "{\"id\":\"" + requirementId + "\",\"title\":\"人工需求\",\"description\":\"无 AI 也可使用\"}";
                     mvc.perform(post(requirements).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(initial))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(1));
+                    String targetPath=requirements+"/"+requirementId+"/target-version",targetBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRequirementRevision\":1,\"expectedLinkRevision\":0,\"targetId\":\""+versionId+"\",\"targetRevision\":2}";
+                    mvc.perform(put(targetPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(targetBody)).andExpect(status().isForbidden());
+                    mvc.perform(put(targetPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(targetBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.targetId").value(versionId));
+                    mvc.perform(put(targetPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(targetBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(1));
+                    mvc.perform(get(targetPath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.targetId").value(versionId));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/"+requirementId+"/target-version").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     String designs="/api/v1/tenants/work-only/projects/p/design-artifacts", designId=UUID.randomUUID().toString();
                     String designBody="{\"id\":\""+designId+"\",\"requirementId\":\""+requirementId+"\",\"requirementVersion\":1,\"title\":\"登录原型\",\"url\":\"https://design.example.com/v1\",\"notes\":\"初版\"}";
                     mvc.perform(post(designs).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(designBody)).andExpect(status().isForbidden());

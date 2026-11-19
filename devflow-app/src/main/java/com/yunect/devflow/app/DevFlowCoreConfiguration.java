@@ -86,6 +86,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) { capabilities.add("test-management-api"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) { capabilities.add("personal-test-assignments"); capabilities.add("personal-test-reviews"); } }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("personal-time-portfolio");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("requirement-work-item-link");
+        if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("requirement-target-version");
         return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), capabilities);
     }
 
@@ -186,6 +187,9 @@ public class DevFlowCoreConfiguration {
         long limit=environment.getProperty("devflow.attachments.max-bytes",Long.class,10485760L);
         return new com.yunect.devflow.attachment.internal.RequirementAttachmentService(dataSource,java.nio.file.Path.of(root),limit,access,requirements::getVersion);
     }
+    @Bean
+    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    com.yunect.devflow.requirement.internal.RequirementTargetVersionService requirementTargetVersions(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements,com.yunect.devflow.project.api.ProjectReleaseVersionReadPort versions){return new com.yunect.devflow.requirement.internal.RequirementTargetVersionService(dataSource,access,requirements,versions);}
 
     @Bean
     JdbcTenantRegistryRepository tenantRegistry(DataSource dataSource) {

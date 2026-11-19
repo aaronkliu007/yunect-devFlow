@@ -5,12 +5,14 @@ import type { ProjectSelection } from '../types'
 import ManualDecomposition from './ManualDecomposition.vue'
 import DesignArtifacts from './DesignArtifacts.vue'
 import RequirementAttachments from './RequirementAttachments.vue'
+import RequirementTargetVersion from './RequirementTargetVersion.vue'
 
-const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean; designEnabled?: boolean; attachmentsEnabled?: boolean; compact?: boolean; active?: boolean }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean; designEnabled?: boolean; attachmentsEnabled?: boolean; targetVersionEnabled?: boolean; compact?: boolean; active?: boolean }>()
 const createOpen = ref(false)
 const detail = ref<Requirement | null>(null)
 const designView=ref<InstanceType<typeof DesignArtifacts>|null>(null); const detailNotice=ref(''); const designRecovery=ref(false)
 const attachmentView=ref<InstanceType<typeof RequirementAttachments>|null>(null)
+const targetVersionView=ref<InstanceType<typeof RequirementTargetVersion>|null>(null)
 let detailOpener: HTMLElement | null = null
 const emit = defineEmits<{ 'session-expired': []; 'login-requested': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }]; 'open-work-item': [id: string] }>()
 type Requirement = { id: string; version: number; title: string; description: string }
@@ -66,7 +68,7 @@ const canEdit = computed(() => !props.selection?.permissions || props.selection.
 const canDecompose = computed(() => !!props.manualDecompositionEnabled && (!props.selection?.permissions || (props.selection.permissions.includes('CREATE_WORK_ITEM') && props.selection.permissions.includes('UPDATE_WORK_ITEM'))))
 const dirty = computed(() => !!requestId.value || !!editing.value || !!decomposing.value || !!title.value.trim() || !!description.value.trim())
 const changed = computed(() => !!editing.value && (conclusionMode.value ? !!conclusion.value.trim() : (title.value !== editing.value.title || description.value !== editing.value.description)))
-defineExpose({ canSwitchProject: () => !busy.value && !dirty.value && !recoveredDraft.value && (designView.value?.canClose() ?? true) && (attachmentView.value?.canClose() ?? true) })
+defineExpose({ canSwitchProject: () => !busy.value && !dirty.value && !recoveredDraft.value && (designView.value?.canClose() ?? true) && (attachmentView.value?.canClose() ?? true) && (targetVersionView.value?.canClose() ?? true) })
 function clearHistory(): void { conclusionRecords.value = null; conclusionHistoryId.value = null; conclusionBefore.value = null; versions.value = null; historyId.value = null; historyBefore.value = null; latest.value = null; linkedItems.value = null; linkedCursor.value = null }
 watch([tenant, project], () => { items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; clearHistory(); detail.value = null; detailOpener = null })
 watch([title, description, conclusion, conclusionSource], () => { previewing.value = false })
@@ -261,6 +263,7 @@ function designDenied(status:number,copy:string):void {
 function closeDetail(): void {
   if (!(designView.value?.canClose() ?? true)) { detailNotice.value='请先保存或取消设计成果的修改。'; return }
   if (!(attachmentView.value?.canClose() ?? true)) { detailNotice.value='请先处理尚未完成的附件操作。'; return }
+  if (!(targetVersionView.value?.canClose() ?? true)) { detailNotice.value='请先处理尚未完成的目标版本操作。'; return }
   detailNotice.value=''; detail.value = null; linkedItems.value = null; linkedCursor.value = null
   const opener = detailOpener; detailOpener = null
   if (opener?.isConnected) void nextTick(() => opener.focus())
@@ -301,7 +304,8 @@ function trapDetailFocus(event: KeyboardEvent): void {
         <section class="workspace-form detail-panel requirement-detail" role="dialog" aria-modal="true" :aria-label="detail.title">
           <div class="detail-panel-header"><div><span class="workspace-meta">需求 · 第 {{ detail.version }} 版</span><h2>{{ detail.title }}</h2></div><button class="detail-close" type="button" aria-label="关闭需求详情" @click="closeDetail">×</button></div>
           <div><strong>需求描述</strong><p class="requirement-detail-description">{{ detail.description || '暂无描述' }}</p></div>
-          <p v-if="detailNotice && (!(designView?.canClose() ?? true) || !(attachmentView?.canClose() ?? true))" class="workspace-alert" role="alert">{{ detailNotice }}</p>
+          <p v-if="detailNotice && (!(designView?.canClose() ?? true) || !(attachmentView?.canClose() ?? true) || !(targetVersionView?.canClose() ?? true))" class="workspace-alert" role="alert">{{ detailNotice }}</p>
+          <RequirementTargetVersion v-if="targetVersionEnabled && selection" ref="targetVersionView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" />
           <DesignArtifacts v-if="designEnabled && selection" ref="designView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" />
           <RequirementAttachments v-if="attachmentsEnabled && selection" ref="attachmentView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" />
           <section v-if="manualDecompositionEnabled" class="requirement-linked" aria-label="关联工作项"><div class="section-heading"><strong>关联工作项</strong><button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLinkedItems()">{{ linkedItems ? '刷新关联工作项' : '查看关联工作项' }}</button></div><p v-if="linkedItems && !linkedItems.length">暂无关联工作项。</p><ul v-if="linkedItems?.length" class="requirement-linked-list"><li v-for="entry in linkedItems" :key="entry.item.id.value"><button class="record-title-button" type="button" :aria-label="`打开工作项 ${entry.item.title}`" :title="entry.item.title" :disabled="busy" @click="emit('open-work-item', entry.item.id.value)">{{ entry.item.title }}</button><span>{{ linkedStatus[entry.item.status] }} · 关联需求第 {{ entry.requirementVersion }} 版</span></li></ul><button v-if="linkedCursor" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLinkedItems(true)">加载更多关联工作项</button></section>
