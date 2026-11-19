@@ -17,6 +17,10 @@ it('opens a child work item directly from its parent detail',async()=>{
  const parent={id:{value:'p1'},title:'父任务',status:'TODO',version:1,type:'TASK'},child={id:{value:'c1'},title:'子任务',status:'TODO',version:1,type:'TASK'};const details={version:1,details:{description:'',reproduction:'',expected:'',actual:''}};const respond=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(respond([parent])).mockResolvedValueOnce(respond(details)).mockResolvedValueOnce(respond({revision:0,parentId:null})).mockResolvedValueOnce(respond({items:[child],nextCursor:null})).mockResolvedValueOnce(respond(child)).mockResolvedValueOnce(respond(details)).mockResolvedValueOnce(respond({revision:0,parentId:null})).mockResolvedValueOnce(respond({items:[],nextCursor:null})))
  render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,hierarchyEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看详情 父任务'}));await fireEvent.click(await screen.findByRole('button',{name:'子任务'}));expect(await screen.findByRole('dialog',{name:'子任务'})).toBeVisible()
 })
+it('marks the list stale when a child work item is created in the detail',async()=>{
+ const item={id:{value:'p1'},title:'父任务',status:'TODO',version:1,type:'TASK'},child={id:{value:'c1'},title:'子任务',status:'TODO',version:1,type:'TASK'};const details={version:1,details:{description:'',reproduction:'',expected:'',actual:''}};const respond=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond(details)).mockResolvedValueOnce(respond({revision:0,parentId:null})).mockResolvedValueOnce(respond({items:[],nextCursor:null})).mockResolvedValueOnce(respond(child)).mockResolvedValueOnce(respond({revision:0,parentId:null})).mockResolvedValueOnce(respond({items:[child],nextCursor:null})))
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM','CREATE_WORK_ITEM']},compact:true,active:true,hierarchyEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看详情 父任务'}));await waitFor(()=>expect(screen.getByRole('button',{name:'新建子工作项'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'新建子工作项'}));await fireEvent.update(screen.getByLabelText('子工作项标题'),'子任务');await fireEvent.click(screen.getByRole('button',{name:'创建子工作项'}));expect(await screen.findByText(/工作项可能有变化/)).toBeVisible();expect(await screen.findByRole('button',{name:'子任务'})).toBeVisible()
+})
 
 it('protects a pending work item target version while the detail is open', async () => {
   const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
@@ -462,13 +466,13 @@ it('marks only the matching project list as potentially changed without overwrit
   await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
   await fireEvent.update(screen.getByLabelText('工作项标题'), '尚未保存的任务')
   child!.notifyExternalTasks({ tenant: 'a', project: 'other' }); await nextTick()
-  await waitFor(() => expect(screen.queryByText(/需求分解可能改变了工作项/)).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByText(/工作项可能有变化/)).not.toBeInTheDocument())
   child!.notifyExternalTasks({ tenant: 'a', project: 'p' }); await nextTick()
-  expect(screen.getByText(/需求分解可能改变了工作项/)).toBeVisible()
+  expect(screen.getByText(/工作项可能有变化/)).toBeVisible()
   expect(screen.getByLabelText('工作项标题')).toHaveValue('尚未保存的任务')
   expect(mock).toHaveBeenCalledTimes(1)
   await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
-  await waitFor(() => expect(screen.queryByText(/需求分解可能改变了工作项/)).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByText(/工作项可能有变化/)).not.toBeInTheDocument())
   expect(screen.getByLabelText('工作项标题')).toHaveValue('尚未保存的任务')
 })
 
@@ -488,7 +492,7 @@ it('keeps the refresh warning when an external change arrives during a list requ
   child!.notifyExternalTasks({ tenant: 'a', project: 'p' }); await nextTick()
   finish(respond([]))
   await waitFor(() => expect(screen.getByRole('button', { name: '查看工作项' })).toBeEnabled())
-  expect(screen.getByText(/需求分解可能改变了工作项/)).toBeVisible()
+  expect(screen.getByText(/工作项可能有变化/)).toBeVisible()
 })
 
 it('records a blocker with a reason and resumes the work item', async () => {

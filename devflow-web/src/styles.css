@@ -572,3 +572,5 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 
 .requirement-view-tabs { display:flex; gap:6px; }
 .requirement-view-tabs .button[aria-pressed="true"] { color:#1769dc; border-color:#1769dc; background:#edf4ff; }
+
+.subwork-type { max-width:220px; }

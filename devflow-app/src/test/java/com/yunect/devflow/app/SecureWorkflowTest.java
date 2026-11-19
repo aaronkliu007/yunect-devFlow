@@ -815,6 +815,11 @@ class SecureWorkflowTest {
                     mvc.perform(get(workParent+"/detail").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.id.value").value(itemId));
                     mvc.perform(get(path+"/"+itemId+"/children").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(subWorkId));
                     mvc.perform(get(workParent+"/history").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].parentTitle").isNotEmpty());
+                    String subDefectId=UUID.randomUUID().toString(),createSubWork="{\"requestId\":\""+UUID.randomUUID()+"\",\"childId\":\""+subDefectId+"\",\"expectedParentRevision\":1,\"title\":\"子缺陷\",\"type\":\"DEFECT\"}",subWorkPath=path+"/"+subWorkId+"/children";
+                    mvc.perform(post(subWorkPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(createSubWork)).andExpect(status().isForbidden());
+                    mvc.perform(post(subWorkPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(createSubWork)).andExpect(status().isOk()).andExpect(jsonPath("$.result.type").value("DEFECT"));
+                    mvc.perform(post(subWorkPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(createSubWork)).andExpect(status().isOk());
+                    mvc.perform(get(subWorkPath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(subDefectId));
                 });
     }
     private static String signedToken(String subject) throws Exception {
