@@ -39,7 +39,7 @@ async function showWorkReferences(item:Version,more=false):Promise<void>{
  try{const root=base.slice(0,-'/versions'.length);const page=await workflowRequest<Page<WorkItemRef,string>>(token,`${root}/work-items/by-target-version/${encodeURIComponent(item.id)}${more ? `?after=${encodeURIComponent(workReferencesCursor.value!)}` : ''}`);if(seq===generation && token===props.accessToken && base===path.value && props.active){workReferences.value=more ? [...(workReferences.value ?? []),...page.items] : page.items;workReferencesId.value=item.id;workReferencesName.value=item.name;workReferencesCursor.value=page.nextCursor;references.value=null;history.value=null}}
  catch(e){if(seq===generation)fail(e)}finally{if(seq===generation)busy.value=false}
 }
-const workStatus:Record<string,string>={TODO:'待处理',IN_PROGRESS:'进行中',BLOCKED:'已阻塞',READY_FOR_TEST:'待测试',DONE:'已完成'}
+const workStatus:Record<string,string>={TODO:'待处理',IN_PROGRESS:'进行中',BLOCKED:'已阻塞',READY_FOR_TEST:'待复测',DONE:'已完成'}
 const label=(status:string)=>status==='PLANNED'?'计划中':status==='RELEASED'?'已发布':'已归档'
 </script>
 <template>

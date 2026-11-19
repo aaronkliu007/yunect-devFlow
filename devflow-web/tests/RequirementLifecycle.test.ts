@@ -1,0 +1,11 @@
+import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
+import {afterEach,expect,it,vi} from 'vitest'
+import RequirementLifecycle from '../src/components/RequirementLifecycle.vue'
+const props={accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},requirement:{id:'r1',version:2}}
+const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+afterEach(()=>vi.unstubAllGlobals())
+it('requires a written acceptance and records the current requirement version',async()=>{
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({revision:2,status:'READY_FOR_ACCEPTANCE',acceptedRequirementVersion:null,acceptanceOutdated:false})).mockResolvedValueOnce(ok({revision:3,status:'ACCEPTED',acceptedRequirementVersion:2,acceptanceOutdated:false}));vi.stubGlobal('fetch',fetcher);render(RequirementLifecycle,{props});await fireEvent.click(await screen.findByRole('button',{name:'验收通过'}));expect(screen.getByRole('button',{name:'确认验收通过'})).toBeDisabled();await fireEvent.update(screen.getByLabelText('验收说明'),'已核对业务结果');await fireEvent.click(screen.getByRole('button',{name:'确认验收通过'}));expect(await screen.findByText('已验收')).toBeVisible();expect(JSON.parse(fetcher.mock.calls[1]![1].body as string)).toMatchObject({expectedRequirementVersion:2,expectedRevision:2,target:'ACCEPTED',note:'已核对业务结果'})
+})
+it('warns when an acceptance applies to an older requirement version',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({revision:3,status:'ACCEPTED',acceptedRequirementVersion:1,acceptanceOutdated:true})));render(RequirementLifecycle,{props});expect(await screen.findByText('验收基于第 1 版，当前版本需重新验收。')).toBeVisible()})
+it('preserves a note on access denial',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({revision:2,status:'READY_FOR_ACCEPTANCE',acceptedRequirementVersion:null,acceptanceOutdated:false})).mockResolvedValueOnce({ok:false,status:403}));const view=render(RequirementLifecycle,{props});await fireEvent.click(await screen.findByRole('button',{name:'验收未通过'}));await fireEvent.update(screen.getByLabelText('验收说明'),'缺少业务确认');await fireEvent.click(screen.getByRole('button',{name:'确认验收未通过'}));await waitFor(()=>expect(view.emitted('access-denied')).toHaveLength(1));expect(JSON.stringify(view.emitted('access-denied'))).toContain('缺少业务确认')})

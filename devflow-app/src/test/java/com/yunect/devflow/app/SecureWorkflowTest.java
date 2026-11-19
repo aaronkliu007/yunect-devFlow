@@ -545,6 +545,16 @@ class SecureWorkflowTest {
                     String initial = "{\"id\":\"" + requirementId + "\",\"title\":\"人工需求\",\"description\":\"无 AI 也可使用\"}";
                     mvc.perform(post(requirements).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(initial))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(1));
+                    String lifecycle=requirements+"/"+requirementId+"/lifecycle";
+                    mvc.perform(get(lifecycle).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("PLANNED"));
+                    String startLifecycle="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRequirementVersion\":1,\"expectedRevision\":0,\"target\":\"IN_PROGRESS\",\"note\":\"\"}";
+                    mvc.perform(post(lifecycle).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(startLifecycle)).andExpect(status().isForbidden());
+                    mvc.perform(post(lifecycle).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(startLifecycle)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("IN_PROGRESS"));
+                    String readyLifecycle="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRequirementVersion\":1,\"expectedRevision\":1,\"target\":\"READY_FOR_ACCEPTANCE\",\"note\":\"\"}";
+                    mvc.perform(post(lifecycle).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(readyLifecycle)).andExpect(status().isOk());
+                    String acceptLifecycle="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRequirementVersion\":1,\"expectedRevision\":2,\"target\":\"ACCEPTED\",\"note\":\"业务确认\"}";
+                    mvc.perform(post(lifecycle).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(acceptLifecycle)).andExpect(status().isOk()).andExpect(jsonPath("$.result.acceptanceOutdated").value(false));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/"+requirementId+"/lifecycle").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     String targetPath=requirements+"/"+requirementId+"/target-version",targetBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRequirementRevision\":1,\"expectedLinkRevision\":0,\"targetId\":\""+versionId+"\",\"targetRevision\":2}";
                     mvc.perform(put(targetPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(targetBody)).andExpect(status().isForbidden());
                     mvc.perform(put(targetPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(targetBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.targetId").value(versionId));
@@ -621,6 +631,7 @@ class SecureWorkflowTest {
                     mvc.perform(put(requirements + "/" + requirementId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"expectedVersion\":1,\"title\":\"人工修改\",\"description\":\"第二版\"}"))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+                    mvc.perform(get(lifecycle).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.acceptanceOutdated").value(true));
                     mvc.perform(put(requirements + "/" + requirementId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"expectedVersion\":1,\"title\":\"覆盖\",\"description\":\"旧版本\"}"))
                             .andExpect(status().isConflict());
