@@ -11,17 +11,18 @@ import TestManagement from './TestManagement.vue'
 import PersonalTestAssignments from './PersonalTestAssignments.vue'
 import PersonalTestReviews from './PersonalTestReviews.vue'
 import PersonalDesignReviews from './PersonalDesignReviews.vue'
+import ProjectReleaseVersions from './ProjectReleaseVersions.vue'
 import type { PersonalTestReviewOpen } from '../testReviews'
 import type { PersonalTestOpen } from '../testAssignments'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import type { PortfolioItem } from '../api/personalPortfolio'
 import type { PersonalTimeEdit, ProjectSelection } from '../types'
 interface Props { productVersion: string; modules: string[]; projectName: string; projectIdentifier: string; accessToken?: string; capabilities?: string[] }
-type Route = 'my-work' | 'my-time' | 'projects' | 'requirements' | 'work-items' | 'test-cases' | 'ai'
+type Route = 'my-work' | 'my-time' | 'projects' | 'requirements' | 'work-items' | 'test-cases' | 'versions' | 'ai'
 const props = defineProps<Props>()
 const emit = defineEmits<{ 'session-expired': []; 'login-requested': [] }>()
 const selectedProject = ref<ProjectSelection | null>(null)
-const scopeEpoch = ref(0); const scopeError = ref('')
+const scopeEpoch = ref(0); const scopeError = ref(''); const scopeDraft = ref('')
 const aiWorkspace = ref<InstanceType<typeof AiWorkspace> | null>(null)
 const workItemWorkspace = ref<InstanceType<typeof WorkItemWorkspace> | null>(null)
 const requirementWorkspace = ref<InstanceType<typeof RequirementWorkspace> | null>(null)
@@ -30,8 +31,9 @@ const personalTime = ref<InstanceType<typeof PersonalTime> | null>(null)
 const personalTests = ref<InstanceType<typeof PersonalTestAssignments> | null>(null)
 const personalReviews = ref<InstanceType<typeof PersonalTestReviews> | null>(null)
 const personalDesignReviews = ref<InstanceType<typeof PersonalDesignReviews> | null>(null)
+const projectVersions = ref<InstanceType<typeof ProjectReleaseVersions> | null>(null)
 const testManagement = ref<InstanceType<typeof TestManagement> | null>(null)
-const canSwitchProject = (): boolean => (aiWorkspace.value?.canSwitchProject() ?? true) && (workItemWorkspace.value?.canSwitchProject() ?? true) && (requirementWorkspace.value?.canSwitchProject() ?? true) && (testManagement.value?.canSwitchProject() ?? true) && (personalDesignReviews.value?.canSwitchProject() ?? true)
+const canSwitchProject = (): boolean => (aiWorkspace.value?.canSwitchProject() ?? true) && (workItemWorkspace.value?.canSwitchProject() ?? true) && (requirementWorkspace.value?.canSwitchProject() ?? true) && (testManagement.value?.canSwitchProject() ?? true) && (personalDesignReviews.value?.canSwitchProject() ?? true) && (projectVersions.value?.canSwitchProject() ?? true)
 const moduleSet = computed(() => new Set(props.modules)); const capabilities = computed(() => new Set(props.capabilities ?? []))
 const hasProjectApi = computed(() => moduleSet.value.has('project') && capabilities.value.has('project-directory'))
 const hasWorkItemApi = computed(() => moduleSet.value.has('work-item') && capabilities.value.has('work-item-api'))
@@ -40,20 +42,21 @@ const hasPersonalTime = computed(() => hasProjectApi.value && capabilities.value
 const hasRequirementApi = computed(() => moduleSet.value.has('requirement') && capabilities.value.has('requirement-api'))
 const hasTests = computed(() => moduleSet.value.has('test-management') && capabilities.value.has('test-management-api'))
 const hasAi = computed(() => (moduleSet.value.has('ai-copilot') || moduleSet.value.has('ai-runtime')) && capabilities.value.has('ai-workflow'))
-const routes: Route[] = ['my-work','my-time','projects','requirements','work-items','test-cases','ai']
+const routes: Route[] = ['my-work','my-time','projects','requirements','work-items','test-cases','versions','ai']
 function routeFromHash(): Route { const value = window.location.hash.replace(/^#\//,'') as Route; return routes.includes(value) ? value : 'my-work' }
 const route = ref<Route>(routeFromHash())
-const isProjectRoute = computed(() => ['requirements', 'work-items', 'test-cases', 'ai'].includes(route.value))
+const isProjectRoute = computed(() => ['requirements', 'work-items', 'test-cases', 'versions', 'ai'].includes(route.value))
 function onHashChange(): void { route.value = routeFromHash() }
 onMounted(() => window.addEventListener('hashchange', onHashChange))
 onBeforeUnmount(() => window.removeEventListener('hashchange', onHashChange))
 function navigate(next: Route): void { route.value = next; if (window.location.hash !== `#/${next}`) window.location.hash = `/${next}` }
 watch(() => props.accessToken, (token, previous) => {
-  if (token && token !== previous) { selectedProject.value = null; scopeEpoch.value++; scopeError.value = ''; navigate('my-work') }
+  if (token && token !== previous) { selectedProject.value = null; scopeEpoch.value++; scopeError.value = ''; scopeDraft.value=''; navigate('my-work') }
 })
 function follow(event: MouseEvent, next: Route): void { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(next) } }
 function selectProject(value: ProjectSelection): void { scopeError.value = ''; selectedProject.value = value; navigate('my-work') }
 function clearRevokedProject(): void { selectedProject.value = null; scopeEpoch.value++; scopeError.value = '项目访问权限已变化，当前项目的页面内容及未保存草稿已清除，请重新选择有权访问的项目。'; navigate('my-work') }
+function versionAccessDenied(status:number,draft:string):void {scopeDraft.value=draft;selectedProject.value=null;scopeEpoch.value++;scopeError.value=status===401?'登录已失效。':'项目访问权限已变化。';navigate('my-work');if(status===401)emit('session-expired')}
 async function openAssigned(id: string): Promise<void> {
   const opened = await workItemWorkspace.value?.openAssigned(id)
   navigate('work-items')
@@ -143,6 +146,7 @@ async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
       <a v-if="hasRequirementApi" href="#/requirements" :class="{ active: route === 'requirements' }" :aria-current="route === 'requirements' ? 'page' : undefined" @click="follow($event,'requirements')">需求</a>
       <a v-if="hasWorkItemApi" href="#/work-items" :class="{ active: route === 'work-items' }" :aria-current="route === 'work-items' ? 'page' : undefined" @click="follow($event,'work-items')">工作项</a>
       <a v-if="hasTests" href="#/test-cases" :class="{ active: route === 'test-cases' }" :aria-current="route === 'test-cases' ? 'page' : undefined" @click="follow($event,'test-cases')">测试用例</a>
+      <a v-if="hasProjectApi && capabilities.has('project-versions')" href="#/versions" :class="{ active: route === 'versions' }" :aria-current="route === 'versions' ? 'page' : undefined" @click="follow($event,'versions')">版本</a>
       <a v-if="hasAi" href="#/ai" :class="{ active: route === 'ai' }" :aria-current="route === 'ai' ? 'page' : undefined" @click="follow($event,'ai')">AI 协作</a>
     </nav>
     <div class="workspace" :class="{ 'project-mode': isProjectRoute }">
@@ -160,6 +164,7 @@ async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
       </aside>
       <main id="main-content" class="main-content" tabindex="-1">
         <p v-if="scopeError" class="workspace-alert" role="alert">{{ scopeError }}</p>
+        <div v-if="scopeDraft" class="workspace-form"><label>未保存的版本内容<textarea :value="scopeDraft" aria-label="未保存的版本草稿" readonly rows="4" /></label><button class="button button-secondary" @click="scopeDraft=''">清除草稿</button></div>
         <PersonalPortfolio v-if="hasPortfolio" v-show="route === 'my-work'" ref="personalPortfolio" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" :server-aggregation="capabilities.has('personal-portfolio-server')" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
         <PersonalWork v-else v-show="route === 'my-work'" :enabled="hasWorkItemApi" :can-choose-project="hasProjectApi" :access-token="accessToken ?? ''" :selection="selectedProject" @choose-project="navigate('projects')" @open="openAssigned" @session-expired="emit('session-expired')" @scope-denied="clearRevokedProject" />
         <PersonalTestAssignments v-if="hasTests && capabilities.has('personal-test-assignments')" v-show="route === 'my-work'" ref="personalTests" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalTest" @session-expired="emit('session-expired')" />
@@ -170,9 +175,10 @@ async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
         <RequirementWorkspace v-if="hasRequirementApi" v-show="route === 'requirements' && !!selectedProject" :key="scopeEpoch" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :manual-decomposition-enabled="hasWorkItemApi && capabilities.has('requirement-work-item-link')" :design-enabled="capabilities.has('design-artifact-api')" :attachments-enabled="capabilities.has('requirement-attachments')" :active="route === 'requirements' && !!selectedProject" compact @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @tasks-may-have-changed="workItemWorkspace?.notifyExternalTasks($event)" @open-work-item="openRequirementWorkItem" />
         <WorkItemWorkspace v-if="hasWorkItemApi" v-show="route === 'work-items' && !!selectedProject" :key="scopeEpoch" ref="workItemWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :requirement-links-enabled="capabilities.has('requirement-work-item-link')" :time-enabled="capabilities.has('time-entry-api')" :estimate-enabled="capabilities.has('work-item-estimate')" :defect-verification-enabled="capabilities.has('defect-verification')" :active="route === 'work-items' && !!selectedProject" compact @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" />
         <TestManagement v-if="hasTests" v-show="route === 'test-cases' && !!selectedProject" :key="scopeEpoch" ref="testManagement" :access-token="accessToken ?? ''" :selection="selectedProject" :active="route === 'test-cases' && !!selectedProject" :requirement-enabled="hasRequirementApi" @assignments-changed="personalTests?.load()" @reviews-changed="personalReviews?.load()" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" />
+        <ProjectReleaseVersions v-if="hasProjectApi && capabilities.has('project-versions') && selectedProject" v-show="route === 'versions'" :key="scopeEpoch" ref="projectVersions" :access-token="accessToken ?? ''" :selection="selectedProject" :active="route === 'versions'" @access-denied="versionAccessDenied" />
         <AiWorkspace v-if="hasAi" v-show="route === 'ai' && !!selectedProject" :key="scopeEpoch" ref="aiWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" @session-expired="emit('session-expired')" />
-        <section v-if="!selectedProject && ((route === 'requirements' && hasRequirementApi) || (route === 'work-items' && hasWorkItemApi) || (route === 'test-cases' && hasTests) || (route === 'ai' && hasAi))" class="content-panel personal-empty"><div><h2>先选择一个项目</h2><p>选择项目后，可以查看对应的工作内容。</p></div><button v-if="hasProjectApi" class="button button-primary" type="button" @click="navigate('projects')">选择项目</button></section>
-        <section v-if="(route === 'my-time' && !hasPersonalTime) || (route === 'projects' && !hasProjectApi) || (route === 'requirements' && !hasRequirementApi) || (route === 'work-items' && !hasWorkItemApi) || (route === 'test-cases' && !hasTests) || (route === 'ai' && !hasAi)" class="content-panel"><h2>当前页面不可用</h2><p>请返回工作台或联系管理员。</p><a href="#/my-work" class="button button-secondary">返回工作台</a></section>
+        <section v-if="!selectedProject && ((route === 'requirements' && hasRequirementApi) || (route === 'work-items' && hasWorkItemApi) || (route === 'test-cases' && hasTests) || (route === 'versions' && hasProjectApi && capabilities.has('project-versions')) || (route === 'ai' && hasAi))" class="content-panel personal-empty"><div><h2>先选择一个项目</h2><p>选择项目后，可以查看对应的工作内容。</p></div><button v-if="hasProjectApi" class="button button-primary" type="button" @click="navigate('projects')">选择项目</button></section>
+        <section v-if="(route === 'my-time' && !hasPersonalTime) || (route === 'projects' && !hasProjectApi) || (route === 'requirements' && !hasRequirementApi) || (route === 'work-items' && !hasWorkItemApi) || (route === 'test-cases' && !hasTests) || (route === 'versions' && (!hasProjectApi || !capabilities.has('project-versions'))) || (route === 'ai' && !hasAi)" class="content-panel"><h2>当前页面不可用</h2><p>请返回工作台或联系管理员。</p><a href="#/my-work" class="button button-secondary">返回工作台</a></section>
       </main>
     </div>
   </div>

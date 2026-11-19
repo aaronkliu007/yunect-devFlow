@@ -77,7 +77,7 @@ public class DevFlowCoreConfiguration {
         var capabilities = new java.util.ArrayList<String>();
         if (environment.getProperty("devflow.api.enabled", Boolean.class, false)) capabilities.add("ai-workflow");
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("work-item-api"); capabilities.add("work-item-estimate"); capabilities.add("defect-verification"); }
-        if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("project-directory");
+        if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("project-directory");capabilities.add("project-versions");}
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("personal-portfolio"); capabilities.add("personal-portfolio-server"); }
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) capabilities.add("requirement-api");
         if (environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false)) { capabilities.add("design-artifact-api"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-design-reviews"); }
@@ -122,6 +122,9 @@ public class DevFlowCoreConfiguration {
                 JdbcTenantMembershipRepository memberships, JdbcTenantAdministrator admins, TenantBoundaryGuard guard) {
             return new JdbcProjectDirectory(dataSource, access, registry, memberships, admins, guard, access);
         }
+        @Bean
+        @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
+        com.yunect.devflow.project.internal.JdbcProjectReleaseVersion projectReleaseVersions(DataSource dataSource,JdbcProjectAccessService access){return new com.yunect.devflow.project.internal.JdbcProjectReleaseVersion(dataSource,access);}
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
         JdbcProjectInvitationService projectInvitations(DataSource dataSource, JdbcProjectAccessService access, JdbcTenantRegistryRepository registry,

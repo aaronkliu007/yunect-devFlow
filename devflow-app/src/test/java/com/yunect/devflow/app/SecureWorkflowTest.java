@@ -401,6 +401,14 @@ class SecureWorkflowTest {
                     jdbc.update("INSERT INTO project_catalog VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))", tenant.value(), "p", "测试项目", ISSUER, "alice");
                     var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
                     mvc.perform(get("/api/v1/my/tenants")).andExpect(status().isUnauthorized());
+                    String versionPath="/api/v1/tenants/work-only/projects/p/versions",versionId=UUID.randomUUID().toString(),versionBody="{\"id\":\""+versionId+"\",\"name\":\"V1.0\",\"plannedDate\":\"2026-12-31\"}";
+                    mvc.perform(post(versionPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(versionBody)).andExpect(status().isForbidden());
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)",tenant.value(),"p",ISSUER,"alice","MANAGE_PROJECT");
+                    mvc.perform(post(versionPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(versionBody)).andExpect(status().isOk());
+                    mvc.perform(get(versionPath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].name").value("V1.0"));
+                    String versionTransition="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRevision\":1,\"target\":\"RELEASED\"}";
+                    mvc.perform(post(versionPath+"/"+versionId+"/transition").header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(versionTransition)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("RELEASED"));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/versions").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(get("/api/v1/my/tenants").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value("work-only"));
                     mvc.perform(get("/api/v1/my/tenants").param("subject", "alice").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1)).andExpect(jsonPath("$.result.items[0].id.value").value("work-only"));
                     String path = "/api/v1/tenants/work-only/projects/p/work-items";

@@ -431,6 +431,12 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .product-shell .project-mode #requirement-workspace .record-list { padding: 0; border: 0; background: #fff; }
 .record-head, .record-summary { display: grid; align-items: center; gap: .75rem; min-width: 0; }
 .record-work { grid-template-columns: minmax(180px, 3fr) minmax(85px, .8fr) minmax(110px, 1fr) minmax(100px, auto); }
+.record-versions { grid-template-columns: minmax(180px,1fr) 110px 150px 240px; }
+.project-versions .record-summary.record-versions { display:grid; padding:.7rem .65rem; border-bottom:1px solid #edf0f4; }
+.project-versions .record-actions { gap:4px 12px; }
+.project-versions .record-actions .button { appearance:none; background:transparent; border:0; color:#246bfe; padding:4px 0; min-height:0; box-shadow:none; font-weight:400; }
+.project-versions .record-actions .button:hover:not(:disabled) { text-decoration:underline; }
+.project-versions .record-actions .button:focus-visible { outline:2px solid #246bfe; outline-offset:2px; }
 .record-requirement { grid-template-columns: minmax(0, 1fr) 90px 340px; }
 .workspace-history li.record-summary.record-requirement { display: grid; }
 @media (max-width: 700px) { .record-requirement { grid-template-columns: minmax(0, 1fr) 65px 220px; } }

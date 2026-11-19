@@ -18,6 +18,10 @@ function stubFetch(mock: (...args: any[]) => any): void {
   }))
 }
 describe('personal-first navigation', () => {
+ it('opens project versions from the selected project navigation',async()=>{
+  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url==='/api/v1/my/tenants')return ok(orgs);if(url.endsWith('/my-permissions'))return ok(['VIEW','MANAGE_PROJECT']);if(url.includes('/projects/page?'))return ok({items:[{project:{localId:'p'},name:'项目'}],nextCursor:null});if(url.endsWith('/work-items/mine'))return ok({items:[],nextCursor:null});if(url.endsWith('/work-items'))return ok([]);if(url.endsWith('/versions'))return ok({items:[{id:'v1',name:'V1.0',status:'PLANNED',revision:1}],nextCursor:null});throw new Error(`unexpected ${url}`)}));render(ProductShell,{props:{...base,capabilities:[...base.capabilities,'project-versions']}})
+  await fireEvent.click(within(screen.getByRole('navigation',{name:'工作空间导航'})).getByRole('link',{name:'项目'}));await waitFor(()=>expect(screen.getByLabelText('选择所属组织')).toHaveValue('t'));await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}));await fireEvent.click(await screen.findByRole('button',{name:'选择 项目'}));await waitFor(()=>expect(location.hash).toBe('#/my-work'));await fireEvent.click(screen.getByRole('link',{name:'工作项'}));await fireEvent.click(await screen.findByRole('link',{name:'版本'}));expect(await screen.findByText('V1.0')).toBeVisible();expect(location.hash).toBe('#/versions')
+ })
  it('opens a linked work item from requirement details', async () => {
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
   const item = { id: { value: 'i1' }, title: '实现核验接口', status: 'TODO', type: 'TASK', version: 1 }
