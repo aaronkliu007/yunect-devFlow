@@ -427,7 +427,9 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .product-shell .project-mode #requirement-workspace .record-list { padding: 0; border: 0; background: #fff; }
 .record-head, .record-summary { display: grid; align-items: center; gap: .75rem; min-width: 0; }
 .record-work { grid-template-columns: minmax(180px, 3fr) minmax(85px, .8fr) minmax(110px, 1fr) minmax(100px, auto); }
-.record-requirement { grid-template-columns: minmax(180px, 3fr) minmax(80px, .8fr) minmax(180px, auto); }
+.record-requirement { grid-template-columns: minmax(0, 1fr) 90px 340px; }
+.workspace-history li.record-summary.record-requirement { display: grid; }
+@media (max-width: 700px) { .record-requirement { grid-template-columns: minmax(0, 1fr) 65px 220px; } }
 .record-head { padding: .7rem .65rem; background: #fafbfc; color: #788a9e; font-size: .8rem; }
 .product-shell .workspace-history li.record-summary, .record-summary.record-work { display: grid; padding: .7rem .65rem; gap: .75rem; }
 .record-summary .work-item-main { display: contents; }
