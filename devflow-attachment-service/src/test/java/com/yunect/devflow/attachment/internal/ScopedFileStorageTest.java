@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.yunect.foundation.file.FileUpload;
 import java.nio.file.Path;
+import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ScopedFileStorageTest {
@@ -13,12 +14,12 @@ class ScopedFileStorageTest {
  @Test void isolatesProjectsAndRejectsUnsafeContent() throws Exception {
   var files=new ScopedFileStorage(root,1024);
   var project=new ProjectRef(new TenantId("tenant"),"project");var other=new ProjectRef(new TenantId("tenant"),"other");
-  var ref=files.store(project,FileUpload.fromBytes("notes.txt","text/plain","hello".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-  try(var stream=files.open(project,ref)){assertEquals("hello",new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));}
-  assertThrows(RuntimeException.class,()->files.open(other,ref));
-  assertThrows(RuntimeException.class,()->files.delete(other,ref));
-  try(var stream=files.open(project,ref)){assertEquals("hello",new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));}
-  assertThrows(RuntimeException.class,()->files.store(project,FileUpload.fromBytes("unsafe.txt","text/plain",new byte[]{0,1,2})));
-  files.delete(project,ref);assertThrows(RuntimeException.class,()->files.open(project,ref));
+  var upload=UUID.randomUUID();var ref=files.store(project,upload,FileUpload.fromBytes("notes.txt","text/plain","hello".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+  try(var stream=files.open(project,upload,ref)){assertEquals("hello",new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));}
+  assertThrows(RuntimeException.class,()->files.open(other,upload,ref));assertThrows(RuntimeException.class,()->files.open(project,UUID.randomUUID(),ref));
+  assertThrows(RuntimeException.class,()->files.delete(other,upload,ref));
+  try(var stream=files.open(project,upload,ref)){assertEquals("hello",new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));}
+  assertThrows(RuntimeException.class,()->files.store(project,upload,FileUpload.fromBytes("unsafe.txt","text/plain",new byte[]{0,1,2})));
+  files.delete(project,upload,ref);assertThrows(RuntimeException.class,()->files.open(project,upload,ref));
  }
 }
