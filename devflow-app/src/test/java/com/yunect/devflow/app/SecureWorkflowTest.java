@@ -420,6 +420,11 @@ class SecureWorkflowTest {
                     mvc.perform(put(itemTarget).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(itemTargetBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.targetId").value(versionId));
                     mvc.perform(put(itemTarget).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(itemTargetBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(1));
                     mvc.perform(get(itemTarget).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.targetName").value("V1.0"));
+                    String versionWorkItems=path+"/by-target-version/"+versionId;
+                    mvc.perform(get(versionWorkItems).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(itemId)).andExpect(jsonPath("$.result.items[0].title").value("无需 AI 的工作项"));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/by-target-version/"+versionId).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(get(versionWorkItems).param("limit","101").header("Authorization","Bearer "+signedToken())).andExpect(status().isBadRequest());
+
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/"+itemId+"/target-version").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     String estimateItem = UUID.randomUUID().toString();
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
