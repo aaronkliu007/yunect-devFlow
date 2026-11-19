@@ -44,10 +44,10 @@ public final class RequirementController {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(requirements.revise(contexts.forProject(auth, project), id, project, input.expectedVersion(), input.title(), input.description()));
     }
-    public record ConclusionInput(long expectedVersion, String body, String source) {}
+    public record ConclusionInput(UUID requestId, long expectedVersion, String body, String source) {}
     @PostMapping("/{id}/conclusions") public ApiResponse<RequirementVersion> appendConclusion(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestBody ConclusionInput input) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
-        return ApiResponse.success(requirements.appendConclusion(contexts.forProject(auth, project), project, id, input.expectedVersion(), input.body(), input.source() == null ? "" : input.source()));
+        return ApiResponse.success(requirements.appendConclusion(contexts.forProject(auth, project), project, id, input.expectedVersion(), input.body(), input.source() == null ? "" : input.source(), input.requestId()));
     }
     @GetMapping("/{id}/conclusions") public ApiResponse<RequirementConclusionPage> conclusions(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestParam(required = false) Long before, @RequestParam(defaultValue = "100") int limit) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);

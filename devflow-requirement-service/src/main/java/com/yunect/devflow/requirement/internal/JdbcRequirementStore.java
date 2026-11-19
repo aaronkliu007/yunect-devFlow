@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.List;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -33,17 +34,21 @@ public final class JdbcRequirementStore {
             return value;
         });
     }
-    public RequirementVersion appendConclusion(ProjectRef project, UUID id, long previousVersion, String body, String source, SubjectRef actor) {
-        return transactions.execute(status -> {
+    public RequirementVersion appendConclusion(ProjectRef project, UUID id, long previousVersion, String body, String source, SubjectRef actor, UUID requestId) {
+        try { return transactions.execute(status -> {
             int changed = jdbc.update("UPDATE requirement_heads SET current_version=? WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND current_version=?", Math.addExact(previousVersion, 1), id.toString(), project.tenantId().value(), project.localId(), previousVersion);
-            if (changed != 1) throw new RequirementConflictException();
+            if (changed != 1) {
+                var matches = jdbc.query("SELECT c.requirement_id,c.version,c.body,c.source,c.actor_issuer,c.actor_subject,h.tenant_id,h.project_id FROM requirement_conclusions c JOIN requirement_heads h ON h.id=c.requirement_id WHERE c.request_id=? FOR UPDATE", (rs,n) -> id.toString().equals(rs.getString(1)) && Math.addExact(previousVersion, 1) == rs.getLong(2) && body.equals(rs.getString(3)) && source.equals(rs.getString(4)) && actor.issuer().equals(rs.getString(5)) && actor.subject().equals(rs.getString(6)) && project.tenantId().value().equals(rs.getString(7)) && project.localId().equals(rs.getString(8)), requestId.toString());
+                if (matches.size() == 1 && matches.getFirst()) return get(project, id, Math.addExact(previousVersion, 1));
+                throw new RequirementConflictException();
+            }
             var previous = get(project, id, previousVersion);
             String description = (previous.description().isEmpty() ? "" : previous.description() + "\n\n") + "业务结论：\n" + body;
             var version = new RequirementVersion(id, project, Math.addExact(previousVersion, 1), previous.title(), description);
             insertVersion(version);
-            jdbc.update("INSERT INTO requirement_conclusions (requirement_id,version,body,source,actor_issuer,actor_subject,occurred_at) VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6))", id.toString(), version.version(), body, source, actor.issuer(), actor.subject());
+            jdbc.update("INSERT INTO requirement_conclusions (requirement_id,version,body,source,actor_issuer,actor_subject,occurred_at,request_id) VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6),?)", id.toString(), version.version(), body, source, actor.issuer(), actor.subject(), requestId.toString());
             return version;
-        });
+        }); } catch (DuplicateKeyException duplicate) { throw new RequirementConflictException(); }
     }
     public List<RequirementConclusion> conclusions(ProjectRef project, UUID id, Long before, int limit) {
         return jdbc.query("SELECT c.version,c.body,c.source,c.actor_issuer,c.actor_subject,c.occurred_at FROM requirement_conclusions c JOIN requirement_heads h ON h.id=c.requirement_id WHERE h.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR c.version < ?) ORDER BY c.version DESC LIMIT ?", (rs,n) -> new RequirementConclusion(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getTimestamp(6).toLocalDateTime()), id.toString(), project.tenantId().value(), project.localId(), before, before, limit);

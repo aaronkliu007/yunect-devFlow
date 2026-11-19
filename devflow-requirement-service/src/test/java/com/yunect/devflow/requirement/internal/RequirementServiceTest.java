@@ -151,7 +151,10 @@ class RequirementServiceTest {
         var service = new RequirementService(access, new JdbcRequirementStore(ds));
         var id = UUID.randomUUID();
         service.create(context, id, project, "需求", "原内容");
-        var version = service.appendConclusion(context, project, id, 1, "客户确认", "2026-11-19 业务会议");
+        var requestId = UUID.randomUUID();
+        var version = service.appendConclusion(context, project, id, 1, "客户确认", "2026-11-19 业务会议", requestId);
+        assertEquals(version, service.appendConclusion(context, project, id, 1, "客户确认", "2026-11-19 业务会议", requestId));
+        assertThrows(RequirementConflictException.class, () -> service.appendConclusion(context, project, id, 1, "不同内容", "2026-11-19 业务会议", requestId));
         assertEquals("原内容\n\n业务结论：\n客户确认", version.description());
         var page = service.conclusions(context, project, id, null, 100);
         assertEquals(1, page.items().size());
@@ -162,12 +165,30 @@ class RequirementServiceTest {
         assertEquals("issuer", entry.actorIssuer());
         assertEquals("product", entry.actorSubject());
         assertNotNull(entry.occurredAt());
-        assertThrows(RequirementConflictException.class, () -> service.appendConclusion(context, project, id, 1, "过期数据", ""));
+        assertThrows(RequirementConflictException.class, () -> service.appendConclusion(context, project, id, 1, "过期数据", "", UUID.randomUUID()));
         assertEquals(2, service.getCurrent(context, project, id).version());
         assertEquals(1, service.conclusions(context, project, id, null, 100).items().size());
-        assertThrows(IllegalArgumentException.class, () -> service.appendConclusion(context, project, id, 2, "超".repeat(100000), ""));
+        assertThrows(IllegalArgumentException.class, () -> service.appendConclusion(context, project, id, 2, "超".repeat(100000), "", UUID.randomUUID()));
         assertEquals(2, service.getCurrent(context, project, id).version());
-        service.appendConclusion(context, project, id, 2, "第二条", "");
+        var concurrencyId = UUID.randomUUID();
+        var concurrencyRequest = UUID.randomUUID();
+        service.create(context, concurrencyId, project, "并发需求", "原内容");
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var firstCall = pool.submit(() -> { start.await(); return service.appendConclusion(context, project, concurrencyId, 1, "并发确认", "", concurrencyRequest); });
+            var secondCall = pool.submit(() -> { start.await(); return service.appendConclusion(context, project, concurrencyId, 1, "并发确认", "", concurrencyRequest); });
+            start.countDown();
+            assertEquals(firstCall.get(20, java.util.concurrent.TimeUnit.SECONDS), secondCall.get(20, java.util.concurrent.TimeUnit.SECONDS));
+        } catch (Exception e) { fail(e); } finally { pool.shutdownNow(); }
+        assertEquals(1, service.conclusions(context, project, concurrencyId, null, 100).items().size());
+        assertThrows(RequirementConflictException.class, () -> service.appendConclusion(context, project, id, 2, "复用其他请求", "", concurrencyRequest));
+        assertEquals(2, service.getCurrent(context, project, id).version());
+        var otherPerson = new SubjectRef("issuer", "another", true);
+        access.grant(otherPerson, project, Set.of(ProjectAction.VIEW, ProjectAction.EDIT_REQUIREMENT));
+        var otherContext = new TrustedRequestContext(otherPerson, tenant, "other");
+        assertThrows(RequirementConflictException.class, () -> service.appendConclusion(otherContext, project, id, 1, "客户确认", "2026-11-19 业务会议", requestId));
+        service.appendConclusion(context, project, id, 2, "第二条", "", UUID.randomUUID());
         var first = service.conclusions(context, project, id, null, 1);
         assertEquals(3, first.items().getFirst().version());
         assertEquals(3, first.nextBefore());
@@ -175,7 +196,7 @@ class RequirementServiceTest {
         assertTrue(service.conclusions(context, other, id, null, 100).items().isEmpty());
         access.revoke(person, project);
         assertThrows(ProjectAccessDeniedException.class, () -> service.conclusions(context, project, id, null, 100));
-        assertThrows(ProjectAccessDeniedException.class, () -> service.appendConclusion(context, project, id, 2, "无权", ""));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.appendConclusion(context, project, id, 2, "无权", "", requestId));
     }
 
 }
