@@ -615,6 +615,14 @@ class SecureWorkflowTest {
                     mvc.perform(get(testCases+"/"+testId+"/reviews/page").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].notes").value("请补充异常步骤"));
                     mvc.perform(get(testCases+"/"+testId+"/reviews/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(get("/api/v1/my/test-reviews").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    String reviewOld=UUID.randomUUID().toString(), reviewNew=UUID.randomUUID().toString();
+                    mvc.perform(post(testCases+"/"+testId+"/reviews").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(reviewBody.replace(reviewId,reviewOld))).andExpect(status().isOk());
+                    String moveReviewBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"newReviewId\":\""+reviewNew+"\",\"reviewerIssuer\":\""+ISSUER+"\",\"reviewerSubject\":\"alice\",\"reason\":\"人员调整\"}";
+                    mvc.perform(post(testCases+"/reviews/"+reviewOld+"/reassign").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(moveReviewBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(testCases+"/reviews/"+reviewOld+"/reassign").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(moveReviewBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(reviewNew));
+                    mvc.perform(get(testCases+"/"+testId+"/reviews/"+reviewOld+"/transitions").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].reason").value("人员调整"));
+                    String cancelReviewBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"reason\":\"计划调整\"}";
+                    mvc.perform(post(testCases+"/reviews/"+reviewNew+"/cancel").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(cancelReviewBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("CANCELLED"));
                     String testRun = testCases + "/" + testId + "/executions";
                     String testRunBody = "{\"id\":\"" + UUID.randomUUID() + "\",\"caseVersion\":1,\"result\":\"PASS\",\"notes\":\"实际验证通过\"}";
                     mvc.perform(post(testRun).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(testRunBody)).andExpect(status().isForbidden());

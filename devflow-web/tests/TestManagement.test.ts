@@ -321,3 +321,19 @@ it('keeps review notes but clears project content after permission is revoked', 
  await waitFor(()=>expect(screen.getByRole('button',{name:'刷新列表'})).toBeEnabled());await component!.openReview('review1');await fireEvent.update(screen.getByLabelText('评审结论'),'CHANGES_REQUESTED');await fireEvent.update(screen.getByLabelText('评审说明'),'我的评审说明');await fireEvent.click(screen.getByRole('button',{name:'提交评审结论'}))
  expect((await screen.findByLabelText('未保存测试草稿') as HTMLTextAreaElement).value).toContain('我的评审说明');expect(screen.queryByText('登录校验')).not.toBeInTheDocument()
 })
+
+it('cancels a pending review with a reason and shows its audit trail', async()=>{
+ const row={id:'r1',caseId:'r1',caseVersion:2,title:'登录校验',reviewerIssuer:'iss',reviewerSubject:'reviewer',status:'PENDING',decision:null,notes:null}
+ const mock=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({...row,status:'CANCELLED'})).mockResolvedValueOnce(ok({items:[{...row,status:'CANCELLED'}],nextCursor:null})).mockResolvedValueOnce(ok([{requestId:'q',action:'CANCEL',actorSubject:'manager',actorIssuer:'iss',reason:'不再需要',createdAt:'2026-11-20'}]))
+ vi.stubGlobal('fetch',mock);render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'评审 登录校验'}));await fireEvent.click(await screen.findByRole('button',{name:'取消 reviewer 的评审'}));await fireEvent.update(screen.getByLabelText('评审调整原因'),'不再需要');await fireEvent.click(screen.getByRole('button',{name:'确认取消评审'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'查看 reviewer 的评审调整'}));expect(await screen.findByText(/不再需要/)).toBeVisible()
+})
+
+it('reassigns a review with an idempotent retry', async()=>{
+ const row={id:'review1',caseId:'r1',caseVersion:2,title:'登录校验',reviewerIssuer:'iss',reviewerSubject:'old',status:'PENDING',decision:null,notes:null}
+ const mock=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({members:[{issuer:'iss',subject:'new'}],incomplete:false})).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({...row,id:'review2',reviewerSubject:'new'})).mockResolvedValueOnce(ok({items:[{...row,status:'CANCELLED'}],nextCursor:null}))
+ vi.stubGlobal('fetch',mock);render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'评审 登录校验'}));await fireEvent.click(await screen.findByRole('button',{name:'重新分派 old 的评审'}));await fireEvent.update(screen.getByLabelText('搜索接手评审人'),'new');await fireEvent.click(screen.getByRole('button',{name:'搜索接手评审人'}));await fireEvent.click(await screen.findByRole('button',{name:'选择接手评审人 new（iss）'}));await fireEvent.update(screen.getByLabelText('评审调整原因'),'人员调整');await fireEvent.click(screen.getByRole('button',{name:'确认重新分派评审'}))
+ expect(await screen.findByText(/结果尚未确认/)).toBeVisible();const body=JSON.parse(mock.mock.calls[3]![1].body as string);await fireEvent.click(screen.getByRole('button',{name:'重试评审调整'}));await waitFor(()=>expect(mock).toHaveBeenCalledTimes(6));expect(JSON.parse(mock.mock.calls[4]![1].body as string)).toEqual(body);expect(body).toMatchObject({reviewerSubject:'new',reason:'人员调整'})
+})

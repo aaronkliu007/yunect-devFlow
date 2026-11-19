@@ -270,7 +270,7 @@ class TestManagementServiceTest {
         var manager=new SubjectRef("issuer","review-manager",true);var reviewer=new SubjectRef("issuer","reviewer",true);var other=new SubjectRef("issuer","other-reviewer",true);
         var tenant=new TenantId("review");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(manager,tenant,"m");var reviewActor=new TrustedRequestContext(reviewer,tenant,"r");
         var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(manager,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES));access.grant(reviewer,project,Set.of(ProjectAction.VIEW));access.grant(other,project,Set.of(ProjectAction.VIEW));
-        var service=new TestManagementService(ds,access,(a,p,id,v)->{},(s,p)->s.equals(reviewer));var caseId=UUID.randomUUID();service.create(actor,project,caseId,"登录","步骤","结果",null,null);
+        var service=new TestManagementService(ds,access,(a,p,id,v)->{},(s,p)->s.equals(reviewer) || s.equals(other));var caseId=UUID.randomUUID();service.create(actor,project,caseId,"登录","步骤","结果",null,null);
         var reviewId=UUID.randomUUID(); var review=service.requestReview(actor,project,caseId,reviewId,1,reviewer);assertEquals("PENDING",review.status());
         assertEquals(review,service.requestReview(actor,project,caseId,reviewId,1,reviewer));service.revise(actor,project,caseId,1,"新版","步骤2","结果2",null,null);
         assertEquals(1,service.myReviews(reviewActor,project,null,10).items().size());
@@ -279,6 +279,18 @@ class TestManagementServiceTest {
         var request=UUID.randomUUID();var decision=service.submitReview(reviewActor,project,reviewId,request,"CHANGES_REQUESTED","请补充异常步骤");
         assertEquals("COMPLETED",decision.status());assertEquals(1,decision.caseVersion());assertEquals(decision,service.submitReview(reviewActor,project,reviewId,request,"CHANGES_REQUESTED","请补充异常步骤"));
         assertThrows(TestManagementConflictException.class,()->service.submitReview(reviewActor,project,reviewId,request,"APPROVED",""));assertTrue(service.myReviews(reviewActor,project,null,10).items().isEmpty());
+        var pending=UUID.randomUUID();service.requestReview(actor,project,caseId,pending,2,reviewer);var handover=UUID.randomUUID();var next=UUID.randomUUID();
+        var moved=service.reassignReview(actor,project,pending,handover,next,other,"人员调整");assertEquals("PENDING",moved.status());assertEquals(2,moved.caseVersion());assertEquals(moved,service.reassignReview(actor,project,pending,handover,next,other,"人员调整"));
+        assertTrue(service.myReviews(reviewActor,project,null,10).items().isEmpty());assertEquals("CANCELLED",service.reviewHistory(actor,project,caseId,null,10).items().stream().filter(r->r.id().equals(pending)).findFirst().orElseThrow().status());
+        var cancel=UUID.randomUUID();assertEquals("CANCELLED",service.cancelReview(actor,project,next,cancel,"计划变化").status());assertEquals("CANCELLED",service.cancelReview(actor,project,next,cancel,"计划变化").status());
+        assertThrows(TestManagementConflictException.class,()->service.submitReview(new TrustedRequestContext(other,tenant,"o"),project,next,UUID.randomUUID(),"APPROVED",""));
+        assertEquals("人员调整",service.reviewTransitions(actor,project,caseId,pending).getFirst().reason());
+        var concurrent=UUID.randomUUID();service.requestReview(actor,project,caseId,concurrent,2,reviewer);var gate=new java.util.concurrent.CountDownLatch(1);var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {java.util.concurrent.Callable<Boolean> cancelReview=()->{gate.await();try{service.cancelReview(actor,project,concurrent,UUID.randomUUID(),"取消");return true;}catch(TestManagementConflictException conflict){return false;}};
+            java.util.concurrent.Callable<Boolean> submit=()->{gate.await();try{service.submitReview(reviewActor,project,concurrent,UUID.randomUUID(),"APPROVED","");return true;}catch(TestManagementConflictException conflict){return false;}};
+            var a=pool.submit(cancelReview);var b=pool.submit(submit);gate.countDown();assertNotEquals(a.get(),b.get());
+        }catch(Exception failure){throw new AssertionError(failure);}finally{pool.shutdownNow();}
+
         access.revoke(reviewer,project);assertThrows(ProjectAccessDeniedException.class,()->service.myReviews(reviewActor,project,null,10));
     }
 }
