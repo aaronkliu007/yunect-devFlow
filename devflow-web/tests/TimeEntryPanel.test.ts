@@ -98,6 +98,20 @@ it('keeps a correction draft when the record has changed concurrently', async ()
   expect(screen.getByLabelText('更正后小时')).toHaveValue(3)
   expect(screen.getByLabelText('更正原因')).toHaveValue('补记')
 })
+
+it('preserves the user’s correction inputs if permission is revoked during save', async () => {
+  const entry = { id: '1', workItemId: { value: 'item-1' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '开发', version: 1, voided: false }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond({ items: [{ entry, actorIssuer: 'issuer', actorSubject: 'alice' }], nextCursor: null })).mockResolvedValueOnce({ ok: false, status: 403 }))
+  render(TimeEntryPanel, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'item-1', title: '接口', canLog: true } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看我的登记记录' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '更正工时 1' }))
+  await fireEvent.update(screen.getByLabelText('更正后小时'), '3')
+  await fireEvent.update(screen.getByLabelText('更正原因'), '补记实际投入')
+  await fireEvent.click(screen.getByRole('button', { name: '保存更正' }))
+  expect((await screen.findByLabelText('未保存的工时更正') as HTMLTextAreaElement).value).toContain('补记实际投入')
+  expect(screen.queryByRole('button', { name: '更正工时 1' })).not.toBeInTheDocument()
+})
 it('shows a permission-gated project summary and loads more project entries', async () => {
   const entry = (id: string) => ({ entry: { id, workItemId: { value: 'item-1' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '开发', version: 1, voided: false }, actorIssuer: 'issuer', actorSubject: 'alice' })
   const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })

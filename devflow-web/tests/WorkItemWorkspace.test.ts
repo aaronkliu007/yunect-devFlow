@@ -102,6 +102,85 @@ it('keeps a time-entry draft when another work-item detail is requested', async 
   expect(mock).toHaveBeenCalledTimes(1)
 })
 
+it('preserves an unfinished time draft on session expiry without exposing it to the next account', async () => {
+  const item = { id: { value: 'i1' }, title: '旧项目任务', status: 'TODO', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond([])))
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'old-token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'LOG_TIME'] }, compact: true, active: true, timeEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 旧项目任务' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '登记工时' }))
+  await fireEvent.update(screen.getByLabelText('工作内容'), '待保留的工时草稿')
+  await view.rerender({ accessToken: '' })
+  expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('待保留的工时草稿')
+  expect(screen.getByRole('button', { name: '重新登录' })).toBeVisible()
+  await view.rerender({ accessToken: 'new-token' })
+  await waitFor(() => expect(screen.queryByLabelText('未保存草稿')).not.toBeInTheDocument())
+  expect(screen.queryByDisplayValue(/待保留的工时草稿/)).not.toBeInTheDocument()
+})
+
+it('keeps an already recovered draft if the session subsequently expires', async () => {
+  const item = { id: { value: 'i1' }, title: '任务', status: 'TODO', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 1, plan: { title: '任务', priority: 'NORMAL', startDate: null, dueDate: null } })).mockResolvedValueOnce({ ok: false, status: 403 }))
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看计划 任务' }))
+  await fireEvent.update(await screen.findByLabelText('计划标题'), '原先已恢复的草稿')
+  await fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
+  expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('原先已恢复的草稿')
+  await view.rerender({ accessToken: '' })
+  expect((screen.getByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('原先已恢复的草稿')
+})
+
+it('preserves a correction draft when its save reports an expired session', async () => {
+  const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
+  const entry = { id: 'entry-1', workItemId: { value: 'i1' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '接口', version: 1, voided: false }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } }))
+    .mockResolvedValueOnce(respond({ items: [{ entry, actorIssuer: 'issuer', actorSubject: 'alice' }], nextCursor: null })).mockResolvedValueOnce({ ok: false, status: 401 }))
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'LOG_TIME'] }, compact: true, active: true, timeEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 接口任务' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '登记工时' }))
+  await fireEvent.click(screen.getByRole('button', { name: '查看我的登记记录' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '更正工时 entry-1' }))
+  await fireEvent.update(screen.getByLabelText('更正后小时'), '3')
+  await fireEvent.update(screen.getByLabelText('更正原因'), '补充实际工作')
+  await fireEvent.click(screen.getByRole('button', { name: '保存更正' }))
+  await waitFor(() => expect(view.emitted('session-expired')).toBeTruthy())
+  await view.rerender({ accessToken: '' })
+  expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('补充实际工作')
+})
+
+it('retains an uncertain time submission for its original identity across reauthentication', async () => {
+  sessionStorage.clear()
+  const token = (subject: string) => `x.${btoa(JSON.stringify({ iss: 'issuer', sub: subject }))}.x`
+  const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
+  const details = { version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond(details)).mockResolvedValueOnce({ ok: false, status: 401 })
+    .mockResolvedValueOnce(respond([])).mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond(details))
+  vi.stubGlobal('fetch', mock)
+  const view = render(WorkItemWorkspace, { props: { accessToken: token('alice'), selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'LOG_TIME'] }, compact: true, active: true, timeEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 接口任务' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '登记工时' }))
+  await fireEvent.update(screen.getByLabelText('工作日期'), '2026-11-19')
+  await fireEvent.update(screen.getByLabelText('登记小时'), '2')
+  await fireEvent.click(screen.getByRole('button', { name: '登记工时' }))
+  await waitFor(() => expect(view.emitted('session-expired')).toBeTruthy())
+  const submitted = JSON.parse(mock.mock.calls[2]![1].body as string)
+  await view.rerender({ accessToken: '' })
+  expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain(submitted.id)
+  await view.rerender({ accessToken: token('bob') })
+  await screen.findByText('当前筛选条件下暂无工作项。')
+  expect(screen.queryByLabelText('未保存草稿')).not.toBeInTheDocument()
+  await view.rerender({ accessToken: token('alice') })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 接口任务' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '登记工时' }))
+  expect(screen.getByRole('button', { name: '重试登记' })).toBeVisible()
+  expect(screen.getByText(new RegExp(submitted.id))).toBeVisible()
+  sessionStorage.clear()
+})
+
 it('does not show a delayed work-item detail from a previous identity', async () => {
   const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
   const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
@@ -560,7 +639,7 @@ it('preserves a new work item draft if login expires during creation', async () 
   await fireEvent.update(screen.getByLabelText('工作项标题'), '尚未提交的新工作项')
   await fireEvent.click(screen.getByRole('button', { name: '创建工作项' }))
   expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('尚未提交的新工作项')
-  expect(JSON.parse((screen.getByLabelText('未保存草稿') as HTMLTextAreaElement).value).newWorkItem.requestId).toMatch(/^[0-9a-f-]{36}$/)
+  expect((screen.getByLabelText('未保存草稿') as HTMLTextAreaElement).value).toMatch(/请求编号：[0-9a-f-]{36}/)
   expect(view.emitted('session-expired')).toBeUndefined()
 })
 

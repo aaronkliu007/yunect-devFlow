@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import type { ProjectSelection } from '../types'
 import TimeEntryPanel from './TimeEntryPanel.vue'
+import { formatRecoveryDraft } from '../formatRecoveryDraft'
 
 const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; requirementLinksEnabled?: boolean; timeEnabled?: boolean; compact?: boolean; active?: boolean }>()
 const createOpen = ref(false)
@@ -72,7 +73,7 @@ const path = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.t
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value && !reauthenticationRequired.value)
 const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
-const timeItem = ref<Item | null>(null); const projectTimeOpen = ref(false); const timeDirty = ref(false)
+const timeItem = ref<Item | null>(null); const projectTimeOpen = ref(false); const timeDirty = ref(false); const timeDraft = ref<string | null>(null)
 const filteredItems = computed(() => items.value?.filter(item => typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value) ?? [])
 const externalTasksChanged = ref(false)
 let lastOpenDenied = false
@@ -111,9 +112,7 @@ watch(() => props.selection, value => {
   tenant.value = value.tenant; project.value = value.project; notice.value = ''
 }, { immediate: true })
 
-function failed(cause: unknown): void {
-  if (cause instanceof WorkflowError && cause.status === 403) lastOpenDenied = true
-  if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) {
+function snapshotDraft(): Record<string, unknown> {
     const draft: Record<string, unknown> = {}
     if (planDirty.value && editPlan.value) draft.plan = { ...editPlan.value }
     if (detailsDirty.value && editDetails.value) draft.details = { ...editDetails.value }
@@ -122,6 +121,13 @@ function failed(cause: unknown): void {
     if (linkingId.value) draft.requirementLink = { itemId: linkingId.value, selection: chosenRequirement.value }
     if (commentDirty.value) draft.comment = { itemId: commentsId.value, body: commentBody.value, requestId: commentRequestId.value }
     if (blockingId.value && blockReason.value.trim()) draft.block = { itemId: blockingId.value, reason: blockReason.value }
+    if (timeDraft.value) draft.timeEntry = JSON.parse(timeDraft.value)
+    return Object.keys(draft).length ? { tenant: tenant.value, project: project.value, detailsItemId: detailsDirty.value ? detailsId.value : null, planItemId: planDirty.value ? planId.value : null, ...draft } : draft
+}
+function failed(cause: unknown): void {
+  if (cause instanceof WorkflowError && cause.status === 403) lastOpenDenied = true
+  if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) {
+    const draft = snapshotDraft()
     if (Object.keys(draft).length) recoveredDraft.value = JSON.stringify(draft, null, 2)
     if (cause.status === 401 && !recoveredDraft.value) { emit('session-expired'); return }
     if (cause.status === 401) reauthenticationRequired.value = true
@@ -189,7 +195,22 @@ function itemFilterParams(criteria: ItemFilters): string {
   return query.toString()
 }
 let automaticAttempt = ''
-watch(() => props.accessToken, () => { items.value = null; itemCursor.value = null; automaticAttempt = '' })
+watch(() => props.accessToken, (token, previous) => {
+  const draft = previous && !token ? snapshotDraft() : {}
+  const prior = previous && !token ? recoveredDraft.value : ''
+  if (prior && Object.keys(draft).length) {
+    const saved = JSON.parse(prior)
+    recoveredDraft.value = JSON.stringify(JSON.stringify(saved) === JSON.stringify(draft) ? saved : { earlierDraft: saved, currentDraft: draft }, null, 2)
+  } else recoveredDraft.value = prior || (Object.keys(draft).length ? JSON.stringify(draft, null, 2) : '')
+  reauthenticationRequired.value = !!recoveredDraft.value && !token
+  items.value = null; itemCursor.value = null; automaticAttempt = ''
+  timeItem.value = null; projectTimeOpen.value = false; timeDirty.value = false; timeDraft.value = null
+  detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; latestDetails.value = null; detailConflict.value = false
+  planId.value = null; editPlan.value = null; originalPlan.value = null; planHistoryId.value = null; planCache.value = {}; latestPlan.value = null; planConflict.value = false
+  title.value = ''; requestId.value = null; assigningId.value = null; assigneeIssuer.value = ''; assigneeSubject.value = ''; linkingId.value = null; chosenRequirement.value = ''; blockingId.value = null; blockReason.value = ''
+  commentsId.value = null; comments.value = []; commentBody.value = ''; commentRequestId.value = null; commentCursor.value = null
+  historyId.value = null; events.value = []; assignmentHistoryId.value = null; assignmentEvents.value = []; links.value = {}; linkHistoryId.value = null; linkEvents.value = []; memberChoices.value = null; assignmentMemberChoices.value = null
+})
 async function loadOnEntry(): Promise<void> {
   if (!props.active || !props.selection || !canQuery.value || items.value || !canSwitchProject()) return
   const requestPath = path.value; const token = props.accessToken
@@ -530,8 +551,8 @@ async function showPlanHistory(item: Item): Promise<void> {
     <p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
     <p v-if="externalTasksChanged && items" class="workspace-notice" role="status">需求分解可能改变了工作项，点击“{{ compact ? '刷新列表' : '查看工作项' }}”或重新应用筛选后更新列表；当前草稿会保留。</p>
     <button v-if="timeEnabled && selection?.permissions?.includes('VIEW_PROJECT_TIME')" class="button button-secondary" type="button" :disabled="timeDirty" @click="timeItem = null; projectTimeOpen = true">项目工时管理</button>
-    <TimeEntryPanel v-if="(timeItem || projectTimeOpen) && timeEnabled && !(compact && detailsId && timeItem?.id.value === detailsId)" :key="timeItem?.id.value ?? 'project-time'" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="timeItem?.id.value ?? ''" :title="timeItem?.title ?? '项目工时'" :can-log="!!timeItem && (!selection?.permissions || selection.permissions.includes('LOG_TIME'))" :can-manage="!!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :can-manage-records="!!selection?.permissions?.includes('MANAGE_PROJECT_TIME')" @dirty-change="timeDirty = $event" @close="timeItem = null; projectTimeOpen = false" @session-expired="emit('session-expired')" />
-    <div v-if="recoveredDraft && (!compact || !detailsId)" class="workspace-form"><p>访问状态发生变化，未保存内容仅留在当前页面，请及时复制保存。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存草稿" readonly rows="6" /></label><div class="review-actions"><button v-if="!reauthenticationRequired" class="button button-secondary" type="button" @click="recoveredDraft = ''">清除本地草稿</button><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button></div></div>
+    <TimeEntryPanel v-if="(timeItem || projectTimeOpen) && timeEnabled && !(compact && detailsId && timeItem?.id.value === detailsId)" :key="timeItem?.id.value ?? 'project-time'" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="timeItem?.id.value ?? ''" :title="timeItem?.title ?? '项目工时'" :can-log="!!timeItem && (!selection?.permissions || selection.permissions.includes('LOG_TIME'))" :can-manage="!!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :can-manage-records="!!selection?.permissions?.includes('MANAGE_PROJECT_TIME')" @dirty-change="timeDirty = $event" @draft-change="timeDraft = $event" @close="timeItem = null; projectTimeOpen = false" @session-expired="emit('session-expired')" />
+    <div v-if="recoveredDraft && (!compact || !detailsId)" class="workspace-form"><p>访问状态发生变化，未保存内容仅留在当前页面，请及时复制保存。</p><label>未保存草稿<textarea :value="formatRecoveryDraft(recoveredDraft)" aria-label="未保存草稿" readonly rows="6" /></label><div class="review-actions"><button v-if="!reauthenticationRequired" class="button button-secondary" type="button" @click="recoveredDraft = ''">清除本地草稿</button><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button></div></div>
     <div v-if="items" class="workspace-history" aria-label="工作项列表">
       <p v-if="!compact">工作项（按创建时间从新到旧）</p>
       <div class="workspace-form" :class="{ 'compact-filters': compact }">
@@ -581,8 +602,8 @@ async function showPlanHistory(item: Item): Promise<void> {
           <div v-if="compact" class="review-actions"><span class="count-chip">{{ statusLabel(item.status) }}</span><button v-if="canUpdate" class="button button-secondary" type="button" :disabled="!canQuery || detailsDirty || planDirty || timeDirty || !!blockingId" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button><button v-if="timeEnabled && !timeItem && (!selection?.permissions || selection.permissions.includes('LOG_TIME'))" class="button button-secondary" type="button" :disabled="busy || detailsDirty || planDirty" @click="projectTimeOpen = false; timeItem = item">登记工时</button></div>
           <p v-if="compact && notice" class="workspace-meta" role="status">{{ notice }}</p>
           <p v-if="compact && detailsDirty" class="workspace-meta">保存或放弃修改后可关闭。</p><p v-if="compact && error" class="workspace-alert" role="alert">{{ error }}</p>
-          <div v-if="compact && recoveredDraft" class="workspace-form"><p>访问状态发生变化，请先复制保存未提交的内容。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存草稿" readonly rows="6" /></label><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button><button v-else class="button button-secondary" type="button" @click="recoveredDraft = ''">清除本地草稿</button></div>
-          <TimeEntryPanel v-if="compact && timeEnabled && timeItem?.id.value === item.id.value" :key="timeItem.id.value" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="timeItem.id.value" :title="timeItem.title" :can-log="!selection?.permissions || selection.permissions.includes('LOG_TIME')" :can-manage="!!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :can-manage-records="!!selection?.permissions?.includes('MANAGE_PROJECT_TIME')" compact @dirty-change="timeDirty = $event" @close="timeItem = null" @session-expired="emit('session-expired')" />
+          <div v-if="compact && recoveredDraft" class="workspace-form"><p>访问状态发生变化，请先复制保存未提交的内容。</p><label>未保存草稿<textarea :value="formatRecoveryDraft(recoveredDraft)" aria-label="未保存草稿" readonly rows="6" /></label><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button><button v-else class="button button-secondary" type="button" @click="recoveredDraft = ''">清除本地草稿</button></div>
+          <TimeEntryPanel v-if="compact && timeEnabled && timeItem?.id.value === item.id.value" :key="timeItem.id.value" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="timeItem.id.value" :title="timeItem.title" :can-log="!selection?.permissions || selection.permissions.includes('LOG_TIME')" :can-manage="!!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :can-manage-records="!!selection?.permissions?.includes('MANAGE_PROJECT_TIME')" compact @dirty-change="timeDirty = $event" @draft-change="timeDraft = $event" @close="timeItem = null" @session-expired="emit('session-expired')" />
           <label>工作说明<textarea v-model="editDetails.description" aria-label="工作说明" :disabled="busy || !canUpdate || planDirty" rows="3" /></label>
           <template v-if="item.type === 'DEFECT'"><label>复现步骤<textarea v-model="editDetails.reproduction" aria-label="复现步骤" :disabled="busy || !canUpdate || planDirty" rows="3" /></label><label>期望结果<textarea v-model="editDetails.expected" aria-label="期望结果" :disabled="busy || !canUpdate || planDirty" rows="2" /></label><label>实际结果<textarea v-model="editDetails.actual" aria-label="实际结果" :disabled="busy || !canUpdate || planDirty" rows="2" /></label></template>
           <div class="review-actions"><button v-if="canUpdate" class="button button-primary" type="button" :disabled="busy || !detailsDirty || planDirty || detailConflict || reauthenticationRequired" @click="saveDetails(item)">保存详情</button><button v-if="detailsDirty" class="button button-secondary" type="button" :disabled="busy" @click="editDetails = originalDetails ? { ...originalDetails } : null">放弃详情修改</button><button class="button button-secondary" type="button" :disabled="busy || detailsDirty" @click="showDetailHistory(item)">查看详情记录</button><button v-if="detailConflict" class="button button-secondary" type="button" :disabled="busy" @click="loadLatestDetails(item)">查看最新详情</button></div>

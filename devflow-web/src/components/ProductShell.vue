@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AiWorkspace from './AiWorkspace.vue'
 import WorkItemWorkspace from './WorkItemWorkspace.vue'
 import ProjectWorkspace from './ProjectWorkspace.vue'
@@ -34,6 +34,9 @@ function onHashChange(): void { route.value = routeFromHash() }
 onMounted(() => window.addEventListener('hashchange', onHashChange))
 onBeforeUnmount(() => window.removeEventListener('hashchange', onHashChange))
 function navigate(next: Route): void { route.value = next; if (window.location.hash !== `#/${next}`) window.location.hash = `/${next}` }
+watch(() => props.accessToken, (token, previous) => {
+  if (token && token !== previous) { selectedProject.value = null; scopeEpoch.value++; scopeError.value = ''; navigate('my-work') }
+})
 function follow(event: MouseEvent, next: Route): void { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(next) } }
 function selectProject(value: ProjectSelection): void { scopeError.value = ''; selectedProject.value = value; navigate('my-work') }
 function clearRevokedProject(): void { selectedProject.value = null; scopeEpoch.value++; scopeError.value = '项目访问权限已变化，当前项目的页面内容及未保存草稿已清除，请重新选择有权访问的项目。'; navigate('my-work') }
