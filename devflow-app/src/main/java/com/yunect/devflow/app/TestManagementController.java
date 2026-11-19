@@ -2,6 +2,8 @@ package com.yunect.devflow.app;
 
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.security.api.TenantId;
+import com.yunect.devflow.security.api.SubjectRef;
+import java.time.LocalDate;
 import com.yunect.devflow.test.api.*;
 import com.yunect.devflow.test.internal.TestManagementService;
 import java.util.List;
@@ -27,4 +29,13 @@ public final class TestManagementController {
     @GetMapping("/{id}/versions/{version}") public ApiResponse<TestCaseVersion> version(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @PathVariable long version) { var p=project(tenantId,projectId); return ApiResponse.success(tests.get(contexts.forProject(auth,p),p,id,version)); }
     @GetMapping("/{id}/executions") public ApiResponse<List<TestExecution>> executions(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) { var p=project(tenantId,projectId); return ApiResponse.success(tests.executions(contexts.forProject(auth,p),p,id)); }
     @PostMapping("/{id}/executions") public ApiResponse<TestExecution> execute(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestBody ExecutionInput input) { var p=project(tenantId,projectId); if (input.id()==null) throw new IllegalArgumentException("id required"); return ApiResponse.success(tests.execute(contexts.forProject(auth,p),p,id,input.id(),input.caseVersion(),input.result(),input.notes())); }
+    public record AssignmentInput(UUID id, long caseVersion, String assigneeIssuer, String assigneeSubject, LocalDate dueDate) {}
+    public record AssignedExecutionInput(UUID id, String result, String notes) {}
+    @PostMapping("/{id}/assignments") public ApiResponse<TestAssignment> assign(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestBody AssignmentInput input) {
+        var p=project(tenantId,projectId); if (input.assigneeIssuer()==null || input.assigneeSubject()==null) throw new IllegalArgumentException("assignee required");
+        return ApiResponse.success(tests.assign(contexts.forProject(auth,p),p,id,input.id(),input.caseVersion(),new SubjectRef(input.assigneeIssuer(),input.assigneeSubject(),true),input.dueDate()));
+    }
+    @GetMapping("/{id}/assignments") public ApiResponse<List<TestAssignment>> assignments(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) { var p=project(tenantId,projectId); return ApiResponse.success(tests.assignments(contexts.forProject(auth,p),p,id)); }
+    @GetMapping("/assignments/mine") public ApiResponse<List<TestAssignment>> mine(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) { var p=project(tenantId,projectId); return ApiResponse.success(tests.myAssignments(contexts.forProject(auth,p),p)); }
+    @PostMapping("/assignments/{assignmentId}/execute") public ApiResponse<TestAssignment> executeAssignment(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID assignmentId, @RequestBody AssignedExecutionInput input) { var p=project(tenantId,projectId); return ApiResponse.success(tests.executeAssignment(contexts.forProject(auth,p),p,assignmentId,input.id(),input.result(),input.notes())); }
 }

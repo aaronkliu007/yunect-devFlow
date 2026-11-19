@@ -483,3 +483,5 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .portfolio-criteria input, .portfolio-criteria select { width: 100%; min-width: 0; }
 .personal-table strong { font-weight: 500; }
 @media (max-width: 760px) { .product-shell .global-header { padding: 0 16px; gap: 1rem; } .product-shell .main-content { padding: 20px 16px 30px; } .project-navigation { padding: 0 16px; gap: 14px; } .project-navigation-context { max-width: 190px; } }
+
+.test-assignment-search { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }

@@ -233,3 +233,23 @@ it('offers testing only when the testing module and its API are enabled', async 
   expect(screen.queryByRole('link', { name: '测试用例' })).not.toBeInTheDocument()
   expect(screen.getByRole('heading', { name: '当前页面不可用' })).toBeVisible()
 })
+it('opens a personal test assignment after rechecking project access and pinned version', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const assignment = { id:'a1',caseId:'c1',caseVersion:1,title:'登录验证',status:'PENDING',dueDate:null }
+  const caseVersion = { id:'c1',version:1,title:'登录验证',steps:'旧版步骤',expected:'正确提示',requirementId:null,requirementVersion:null }
+  const mock=vi.fn(async (path:string) => {
+    if (path==='/api/v1/my/test-assignments') return ok({items:[{project:{project:{tenantId:{value:'t'},localId:'p'},name:'项目'},assignment}],incomplete:false})
+    if (path.endsWith('/my-permissions')) return ok(['VIEW','EXECUTE_TESTS'])
+    if (path.endsWith('/test-cases/assignments/mine')) return ok([assignment])
+    if (path.endsWith('/test-cases/c1/versions/1')) return ok(caseVersion)
+    if (path.endsWith('/test-cases')) return ok([caseVersion])
+    if (path.endsWith('/work-items/mine')) return ok({items:[],nextCursor:null})
+    throw new Error(`unexpected ${path}`)
+  })
+  vi.stubGlobal('fetch',mock)
+  render(ProductShell,{props:{...base,modules:[...base.modules,'test-management'],capabilities:[...base.capabilities,'test-management-api','personal-test-assignments']}})
+  await fireEvent.click(await screen.findByRole('button',{name:'处理测试 登录验证'}))
+  expect(await screen.findByText(/旧版步骤/)).toBeVisible()
+  expect(location.hash).toBe('#/test-cases')
+  expect(mock.mock.calls.some(call=>String(call[0]).endsWith('/my-permissions'))).toBe(true)
+})

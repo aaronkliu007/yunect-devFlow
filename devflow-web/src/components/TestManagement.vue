@@ -2,27 +2,31 @@
 import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import type { ProjectSelection } from '../types'
+import type { TestAssignment } from '../testAssignments'
 
 type Case = { id: string; version: number; title: string; steps: string; expected: string; requirementId: string | null; requirementVersion: number | null }
 type Requirement = { id: string; version: number; title: string }
 type Run = { id: string; caseVersion: number; result: string; notes: string; actorSubject: string; actorIssuer: string; executedAt: string }
 type RunRequest = { id: string; caseVersion: number; result: string; notes: string }
 const props = defineProps<{ accessToken: string; selection: ProjectSelection | null; active?: boolean; requirementEnabled?: boolean }>()
-const emit = defineEmits<{ 'session-expired': []; 'login-requested': [] }>()
+const emit = defineEmits<{ 'session-expired': []; 'login-requested': []; 'assignments-changed': [] }>()
 const items = ref<Case[] | null>(null); const details = ref<Case | null>(null); const runs = ref<Run[] | null>(null); const selected = ref<Case | null>(null)
 const editing = ref<Case | null>(null); const creating = ref(false); const title = ref(''); const steps = ref(''); const expected = ref(''); const requirementId = ref(''); const requirementVersion = ref('')
 const requirementChoices = ref<Requirement[] | null>(null); const requirementTitle = ref('')
+type Member = { issuer: string; subject: string }
+const assigning = ref<Case | null>(null); const memberQuery=ref(''); const members=ref<Member[] | null>(null); const membersIncomplete=ref(false); const assignee=ref<Member | null>(null); const dueDate=ref(''); const pendingAssignment=ref<{id:string;caseVersion:number;assigneeIssuer:string;assigneeSubject:string;dueDate:string|null} | null>(null)
+const assignmentId=ref<string | null>(null); const assignmentRows=ref<TestAssignment[] | null>(null); const assignmentCase=ref<Case | null>(null)
 const createId = ref<string | null>(null); const pendingRun = ref<RunRequest | null>(null); const executing = ref<Case | null>(null); const result = ref(''); const notes = ref('')
 let automaticAttempt = ''
 const busy = ref(false); const error = ref(''); const notice = ref(''); const recovered = ref(''); const reauthenticationRequired = ref(false)
 const path = computed(() => `/api/v1/tenants/${encodeURIComponent(props.selection?.tenant ?? '')}/projects/${encodeURIComponent(props.selection?.project ?? '')}/test-cases`)
 const canManage = computed(() => !!props.selection?.permissions?.includes('MANAGE_TEST_CASES'))
 const canExecute = computed(() => !!props.selection?.permissions?.includes('EXECUTE_TESTS'))
-const dirty = computed(() => creating.value || !!editing.value || !!executing.value || !!pendingRun.value || !!createId.value)
-defineExpose({ canSwitchProject: () => !busy.value && !dirty.value && !recovered.value })
-function reset(): void { automaticAttempt = ''; requirementChoices.value = null; requirementTitle.value = ''; items.value = null; details.value = null; runs.value = null; selected.value = null; editing.value = null; creating.value = false; executing.value = null; pendingRun.value = null; createId.value = null; title.value = ''; steps.value = ''; expected.value = ''; requirementId.value = ''; requirementVersion.value = ''; notes.value = ''; error.value = ''; notice.value = ''; recovered.value = ''; reauthenticationRequired.value = false }
+const dirty = computed(() => creating.value || !!editing.value || !!executing.value || !!pendingRun.value || !!createId.value || !!assigning.value || !!pendingAssignment.value)
+defineExpose({ canSwitchProject: () => !busy.value && !dirty.value && !recovered.value, openAssignment })
+function reset(): void { automaticAttempt = ''; assigning.value=null; members.value=null; assignee.value=null; dueDate.value=''; pendingAssignment.value=null; assignmentId.value=null; assignmentRows.value=null; assignmentCase.value=null; requirementChoices.value = null; requirementTitle.value = ''; items.value = null; details.value = null; runs.value = null; selected.value = null; editing.value = null; creating.value = false; executing.value = null; pendingRun.value = null; createId.value = null; title.value = ''; steps.value = ''; expected.value = ''; requirementId.value = ''; requirementVersion.value = ''; notes.value = ''; error.value = ''; notice.value = ''; recovered.value = ''; reauthenticationRequired.value = false }
 function draftSnapshot(): string {
-  const draft = creating.value ? { title: title.value, steps: steps.value, expected: expected.value, requirementId: requirementId.value, requirementVersion: requirementVersion.value, createId: createId.value } : editing.value ? { caseId: editing.value.id, title: title.value !== editing.value.title ? title.value : undefined, steps: steps.value !== editing.value.steps ? steps.value : undefined, expected: expected.value !== editing.value.expected ? expected.value : undefined, requirementId: requirementId.value !== (editing.value.requirementId ?? '') ? requirementId.value : undefined, requirementVersion: requirementVersion.value !== String(editing.value.requirementVersion ?? '') ? requirementVersion.value : undefined } : { caseId: executing.value?.id, execution: pendingRun.value ?? { result: result.value, notes: notes.value } }
+  const draft = assigning.value ? { caseId: assigning.value.id, assignee: assignee.value, dueDate: dueDate.value, pending: pendingAssignment.value } : creating.value ? { title: title.value, steps: steps.value, expected: expected.value, requirementId: requirementId.value, requirementVersion: requirementVersion.value, createId: createId.value } : editing.value ? { caseId: editing.value.id, title: title.value !== editing.value.title ? title.value : undefined, steps: steps.value !== editing.value.steps ? steps.value : undefined, expected: expected.value !== editing.value.expected ? expected.value : undefined, requirementId: requirementId.value !== (editing.value.requirementId ?? '') ? requirementId.value : undefined, requirementVersion: requirementVersion.value !== String(editing.value.requirementVersion ?? '') ? requirementVersion.value : undefined } : { caseId: executing.value?.id, execution: pendingRun.value ?? { result: result.value, notes: notes.value } }
   return JSON.stringify(draft, null, 2)
 }
 watch(() => [props.accessToken, props.selection?.tenant, props.selection?.project], (current, previous) => {
@@ -33,7 +37,7 @@ watch(() => [props.accessToken, props.selection?.tenant, props.selection?.projec
 function fail(cause: unknown): void {
   if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) {
     if (dirty.value) { recovered.value = draftSnapshot(); reauthenticationRequired.value = cause.status === 401 }
-    requirementChoices.value = null; requirementTitle.value = ''; items.value = null; details.value = null; runs.value = null; selected.value = null; editing.value = null; creating.value = false; executing.value = null; pendingRun.value = null; createId.value = null
+    requirementChoices.value = null; requirementTitle.value = ''; items.value = null; details.value = null; runs.value = null; selected.value = null; editing.value = null; creating.value = false; executing.value = null; pendingRun.value = null; createId.value = null; assigning.value = null; members.value = null; assignee.value = null; pendingAssignment.value = null; assignmentId.value = null; assignmentRows.value = null; assignmentCase.value = null
     title.value = ''; steps.value = ''; expected.value = ''; notes.value = ''
     if (cause.status === 401 && !recovered.value) emit('session-expired')
   }
@@ -82,13 +86,45 @@ async function showRunVersion(item: Case, version: number): Promise<void> {
   try { const value=await workflowRequest<Case>(token,`${url}/${encodeURIComponent(item.id)}/versions/${version}`); if (props.accessToken===token && path.value===url) details.value=value }
   catch (cause) { if (props.accessToken===token && path.value===url) fail(cause) } finally { busy.value=false }
 }
-function startRun(item: Case): void { if (busy.value || dirty.value || !canExecute.value) return; executing.value=item; result.value=''; notes.value=''; error.value='' }
-function cancelRun(): void { if (!busy.value && !pendingRun.value) { executing.value=null; notes.value='' } }
+async function showAssignments(item: Case): Promise<void> {
+  if (busy.value || dirty.value || !canManage.value) return
+  const token=props.accessToken; const url=path.value; busy.value=true; error.value=''
+  try { const rows=await workflowRequest<TestAssignment[]>(token,`${url}/${encodeURIComponent(item.id)}/assignments`); if (props.accessToken===token && path.value===url) { assignmentCase.value=item; assignmentRows.value=rows } }
+  catch (cause) { if (props.accessToken===token && path.value===url) fail(cause) } finally { busy.value=false }
+}
+async function searchTestMembers(): Promise<void> {
+  if (busy.value || !assigning.value || !props.selection || !canManage.value) return
+  const token=props.accessToken; const url=path.value; const base=`/api/v1/tenants/${encodeURIComponent(props.selection.tenant)}/projects/${encodeURIComponent(props.selection.project)}`
+  busy.value=true; error.value=''
+  try { const rows=await workflowRequest<{members:Member[];incomplete:boolean}>(token,`${base}/members/choices?purpose=testing&query=${encodeURIComponent(memberQuery.value.trim())}`); if (props.accessToken===token && path.value===url) { members.value=rows.members; membersIncomplete.value=rows.incomplete } }
+  catch (cause) { if (props.accessToken===token && path.value===url) fail(cause) } finally { busy.value=false }
+}
+function startAssignment(item: Case): void { if (busy.value || dirty.value || !canManage.value) return; assigning.value=item; assignee.value=null; dueDate.value=''; memberQuery.value=''; members.value=null; void searchTestMembers() }
+function cancelAssignment(): void { if (!busy.value && !pendingAssignment.value) { assigning.value=null; members.value=null; assignee.value=null } }
+async function saveAssignment(): Promise<void> {
+  if (busy.value || !canManage.value || !assigning.value || !assignee.value) return
+  const token=props.accessToken; const url=path.value; const item=assigning.value; busy.value=true; error.value=''
+  pendingAssignment.value ??= {id:crypto.randomUUID(),caseVersion:item.version,assigneeIssuer:assignee.value.issuer,assigneeSubject:assignee.value.subject,dueDate:dueDate.value || null}
+  try { await workflowRequest(token,`${url}/${encodeURIComponent(item.id)}/assignments`,'POST',pendingAssignment.value); if (props.accessToken!==token || path.value!==url) return; pendingAssignment.value=null; assigning.value=null; assignee.value=null; members.value=null; assignmentRows.value=null; assignmentCase.value=null; notice.value='测试已分派。'; emit('assignments-changed') }
+  catch (cause) { if (props.accessToken===token && path.value===url) { if (cause instanceof WorkflowError && [400,409].includes(cause.status)) pendingAssignment.value=null; fail(cause) } } finally { busy.value=false }
+}
+async function openAssignment(id: string): Promise<boolean> {
+  if (busy.value || dirty.value || !canExecute.value || !props.accessToken || !props.selection) return false
+  const token=props.accessToken; const url=path.value; busy.value=true; error.value=''
+  try {
+    const rows=await workflowRequest<TestAssignment[]>(token,`${url}/assignments/mine`); const assignment=rows.find(row=>row.id===id && row.status==='PENDING'); if (!assignment) throw new Error('测试待办已完成或不可访问，请刷新工作台。')
+    const item=await workflowRequest<Case>(token,`${url}/${encodeURIComponent(assignment.caseId)}/versions/${assignment.caseVersion}`)
+    if (props.accessToken!==token || path.value!==url) return false
+    executing.value=item; assignmentId.value=assignment.id; result.value=''; notes.value=''; return true
+  } catch (cause) { if (props.accessToken===token && path.value===url) fail(cause); return false } finally { busy.value=false }
+}
+function startRun(item: Case): void { if (busy.value || dirty.value || !canExecute.value) return; executing.value=item; assignmentId.value=null; result.value=''; notes.value=''; error.value='' }
+function cancelRun(): void { if (!busy.value && !pendingRun.value) { executing.value=null; assignmentId.value=null; notes.value='' } }
 async function saveRun(): Promise<void> {
   if (busy.value || !canExecute.value || !executing.value || !result.value || (result.value !== 'PASS' && !notes.value.trim())) return
   const token=props.accessToken; const url=path.value; const item=executing.value; busy.value=true; error.value=''
   pendingRun.value ??= { id:crypto.randomUUID(), caseVersion:item.version, result:result.value, notes:notes.value }
-  try { await workflowRequest(token,`${url}/${encodeURIComponent(item.id)}/executions`,'POST',pendingRun.value); if (props.accessToken!==token || path.value!==url) return; pendingRun.value=null; executing.value=null; notes.value=''; notice.value='执行结果已记录。' }
+  try { await workflowRequest(token,assignmentId.value ? `${url}/assignments/${encodeURIComponent(assignmentId.value)}/execute` : `${url}/${encodeURIComponent(item.id)}/executions`,'POST',assignmentId.value ? { id:pendingRun.value.id, result:pendingRun.value.result, notes:pendingRun.value.notes } : pendingRun.value); if (props.accessToken!==token || path.value!==url) return; pendingRun.value=null; executing.value=null; assignmentId.value=null; assignmentRows.value=null; assignmentCase.value=null; notes.value=''; notice.value='执行结果已记录。'; emit('assignments-changed') }
   catch (cause) { if (props.accessToken===token && path.value===url) { if (cause instanceof WorkflowError && [400,409].includes(cause.status)) pendingRun.value=null; fail(cause) } }
   finally { busy.value=false }
   if (props.accessToken===token && path.value===url && !dirty.value) await showRuns(item)
@@ -107,14 +143,16 @@ async function saveRun(): Promise<void> {
       <div class="review-actions"><button class="button button-primary" :disabled="busy || !title.trim() || !steps.trim() || !expected.trim()" @click="saveCase">{{ createId ? '重试创建' : '保存用例' }}</button><button v-if="!createId" class="button button-secondary" :disabled="busy" @click="cancelEdit">取消</button></div>
       <p v-if="createId" class="workspace-meta">创建结果尚未确认，请重试同一请求。</p>
     </div>
+    <div v-if="assigning" class="workspace-form requirement-editor"><p><strong>{{ assigning.title }}</strong> · 第 {{ assigning.version }} 版</p><div class="workspace-row test-assignment-search"><label>搜索测试人员<input v-model="memberQuery" aria-label="搜索测试人员" :disabled="busy || !!pendingAssignment" /></label><button class="button button-secondary" :disabled="busy || !!pendingAssignment" @click="searchTestMembers">搜索人员</button></div><p v-if="membersIncomplete">结果较多，请输入更完整的账号。</p><p v-if="members && !members.length && !membersIncomplete">没有可分派的测试人员。</p><div v-if="members" class="review-actions"><button v-for="member in members" :key="JSON.stringify([member.issuer,member.subject])" class="button button-secondary" :disabled="busy || !!pendingAssignment" :title="member.issuer" :aria-label="`选择测试人员 ${member.subject}（${member.issuer}）`" @click="assignee=member">{{ member.subject }}</button></div><p v-if="assignee">执行人：{{ assignee.subject }}</p><label>截止日期（选填）<input v-model="dueDate" aria-label="测试截止日期" type="date" :disabled="busy || !!pendingAssignment" /></label><div class="review-actions"><button class="button button-primary" :disabled="busy || !assignee" @click="saveAssignment">{{ pendingAssignment ? '重试分派' : '确认分派测试' }}</button><button v-if="!pendingAssignment" class="button button-secondary" :disabled="busy" @click="cancelAssignment">取消</button></div><p v-if="pendingAssignment">分派结果尚未确认，请重试同一请求。</p></div>
     <div v-if="executing" class="workspace-form requirement-editor"><p><strong>{{ executing.title }}</strong> · 第 {{ executing.version }} 版</p><p class="requirement-detail-description">步骤：{{ executing.steps }}</p><p class="requirement-detail-description">预期：{{ executing.expected }}</p>
       <label>执行结果<select v-model="result" aria-label="执行结果" :disabled="busy || !!pendingRun"><option value="" disabled>请选择结果</option><option value="PASS">通过</option><option value="FAIL">失败</option><option value="BLOCKED">阻塞</option><option value="SKIPPED">跳过</option></select></label>
       <label>执行说明<textarea v-model="notes" aria-label="执行说明" :disabled="busy || !!pendingRun" rows="3" /></label>
       <div class="review-actions"><button class="button button-primary" :disabled="busy || !result || (result !== 'PASS' && !notes.trim())" @click="saveRun">{{ pendingRun ? '重试记录' : '记录执行' }}</button><button v-if="!pendingRun" class="button button-secondary" :disabled="busy" @click="cancelRun">取消</button></div>
       <p v-if="pendingRun" class="workspace-meta">执行结果尚未确认，请重试同一请求。</p>
     </div>
-    <div v-if="items" class="workspace-history record-list" role="table" aria-label="项目测试用例"><div class="record-head record-requirement" role="row"><span>用例</span><span>版本</span><span>操作</span></div><p v-if="!items.length">当前项目暂无测试用例。</p><ul><li v-for="item in items" :key="item.id" class="record-summary record-requirement" role="row"><span class="record-title"><button class="record-title-button" :disabled="busy || dirty" :title="item.title" :aria-label="`查看用例 ${item.title}`" @click="details = item">{{ item.title }}</button></span><span>第 {{ item.version }} 版</span><div class="record-actions"><button v-if="canManage" class="button button-secondary" :disabled="busy || dirty" :aria-label="`编辑 ${item.title}`" @click="edit(item)">编辑</button><button v-if="canExecute" class="button button-secondary" :disabled="busy || dirty" :aria-label="`执行 ${item.title}`" @click="startRun(item)">执行</button><button class="button button-secondary" :disabled="busy || dirty" :aria-label="`执行记录 ${item.title}`" @click="showRuns(item)">执行记录</button></div></li></ul><p v-if="items.length === 100">当前仅显示前 100 个用例。</p></div>
+    <div v-if="items" class="workspace-history record-list" role="table" aria-label="项目测试用例"><div class="record-head record-requirement" role="row"><span>用例</span><span>版本</span><span>操作</span></div><p v-if="!items.length">当前项目暂无测试用例。</p><ul><li v-for="item in items" :key="item.id" class="record-summary record-requirement" role="row"><span class="record-title"><button class="record-title-button" :disabled="busy || dirty" :title="item.title" :aria-label="`查看用例 ${item.title}`" @click="details = item">{{ item.title }}</button></span><span>第 {{ item.version }} 版</span><div class="record-actions"><button v-if="canManage" class="button button-secondary" :disabled="busy || dirty" :aria-label="`编辑 ${item.title}`" @click="edit(item)">编辑</button><button v-if="canManage" class="button button-secondary" :disabled="busy || dirty" :aria-label="`分派记录 ${item.title}`" @click="showAssignments(item)">分派记录</button><button v-if="canManage" class="button button-secondary" :disabled="busy || dirty" :aria-label="`分派测试 ${item.title}`" @click="startAssignment(item)">分派</button><button v-if="canExecute" class="button button-secondary" :disabled="busy || dirty" :aria-label="`执行 ${item.title}`" @click="startRun(item)">执行</button><button class="button button-secondary" :disabled="busy || dirty" :aria-label="`执行记录 ${item.title}`" @click="showRuns(item)">执行记录</button></div></li></ul><p v-if="items.length === 100">当前仅显示前 100 个用例。</p></div>
     <div v-if="details" class="workspace-history" aria-label="用例详情"><div class="section-heading"><strong>{{ details.title }} · 第 {{ details.version }} 版</strong><button class="button button-secondary" :disabled="busy || dirty" @click="details = null">关闭详情</button></div><p>测试步骤</p><p class="requirement-detail-description">{{ details.steps }}</p><p>预期结果</p><p class="requirement-detail-description">{{ details.expected }}</p><p v-if="details.requirementId" class="requirement-detail-description">关联需求：{{ details.requirementId }} · 第 {{ details.requirementVersion }} 版</p></div>
+    <div v-if="assignmentRows && assignmentCase" class="workspace-history" aria-label="测试分派记录"><p>{{ assignmentCase.title }} · 分派记录</p><p v-if="!assignmentRows.length">暂无分派记录。</p><p v-for="row in assignmentRows.slice(0,100)" :key="row.id" class="requirement-detail-description">{{ row.assigneeSubject }}（{{ row.assigneeIssuer }}） · 第 {{ row.caseVersion }} 版 · {{ row.status === 'COMPLETED' ? `已完成 · ${{ PASS: '通过', FAIL: '失败', SKIPPED: '跳过' }[row.outcome ?? ''] ?? '结果未知'}` : row.outcome === 'BLOCKED' ? '待执行 · 阻塞' : '待执行' }} · 截止：{{ row.dueDate || '未设置' }}</p><p v-if="assignmentRows.length > 100">仅显示最近 100 条分派记录。</p></div>
     <div v-if="runs && selected" class="workspace-history"><p>{{ selected.title }} · 执行记录</p><p v-if="!runs.length">暂无执行记录。</p><div v-for="run in runs" :key="run.id"><p>第 {{ run.caseVersion }} 版 · {{ ({ PASS:'通过', FAIL:'失败', BLOCKED:'阻塞', SKIPPED:'跳过' } as Record<string,string>)[run.result] ?? run.result }} · {{ run.actorSubject }} · {{ run.executedAt }} UTC</p><p class="requirement-detail-description">{{ run.notes || '无说明' }}</p><button class="button button-secondary" :disabled="busy || dirty" :aria-label="`查看执行用例第 ${run.caseVersion} 版`" @click="showRunVersion(selected, run.caseVersion)">查看执行用例</button></div><p v-if="runs.length === 100">当前仅显示最近 100 条执行记录。</p></div>
   </section>
 </template>

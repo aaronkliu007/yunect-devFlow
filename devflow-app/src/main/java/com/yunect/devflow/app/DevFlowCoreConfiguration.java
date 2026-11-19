@@ -79,7 +79,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("personal-portfolio"); capabilities.add("personal-portfolio-server"); }
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) capabilities.add("requirement-api");
         if (environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("time-entry-api");
-        if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) capabilities.add("test-management-api");
+        if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) { capabilities.add("test-management-api"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-test-assignments"); }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("personal-time-portfolio");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("requirement-work-item-link");
         return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), capabilities);
@@ -157,13 +157,13 @@ public class DevFlowCoreConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.test-management", name = "enabled", havingValue = "true")
-    TestManagementService testManagementService(DataSource dataSource, ProjectAccessPort access, ObjectProvider<RequirementReadPort> requirements) {
+    TestManagementService testManagementService(DataSource dataSource, ProjectAccessPort access, com.yunect.devflow.project.api.ProjectSubjectEligibilityPort eligibility, ObjectProvider<RequirementReadPort> requirements) {
         TestManagementSchemaMigrator.migrate(dataSource);
         return new TestManagementService(dataSource, access, (actor, project, id, version) -> {
             var port = requirements.getIfAvailable();
             if (port == null) throw new IllegalArgumentException("requirement module unavailable");
             port.getVersion(actor, project, id, version);
-        });
+        }, eligibility);
     }
 
     @Bean

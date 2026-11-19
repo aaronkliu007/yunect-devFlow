@@ -64,4 +64,61 @@ class TestManagementServiceTest {
         assertTrue(service.executions(actor, project, id).isEmpty());
     }
 
+
+    @Test void assignmentPinsVersionAndCompletesOnlyWithTheAssigneesExecution() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        TestManagementSchemaMigrator.migrate(ds);
+        var manager = new SubjectRef("issuer", "manager", true); var tester = new SubjectRef("issuer", "tester2", true);
+        var tenant = new TenantId("assignment"); var project = new ProjectRef(tenant, "p");
+        var managerContext = new TrustedRequestContext(manager, tenant, "m"); var testerContext = new TrustedRequestContext(tester, tenant, "t");
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        access.grant(manager, project, Set.of(ProjectAction.VIEW, ProjectAction.MANAGE_TEST_CASES));
+        access.grant(tester, project, Set.of(ProjectAction.VIEW, ProjectAction.EXECUTE_TESTS));
+        var eligibility = new ProjectSubjectEligibilityPort() { public boolean canView(SubjectRef s, ProjectRef p) { return s.equals(tester); } public boolean canPerform(SubjectRef s, ProjectRef p, ProjectAction a) { return s.equals(tester) && a == ProjectAction.EXECUTE_TESTS; } };
+        var service = new TestManagementService(ds, access, (a,p,id,v) -> {}, eligibility);
+        var id = UUID.randomUUID(); service.create(managerContext, project, id, "核验", "操作", "预期", null, null);
+        var assignmentId = UUID.randomUUID();
+        var assignment = service.assign(managerContext, project, id, assignmentId, 1, tester, java.time.LocalDate.parse("2026-11-25"));
+        assertEquals(assignment, service.assign(managerContext, project, id, assignmentId, 1, tester, java.time.LocalDate.parse("2026-11-25")));
+        assertEquals("PENDING", assignment.status());
+        assertEquals(1, service.assignments(managerContext, project, id).size());
+        assertThrows(ProjectAccessDeniedException.class, () -> service.assignments(testerContext, project, id));
+        assertEquals(1, service.myAssignments(testerContext, project).size());
+        service.revise(managerContext, project, id, 1, "新版本", "操作2", "预期2", null, null);
+        var another = new SubjectRef("issuer", "other-tester", true);
+        access.grant(another, project, Set.of(ProjectAction.VIEW, ProjectAction.EXECUTE_TESTS));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.executeAssignment(new TrustedRequestContext(another, tenant, "other"), project, assignmentId, UUID.randomUUID(), "PASS", ""));
+        var runId = UUID.randomUUID();
+        var completed = service.executeAssignment(testerContext, project, assignmentId, runId, "FAIL", "结果不符");
+        assertEquals("COMPLETED", completed.status());
+        assertEquals("COMPLETED", service.assignments(managerContext, project, id).getFirst().status());
+        assertEquals("FAIL", service.assignments(managerContext, project, id).getFirst().outcome());
+        assertEquals(1, completed.caseVersion());
+        assertEquals(completed, service.executeAssignment(testerContext, project, assignmentId, runId, "FAIL", "结果不符"));
+        assertThrows(RuntimeException.class, () -> service.executeAssignment(testerContext, project, assignmentId, UUID.randomUUID(), "PASS", ""));
+        assertEquals(1, service.executions(testerContext, project, id).size());
+        assertTrue(service.myAssignments(testerContext, project).isEmpty());
+        var blockedId=UUID.randomUUID(); var blockedRun=UUID.randomUUID();
+        service.assign(managerContext, project, id, blockedId, 2, tester, null);
+        var blocked=service.executeAssignment(testerContext, project, blockedId, blockedRun, "BLOCKED", "环境不可用");
+        assertEquals("PENDING", blocked.status());
+        assertEquals("BLOCKED", blocked.outcome());
+        assertEquals(blockedRun, blocked.executionId());
+        assertEquals(blocked, service.executeAssignment(testerContext, project, blockedId, blockedRun, "BLOCKED", "环境不可用"));
+        assertEquals(1, service.myAssignments(testerContext, project).size());
+        var secondBlockedRun = UUID.randomUUID();
+        service.executeAssignment(testerContext, project, blockedId, secondBlockedRun, "BLOCKED", "依赖未就绪");
+        assertEquals(secondBlockedRun, service.executeAssignment(testerContext, project, blockedId, blockedRun, "BLOCKED", "环境不可用").executionId());
+        assertEquals("COMPLETED", service.executeAssignment(testerContext, project, blockedId, UUID.randomUUID(), "PASS", "实际通过").status());
+        assertEquals("COMPLETED", service.executeAssignment(testerContext, project, blockedId, blockedRun, "BLOCKED", "环境不可用").status());
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
+        assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM test_assignment_execution_links WHERE assignment_id=?", Integer.class, blockedId.toString()));
+        var standalone = UUID.randomUUID(); service.execute(testerContext, project, id, standalone, 2, "PASS", "原有执行");
+        var anotherAssignment=UUID.randomUUID(); service.assign(managerContext, project, id, anotherAssignment, 2, tester, null);
+        assertThrows(TestManagementConflictException.class, () -> service.executeAssignment(testerContext, project, anotherAssignment, standalone, "PASS", "原有执行"));
+        assertThrows(IllegalArgumentException.class, () -> service.assign(managerContext, project, id, UUID.randomUUID(), 1, new SubjectRef("issuer", "not-tester", true), null));
+        access.revoke(tester, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.myAssignments(testerContext, project));
+    }
+
 }

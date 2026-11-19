@@ -2,6 +2,8 @@ package com.yunect.devflow.test.internal;
 
 import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.security.api.TrustedRequestContext;
+import com.yunect.devflow.security.api.SubjectRef;
+import java.time.LocalDate;
 import com.yunect.devflow.test.api.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -11,11 +13,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-public final class TestManagementService {
+public final class TestManagementService implements TestAssignmentQueryPort {
     @FunctionalInterface public interface RequirementValidator { void validate(TrustedRequestContext actor, ProjectRef project, UUID id, long version); }
-    private final JdbcTemplate jdbc; private final TransactionTemplate tx; private final ProjectAccessPort access; private final RequirementValidator requirements;
+    private final JdbcTemplate jdbc; private final TransactionTemplate tx; private final ProjectAccessPort access; private final RequirementValidator requirements; private final ProjectSubjectEligibilityPort eligibility;
     public TestManagementService(DataSource ds, ProjectAccessPort access, RequirementValidator requirements) {
-        this.jdbc = new JdbcTemplate(ds); this.tx = new TransactionTemplate(new DataSourceTransactionManager(ds)); this.access = Objects.requireNonNull(access); this.requirements = Objects.requireNonNull(requirements);
+        this(ds, access, requirements, (subject, project) -> false);
+    }
+    public TestManagementService(DataSource ds, ProjectAccessPort access, RequirementValidator requirements, ProjectSubjectEligibilityPort eligibility) {
+        this.jdbc = new JdbcTemplate(ds); this.tx = new TransactionTemplate(new DataSourceTransactionManager(ds)); this.access = Objects.requireNonNull(access); this.requirements = Objects.requireNonNull(requirements); this.eligibility = Objects.requireNonNull(eligibility);
     }
     private void authorize(TrustedRequestContext actor, ProjectRef project, ProjectAction action) { access.requireAccess(actor, project, ProjectAction.VIEW); if (action != ProjectAction.VIEW) access.requireAccess(actor, project, action); }
     private void validate(TrustedRequestContext actor, ProjectRef project, String title, String steps, String expected, UUID requirementId, Long requirementVersion) {
@@ -64,5 +69,54 @@ public final class TestManagementService {
     public List<TestExecution> executions(TrustedRequestContext actor, ProjectRef project, UUID id) {
         authorize(actor, project, ProjectAction.VIEW);
         return jdbc.query("SELECT e.id,e.case_version,e.result,e.notes,e.actor_issuer,e.actor_subject,e.executed_at FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id WHERE e.case_id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY e.executed_at DESC,e.id DESC LIMIT 100", (rs,n) -> new TestExecution(UUID.fromString(rs.getString(1)), id, rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getTimestamp(7).toLocalDateTime()), id.toString(), project.tenantId().value(), project.localId());
+    }
+    private TestAssignment assignment(ProjectRef project, UUID id, boolean lock) {
+        String sql = "SELECT a.case_id,a.case_version,v.title,a.assignee_issuer,a.assignee_subject,a.due_date,a.status,a.execution_id,e.result FROM test_assignments a JOIN test_case_heads h ON h.id=a.case_id JOIN test_case_versions v ON v.case_id=a.case_id AND v.version=a.case_version LEFT JOIN test_executions e ON e.id=a.execution_id WHERE a.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?" + (lock ? " FOR UPDATE" : "");
+        return jdbc.query(sql, (rs,n) -> new TestAssignment(id, UUID.fromString(rs.getString(1)), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getObject(6, LocalDate.class), rs.getString(7), rs.getString(8) == null ? null : UUID.fromString(rs.getString(8)), rs.getString(9)), id.toString(), project.tenantId().value(), project.localId()).stream().findFirst().orElseThrow(TestManagementConflictException::new);
+    }
+    public TestAssignment assign(TrustedRequestContext actor, ProjectRef project, UUID caseId, UUID assignmentId, long version, SubjectRef target, LocalDate dueDate) {
+        authorize(actor, project, ProjectAction.MANAGE_TEST_CASES);
+        if (assignmentId == null || caseId == null || target == null || !target.active() || version < 1 || !eligibility.canPerform(target, project, ProjectAction.EXECUTE_TESTS)) throw new IllegalArgumentException("invalid assignee");
+        getUnchecked(project, caseId, version);
+        try { return tx.execute(status -> {
+            authorize(actor, project, ProjectAction.MANAGE_TEST_CASES);
+            if (!eligibility.canPerform(target, project, ProjectAction.EXECUTE_TESTS)) throw new IllegalArgumentException("invalid assignee");
+            jdbc.update("INSERT INTO test_assignments VALUES (?,?,?,?,?,?,?,?,?,NULL,UTC_TIMESTAMP(6))", assignmentId.toString(), caseId.toString(), version, target.issuer(), target.subject(), actor.subject().issuer(), actor.subject().subject(), dueDate, "PENDING");
+            return assignment(project, assignmentId, false);
+        }); }
+        catch (DuplicateKeyException duplicate) {
+            authorize(actor, project, ProjectAction.MANAGE_TEST_CASES);
+            if (!eligibility.canPerform(target, project, ProjectAction.EXECUTE_TESTS)) throw new IllegalArgumentException("invalid assignee");
+            var sameCreator = jdbc.query("SELECT assigner_issuer,assigner_subject FROM test_assignments WHERE id=?", (rs,n) -> actor.subject().issuer().equals(rs.getString(1)) && actor.subject().subject().equals(rs.getString(2)), assignmentId.toString());
+            var existing = assignment(project, assignmentId, false);
+            if (sameCreator.size()!=1 || !sameCreator.getFirst() || !existing.caseId().equals(caseId) || existing.caseVersion()!=version || !existing.assigneeIssuer().equals(target.issuer()) || !existing.assigneeSubject().equals(target.subject()) || !Objects.equals(existing.dueDate(), dueDate)) throw new TestManagementConflictException();
+            return existing;
+        }
+    }
+    public List<TestAssignment> assignments(TrustedRequestContext actor, ProjectRef project, UUID caseId) {
+        authorize(actor, project, ProjectAction.MANAGE_TEST_CASES);
+        return jdbc.query("SELECT a.id,a.case_version,v.title,a.assignee_issuer,a.assignee_subject,a.due_date,a.status,a.execution_id,e.result FROM test_assignments a JOIN test_case_heads h ON h.id=a.case_id JOIN test_case_versions v ON v.case_id=a.case_id AND v.version=a.case_version LEFT JOIN test_executions e ON e.id=a.execution_id WHERE a.case_id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY a.created_at DESC,a.id DESC LIMIT 101", (rs,n) -> new TestAssignment(UUID.fromString(rs.getString(1)), caseId, rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getObject(6, LocalDate.class), rs.getString(7), rs.getString(8) == null ? null : UUID.fromString(rs.getString(8)), rs.getString(9)), caseId.toString(), project.tenantId().value(), project.localId());
+    }
+    @Override public List<TestAssignment> myAssignments(TrustedRequestContext actor, ProjectRef project) {
+        authorize(actor, project, ProjectAction.EXECUTE_TESTS);
+        return jdbc.query("SELECT a.id,a.case_id,a.case_version,v.title,a.assignee_issuer,a.assignee_subject,a.due_date,a.status,a.execution_id,e.result FROM test_assignments a JOIN test_case_heads h ON h.id=a.case_id JOIN test_case_versions v ON v.case_id=a.case_id AND v.version=a.case_version LEFT JOIN test_executions e ON e.id=a.execution_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND BINARY a.assignee_issuer=BINARY ? AND BINARY a.assignee_subject=BINARY ? AND a.status='PENDING' ORDER BY a.id LIMIT 101", (rs,n) -> new TestAssignment(UUID.fromString(rs.getString(1)), UUID.fromString(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getObject(7, LocalDate.class), rs.getString(8), rs.getString(9) == null ? null : UUID.fromString(rs.getString(9)), rs.getString(10)), project.tenantId().value(), project.localId(), actor.subject().issuer(), actor.subject().subject());
+    }
+    public TestAssignment executeAssignment(TrustedRequestContext actor, ProjectRef project, UUID assignmentId, UUID executionId, String result, String notes) {
+        authorize(actor, project, ProjectAction.EXECUTE_TESTS);
+        if (assignmentId == null || executionId == null) throw new IllegalArgumentException("assignment and execution required");
+        return tx.execute(status -> {
+            var current = assignment(project, assignmentId, true);
+            if (!current.assigneeIssuer().equals(actor.subject().issuer()) || !current.assigneeSubject().equals(actor.subject().subject())) throw new ProjectAccessDeniedException("not assigned");
+            var existingExecution = jdbc.query("SELECT id FROM test_executions WHERE id=? FOR UPDATE", (rs,n) -> rs.getString(1), executionId.toString());
+            if (!existingExecution.isEmpty()) {
+                var links = jdbc.query("SELECT assignment_id FROM test_assignment_execution_links WHERE execution_id=? FOR UPDATE", (rs,n) -> rs.getString(1), executionId.toString());
+                if (links.size()!=1 || !links.getFirst().equals(assignmentId.toString())) throw new TestManagementConflictException();
+            }
+            if (!current.status().equals("PENDING") && existingExecution.isEmpty()) throw new TestManagementConflictException();
+            execute(actor, project, current.caseId(), executionId, current.caseVersion(), result, notes);
+            if (existingExecution.isEmpty()) jdbc.update("INSERT INTO test_assignment_execution_links VALUES (?,?)", executionId.toString(), assignmentId.toString());
+            if (current.status().equals("PENDING") && existingExecution.isEmpty()) jdbc.update("UPDATE test_assignments SET status=?,execution_id=? WHERE id=? AND status='PENDING'", result.equals("BLOCKED") ? "PENDING" : "COMPLETED", executionId.toString(), assignmentId.toString());
+            return assignment(project, assignmentId, false);
+        });
     }
 }

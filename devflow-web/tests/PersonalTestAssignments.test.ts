@@ -1,0 +1,31 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { afterEach, expect, it, vi } from 'vitest'
+import PersonalTestAssignments from '../src/components/PersonalTestAssignments.vue'
+afterEach(() => vi.unstubAllGlobals())
+it('shows assigned test work and opens the authorized project entry', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok:true, json:async()=>({ success:true, result:{ items:[{ project:{ project:{ tenantId:{value:'a'},localId:'p' },name:'项目' }, assignment:{id:'t1',caseId:'c1',caseVersion:2,title:'登录验证',dueDate:'2026-11-25',status:'PENDING'} }], incomplete:false } }) }))
+  const view=render(PersonalTestAssignments,{props:{accessToken:'token',active:true}})
+  await fireEvent.click(await screen.findByRole('button',{name:'处理测试 登录验证'}))
+  expect((view.emitted()['open'] as unknown[][])[0]?.[0]).toMatchObject({ project:{ tenant:'a',project:'p',name:'项目' }, assignment:{id:'t1',caseId:'c1',caseVersion:2} })
+})
+it('does not display results returned to an old identity', async () => {
+  let finish!: (value:unknown)=>void
+  const delayed=new Promise(resolve=>{ finish=resolve })
+  const mock=vi.fn().mockReturnValueOnce(delayed).mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:{items:[],incomplete:false}})})
+  vi.stubGlobal('fetch',mock)
+  const view=render(PersonalTestAssignments,{props:{accessToken:'old',active:true}})
+  await waitFor(()=>expect(mock).toHaveBeenCalledTimes(1))
+  await view.rerender({accessToken:'new'})
+  finish({ok:true,json:async()=>({success:true,result:{items:[{project:{project:{tenantId:{value:'a'},localId:'p'},name:'旧项目'},assignment:{id:'old',title:'秘密'}}],incomplete:false}})})
+  expect(await screen.findByText('暂无待执行的测试。')).toBeVisible()
+  expect(screen.queryByText('秘密')).not.toBeInTheDocument()
+})
+it('renders personal test assignments in manageable batches', async () => {
+  const rows=Array.from({length:51},(_,i)=>({project:{project:{tenantId:{value:'a'},localId:'p'},name:'项目'},assignment:{id:`a${i}`,caseId:`c${i}`,caseVersion:1,title:`测试用例${i}`,dueDate:null,status:'PENDING'}}))
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:rows,incomplete:false}})}))
+  render(PersonalTestAssignments,{props:{accessToken:'token',active:true}})
+  await screen.findByText('测试用例0')
+  expect(screen.queryByText('测试用例50')).not.toBeInTheDocument()
+  await fireEvent.click(screen.getByRole('button',{name:'显示更多'}))
+  expect(screen.getByText('测试用例50')).toBeVisible()
+})
