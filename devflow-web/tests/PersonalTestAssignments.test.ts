@@ -29,3 +29,12 @@ it('renders personal test assignments in manageable batches', async () => {
   await fireEvent.click(screen.getByRole('button',{name:'显示更多'}))
   expect(screen.getByText('测试用例50')).toBeVisible()
 })
+it('filters test assignments by due date using the local calendar',async()=>{
+ const format=(offset:number)=>{const d=new Date();d.setDate(d.getDate()+offset);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
+ const rows=[['逾期用例',format(-1)],['今日用例',format(0)],['未排期用例',null],['异常日期','2026-02-30']].map(([title,dueDate],index)=>({project:{project:{tenantId:{value:'a'},localId:'p'},name:'项目'},assignment:{id:`a${index}`,caseId:`c${index}`,caseVersion:1,title,dueDate,status:'PENDING'}}))
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:rows,incomplete:false}})}))
+ render(PersonalTestAssignments,{props:{accessToken:'token',active:true}})
+ await screen.findByText('逾期用例');expect(screen.getByText('逾期用例').closest('tr')).toHaveTextContent('已逾期');expect(screen.getByText('今日用例').closest('tr')).toHaveTextContent('今天到期')
+ await fireEvent.update(screen.getByLabelText('测试完成日期筛选'),'overdue');expect(screen.getByText('逾期用例')).toBeVisible();expect(screen.queryByText('今日用例')).not.toBeInTheDocument();expect(screen.queryByText('异常日期')).not.toBeInTheDocument()
+ await fireEvent.update(screen.getByLabelText('测试完成日期筛选'),'unscheduled');expect(screen.getByText('未排期用例')).toBeVisible();expect(screen.queryByText('异常日期')).not.toBeInTheDocument()
+})
