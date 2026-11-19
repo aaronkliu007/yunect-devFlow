@@ -374,14 +374,14 @@ class SecureWorkflowTest {
                 });
     }
 
-    @Test void workItemsRunWithoutAiModuleOrModel() throws Exception {
+    @Test void workItemsRunWithoutAiModuleOrModel(@org.junit.jupiter.api.io.TempDir java.nio.file.Path attachmentRoot) throws Exception {
         key = new RSAKeyGenerator(2048).keyID("test").generate();
         new WebApplicationContextRunner().withUserConfiguration(DevFlowApplication.class, TestPorts.class)
                 .withPropertyValues("spring.datasource.url=" + MYSQL.getJdbcUrl(), "spring.datasource.username=" + MYSQL.getUsername(),
                         "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
                         "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER,
                         "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK, "devflow.authorization.mode=database",
-                        "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true", "devflow.modules.design-artifact.enabled=true")
+                        "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true", "devflow.modules.design-artifact.enabled=true", "devflow.modules.attachments.enabled=true", "devflow.attachments.local-root="+attachmentRoot.toString())
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "personal-portfolio", "test-management-api", "design-artifact-api").doesNotContain("ai-workflow");
@@ -536,6 +536,12 @@ class SecureWorkflowTest {
                     mvc.perform(put(designs+"/"+designId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(designUpdate)).andExpect(status().isConflict());
                     mvc.perform(get(designs+"/"+designId+"/versions").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(2));
                     mvc.perform(get(designs+"/"+designId+"/versions/1").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.url").value("https://design.example.com/v1"));
+                    String attachments="/api/v1/tenants/work-only/projects/p/requirement-attachments",attachmentId=UUID.randomUUID().toString();var sampleFile=new org.springframework.mock.web.MockMultipartFile("file","notes.txt","text/plain","hello".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    mvc.perform(multipart(attachments).file(sampleFile).param("id",attachmentId).param("requirementId",requirementId).param("requirementVersion","1").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(multipart(attachments).file(sampleFile).param("id",attachmentId).param("requirementId",requirementId).param("requirementVersion","1").header("Authorization","Bearer "+signedToken())).andExpect(status().isOk());
+                    mvc.perform(get(attachments).param("requirementId",requirementId).param("requirementVersion","1").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].filename").value("notes.txt"));
+                    mvc.perform(get(attachments+"/"+attachmentId+"/download").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store")).andExpect(content().bytes("hello".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirement-attachments/"+attachmentId+"/download").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     String designReviewId=UUID.randomUUID().toString();String designReviewBody="{\"id\":\""+designReviewId+"\",\"artifactVersion\":1,\"reviewerIssuer\":\""+ISSUER+"\",\"reviewerSubject\":\"bob\"}";
                     mvc.perform(post(designs+"/"+designId+"/reviews").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(designReviewBody)).andExpect(status().isForbidden());
                     mvc.perform(post(designs+"/"+designId+"/reviews").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(designReviewBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.artifactVersion").value(1));

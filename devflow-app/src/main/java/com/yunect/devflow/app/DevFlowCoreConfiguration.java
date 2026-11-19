@@ -81,6 +81,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("personal-portfolio"); capabilities.add("personal-portfolio-server"); }
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) capabilities.add("requirement-api");
         if (environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false)) { capabilities.add("design-artifact-api"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-design-reviews"); }
+        if (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false)) capabilities.add("requirement-attachments");
         if (environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("time-entry-api");
         if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) { capabilities.add("test-management-api"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) { capabilities.add("personal-test-assignments"); capabilities.add("personal-test-reviews"); } }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("personal-time-portfolio");
@@ -175,6 +176,13 @@ public class DevFlowCoreConfiguration {
         DesignArtifactSchemaMigrator.migrate(dataSource);
         return new DesignArtifactService(dataSource,access,requirements::getVersion,eligibility);
     }
+    @Bean
+    @ConditionalOnProperty(prefix = "devflow.modules.attachments", name = "enabled", havingValue = "true")
+    com.yunect.devflow.attachment.internal.RequirementAttachmentService requirementAttachments(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements,Environment environment){
+        String root=environment.getRequiredProperty("devflow.attachments.local-root");if(root.isBlank() || !java.nio.file.Path.of(root).isAbsolute())throw new IllegalStateException("attachment storage root must be an absolute path");
+        long limit=environment.getProperty("devflow.attachments.max-bytes",Long.class,10485760L);
+        return new com.yunect.devflow.attachment.internal.RequirementAttachmentService(dataSource,java.nio.file.Path.of(root),limit,access,requirements::getVersion);
+    }
 
     @Bean
     JdbcTenantRegistryRepository tenantRegistry(DataSource dataSource) {
@@ -194,7 +202,7 @@ public class DevFlowCoreConfiguration {
     }
 
     @Bean
-    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.modules.time.enabled:false}' == 'true' || '${devflow.modules.test-management.enabled:false}' == 'true' || '${devflow.modules.design-artifact.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.modules.time.enabled:false}' == 'true' || '${devflow.modules.test-management.enabled:false}' == 'true' || '${devflow.modules.design-artifact.enabled:false}' == 'true' || '${devflow.modules.attachments.enabled:false}' == 'true'")
     OidcContextFactory oidcContextFactory(Environment environment, JdbcTenantRegistryRepository tenants,
             JdbcTenantMembershipRepository memberships, AssemblyPlan plan) {
         if (!"resource-server".equals(environment.getProperty("yun.oidc.mode"))
@@ -204,13 +212,14 @@ public class DevFlowCoreConfiguration {
                 || (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement")))
                 || (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && !plan.startupOrder().contains("project"))
                 || (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "test-management")))
-                || (environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement", "design-artifact")))) {
+                || (environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement", "design-artifact")))
+                || (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement", "attachments")))) {
             throw new IllegalStateException("API requires OIDC resource-server, database authorization and required modules");
         }
         return new OidcContextFactory(tenants, memberships);
     }
     @Bean
-    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.modules.time.enabled:false}' == 'true' || '${devflow.modules.test-management.enabled:false}' == 'true' || '${devflow.modules.design-artifact.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.modules.time.enabled:false}' == 'true' || '${devflow.modules.test-management.enabled:false}' == 'true' || '${devflow.modules.design-artifact.enabled:false}' == 'true' || '${devflow.modules.attachments.enabled:false}' == 'true'")
     ProjectContextFactory projectContextFactory(OidcContextFactory identities, JdbcProjectGuestEligibility guests) {
         return new ProjectContextFactory(identities, guests);
     }
@@ -289,7 +298,8 @@ public class DevFlowCoreConfiguration {
                 environment.getProperty("devflow.modules.ai-runtime.enabled", Boolean.class, false));
         var testManagement = selection(module("test-management", requires("project")), ModuleRole.BUSINESS, environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false));
         var designArtifact = selection(module("design-artifact", requires("project"), requires("requirement")), ModuleRole.BUSINESS, environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false));
-        return List.of(moduleManagement, security, tenant, project, workItem, time, requirement, aiRuntime, testManagement, designArtifact);
+        var attachments = selection(module("attachments", requires("project"), requires("requirement")), ModuleRole.BUSINESS, environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false));
+        return List.of(moduleManagement, security, tenant, project, workItem, time, requirement, aiRuntime, testManagement, designArtifact, attachments);
     }
 
     private static boolean enabled(Environment environment, String moduleId) {
