@@ -7,6 +7,9 @@ const emit = defineEmits<{ 'session-expired': []; open: [item: PortfolioItem] }>
 const items = ref<PortfolioItem[] | null>(null); const loading = ref(false); const incomplete = ref(false); const error = ref('')
 const statusFilter = ref<'unfinished' | 'all' | 'done'>('unfinished')
 const projectFilter = ref(''); const typeFilter = ref<'ALL' | 'TASK' | 'DEFECT'>('ALL'); const keyword = ref('')
+const priorityFilter = ref<'ALL' | 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT' | 'UNKNOWN'>('ALL')
+const sortOrder = ref<'original' | 'due' | 'priority'>('original')
+const priorityRank: Record<NonNullable<PortfolioItem['priority']>, number> = { URGENT: 0, HIGH: 1, NORMAL: 2, LOW: 3 }
 const projectKey = (item: PortfolioItem): string => JSON.stringify([item.project.tenant, item.project.project])
 const projectOptions = computed(() => {
   const options = new Map<string, PortfolioItem['project']>()
@@ -18,15 +21,19 @@ const projectOptions = computed(() => {
 })
 const visibleItems = computed(() => {
   const query = keyword.value.trim().toLocaleLowerCase()
-  return (items.value ?? []).filter(item => (statusFilter.value === 'all' || (statusFilter.value === 'done' ? item.status === 'DONE' : item.status !== 'DONE'))
+  const filtered = (items.value ?? []).filter(item => (statusFilter.value === 'all' || (statusFilter.value === 'done' ? item.status === 'DONE' : item.status !== 'DONE'))
     && (!projectFilter.value || projectKey(item) === projectFilter.value)
     && (typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value)
+    && (priorityFilter.value === 'ALL' || (priorityFilter.value === 'UNKNOWN' ? !item.priority : item.priority === priorityFilter.value))
     && (!query || item.title.toLocaleLowerCase().includes(query)))
+  if (sortOrder.value === 'priority') filtered.sort((a, b) => (a.priority ? priorityRank[a.priority] : 4) - (b.priority ? priorityRank[b.priority] : 4))
+  if (sortOrder.value === 'due') filtered.sort((a, b) => !a.dueDate ? (b.dueDate ? 1 : 0) : !b.dueDate ? -1 : a.dueDate.localeCompare(b.dueDate))
+  return filtered
 })
 const visibleLimit = ref(50)
 const shownItems = computed(() => visibleItems.value.slice(0, visibleLimit.value))
-watch([statusFilter, projectFilter, typeFilter, keyword], () => { visibleLimit.value = 50 })
-function clearFilters(): void { statusFilter.value = 'unfinished'; projectFilter.value = ''; typeFilter.value = 'ALL'; keyword.value = '' }
+watch([statusFilter, projectFilter, typeFilter, keyword, priorityFilter, sortOrder], () => { visibleLimit.value = 50 })
+function clearFilters(): void { statusFilter.value = 'unfinished'; projectFilter.value = ''; typeFilter.value = 'ALL'; keyword.value = ''; priorityFilter.value = 'ALL'; sortOrder.value = 'original' }
 let generation = 0
 const labels: Record<PortfolioItem['status'], string> = { TODO: '待处理', IN_PROGRESS: '进行中', BLOCKED: '已阻塞', DONE: '已完成' }
 const priorityLabels: Record<NonNullable<PortfolioItem['priority']>, string> = { LOW: '低', NORMAL: '普通', HIGH: '高', URGENT: '紧急' }
@@ -58,7 +65,7 @@ watch(() => props.accessToken, () => { clearFilters() })
     <section class="content-panel personal-list" aria-label="分配给我的工作项">
       <div class="section-heading"><h2>分配给我的工作项</h2><button class="button button-secondary" type="button" :disabled="loading" @click="load">刷新</button></div>
       <div class="portfolio-filters" aria-label="工作项状态筛选"><button v-for="filter in [{ id: 'unfinished', label: '未完成' }, { id: 'all', label: '全部' }, { id: 'done', label: '已完成' }] as const" :key="filter.id" type="button" :class="{ active: statusFilter === filter.id }" :aria-pressed="statusFilter === filter.id" @click="statusFilter = filter.id">{{ filter.label }}</button></div>
-      <div class="portfolio-criteria"><label>项目<select v-model="projectFilter" aria-label="项目筛选"><option value="">全部项目</option><option v-for="project in projectOptions" :key="project.key" :value="project.key">{{ project.label }}</option></select></label><label>类型<select v-model="typeFilter" aria-label="工作项类型筛选"><option value="ALL">全部类型</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label><label>标题<input v-model="keyword" aria-label="搜索工作项标题" maxlength="120" placeholder="搜索工作项" /></label><button v-if="projectFilter || typeFilter !== 'ALL' || keyword || statusFilter !== 'unfinished'" class="button button-secondary" type="button" @click="clearFilters">清除筛选</button></div>
+      <div class="portfolio-criteria"><label>项目<select v-model="projectFilter" aria-label="项目筛选"><option value="">全部项目</option><option v-for="project in projectOptions" :key="project.key" :value="project.key">{{ project.label }}</option></select></label><label>类型<select v-model="typeFilter" aria-label="工作项类型筛选"><option value="ALL">全部类型</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label><label>优先级<select v-model="priorityFilter" aria-label="优先级筛选"><option value="ALL">全部优先级</option><option value="URGENT">紧急</option><option value="HIGH">高</option><option value="NORMAL">普通</option><option value="LOW">低</option><option value="UNKNOWN">未知</option></select></label><label>排序<select v-model="sortOrder" aria-label="工作项排序"><option value="original">默认顺序</option><option value="due">计划完成日期</option><option value="priority">优先级</option></select></label><label>标题<input v-model="keyword" aria-label="搜索工作项标题" maxlength="120" placeholder="搜索工作项" /></label><button v-if="projectFilter || typeFilter !== 'ALL' || priorityFilter !== 'ALL' || sortOrder !== 'original' || keyword || statusFilter !== 'unfinished'" class="button button-secondary" type="button" @click="clearFilters">清除筛选</button></div>
       <p v-if="loading" role="status">正在汇总各项目工作项…</p>
       <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
       <p v-if="incomplete" class="workspace-alert" role="status">部分项目或工作项未能汇总，当前结果可能不完整。</p>

@@ -1,8 +1,26 @@
-import { fireEvent, render, screen } from '@testing-library/vue'
+import { fireEvent, render, screen, within } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('sorts and filters using actual priority and planned dates, leaving unknown dates last', async () => {
+  const project = { project: { tenantId: { value: 't' }, localId: 'p' }, name: '项目' }
+  const entry = (id: string, title: string, priority?: string, dueDate?: string | null) => ({ project, item: { id: { value: id }, title, status: 'TODO', type: 'TASK' }, priority, dueDate })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, result: { items: [entry('1', '未排期', 'URGENT', null), entry('2', '较晚', 'LOW', '2026-12-10'), entry('3', '较早', 'HIGH', '2026-12-01'), entry('4', '未知计划')], incomplete: false } }) }))
+  render(PersonalPortfolio, { props: { accessToken: 'token', active: true, serverAggregation: true } })
+  await screen.findByText('较早')
+  const rows = () => within(screen.getByRole('table', { name: '分配给我的工作项' })).getAllByRole('row').slice(1).map(row => row.textContent ?? '')
+  await fireEvent.update(screen.getByLabelText('工作项排序'), 'due')
+  expect(rows().map(row => ['未排期', '较晚', '较早', '未知计划'].find(title => row.includes(title)))).toEqual(['较早', '较晚', '未排期', '未知计划'])
+  await fireEvent.update(screen.getByLabelText('工作项排序'), 'priority')
+  expect(rows().map(row => ['未排期', '较晚', '较早', '未知计划'].find(title => row.includes(title)))).toEqual(['未排期', '较早', '较晚', '未知计划'])
+  await fireEvent.update(screen.getByLabelText('优先级筛选'), 'HIGH')
+  expect(screen.getByText('较早')).toBeVisible()
+  expect(screen.queryByText('未知计划')).not.toBeInTheDocument()
+  await fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
+  expect(screen.getByText('未知计划')).toBeVisible()
+})
 
 it('uses server-side portfolio aggregation when the server advertises it', async () => {
   const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, result: { items: [{ project: { project: { tenantId: { value: 't' }, localId: 'p' }, name: '交付项目' }, item: { id: { value: 'i' }, title: '服务端待办', status: 'TODO', type: 'TASK' }, priority: 'HIGH', dueDate: '2026-12-01' }], incomplete: false } }) })
