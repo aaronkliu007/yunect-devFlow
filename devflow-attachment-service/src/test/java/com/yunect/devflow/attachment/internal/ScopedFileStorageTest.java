@@ -22,4 +22,9 @@ class ScopedFileStorageTest {
   assertThrows(RuntimeException.class,()->files.store(project,upload,FileUpload.fromBytes("unsafe.txt","text/plain",new byte[]{0,1,2})));
   files.delete(project,upload,ref);assertThrows(RuntimeException.class,()->files.open(project,upload,ref));
  }
+ @Test void removesOnlyObjectsForTheAbandonedUpload() throws Exception {
+  var files=new ScopedFileStorage(root,1024);var project=new ProjectRef(new TenantId("tenant"),"project");var abandoned=UUID.randomUUID();var kept=UUID.randomUUID();var upload=FileUpload.fromBytes("notes.txt","text/plain","hello".getBytes(java.nio.charset.StandardCharsets.UTF_8));var removed=files.store(project,abandoned,upload);var retained=files.store(project,kept,upload);
+  files.clearPendingObjects(project,abandoned);files.clearPendingObjects(project,abandoned);
+  assertThrows(RuntimeException.class,()->files.open(project,abandoned,removed));try(var in=files.open(project,kept,retained)){assertEquals(5,in.readAllBytes().length);}
+ }
 }
