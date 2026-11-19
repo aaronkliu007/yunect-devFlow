@@ -600,3 +600,6 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .workbench-widget-list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .65rem 0; border-bottom: 1px solid #edf0f4; }
 .workbench-widget-list li label { display: flex; align-items: center; gap: .55rem; }
 .workbench-widget-list li div { display: flex; gap: .4rem; }
+.test-defect-links .workbench-widget-list li > span,.test-defect-links .record-title-button { min-width: 0; overflow-wrap: anywhere; }
+.test-defect-links .workbench-widget-list li > .button { flex: 0 0 auto; white-space: nowrap; }
+.test-defect-links .portfolio-criteria { align-items: end; }

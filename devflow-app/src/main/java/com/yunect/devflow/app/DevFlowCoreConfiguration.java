@@ -85,7 +85,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false)) capabilities.add("requirement-attachments");
         if (environment.getProperty("devflow.modules.personal-workbench.enabled", Boolean.class, false)) capabilities.add("personal-workbench-settings");
         if (environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("time-entry-api");
-        if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) { capabilities.add("test-management-api"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) { capabilities.add("personal-test-assignments"); capabilities.add("personal-test-reviews"); } }
+        if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) { capabilities.add("test-management-api"); if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("test-execution-defect-links"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) { capabilities.add("personal-test-assignments"); capabilities.add("personal-test-reviews"); } }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("personal-time-portfolio");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("requirement-work-item-link");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("requirement-target-version");capabilities.add("requirement-version-references");}
@@ -180,6 +180,15 @@ public class DevFlowCoreConfiguration {
             if (port == null) throw new IllegalArgumentException("requirement module unavailable");
             port.getVersion(actor, project, id, version);
         }, eligibility);
+    }
+
+    @Bean
+    @ConditionalOnExpression("'${devflow.modules.test-management.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true'")
+    com.yunect.devflow.test.internal.TestExecutionDefectLinks testExecutionDefectLinks(DataSource dataSource, ProjectAccessPort access, WorkItemQueryService workItems) {
+        return new com.yunect.devflow.test.internal.TestExecutionDefectLinks(dataSource,access,(actor,project,id)->{
+            var item=workItems.get(actor,project,new com.yunect.devflow.workitem.api.WorkItemId(id));
+            if(item.type()!=com.yunect.devflow.workitem.api.WorkItemType.DEFECT)throw new IllegalArgumentException("work item is not a defect");
+        });
     }
 
     @Bean

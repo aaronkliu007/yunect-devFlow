@@ -15,6 +15,19 @@ import static org.junit.jupiter.api.Assertions.*;
 @Testcontainers
 class TestManagementServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("tests_test").withUsername("tests_test").withPassword("test_password");
+    @Test void executionDefectLinksCheckScopePermissionsAndIdempotency() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);
+        var subject=new SubjectRef("issuer","link-tester",true);var tenant=new TenantId("link-test");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(subject,tenant,"r");
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(subject,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES,ProjectAction.EXECUTE_TESTS));
+        var tests=new TestManagementService(ds,access,(a,p,id,v)->{});var caseId=UUID.randomUUID();var executionId=UUID.randomUUID();tests.create(actor,project,caseId,"登录","步骤","结果",null,null);tests.execute(actor,project,caseId,executionId,1,"FAIL","登录失败");
+        var defect=UUID.randomUUID();var links=new TestExecutionDefectLinks(ds,access,(a,p,id)->{if(!p.equals(project) || !id.equals(defect))throw new IllegalArgumentException("not a visible defect");});var request=UUID.randomUUID();
+        var linked=links.link(actor,project,caseId,executionId,request,defect);assertEquals(linked,links.link(actor,project,caseId,executionId,request,defect));assertEquals(1,links.page(actor,project,caseId,executionId,null,50).items().size());
+        assertThrows(IllegalArgumentException.class,()->links.link(actor,project,caseId,executionId,UUID.randomUUID(),UUID.randomUUID()));
+        assertThrows(TestManagementConflictException.class,()->links.link(actor,project,caseId,executionId,request,UUID.randomUUID()));
+        assertThrows(RuntimeException.class,()->links.page(actor,project,caseId,UUID.randomUUID(),null,50));
+        var other=new ProjectRef(tenant,"other");access.grant(subject,other,Set.of(ProjectAction.VIEW,ProjectAction.EXECUTE_TESTS));assertThrows(RuntimeException.class,()->links.page(actor,other,caseId,executionId,null,50));
+        access.revoke(subject,project);assertThrows(ProjectAccessDeniedException.class,()->links.page(actor,project,caseId,executionId,null,50));
+    }
     @Test void batchDispatchIsAtomicAndIdempotent() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         TestManagementSchemaMigrator.migrate(ds);

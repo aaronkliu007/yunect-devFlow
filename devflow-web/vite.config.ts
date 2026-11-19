@@ -10,6 +10,7 @@ const backendProxy = {
 
 export default defineConfig({
   plugins: [vue()],
+  build: { rollupOptions: { output: { manualChunks(id) { if (id.includes('node_modules') && (id.includes('/vue/') || id.includes('/@vue/'))) return 'vue-vendor' } } } },
   server: {
     proxy: backendProxy,
   },
