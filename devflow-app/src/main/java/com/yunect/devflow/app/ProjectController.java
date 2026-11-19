@@ -24,9 +24,9 @@ public final class ProjectController {
     @GetMapping("/{projectId}/members/choices") public ApiResponse<ProjectMemberChoices> members(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @RequestParam(defaultValue = "") String query, @RequestParam(required = false) String purpose) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
-        if (purpose != null && !Set.of("verification", "testing").contains(purpose)) throw new IllegalArgumentException("invalid member choice purpose");
+        if (purpose != null && !Set.of("verification", "testing", "requirement-acceptance").contains(purpose)) throw new IllegalArgumentException("invalid member choice purpose");
         var context = projectContexts.forProject(auth, project);
-        return ApiResponse.success(purpose == null ? projects.searchMembers(context, project, query) : "testing".equals(purpose) ? projects.searchMembersForTesting(context, project, query) : projects.searchMembersForVerification(context, project, query));
+        return ApiResponse.success(purpose == null ? projects.searchMembers(context, project, query) : "testing".equals(purpose) ? projects.searchMembersForTesting(context, project, query) : "requirement-acceptance".equals(purpose) ? projects.searchMembersForRequirementAcceptance(context, project, query) : projects.searchMembersForVerification(context, project, query));
     }
     @GetMapping("/{projectId}/my-permissions") public ApiResponse<Set<ProjectAction>> myPermissions(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);

@@ -98,6 +98,7 @@ public final class JdbcProjectDirectory implements ProjectDirectoryPort {
     @Override public ProjectMemberChoices searchMembersForVerification(TrustedRequestContext context, ProjectRef project, String query) {
         return searchMembers(context, project, query, ProjectAction.VERIFY_DEFECT);
     }
+    @Override public ProjectMemberChoices searchMembersForRequirementAcceptance(TrustedRequestContext context, ProjectRef project, String query) { return searchMembers(context, project, query, ProjectAction.EDIT_REQUIREMENT); }
     @Override public ProjectMemberChoices searchMembersForTesting(TrustedRequestContext context, ProjectRef project, String query) { return searchMembers(context, project, query, ProjectAction.EXECUTE_TESTS); }
     private ProjectMemberChoices searchMembers(TrustedRequestContext context, ProjectRef project, String query, ProjectAction purpose) {
         access.requireAccess(context, project, ProjectAction.VIEW);

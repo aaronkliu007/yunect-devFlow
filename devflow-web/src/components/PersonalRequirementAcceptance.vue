@@ -1,0 +1,17 @@
+<script setup lang="ts">
+import {computed,ref,watch} from 'vue'
+import {WorkflowError,workflowRequest} from '../api/workflow'
+import type {ProjectSelection} from '../types'
+type Requirement={id:string;version:number;title:string}
+type Entry={project:Pick<ProjectSelection,'tenant'|'project'|'name'>;requirement:Requirement}
+type Result={items:{project:{project:{tenantId:{value:string};localId:string};name:string};requirement:Requirement}[];incomplete:boolean}
+const props=defineProps<{accessToken:string;active:boolean;opening?:boolean}>()
+const emit=defineEmits<{'session-expired':[];open:[entry:Entry]}>()
+const entries=ref<Entry[]|null>(null),loading=ref(false),incomplete=ref(false),error=ref(''),limit=ref(50);let generation=0
+const shown=computed(()=>entries.value?.slice(0,limit.value) ?? [])
+async function load():Promise<void>{if(!props.active || !props.accessToken)return;const current=++generation;entries.value=null;loading.value=true;error.value='';incomplete.value=false;limit.value=50;try{const result=await workflowRequest<Result>(props.accessToken,'/api/v1/my/requirement-acceptances');if(current===generation){entries.value=result.items.map(row=>({project:{tenant:row.project.project.tenantId.value,project:row.project.project.localId,name:row.project.name},requirement:row.requirement}));incomplete.value=result.incomplete}}catch(e){if(current===generation){if(e instanceof WorkflowError && e.status===401)emit('session-expired');else error.value=e instanceof Error?e.message:'需求验收待办暂不可用。'}}finally{if(current===generation)loading.value=false}}
+function invalidateProject(tenant:string,project:string):void{generation++;loading.value=false;entries.value=entries.value?.filter(item=>item.project.tenant!==tenant || item.project.project!==project) ?? null;incomplete.value=true}
+defineExpose({load,invalidateProject})
+watch(()=>[props.active,props.accessToken],()=>{generation++;entries.value=null;error.value='';loading.value=false;if(props.active && props.accessToken)void load()},{immediate:true})
+</script>
+<template><section class="content-panel personal-list" aria-label="我的需求验收"><div class="section-heading"><h2>我的需求验收</h2><button class="button button-secondary" :disabled="loading" @click="load">刷新</button></div><p v-if="loading" role="status">正在汇总需求验收…</p><p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="incomplete" class="workspace-alert" role="status">部分项目未能汇总，当前结果可能不完整。</p><p v-if="entries && !entries.length && !incomplete">暂无待验收需求。</p><div v-if="entries?.length" class="personal-table-wrap"><table class="personal-table portfolio-table" aria-label="待验收需求"><thead><tr><th scope="col">需求</th><th scope="col">项目</th><th scope="col">版本</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="entry in shown" :key="JSON.stringify([entry.project.tenant,entry.project.project,entry.requirement.id])"><td><strong :title="entry.requirement.title">{{ entry.requirement.title }}</strong></td><td :title="entry.project.name">{{ entry.project.name }}</td><td>第 {{ entry.requirement.version }} 版</td><td><button class="button button-secondary" :disabled="opening" :aria-label="`验收 ${entry.requirement.title}`" @click="emit('open',entry)">处理</button></td></tr></tbody></table></div><button v-if="entries && shown.length<entries.length" class="button button-secondary" @click="limit+=50">显示更多</button></section></template>

@@ -11,6 +11,7 @@ public interface ProjectDirectoryPort {
     ProjectPage listPage(TrustedRequestContext context, TenantId tenant, String after, int limit);
     ProjectMemberChoices searchMembers(TrustedRequestContext context, ProjectRef project, String query);
     default ProjectMemberChoices searchMembersForVerification(TrustedRequestContext context, ProjectRef project, String query) { return new ProjectMemberChoices(List.of(), true); }
+    default ProjectMemberChoices searchMembersForRequirementAcceptance(TrustedRequestContext context, ProjectRef project, String query) { return new ProjectMemberChoices(List.of(), true); }
     default ProjectMemberChoices searchMembersForTesting(TrustedRequestContext context, ProjectRef project, String query) { return new ProjectMemberChoices(List.of(), true); }
     ProjectMemberPermissions memberPermissions(TrustedRequestContext context, ProjectRef project, SubjectRef target);
     ProjectMemberPermissions replacePermissions(TrustedRequestContext context, ProjectRef project, SubjectRef target, Set<ProjectAction> permissions, long expectedRevision);

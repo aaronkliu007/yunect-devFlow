@@ -33,6 +33,7 @@ import com.yunect.devflow.ai.internal.AiRunService;
 import com.yunect.devflow.ai.internal.AiSchemaMigrator;
 import com.yunect.devflow.ai.internal.JdbcAiRunStore;
 import com.yunect.devflow.project.api.ProjectAccessPort;
+import com.yunect.devflow.project.api.ProjectSubjectEligibilityPort;
 import com.yunect.devflow.ai.api.SourceAccessPort;
 import com.yunect.devflow.ai.api.SourceContent;
 import com.yunect.devflow.ai.api.SourceContentPort;
@@ -79,7 +80,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("work-item-api"); capabilities.add("work-item-estimate"); capabilities.add("defect-verification"); capabilities.add("work-item-hierarchy"); }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("project-directory");capabilities.add("project-versions");}
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("personal-portfolio"); capabilities.add("personal-portfolio-server"); }
-        if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) { capabilities.add("requirement-api"); capabilities.add("requirement-hierarchy"); capabilities.add("requirement-lifecycle"); capabilities.add("requirement-acceptance-criteria"); }
+        if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) { capabilities.add("requirement-api"); capabilities.add("requirement-hierarchy"); capabilities.add("requirement-lifecycle"); capabilities.add("requirement-acceptance-criteria"); capabilities.add("requirement-acceptance-owner"); }
         if (environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false)) { capabilities.add("design-artifact-api"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-design-reviews"); }
         if (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false)) capabilities.add("requirement-attachments");
         if (environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("time-entry-api");
@@ -87,6 +88,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("personal-time-portfolio");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("requirement-work-item-link");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("requirement-target-version");capabilities.add("requirement-version-references");}
+        if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-requirement-acceptance");
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("work-item-target-version");capabilities.add("work-item-version-references");}
         return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), capabilities);
     }
@@ -200,6 +202,9 @@ public class DevFlowCoreConfiguration {
     @Bean
     @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
     com.yunect.devflow.requirement.internal.RequirementCriteriaService requirementCriteria(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements){return new com.yunect.devflow.requirement.internal.RequirementCriteriaService(dataSource,access,requirements);}
+    @Bean
+    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
+    com.yunect.devflow.requirement.internal.RequirementAcceptanceOwnerService requirementAcceptanceOwners(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements,ObjectProvider<ProjectSubjectEligibilityPort> eligibility){return new com.yunect.devflow.requirement.internal.RequirementAcceptanceOwnerService(dataSource,access,requirements,eligibility.getIfAvailable(() -> (subject, project) -> false));}
     @Bean
     @ConditionalOnExpression("'${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
     com.yunect.devflow.workitem.internal.WorkItemTargetVersionService workItemTargetVersions(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService items,com.yunect.devflow.project.api.ProjectReleaseVersionReadPort versions){return new com.yunect.devflow.workitem.internal.WorkItemTargetVersionService(dataSource,access,items,versions);}
