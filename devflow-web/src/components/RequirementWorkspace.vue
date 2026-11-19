@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import type { ProjectSelection } from '../types'
 import ManualDecomposition from './ManualDecomposition.vue'
 
 const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean; compact?: boolean; active?: boolean }>()
 const createOpen = ref(false)
+const detail = ref<Requirement | null>(null)
+let detailOpener: HTMLElement | null = null
 const emit = defineEmits<{ 'session-expired': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }] }>()
 type Requirement = { id: string; version: number; title: string; description: string }
 const tenant = ref(''); const project = ref(''); const title = ref(''); const description = ref('')
@@ -23,7 +25,7 @@ const canDecompose = computed(() => !!props.manualDecompositionEnabled && (!prop
 const dirty = computed(() => !!requestId.value || !!editing.value || !!decomposing.value || !!title.value.trim() || !!description.value.trim())
 const changed = computed(() => !!editing.value && (title.value !== editing.value.title || description.value !== editing.value.description))
 defineExpose({ canSwitchProject: () => !busy.value && !dirty.value })
-watch([tenant, project], () => { items.value = null; versions.value = null })
+watch([tenant, project], () => { items.value = null; versions.value = null; detail.value = null; detailOpener = null })
 watch([title, description], () => { previewing.value = false })
 watch(() => props.selection, value => {
   if (!value) return
@@ -45,7 +47,7 @@ async function load(): Promise<void> {
   try { items.value = await workflowRequest<Requirement[]>(props.accessToken, path.value) } catch (cause) { failed(cause) } finally { busy.value = false }
 }
 let automaticAttempt = ''
-watch(() => props.accessToken, () => { items.value = null; versions.value = null; automaticAttempt = '' })
+watch(() => props.accessToken, () => { items.value = null; versions.value = null; detail.value = null; detailOpener = null; automaticAttempt = '' })
 async function loadOnEntry(): Promise<void> {
   if (!props.active || !props.selection || !canQuery.value || items.value || dirty.value) return
   const requestPath = path.value; const token = props.accessToken
@@ -103,6 +105,31 @@ async function showVersions(item: Requirement): Promise<void> {
   busy.value = true; error.value = ''; notice.value = ''
   try { versions.value = await workflowRequest<Requirement[]>(props.accessToken, `${path.value}/${encodeURIComponent(item.id)}/versions`) } catch (cause) { failed(cause) } finally { busy.value = false }
 }
+async function showDetail(item: Requirement, opener: HTMLElement): Promise<void> {
+  if (!canQuery.value || dirty.value) return
+  const token = props.accessToken; const requestPath = path.value
+  busy.value = true; error.value = ''
+  try {
+    const result = await workflowRequest<Requirement>(token, `${requestPath}/${encodeURIComponent(item.id)}/versions/${item.version}`)
+    if (props.accessToken !== token || path.value !== requestPath) return
+    detailOpener = opener; detail.value = result
+    await nextTick(); document.querySelector<HTMLButtonElement>('.requirement-detail .detail-close')?.focus()
+  } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) }
+  finally { busy.value = false }
+}
+function closeDetail(): void {
+  detail.value = null
+  const opener = detailOpener; detailOpener = null
+  if (opener?.isConnected) void nextTick(() => opener.focus())
+}
+function trapDetailFocus(event: KeyboardEvent): void {
+  const panel = (event.currentTarget as HTMLElement).querySelector<HTMLElement>('.requirement-detail')
+  const controls = panel?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')
+  if (!controls?.length) { event.preventDefault(); return }
+  const first = controls[0]!; const last = controls[controls.length - 1]!
+  if (event.shiftKey && (document.activeElement === first || !panel?.contains(document.activeElement))) { event.preventDefault(); last.focus() }
+  else if (!event.shiftKey && (document.activeElement === last || !panel?.contains(document.activeElement))) { event.preventDefault(); first.focus() }
+}
 </script>
 
 <template>
@@ -120,8 +147,14 @@ async function showVersions(item: Requirement): Promise<void> {
         <p v-if="requestId" class="workspace-meta">创建结果尚未确认，请重试核对。</p>
         <div v-if="latest" class="workspace-history"><p>最新需求（第 {{ latest.version }} 版）</p><p>{{ latest.title }}</p><p>{{ latest.description }}</p><p>你未修改的字段会采用最新值；双方都修改的字段保留你的草稿，保存时会覆盖最新值，请先核对。</p><button class="button button-secondary" type="button" :disabled="busy" @click="rebase">基于最新版本继续编辑</button></div>
       </div>
-      <div v-if="items" class="workspace-history" :class="{ 'record-list': compact }" :role="compact ? 'table' : undefined" :aria-label="compact ? '项目需求' : undefined"><p v-if="!compact">项目需求（最多 100 条）</p><div v-if="compact" class="record-head record-requirement" role="row"><span role="columnheader">需求</span><span role="columnheader">版本</span><span role="columnheader">操作</span></div><p v-if="!items.length">当前项目暂无需求。</p><ul v-else :role="compact ? 'rowgroup' : undefined"><li v-for="item in items" :key="item.id" :class="{ 'record-summary record-requirement': compact }" :role="compact ? 'row' : undefined"><span :role="compact ? 'cell' : undefined" class="record-title"><strong :title="item.title">{{ item.title }}</strong></span><span :role="compact ? 'cell' : undefined">第 {{ item.version }} 版</span><div class="record-actions" :role="compact ? 'cell' : undefined"><button v-if="canEdit" class="button button-secondary" type="button" :disabled="busy || !!decomposing" :aria-label="`编辑 ${item.title}`" @click="edit(item)">编辑</button><button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!decomposing" :aria-label="`查看版本 ${item.title}`" @click="showVersions(item)">查看版本</button><button v-if="canDecompose" class="button button-secondary" type="button" :disabled="busy || dirty" :aria-label="`分解任务 ${item.title}`" @click="decomposing = item">分解任务</button></div></li></ul><p v-if="compact && items.length === 100" class="workspace-meta">当前最多显示 100 条需求。</p></div>
+      <div v-if="items" class="workspace-history" :class="{ 'record-list': compact }" :role="compact ? 'table' : undefined" :aria-label="compact ? '项目需求' : undefined"><p v-if="!compact">项目需求（最多 100 条）</p><div v-if="compact" class="record-head record-requirement" role="row"><span role="columnheader">需求</span><span role="columnheader">版本</span><span role="columnheader">操作</span></div><p v-if="!items.length">当前项目暂无需求。</p><ul v-else :role="compact ? 'rowgroup' : undefined"><li v-for="item in items" :key="item.id" :class="{ 'record-summary record-requirement': compact }" :role="compact ? 'row' : undefined"><span :role="compact ? 'cell' : undefined" class="record-title"><button v-if="compact" class="record-title-button" type="button" :disabled="busy || dirty" :aria-label="`查看详情 ${item.title}`" :title="item.title" @click="showDetail(item, $event.currentTarget as HTMLElement)">{{ item.title }}</button><strong v-else :title="item.title">{{ item.title }}</strong></span><span :role="compact ? 'cell' : undefined">第 {{ item.version }} 版</span><div class="record-actions" :role="compact ? 'cell' : undefined"><button v-if="canEdit" class="button button-secondary" type="button" :disabled="busy || !!decomposing" :aria-label="`编辑 ${item.title}`" @click="edit(item)">编辑</button><button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!decomposing" :aria-label="`查看版本 ${item.title}`" @click="showVersions(item)">查看版本</button><button v-if="canDecompose" class="button button-secondary" type="button" :disabled="busy || dirty" :aria-label="`分解任务 ${item.title}`" @click="decomposing = item">分解任务</button></div></li></ul><p v-if="compact && items.length === 100" class="workspace-meta">当前最多显示 100 条需求。</p></div>
       <ManualDecomposition v-if="decomposing" :access-token="accessToken" :tenant="tenant" :project="project" :requirement="decomposing" @close="decomposing = null" @session-expired="emit('session-expired')" @tasks-may-have-changed="emit('tasks-may-have-changed', $event)" />
+      <div v-if="detail" class="detail-overlay" @keydown.esc.stop.prevent="closeDetail" @keydown.tab="trapDetailFocus">
+        <section class="workspace-form detail-panel requirement-detail" role="dialog" aria-modal="true" :aria-label="detail.title">
+          <div class="detail-panel-header"><div><span class="workspace-meta">需求 · 第 {{ detail.version }} 版</span><h2>{{ detail.title }}</h2></div><button class="detail-close" type="button" aria-label="关闭需求详情" @click="closeDetail">×</button></div>
+          <div><strong>需求描述</strong><p class="requirement-detail-description">{{ detail.description || '暂无描述' }}</p></div>
+        </section>
+      </div>
       <div v-if="versions" class="workspace-history"><p>需求版本</p><ul><li v-for="version in versions" :key="version.version"><span><strong>第 {{ version.version }} 版 · {{ version.title }}</strong><br />{{ version.description }}</span></li></ul></div>
     </div>
     <div v-if="recoveredDraft" class="workspace-form"><p>登录已过期，未保存内容仅留在当前页面，请先复制保存。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存需求草稿" readonly rows="6" /></label><button class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button></div>

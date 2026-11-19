@@ -20,6 +20,46 @@ it('loads the current project on entry without displaying a previous identity re
   expect(screen.queryByText('旧账号需求')).not.toBeInTheDocument()
 })
 
+it('opens a requirement detail through the authorized version endpoint for read-only users', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: 'r1', version: 3, title: '身份核验', description: '验收条件' }
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok(item))
+  vi.stubGlobal('fetch', fetchMock)
+  render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW'] }, compact: true, active: true } })
+  const opener = await screen.findByRole('button', { name: '查看详情 身份核验' })
+  await fireEvent.click(opener)
+  expect(await screen.findByRole('dialog', { name: '身份核验' })).toHaveTextContent('验收条件')
+  expect(fetchMock.mock.calls[1]?.[0]).toContain('/requirements/r1/versions/3')
+  expect(screen.queryByRole('button', { name: '编辑 身份核验' })).not.toBeInTheDocument()
+  await fireEvent.click(screen.getByRole('button', { name: '关闭需求详情' }))
+  expect(opener).toHaveFocus()
+})
+
+it('does not reveal an old identity detail after a session changes', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: 'r1', version: 3, title: '身份核验', description: '旧资料' }
+  let finish!: (value: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve })
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok([item])).mockReturnValueOnce(delayed).mockResolvedValueOnce(ok([item]))
+  vi.stubGlobal('fetch', fetchMock)
+  const view = render(RequirementWorkspace, { props: { accessToken: 'old', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 身份核验' }))
+  await view.rerender({ accessToken: 'new' })
+  finish(ok(item))
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+it('does not open requirement details after access is denied', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: 'r1', version: 1, title: '身份核验', description: '内容' }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ message: '无权限' }) }))
+  render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 身份核验' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(screen.queryByRole('button', { name: '查看详情 身份核验' })).not.toBeInTheDocument()
+})
+
 it('previews the original and edited requirement before confirming a versioned update', async () => {
   const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const original = { id: 'r1', version: 3, title: '身份核验', description: '原始条件' }
