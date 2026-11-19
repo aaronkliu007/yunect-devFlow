@@ -10,3 +10,5 @@ export interface ApiResponse<T> {
   message?: string
 }
 export interface ProjectSelection { tenant: string; project: string; name: string; permissions?: string[] }
+export interface PersonalTimeEntry { id: string; workItemId: { value: string }; workDate: string; hours: number; activity: string; description: string; version: number; voided: boolean }
+export interface PersonalTimeEdit { entry: PersonalTimeEntry; mode: 'correct' | 'void' }

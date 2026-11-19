@@ -25,6 +25,27 @@ it('does not claim an empty result is complete when some projects fail', async (
   expect(screen.queryByText('该时间范围没有工时记录。')).not.toBeInTheDocument()
 })
 
+it('opens the exact active entry for correction or voiding', async () => {
+  const project = { project: { tenantId: { value: 'a' }, localId: 'p' }, name: '交付项目' }
+  const entry = { id: 'e1', workItemId: { value: 'i1' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '接口', version: 3, voided: false }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, result: { items: [{ project, entry }], incomplete: false } }) }))
+  const view = render(PersonalTime, { props: { accessToken: 'token', active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '更正工时 e1' }))
+  expect(view.emitted('open')?.[0]).toEqual([{ id: entry.workItemId, project: { tenant: 'a', project: 'p', name: '交付项目' }, timeEdit: { entry, mode: 'correct' } }])
+  await fireEvent.click(screen.getByRole('button', { name: '作废工时 e1' }))
+  expect(view.emitted('open')?.[1]).toEqual([{ id: entry.workItemId, project: { tenant: 'a', project: 'p', name: '交付项目' }, timeEdit: { entry, mode: 'void' } }])
+})
+
+it('hides editing actions when the time editing capability is unavailable', async () => {
+  const project = { project: { tenantId: { value: 'a' }, localId: 'p' }, name: '项目' }
+  const entry = { id: 'e', workItemId: { value: 'i' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '', version: 1, voided: false }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, result: { items: [{ project, entry }], incomplete: false } }) }))
+  render(PersonalTime, { props: { accessToken: 'token', active: true, canEdit: false } })
+  expect(await screen.findByRole('button', { name: '查看工作项 i' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: '更正工时 e' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '作废工时 e' })).not.toBeInTheDocument()
+})
+
 it('clears previous records when access is denied and ignores a previous identity response', async () => {
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
   const project = { project: { tenantId: { value: 'a' }, localId: 'p' }, name: '项目' }

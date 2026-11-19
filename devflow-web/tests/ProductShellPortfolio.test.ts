@@ -2,6 +2,50 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import ProductShell from '../src/components/ProductShell.vue'
 afterEach(() => { vi.unstubAllGlobals(); history.replaceState(null, '', location.pathname) })
+it('checks time permission and opens the selected entry for correction', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const project = { project: { tenantId: { value: 't' }, localId: 'p' }, name: '项目' }
+  const entry = { id: 'e', workItemId: { value: 'i' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '接口', version: 3, voided: false }
+  const item = { id: { value: 'i' }, title: '工时对应任务', status: 'TODO', type: 'TASK', version: 1 }
+  const mock = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/api/v1/my/time-entries') return ok({ items: [{ project, entry }], incomplete: false })
+    if (path === '/api/v1/my/work-items') return ok({ items: [], incomplete: false })
+    if (path.endsWith('/my-permissions')) return ok(['VIEW', 'LOG_TIME'])
+    if (path.endsWith('/work-items/i')) return ok(item)
+    if (path.endsWith('/work-items/i/details')) return ok({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } })
+    if (path.endsWith('/time-entries/e') && init?.method === 'PUT') return ok({ ...entry, hours: 3, version: 4 })
+    throw new Error(`unexpected ${path}`)
+  })
+  vi.stubGlobal('fetch', mock)
+  render(ProductShell, { props: { productVersion: 'test', modules: ['project', 'work-item'], capabilities: ['project-directory', 'work-item-api', 'personal-portfolio', 'personal-portfolio-server', 'personal-time-portfolio', 'time-entry-api'], projectName: '', projectIdentifier: '', accessToken: 'token' } })
+  await fireEvent.click(screen.getByRole('link', { name: '我的工时' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '更正工时 e' }))
+  expect(await screen.findByLabelText('更正后小时')).toHaveValue(2)
+  await fireEvent.update(screen.getByLabelText('更正后小时'), '3')
+  await fireEvent.update(screen.getByLabelText('更正原因'), '补记')
+  await fireEvent.click(screen.getByRole('button', { name: '保存更正' }))
+  expect(await screen.findByText('工时已更正。')).toBeVisible()
+  const mutation = mock.mock.calls.find(call => call[0].endsWith('/time-entries/e'))
+  expect(JSON.parse(String(mutation?.[1]?.body))).toMatchObject({ expectedVersion: 3, hours: 3, reason: '补记' })
+})
+it('does not open an editor if the time permission has been revoked', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const project = { project: { tenantId: { value: 't' }, localId: 'p' }, name: '项目' }
+  const entry = { id: 'e', workItemId: { value: 'i' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '', version: 3, voided: false }
+  const mock = vi.fn(async (path: string) => {
+    if (path === '/api/v1/my/time-entries') return ok({ items: [{ project, entry }], incomplete: false })
+    if (path === '/api/v1/my/work-items') return ok({ items: [], incomplete: false })
+    if (path.endsWith('/my-permissions')) return ok(['VIEW'])
+    throw new Error(`unexpected ${path}`)
+  })
+  vi.stubGlobal('fetch', mock)
+  render(ProductShell, { props: { productVersion: 'test', modules: ['project', 'work-item'], capabilities: ['project-directory', 'work-item-api', 'personal-portfolio', 'personal-portfolio-server', 'personal-time-portfolio', 'time-entry-api'], projectName: '', projectIdentifier: '', accessToken: 'token' } })
+  await fireEvent.click(screen.getByRole('link', { name: '我的工时' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '作废工时 e' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('没有更正或作废工时的权限')
+  expect(location.hash).toBe('#/my-time')
+  expect(mock.mock.calls.some(call => call[0].includes('/work-items/i'))).toBe(false)
+})
 it('opens a work item from personal time after checking project permission', async () => {
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
   const project = { project: { tenantId: { value: 't' }, localId: 'p' }, name: '项目' }

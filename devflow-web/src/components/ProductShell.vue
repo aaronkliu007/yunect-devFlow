@@ -9,7 +9,7 @@ import PersonalPortfolio from './PersonalPortfolio.vue'
 import PersonalTime from './PersonalTime.vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import type { PortfolioItem } from '../api/personalPortfolio'
-import type { ProjectSelection } from '../types'
+import type { PersonalTimeEdit, ProjectSelection } from '../types'
 interface Props { productVersion: string; modules: string[]; projectName: string; projectIdentifier: string; accessToken?: string; capabilities?: string[] }
 type Route = 'my-work' | 'my-time' | 'projects' | 'requirements' | 'work-items' | 'ai'
 const props = defineProps<Props>()
@@ -57,7 +57,7 @@ async function openRequirementWorkItem(id: string): Promise<void> {
   else scopeError.value = '工作项未能打开，请检查项目权限后重试。'
 }
 const portfolioOpening = ref(false)
-async function openPortfolioItem(item: Pick<PortfolioItem, 'id' | 'project'>): Promise<void> {
+async function openPortfolioItem(item: Pick<PortfolioItem, 'id' | 'project'> & { timeEdit?: PersonalTimeEdit }): Promise<void> {
   if (portfolioOpening.value) return
   if (!canSwitchProject()) { scopeError.value = '当前内容尚未保存，请先处理后再切换项目。'; return }
   const token = props.accessToken ?? ''; const previousProject = selectedProject.value
@@ -67,10 +67,11 @@ async function openPortfolioItem(item: Pick<PortfolioItem, 'id' | 'project'>): P
     const permissions = await workflowRequest<string[]>(token, path)
     if (props.accessToken !== token || selectedProject.value !== previousProject) return
     if (!permissions.includes('VIEW')) throw new WorkflowError(403)
+    if (item.timeEdit && !permissions.includes('LOG_TIME')) { scopeError.value = '当前没有更正或作废工时的权限。'; return }
     if (!canSwitchProject()) { scopeError.value = '当前内容尚未保存，请先处理后再切换项目。'; return }
     selectedProject.value = { ...item.project, permissions }
     await nextTick()
-    const opened = await workItemWorkspace.value?.openAssigned(item.id.value)
+    const opened = await workItemWorkspace.value?.openAssigned(item.id.value, item.timeEdit)
     if (props.accessToken !== token) return
     if (opened) navigate('work-items')
     else if (workItemWorkspace.value?.wasOpenDenied()) {
@@ -115,7 +116,7 @@ async function openPortfolioItem(item: Pick<PortfolioItem, 'id' | 'project'>): P
         <p v-if="scopeError" class="workspace-alert" role="alert">{{ scopeError }}</p>
         <PersonalPortfolio v-if="hasPortfolio" v-show="route === 'my-work'" ref="personalPortfolio" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" :server-aggregation="capabilities.has('personal-portfolio-server')" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
         <PersonalWork v-else v-show="route === 'my-work'" :enabled="hasWorkItemApi" :can-choose-project="hasProjectApi" :access-token="accessToken ?? ''" :selection="selectedProject" @choose-project="navigate('projects')" @open="openAssigned" @session-expired="emit('session-expired')" @scope-denied="clearRevokedProject" />
-        <PersonalTime v-if="hasPersonalTime" v-show="route === 'my-time'" ref="personalTime" :access-token="accessToken ?? ''" :active="route === 'my-time'" :opening="portfolioOpening" :can-open="hasWorkItemApi" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
+        <PersonalTime v-if="hasPersonalTime" v-show="route === 'my-time'" ref="personalTime" :access-token="accessToken ?? ''" :active="route === 'my-time'" :opening="portfolioOpening" :can-open="hasWorkItemApi" :can-edit="capabilities.has('time-entry-api')" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
         <ProjectWorkspace v-if="hasProjectApi" v-show="route === 'projects'" :key="scopeEpoch" :access-token="accessToken ?? ''" :allow-selection="canSwitchProject" :active="route === 'projects'" discover-tenants @select="selectProject" @session-expired="emit('session-expired')" />
         <RequirementWorkspace v-if="hasRequirementApi" v-show="route === 'requirements' && !!selectedProject" :key="scopeEpoch" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :manual-decomposition-enabled="hasWorkItemApi && capabilities.has('requirement-work-item-link')" :active="route === 'requirements' && !!selectedProject" compact @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @tasks-may-have-changed="workItemWorkspace?.notifyExternalTasks($event)" @open-work-item="openRequirementWorkItem" />
         <WorkItemWorkspace v-if="hasWorkItemApi" v-show="route === 'work-items' && !!selectedProject" :key="scopeEpoch" ref="workItemWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :requirement-links-enabled="capabilities.has('requirement-work-item-link')" :time-enabled="capabilities.has('time-entry-api')" :active="route === 'work-items' && !!selectedProject" compact @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" />

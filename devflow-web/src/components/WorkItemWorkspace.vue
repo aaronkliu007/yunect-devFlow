@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
-import type { ProjectSelection } from '../types'
+import type { PersonalTimeEdit, ProjectSelection } from '../types'
 import TimeEntryPanel from './TimeEntryPanel.vue'
 import { formatRecoveryDraft } from '../formatRecoveryDraft'
 
@@ -76,6 +76,7 @@ const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && 
 const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
 const timeItem = ref<Item | null>(null); const projectTimeOpen = ref(false); const timeDirty = ref(false); const timeDraft = ref<string | null>(null)
+const initialTimeEdit = ref<PersonalTimeEdit | null>(null)
 const filteredItems = computed(() => items.value?.filter(item => typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value) ?? [])
 const externalTasksChanged = ref(false)
 let lastOpenDenied = false
@@ -87,7 +88,7 @@ function notifyExternalTasks(scope: { tenant: string; project: string }): void {
   }
 }
 function canSwitchProject(): boolean { return !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !blockingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value && !timeDirty.value }
-async function openAssigned(id: string): Promise<boolean> {
+async function openAssigned(id: string, timeEdit?: PersonalTimeEdit): Promise<boolean> {
   lastOpenDenied = false
   if (!canSwitchProject()) { error.value = '当前内容尚未保存，请先处理后再打开工作项。'; return false }
   if (!canQuery.value || !id) return false
@@ -100,7 +101,10 @@ async function openAssigned(id: string): Promise<boolean> {
     appliedFilter.value = 'ALL'; appliedCriteria.value = { type: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '' }
     items.value = [item]; itemCursor.value = null; detailsId.value = null
     busy.value = false; await openDetails(item)
-    if (detailsId.value === id) { notice.value = `正在查看这条工作项；选择“${props.compact ? '刷新列表' : '查看工作项'}”可返回项目列表。`; return true }
+    if (detailsId.value === id) {
+      if (timeEdit && props.timeEnabled && timeEdit.entry.workItemId.value === id && props.selection?.permissions?.includes('LOG_TIME')) { initialTimeEdit.value = timeEdit; timeItem.value = item }
+      notice.value = `正在查看这条工作项；选择“${props.compact ? '刷新列表' : '查看工作项'}”可返回项目列表。`; return true
+    }
     return false
   } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause); return false } finally { busy.value = false }
 }
@@ -442,7 +446,7 @@ async function openDetails(item: Item, opener?: HTMLElement): Promise<void> {
   if (!canQuery.value || requestId.value || assigningId.value || linkingId.value) return
   if (detailsDirty.value || planDirty.value || timeDirty.value) { error.value = '请先保存或放弃当前修改。'; return }
   if (detailsId.value === item.id.value) { closeDetails(); return }
-  timeItem.value = null; projectTimeOpen.value = false
+  timeItem.value = null; initialTimeEdit.value = null; projectTimeOpen.value = false
   detailOpener = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
   const token = props.accessToken; const requestPath = path.value
   busy.value = true; error.value = ''; notice.value = ''
@@ -636,7 +640,7 @@ async function showPlanHistory(item: Item): Promise<void> {
           <p v-if="compact && notice" class="workspace-meta" role="status">{{ notice }}</p>
           <p v-if="compact && detailsDirty" class="workspace-meta">保存或放弃修改后可关闭。</p><p v-if="compact && error" class="workspace-alert" role="alert">{{ error }}</p>
           <div v-if="compact && recoveredDraft" class="workspace-form"><p>访问状态发生变化，请先复制保存未提交的内容。</p><label>未保存草稿<textarea :value="formatRecoveryDraft(recoveredDraft)" aria-label="未保存草稿" readonly rows="6" /></label><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('login-requested')">重新登录</button><button v-else class="button button-secondary" type="button" @click="recoveredDraft = ''">清除本地草稿</button></div>
-          <TimeEntryPanel v-if="compact && timeEnabled && timeItem?.id.value === item.id.value" :key="timeItem.id.value" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="timeItem.id.value" :title="timeItem.title" :can-log="!selection?.permissions || selection.permissions.includes('LOG_TIME')" :can-manage="!!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :can-manage-records="!!selection?.permissions?.includes('MANAGE_PROJECT_TIME')" compact @dirty-change="timeDirty = $event" @draft-change="timeDraft = $event" @close="timeItem = null" @session-expired="emit('session-expired')" />
+          <TimeEntryPanel v-if="compact && timeEnabled && timeItem?.id.value === item.id.value" :key="timeItem.id.value" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="timeItem.id.value" :title="timeItem.title" :can-log="!selection?.permissions || selection.permissions.includes('LOG_TIME')" :can-manage="!!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :can-manage-records="!!selection?.permissions?.includes('MANAGE_PROJECT_TIME')" :initial-edit="initialTimeEdit" compact @dirty-change="timeDirty = $event" @draft-change="timeDraft = $event" @close="timeItem = null; initialTimeEdit = null" @session-expired="emit('session-expired')" />
           <label>工作说明<textarea v-model="editDetails.description" aria-label="工作说明" :disabled="busy || !canUpdate || planDirty" rows="3" /></label>
           <template v-if="item.type === 'DEFECT'"><label>复现步骤<textarea v-model="editDetails.reproduction" aria-label="复现步骤" :disabled="busy || !canUpdate || planDirty" rows="3" /></label><label>期望结果<textarea v-model="editDetails.expected" aria-label="期望结果" :disabled="busy || !canUpdate || planDirty" rows="2" /></label><label>实际结果<textarea v-model="editDetails.actual" aria-label="实际结果" :disabled="busy || !canUpdate || planDirty" rows="2" /></label></template>
           <div class="review-actions"><button v-if="canUpdate" class="button button-primary" type="button" :disabled="busy || !detailsDirty || planDirty || detailConflict || reauthenticationRequired" @click="saveDetails(item)">保存详情</button><button v-if="detailsDirty" class="button button-secondary" type="button" :disabled="busy" @click="editDetails = originalDetails ? { ...originalDetails } : null">放弃详情修改</button><button class="button button-secondary" type="button" :disabled="busy || detailsDirty" @click="showDetailHistory(item)">查看详情记录</button><button v-if="detailConflict" class="button button-secondary" type="button" :disabled="busy" @click="loadLatestDetails(item)">查看最新详情</button></div>

@@ -1,6 +1,18 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import TimeEntryPanel from '../src/components/TimeEntryPanel.vue'
+
+it('voids the preselected personal entry with its original version and reason', async () => {
+  const entry = { id: 'e1', workItemId: { value: 'item-1' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '开发', version: 4, voided: false }
+  const mock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, result: { ...entry, version: 5, voided: true } }) })
+  vi.stubGlobal('fetch', mock)
+  render(TimeEntryPanel, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'item-1', title: '开发', canLog: true, initialEdit: { entry, mode: 'void' } } })
+  await fireEvent.update(screen.getByLabelText('作废原因'), '重复登记')
+  await fireEvent.click(screen.getByRole('button', { name: '确认作废' }))
+  expect(await screen.findByText('工时已作废。')).toBeVisible()
+  expect(String(mock.mock.calls[0]?.[0])).toContain('/time-entries/e1/void')
+  expect(JSON.parse(String(mock.mock.calls[0]?.[1]?.body))).toMatchObject({ expectedVersion: 4, reason: '重复登记' })
+})
 afterEach(() => vi.unstubAllGlobals())
 afterEach(() => sessionStorage.clear())
 it('preserves an uncertain submission and retries with the same id', async () => {
