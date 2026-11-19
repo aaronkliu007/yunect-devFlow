@@ -10,9 +10,9 @@ const detail = ref<Requirement | null>(null)
 let detailOpener: HTMLElement | null = null
 const emit = defineEmits<{ 'session-expired': []; 'login-requested': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }]; 'open-work-item': [id: string] }>()
 type Requirement = { id: string; version: number; title: string; description: string }
-type LinkedItem = { item: { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'; type: 'TASK' | 'DEFECT' }; requirementVersion: number }
+type LinkedItem = { item: { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'; type: 'TASK' | 'DEFECT' }; requirementVersion: number }
 const linkedItems = ref<LinkedItem[] | null>(null); const linkedCursor = ref<string | null>(null)
-const linkedStatus: Record<LinkedItem['item']['status'], string> = { TODO: '待处理', IN_PROGRESS: '进行中', BLOCKED: '已阻塞', DONE: '已完成' }
+const linkedStatus: Record<LinkedItem['item']['status'], string> = { TODO: '待处理', IN_PROGRESS: '进行中', BLOCKED: '已阻塞', READY_FOR_TEST: '待复测', DONE: '已完成' }
 const tenant = ref(''); const project = ref(''); const title = ref(''); const description = ref('')
 const editing = ref<Requirement | null>(null); const requestId = ref<string | null>(null)
 const decomposing = ref<Requirement | null>(null)

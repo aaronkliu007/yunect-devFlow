@@ -8,4 +8,6 @@ public interface WorkItemStatusService {
     WorkItemView transition(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, WorkItemStatus next);
     WorkItemView transition(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, WorkItemStatus next, String reason);
     List<WorkItemHistoryEntry> history(TrustedRequestContext context, ProjectRef project, WorkItemId id);
+    WorkItemView verifyDefect(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, DefectVerificationResult result, String notes);
+    List<DefectVerification> defectVerifications(TrustedRequestContext context, ProjectRef project, WorkItemId id);
 }

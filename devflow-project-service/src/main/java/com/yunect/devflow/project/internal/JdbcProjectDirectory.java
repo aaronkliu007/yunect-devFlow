@@ -38,7 +38,7 @@ public final class JdbcProjectDirectory implements ProjectDirectoryPort {
                 admins.requireAdministrator(context, project.tenantId());
                 jdbc.update("INSERT INTO project_catalog VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))", project.tenantId().value(), project.localId(), title,
                         context.subject().issuer(), context.subject().subject());
-                for (var action : Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM,
+                for (var action : Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM, ProjectAction.VERIFY_DEFECT,
                         ProjectAction.EDIT_REQUIREMENT, ProjectAction.MANAGE_PROJECT, ProjectAction.LOG_TIME, ProjectAction.VIEW_PROJECT_TIME, ProjectAction.MANAGE_PROJECT_TIME)) jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)",
                         project.tenantId().value(), project.localId(), context.subject().issuer(), context.subject().subject(), action.name());
                 return new ProjectSummary(project, title);

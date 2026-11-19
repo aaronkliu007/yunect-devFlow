@@ -4,11 +4,11 @@ import { workflowRequest, WorkflowError } from '../api/workflow'
 import type { ProjectSelection } from '../types'
 const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; enabled: boolean; canChooseProject?: boolean }>()
 const emit = defineEmits<{ 'session-expired': []; 'scope-denied': []; 'choose-project': []; open: [id: string] }>()
-type Item = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'; type?: 'TASK' | 'DEFECT' }
+type Item = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'; type?: 'TASK' | 'DEFECT' }
 type Page = { items: Item[]; nextCursor: string | null }
 const items = ref<Item[] | null>(null); const cursor = ref<string | null>(null); const loading = ref(false); const error = ref('')
 let generation = 0
-const labels: Record<Item['status'], string> = { TODO:'待处理', IN_PROGRESS:'进行中', BLOCKED:'已阻塞', DONE:'已完成' }
+const labels: Record<Item['status'], string> = { TODO:'待处理', IN_PROGRESS:'进行中', BLOCKED:'已阻塞', READY_FOR_TEST:'待复测', DONE:'已完成' }
 async function load(more = false): Promise<void> {
   const s = props.selection; const token = props.accessToken; const current = generation
   if (!s || !token || !props.enabled || loading.value || (more && !cursor.value)) return

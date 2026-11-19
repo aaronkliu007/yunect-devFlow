@@ -123,9 +123,7 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
     @Override public WorkItemView transition(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, WorkItemStatus next, String reason) {
         Objects.requireNonNull(next); Objects.requireNonNull(id);
         if (expectedVersion < 1) throw new IllegalArgumentException("invalid version");
-        if (next == WorkItemStatus.BLOCKED && (reason == null || reason.isBlank() || reason.strip().length() > 1000)) throw new IllegalArgumentException("block reason required");
-        if (next != WorkItemStatus.BLOCKED && reason != null && !reason.isBlank()) throw new IllegalArgumentException("reason is only for blocked status");
-        String recordedReason = next == WorkItemStatus.BLOCKED ? reason.strip() : null;
+        if (reason != null && reason.strip().length() > 1000) throw new IllegalArgumentException("reason too long");
         access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
         return transactions.execute(tx -> {
             var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?",
@@ -135,6 +133,11 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
             var previous = rows.getFirst();
             if (previous.version() != expectedVersion) throw new WorkItemConflictException();
             if (!previous.status().canMoveTo(next)) throw new IllegalArgumentException("invalid transition");
+            if ((next == WorkItemStatus.READY_FOR_TEST && previous.type() != WorkItemType.DEFECT) || (previous.type() == WorkItemType.DEFECT && next == WorkItemStatus.DONE)) throw new IllegalArgumentException("invalid defect transition");
+            boolean needsReason = next == WorkItemStatus.BLOCKED || previous.status() == WorkItemStatus.READY_FOR_TEST;
+            if (needsReason && (reason == null || reason.isBlank())) throw new IllegalArgumentException("reason required");
+            if (!needsReason && reason != null && !reason.isBlank()) throw new IllegalArgumentException("unexpected reason");
+            String recordedReason = needsReason ? reason.strip() : null;
             access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
             long version = Math.addExact(expectedVersion, 1);
             int changed = jdbc.update("UPDATE work_items SET status=?,version=? WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=? AND version=?",
@@ -144,6 +147,34 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
                     id.value().toString(), version, previous.status().name(), next.name(), context.subject().issuer(), context.subject().subject(), recordedReason);
             return new WorkItemView(id, project, previous.title(), next, version, previous.assigneeIssuer(), previous.assigneeSubject(), previous.type());
         });
+    }
+    @Override public WorkItemView verifyDefect(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, DefectVerificationResult result, String notes) {
+        Objects.requireNonNull(project); Objects.requireNonNull(id); Objects.requireNonNull(result);
+        if (expectedVersion < 1 || notes == null || notes.isBlank() || notes.strip().length() > 1000) throw new IllegalArgumentException("verification notes required");
+        access.requireAccess(context, project, ProjectAction.VIEW); access.requireAccess(context, project, ProjectAction.VERIFY_DEFECT);
+        return transactions.execute(tx -> {
+            var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=? FOR UPDATE",
+                    (rs,n) -> new WorkItemView(id, project, rs.getString(1), WorkItemStatus.valueOf(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5), WorkItemType.valueOf(rs.getString(6))), project.tenantId().value(), project.localId(), id.value().toString());
+            if (rows.isEmpty()) throw new IllegalArgumentException("work item not found");
+            var item = rows.getFirst();
+            if (item.version() != expectedVersion) throw new WorkItemConflictException();
+            if (item.type() != WorkItemType.DEFECT || item.status() != WorkItemStatus.READY_FOR_TEST) throw new IllegalArgumentException("defect not ready for verification");
+            access.requireAccess(context, project, ProjectAction.VIEW); access.requireAccess(context, project, ProjectAction.VERIFY_DEFECT);
+            var next = result == DefectVerificationResult.PASS ? WorkItemStatus.DONE : WorkItemStatus.IN_PROGRESS;
+            long version = Math.addExact(expectedVersion, 1); String text = notes.strip();
+            jdbc.update("UPDATE work_items SET status=?,version=? WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?", next.name(), version, project.tenantId().value(), project.localId(), id.value().toString());
+            jdbc.update("INSERT INTO defect_verifications VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", project.tenantId().value(), project.localId(), id.value().toString(), version, result.name(), text, context.subject().issuer(), context.subject().subject());
+            jdbc.update("INSERT INTO work_item_history (tenant_id,project_id,item_id,version,old_status,new_status,actor_issuer,actor_subject,occurred_at,reason) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6),?)", project.tenantId().value(), project.localId(), id.value().toString(), version, item.status().name(), next.name(), context.subject().issuer(), context.subject().subject(), (result == DefectVerificationResult.PASS ? "复测通过" : "复测未通过"));
+            return new WorkItemView(id, project, item.title(), next, version, item.assigneeIssuer(), item.assigneeSubject(), item.type());
+        });
+    }
+    @Override public List<DefectVerification> defectVerifications(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
+        var item = get(context, project, id);
+        if (item.type() != WorkItemType.DEFECT) throw new IllegalArgumentException("not a defect");
+        var result = jdbc.query("SELECT version,result,notes,actor_issuer,actor_subject,occurred_at FROM defect_verifications WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",
+                (rs,n) -> new DefectVerification(rs.getLong(1), DefectVerificationResult.valueOf(rs.getString(2)), rs.getString(3), rs.getString(4), rs.getString(5), rs.getTimestamp(6, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), id.value().toString());
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return result;
     }
     @Override public WorkItemView assign(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, SubjectRef assignee) {
         Objects.requireNonNull(id); Objects.requireNonNull(project);

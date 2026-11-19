@@ -6,7 +6,7 @@ const labels: Record<string, string> = {
   details: '工作项详情', reproduction: '复现步骤', expected: '期望结果', actual: '实际结果',
   assignment: '负责人调整', issuer: '身份来源', subject: '账号', requirementLink: '需求关联', selection: '所选需求',
   comment: '评论', body: '评论内容', block: '阻塞', reason: '原因', itemId: '工作项编号',
-  timeEntry: '工时', estimate: '工作量估算', estimatedHours: '预计小时', workItemId: '工作项编号', date: '工作日期', workDate: '工作日期', hours: '小时', activity: '工作类型', description: '工作内容',
+  timeEntry: '工时', estimate: '工作量估算', estimatedHours: '预计小时', verification: '缺陷复测', verificationNotes: '复测说明', workItemId: '工作项编号', date: '工作日期', workDate: '工作日期', hours: '小时', activity: '工作类型', description: '工作内容',
   pending: '待核对的提交', id: '记录编号', value: '标识', correction: '工时更正', entry: '记录内容', entryId: '记录编号', mode: '操作', owner: '记录所属人', version: '版本', voided: '已作废',
 }
 

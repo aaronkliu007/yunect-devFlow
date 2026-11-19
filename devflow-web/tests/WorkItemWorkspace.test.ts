@@ -5,6 +5,49 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('hands a defect to verification and records a failed retest without closing it', async () => {
+  const item = { id: { value: 'd1' }, title: '保存失败', status: 'IN_PROGRESS', version: 2, type: 'DEFECT' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const ready = { ...item, status: 'READY_FOR_TEST', version: 3 }; const failed = { ...item, status: 'IN_PROGRESS', version: 4 }
+  const mock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 2, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond(ready)).mockResolvedValueOnce(respond(failed))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'UPDATE_WORK_ITEM', 'VERIFY_DEFECT'] }, compact: true, active: true, defectVerificationEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 保存失败' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '提交复测' }))
+  expect(await within(screen.getByRole('dialog', { name: '保存失败' })).findByText('待复测')).toBeVisible()
+  await fireEvent.update(screen.getByLabelText('复测说明'), '测试环境仍然失败')
+  expect(screen.getByRole('button', { name: '关闭详情' })).toBeDisabled()
+  await fireEvent.click(screen.getByRole('button', { name: '复测未通过' }))
+  expect(await screen.findByText('复测结果已记录。')).toBeVisible()
+  expect(JSON.parse(mock.mock.calls[2]![1].body as string)).toMatchObject({ expectedVersion: 2, status: 'READY_FOR_TEST' })
+  expect(JSON.parse(mock.mock.calls[3]![1].body as string)).toMatchObject({ expectedVersion: 3, result: 'FAIL', notes: '测试环境仍然失败' })
+})
+
+it('does not offer verification to a project member without verification permission', async () => {
+  const item = { id: { value: 'd1' }, title: '待复测缺陷', status: 'READY_FOR_TEST', version: 3, type: 'DEFECT' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 3, details: { description: '', reproduction: '', expected: '', actual: '' } })))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW'] }, compact: true, active: true, defectVerificationEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 待复测缺陷' }))
+  await screen.findByRole('button', { name: '查看复测记录' })
+  expect(screen.queryByRole('button', { name: '复测通过' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '复测未通过' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '撤回修复' })).not.toBeInTheDocument()
+})
+
+it('keeps verification notes for copying if the session expires', async () => {
+  const item = { id: { value: 'd1' }, title: '待复测缺陷', status: 'READY_FOR_TEST', version: 3, type: 'DEFECT' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 3, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce({ ok: false, status: 401 }))
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'VERIFY_DEFECT'] }, compact: true, active: true, defectVerificationEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 待复测缺陷' }))
+  await fireEvent.update(await screen.findByLabelText('复测说明'), '测试环境 A 失败')
+  await fireEvent.click(screen.getByRole('button', { name: '复测未通过' }))
+  await waitFor(() => expect(view.emitted('session-expired')).toBeTruthy())
+  await view.rerender({ accessToken: '' })
+  expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('测试环境 A 失败')
+})
+
 it('keeps the estimate draft in the work item detail and synchronizes its saved version', async () => {
   const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
   const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })

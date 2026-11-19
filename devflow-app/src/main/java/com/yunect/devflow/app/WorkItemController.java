@@ -32,7 +32,19 @@ public final class WorkItemController {
     public record DetailInput(long expectedVersion, String description, String reproduction, String expected, String actual) {}
     public record PlanInput(long expectedVersion, String title, WorkItemPriority priority, java.time.LocalDate startDate, java.time.LocalDate dueDate) {}
     public record EstimateInput(long expectedVersion, java.math.BigDecimal hours, Boolean clear) {}
+    public record VerificationInput(long expectedVersion, DefectVerificationResult result, String notes) {}
     public record CommentInput(UUID id, String body) {}
+    @PostMapping("/{id}/verification") public ApiResponse<WorkItemView> verifyDefect(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id, @RequestBody VerificationInput input) {
+        if (input.result() == null) throw new IllegalArgumentException("verification result required");
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(statuses.verifyDefect(contexts.forProject(auth, project), project, new WorkItemId(id), input.expectedVersion(), input.result(), input.notes()));
+    }
+    @GetMapping("/{id}/verification") public ApiResponse<List<DefectVerification>> defectVerifications(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(statuses.defectVerifications(contexts.forProject(auth, project), project, new WorkItemId(id)));
+    }
     @PostMapping("/{id}/comments") public ApiResponse<WorkItemComment> addComment(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID id, @RequestBody CommentInput input) {
         if (input.id() == null) throw new IllegalArgumentException("comment id required");

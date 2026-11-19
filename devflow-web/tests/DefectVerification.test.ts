@@ -1,0 +1,57 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { afterEach, expect, it, vi } from 'vitest'
+import DefectVerification from '../src/components/DefectVerification.vue'
+const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+afterEach(() => vi.unstubAllGlobals())
+
+it('records a verification outcome and notes using the current work item version', async () => {
+  const mock = vi.fn().mockResolvedValueOnce(ok({ id: { value: 'i' }, status: 'DONE', version: 3 }))
+  vi.stubGlobal('fetch', mock)
+  const view = render(DefectVerification, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'i', status: 'READY_FOR_TEST', version: 2, canVerify: true, canUpdate: false } })
+  await fireEvent.update(screen.getByLabelText('复测说明'), '测试环境 A 保存成功')
+  await fireEvent.click(screen.getByRole('button', { name: '复测通过' }))
+  expect(await screen.findByText('复测结果已记录。')).toBeVisible()
+  expect(String(mock.mock.calls[0]?.[0])).toContain('/work-items/i/verification')
+  expect(JSON.parse(mock.mock.calls[0]![1].body as string)).toEqual({ expectedVersion: 2, result: 'PASS', notes: '测试环境 A 保存成功' })
+  expect(view.emitted('changed')?.[0]).toEqual([{ id: { value: 'i' }, status: 'DONE', version: 3 }])
+})
+
+it('allows a developer to withdraw a submitted fix with a reason', async () => {
+  const mock = vi.fn().mockResolvedValueOnce(ok({ id: { value: 'i' }, status: 'IN_PROGRESS', version: 4 }))
+  vi.stubGlobal('fetch', mock)
+  render(DefectVerification, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'i', status: 'READY_FOR_TEST', version: 3, canVerify: false, canUpdate: true } })
+  await fireEvent.update(screen.getByLabelText('复测说明'), '发现修复不完整')
+  await fireEvent.click(screen.getByRole('button', { name: '撤回修复' }))
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(1))
+  expect(String(mock.mock.calls[0]?.[0])).toContain('/work-items/i/status')
+  expect(JSON.parse(mock.mock.calls[0]![1].body as string)).toEqual({ expectedVersion: 3, status: 'IN_PROGRESS', reason: '发现修复不完整' })
+})
+
+it('retains the verification notes after a version conflict', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ ok: false, status: 409 }))
+  render(DefectVerification, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'i', status: 'READY_FOR_TEST', version: 2, canVerify: true, canUpdate: false } })
+  await fireEvent.update(screen.getByLabelText('复测说明'), '仍然失败')
+  await fireEvent.click(screen.getByRole('button', { name: '复测未通过' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('已被更新')
+  expect(screen.getByLabelText('复测说明')).toHaveValue('仍然失败')
+})
+
+it('keeps a copy of notes after verification permission is revoked', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ ok: false, status: 403 }))
+  render(DefectVerification, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'i', status: 'READY_FOR_TEST', version: 2, canVerify: true, canUpdate: false } })
+  await fireEvent.update(screen.getByLabelText('复测说明'), '环境 A 验证失败')
+  await fireEvent.click(screen.getByRole('button', { name: '复测未通过' }))
+  expect((await screen.findByLabelText('未保存的复测说明') as HTMLTextAreaElement).value).toContain('环境 A 验证失败')
+  expect(screen.queryByRole('button', { name: '复测通过' })).not.toBeInTheDocument()
+})
+
+it('preserves a note when a refreshed status no longer allows verification', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ ok: false, status: 409 }).mockResolvedValueOnce(ok({ id: { value: 'i' }, status: 'IN_PROGRESS', version: 4 })))
+  const view = render(DefectVerification, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'i', status: 'READY_FOR_TEST', version: 2, canVerify: true, canUpdate: false } })
+  await fireEvent.update(screen.getByLabelText('复测说明'), '回归仍有问题')
+  await fireEvent.click(screen.getByRole('button', { name: '复测未通过' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看最新状态' }))
+  await waitFor(() => expect(view.emitted('changed')).toBeTruthy())
+  await view.rerender({ status: 'IN_PROGRESS', version: 4 })
+  expect(screen.getByLabelText('未提交的复测说明')).toHaveValue('回归仍有问题')
+})

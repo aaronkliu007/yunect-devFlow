@@ -224,6 +224,46 @@ class JdbcWorkItemServiceTest {
         assertThrows(ProjectAccessDeniedException.class, () -> service.comments(context, project, item.id()));
     }
 
+    @Test void defectVerificationRequiresExplicitPermissionAndRecordsOutcomes() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var tenant = new TenantId("verification"); var project = new ProjectRef(tenant, "p");
+        var developer = new SubjectRef("issuer", "dev", true); var tester = new SubjectRef("issuer", "qa", true);
+        var dc = new TrustedRequestContext(developer, tenant, "dev"); var qc = new TrustedRequestContext(tester, tenant, "qa");
+        access.grant(developer, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        access.grant(tester, project, Set.of(ProjectAction.VIEW, ProjectAction.VERIFY_DEFECT));
+        var service = new JdbcWorkItemService(ds, access);
+        var defect = service.create(dc, new CreateWorkItemCommand(project, "保存失败", WorkItemType.DEFECT));
+        var started = service.transition(dc, project, defect.id(), 1, WorkItemStatus.IN_PROGRESS);
+        assertThrows(IllegalArgumentException.class, () -> service.transition(dc, project, defect.id(), started.version(), WorkItemStatus.DONE));
+        var ready = service.transition(dc, project, defect.id(), started.version(), WorkItemStatus.READY_FOR_TEST);
+        assertThrows(IllegalArgumentException.class, () -> service.transition(dc, project, defect.id(), ready.version(), WorkItemStatus.IN_PROGRESS));
+        assertThrows(IllegalArgumentException.class, () -> service.transition(dc, project, defect.id(), ready.version(), WorkItemStatus.DONE));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.verifyDefect(dc, project, defect.id(), ready.version(), DefectVerificationResult.PASS, "已复测"));
+        assertThrows(IllegalArgumentException.class, () -> service.verifyDefect(qc, project, defect.id(), ready.version(), DefectVerificationResult.PASS, " "));
+        var failed = service.verifyDefect(qc, project, defect.id(), ready.version(), DefectVerificationResult.FAIL, "仍无法保存，测试环境 A");
+        assertEquals(WorkItemStatus.IN_PROGRESS, failed.status());
+        assertThrows(WorkItemConflictException.class, () -> service.verifyDefect(qc, project, defect.id(), ready.version(), DefectVerificationResult.PASS, "通过"));
+        var readyAgain = service.transition(dc, project, defect.id(), failed.version(), WorkItemStatus.READY_FOR_TEST);
+        var done = service.verifyDefect(qc, project, defect.id(), readyAgain.version(), DefectVerificationResult.PASS, "测试环境 A 保存成功");
+        assertEquals(WorkItemStatus.DONE, done.status());
+        var events = service.defectVerifications(qc, project, defect.id());
+        assertEquals(2, events.size()); assertEquals(DefectVerificationResult.FAIL, events.getFirst().result());
+        assertEquals("qa", events.getLast().actorSubject()); assertEquals("测试环境 A 保存成功", events.getLast().notes());
+        var task = service.create(dc, new CreateWorkItemCommand(project, "任务"));
+        var taskStarted = service.transition(dc, project, task.id(), 1, WorkItemStatus.IN_PROGRESS);
+        assertThrows(IllegalArgumentException.class, () -> service.transition(dc, project, task.id(), taskStarted.version(), WorkItemStatus.READY_FOR_TEST));
+        assertEquals(WorkItemStatus.DONE, service.transition(dc, project, task.id(), taskStarted.version(), WorkItemStatus.DONE).status());
+        var withdrawn = service.create(dc, new CreateWorkItemCommand(project, "需继续修复", WorkItemType.DEFECT));
+        service.transition(dc, project, withdrawn.id(), 1, WorkItemStatus.IN_PROGRESS);
+        service.transition(dc, project, withdrawn.id(), 2, WorkItemStatus.READY_FOR_TEST);
+        assertEquals(WorkItemStatus.IN_PROGRESS, service.transition(dc, project, withdrawn.id(), 3, WorkItemStatus.IN_PROGRESS, "发现遗漏").status());
+        assertEquals("发现遗漏", service.history(dc, project, withdrawn.id()).getLast().reason());
+        access.revoke(tester, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.defectVerifications(qc, project, defect.id()));
+    }
+
     @Test void estimatesAreOptionalAuthorizedVersionedAndAudited() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);

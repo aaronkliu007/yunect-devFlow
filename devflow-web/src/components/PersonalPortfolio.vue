@@ -35,7 +35,7 @@ const shownItems = computed(() => visibleItems.value.slice(0, visibleLimit.value
 watch([statusFilter, projectFilter, typeFilter, keyword, priorityFilter, sortOrder], () => { visibleLimit.value = 50 })
 function clearFilters(): void { statusFilter.value = 'unfinished'; projectFilter.value = ''; typeFilter.value = 'ALL'; keyword.value = ''; priorityFilter.value = 'ALL'; sortOrder.value = 'original' }
 let generation = 0
-const labels: Record<PortfolioItem['status'], string> = { TODO: '待处理', IN_PROGRESS: '进行中', BLOCKED: '已阻塞', DONE: '已完成' }
+const labels: Record<PortfolioItem['status'], string> = { TODO: '待处理', IN_PROGRESS: '进行中', BLOCKED: '已阻塞', READY_FOR_TEST: '待复测', DONE: '已完成' }
 const priorityLabels: Record<NonNullable<PortfolioItem['priority']>, string> = { LOW: '低', NORMAL: '普通', HIGH: '高', URGENT: '紧急' }
 async function load(): Promise<void> {
   if (!props.active || !props.accessToken) return

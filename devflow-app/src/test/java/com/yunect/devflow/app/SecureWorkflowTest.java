@@ -418,6 +418,17 @@ class SecureWorkflowTest {
                     mvc.perform(put(estimatePath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"clear\":true}")) .andExpect(status().isConflict());
                     mvc.perform(put(estimatePath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"clear\":true}")) .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(3));
                     mvc.perform(get(estimatePath + "/history").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
+                    String defectId = UUID.randomUUID().toString(); String defectPath = path + "/" + defectId;
+                    mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"id\":\"" + defectId + "\",\"title\":\"缺陷\",\"type\":\"DEFECT\"}")).andExpect(status().isOk());
+                    mvc.perform(patch(defectPath + "/status").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"status\":\"IN_PROGRESS\"}")).andExpect(status().isOk());
+                    mvc.perform(patch(defectPath + "/status").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"status\":\"DONE\"}")).andExpect(status().isBadRequest());
+                    mvc.perform(patch(defectPath + "/status").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"status\":\"READY_FOR_TEST\"}")).andExpect(status().isOk());
+                    String verification = "{\"expectedVersion\":3,\"result\":\"PASS\",\"notes\":\"测试环境验证通过\"}";
+                    mvc.perform(post(defectPath + "/verification").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(verification)).andExpect(status().isForbidden());
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "VERIFY_DEFECT");
+                    mvc.perform(post(defectPath + "/verification").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(verification)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("DONE"));
+                    mvc.perform(get(defectPath + "/verification").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].notes").value("测试环境验证通过"));
                     String timePath = "/api/v1/tenants/work-only/projects/p/time-entries";
                     String timeId = UUID.randomUUID().toString();
                     String timeBody = "{\"id\":\"" + timeId + "\",\"workItemId\":\"" + itemId + "\",\"workDate\":\"2026-11-19\",\"hours\":1.5,\"activity\":\"研发\",\"description\":\"实现接口\"}";

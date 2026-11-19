@@ -1,7 +1,7 @@
 import { WorkflowError, workflowRequest } from './workflow'
 import type { ProjectSelection } from '../types'
 
-export type PortfolioItem = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'; type?: 'TASK' | 'DEFECT'; priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'; dueDate?: string | null; project: ProjectSelection }
+export type PortfolioItem = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'; type?: 'TASK' | 'DEFECT'; priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'; dueDate?: string | null; project: ProjectSelection }
 type Page<T, C> = { items: T[]; nextCursor: C | null }
 type TenantChoices = { items: { id: { value: string } }[]; incomplete: boolean }
 type ProjectSummary = { project: { localId: string }; name: string }
