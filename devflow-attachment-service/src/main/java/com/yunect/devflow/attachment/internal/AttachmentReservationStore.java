@@ -6,12 +6,15 @@ import javax.sql.DataSource;
 import java.util.UUID;
 import java.util.Objects;
 import org.yunect.foundation.file.FileReference;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import java.util.function.Function;
 
 /** Internal persistence only; callers must perform project and requirement authorization. */
 final class AttachmentReservationStore {
  record Reservation(UUID id,UUID requirement,long requirementVersion,String filename,String contentType,long length,String sha256,String issuer,String subject,String status) {}
- private final JdbcTemplate jdbc;
- AttachmentReservationStore(DataSource ds){jdbc=new JdbcTemplate(ds);}
+ private final JdbcTemplate jdbc;private final TransactionTemplate tx;
+ AttachmentReservationStore(DataSource ds){jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));}
  Reservation reserve(ProjectRef project,UUID id,UUID requirement,long version,String filename,String type,long length,String sha,String issuer,String subject){
   if(project==null || id==null || requirement==null || version<1 || filename==null || filename.isBlank() || filename.length()>255 || type==null || type.isBlank() || type.length()>255 || length<0 || sha==null || !sha.matches("[0-9a-f]{64}") || issuer==null || issuer.isBlank() || issuer.length()>255 || subject==null || subject.isBlank() || subject.length()>255)throw new IllegalArgumentException("invalid attachment reservation");
   try{jdbc.update("INSERT INTO attachment_reservations (id,tenant_id,project_id,requirement_id,requirement_version,original_filename,content_type,content_length,sha256,creator_issuer,creator_subject,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'PENDING',UTC_TIMESTAMP(6))",id.toString(),project.tenantId().value(),project.localId(),requirement.toString(),version,filename,type,length,sha,issuer,subject);}
@@ -30,5 +33,9 @@ final class AttachmentReservationStore {
   if(project==null || id==null)throw new IllegalArgumentException("invalid attachment query");
   var rows=jdbc.query("SELECT object_key,content_type,content_length,storage_scope,storage_owner,original_filename FROM attachment_reservations WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND status='READY'",(rs,n)->new FileReference(rs.getString(1),rs.getString(2),rs.getLong(3),rs.getString(4),rs.getString(5),rs.getString(6)),id.toString(),project.tenantId().value(),project.localId());
   if(rows.size()!=1 || !rows.getFirst().scopeId().equals(ScopedFileStorage.scope(project,id)))throw new IllegalStateException("attachment unavailable");return rows.getFirst();
+ }
+ <T> T withLock(ProjectRef project,UUID id,Function<Reservation,T> operation){
+  if(project==null || id==null || operation==null)throw new IllegalArgumentException("invalid attachment lock");
+  return tx.execute(status->{var rows=jdbc.query("SELECT requirement_id,requirement_version,original_filename,content_type,content_length,sha256,creator_issuer,creator_subject,status FROM attachment_reservations WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? FOR UPDATE",(rs,n)->new Reservation(id,UUID.fromString(rs.getString(1)),rs.getLong(2),rs.getString(3),rs.getString(4),rs.getLong(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getString(9)),id.toString(),project.tenantId().value(),project.localId());if(rows.size()!=1)throw new IllegalStateException("attachment unavailable");return operation.apply(rows.getFirst());});
  }
 }
