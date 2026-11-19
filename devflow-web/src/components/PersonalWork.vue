@@ -29,14 +29,14 @@ watch(() => [props.selection?.tenant, props.selection?.project, props.accessToke
 </script>
 <template>
   <section class="personal-work" aria-labelledby="personal-heading">
-    <div class="personal-heading"><div><p class="panel-kicker">我的工作</p><h1 id="personal-heading">工作台</h1><p>从与你相关的工作开始，跟进当前项目的进展。</p></div><button v-if="selection" class="button button-secondary" type="button" @click="emit('choose-project')">切换项目</button></div>
+    <div class="personal-heading"><div><h1 id="personal-heading">工作台</h1></div><button v-if="selection" class="button button-secondary" type="button" @click="emit('choose-project')">切换项目</button></div>
     <div v-if="!enabled" class="content-panel"><h2>工作项暂不可用</h2><p>当前无法查看分配给你的工作，请联系管理员。</p></div>
     <div v-else-if="!selection" class="content-panel personal-empty"><div><h2>先选择一个项目</h2><p v-if="canChooseProject">选择项目后，可以查看分配给你的工作项。</p><p v-else>当前无法选择项目，请联系管理员。</p></div><button v-if="canChooseProject" class="button button-primary" type="button" @click="emit('choose-project')">选择项目</button></div>
     <section v-else class="content-panel personal-list" aria-label="分配给我的工作项">
       <div class="section-heading"><div><h2>分配给我的工作项</h2><p>当前项目：{{ selection.name }} · 包括已完成事项</p></div><button class="button button-secondary" type="button" :disabled="loading" @click="load()">刷新</button></div>
       <p v-if="loading && !items" role="status">正在加载工作项…</p><p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
       <p v-if="items && !items.length && !loading">当前项目没有分配给你的工作项。</p>
-      <ul v-if="items?.length" class="personal-items"><li v-for="item in items" :key="item.id.value"><div><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><strong :title="item.title">{{ item.title }}</strong></div><div class="personal-item-actions"><span class="personal-status">{{ labels[item.status] }}</span><button class="button button-secondary" type="button" :aria-label="`处理 ${item.title}`" @click="emit('open', item.id.value)">处理</button></div></li></ul>
+      <div v-if="items?.length" class="personal-table-wrap"><table class="personal-table" aria-label="分配给我的工作项"><thead><tr><th scope="col">工作项</th><th scope="col">状态</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="item in items" :key="item.id.value"><td><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span> <strong :title="item.title">{{ item.title }}</strong></td><td><span class="personal-status">{{ labels[item.status] }}</span></td><td><button class="button button-secondary" type="button" :aria-label="`处理 ${item.title}`" @click="emit('open', item.id.value)">处理</button></td></tr></tbody></table></div>
       <button v-if="cursor" class="button button-secondary" type="button" :disabled="loading" @click="load(true)">{{ loading ? '加载中…' : '加载更多' }}</button>
       <p class="personal-scope">目前显示所选项目中分配给你的工作；跨项目待办正在完善。</p>
     </section>

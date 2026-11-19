@@ -7,6 +7,8 @@ it('shows an honest project scope and loads the current user work', async () => 
   const view = render(PersonalWork, { props: { accessToken:'token', enabled:true, selection:{tenant:'t',project:'p',name:'交付项目'} } })
   expect(await screen.findByText('实现接口')).toBeVisible()
   expect(screen.getByText(/交付项目/)).toBeVisible()
+  expect(screen.getByRole('table',{name:'分配给我的工作项'})).toBeVisible()
+  expect(screen.getByRole('columnheader',{name:'状态'})).toBeVisible()
   expect(request.mock.calls[0]![0]).toContain('/projects/p/work-items/mine')
   await fireEvent.click(screen.getByRole('button',{name:'处理 实现接口'}))
   expect(view.emitted().open).toBeTruthy()

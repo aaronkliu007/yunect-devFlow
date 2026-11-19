@@ -37,7 +37,7 @@ defineExpose({ canSwitchProject: () => !busy.value && !requirementRequestId.valu
 watch(() => props.selection, value => {
   if (!value) return
   if (requirementRequestId.value || title.value.trim() || description.value.trim()) { notice.value = '当前需求尚未清空，项目未切换。'; return }
-  tenant.value = value.tenant; project.value = value.project; notice.value = `已选择项目：${value.name}`
+  tenant.value = value.tenant; project.value = value.project; notice.value = ''
 })
 const skillName = (value: string): string => ({ 'requirements-check': '需求完整性检查', 'acceptance-draft': '验收标准', 'task-breakdown': '任务拆分' }[value] ?? value)
 const statusName = (value: string): string => ({ PENDING: '待生成', RUNNING: '生成中', SUCCEEDED: '已生成', FAILED: '生成失败', CANCELLED: '已取消' }[value] ?? value)

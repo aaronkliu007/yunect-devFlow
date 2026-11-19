@@ -5,6 +5,33 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('loads the selected project list on entry and ignores responses from a previous identity', async () => {
+  let finish!: (value: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve })
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockReturnValueOnce(delayed).mockResolvedValueOnce(respond([{ id: { value: 'new' }, title: '新身份工作项', status: 'TODO', version: 1 }]))
+  vi.stubGlobal('fetch', mock)
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'old-token', selection: { tenant: 't', project: 'p', name: '项目' }, compact: true, active: true } })
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(1))
+  await view.rerender({ accessToken: 'new-token' })
+  finish(respond([{ id: { value: 'old' }, title: '旧身份工作项', status: 'TODO', version: 1 }]))
+  expect(await screen.findByText('新身份工作项')).toBeVisible()
+  expect(screen.queryByText('旧身份工作项')).not.toBeInTheDocument()
+  expect(mock).toHaveBeenCalledTimes(2)
+})
+
+it('keeps secondary work-item actions behind a disclosure in the project view', async () => {
+  const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, result: [item] }) }))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目' }, compact: true, active: true } })
+  expect(await screen.findByRole('button', { name: '查看详情 接口任务' })).toBeVisible()
+  expect(screen.getByRole('table', { name: '项目工作项' })).toBeVisible()
+  expect(screen.getByRole('columnheader', { name: '负责人' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: '开始处理 接口任务' })).not.toBeInTheDocument()
+  await fireEvent.click(screen.getByRole('button', { name: '更多操作 接口任务' }))
+  expect(screen.getByRole('button', { name: '开始处理 接口任务' })).toBeVisible()
+})
+
 it('opens a specific work item from personal work without discarding an existing draft', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const item = { id: { value: 'i1' }, title: '接口开发', status: 'TODO', version: 1, type: 'TASK' }

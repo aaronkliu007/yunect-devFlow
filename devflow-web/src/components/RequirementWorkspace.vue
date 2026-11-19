@@ -4,7 +4,8 @@ import { WorkflowError, workflowRequest } from '../api/workflow'
 import type { ProjectSelection } from '../types'
 import ManualDecomposition from './ManualDecomposition.vue'
 
-const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean; compact?: boolean; active?: boolean }>()
+const createOpen = ref(false)
 const emit = defineEmits<{ 'session-expired': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }] }>()
 type Requirement = { id: string; version: number; title: string; description: string }
 const tenant = ref(''); const project = ref(''); const title = ref(''); const description = ref('')
@@ -27,7 +28,7 @@ watch([title, description], () => { previewing.value = false })
 watch(() => props.selection, value => {
   if (!value) return
   if (dirty.value) { notice.value = '当前需求尚未保存，项目未切换。'; return }
-  tenant.value = value.tenant; project.value = value.project; notice.value = `已选择项目：${value.name}`
+  tenant.value = value.tenant; project.value = value.project; notice.value = ''
 }, { immediate: true })
 function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && cause.status === 401) {
@@ -43,6 +44,22 @@ async function load(): Promise<void> {
   busy.value = true; error.value = ''; notice.value = ''
   try { items.value = await workflowRequest<Requirement[]>(props.accessToken, path.value) } catch (cause) { failed(cause) } finally { busy.value = false }
 }
+let automaticAttempt = ''
+watch(() => props.accessToken, () => { items.value = null; versions.value = null; automaticAttempt = '' })
+async function loadOnEntry(): Promise<void> {
+  if (!props.active || !props.selection || !canQuery.value || items.value || dirty.value) return
+  const requestPath = path.value; const token = props.accessToken
+  const key = JSON.stringify([requestPath, token])
+  if (automaticAttempt === key) return
+  automaticAttempt = key; busy.value = true; error.value = ''
+  try {
+    const result = await workflowRequest<Requirement[]>(token, requestPath)
+    if (path.value === requestPath && props.accessToken === token) items.value = result
+  } catch (cause) {
+    if (path.value === requestPath && props.accessToken === token) failed(cause)
+  } finally { busy.value = false }
+}
+watch(() => [props.active, props.selection?.tenant, props.selection?.project, props.accessToken, busy.value], () => { void loadOnEntry() }, { immediate: true })
 function edit(item: Requirement): void {
   if (dirty.value) { error.value = '请先保存或清空当前需求内容。'; return }
   editing.value = item; title.value = item.title; description.value = item.description; versions.value = null; error.value = ''
@@ -90,11 +107,12 @@ async function showVersions(item: Requirement): Promise<void> {
 
 <template>
   <section id="requirement-workspace" class="content-panel ai-workspace" aria-labelledby="requirements-title">
-    <div class="section-heading"><div><p class="panel-kicker">项目协作</p><h3 id="requirements-title">需求</h3><p>记录和维护项目需求，历史版本可查。</p></div></div>
+    <h3 id="requirements-title" :class="{ 'sr-only': !!selection }">需求</h3>
+    <div v-if="compact" class="work-item-toolbar"><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!decomposing" @click="load">刷新列表</button><button v-if="canEdit" class="button button-primary" type="button" :aria-expanded="createOpen || !!editing" :disabled="!!editing" @click="createOpen = !createOpen">{{ createOpen ? '收起新建' : '新建需求' }}</button></div>
     <div class="workspace-form">
       <div v-if="!selection" class="workspace-row"><label>租户标识<input v-model="tenant" aria-label="需求管理租户标识" :disabled="busy || dirty" /></label><label>项目标识<input v-model="project" aria-label="需求管理项目标识" :disabled="busy || dirty" /></label></div>
-      <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!decomposing" @click="load">查看需求</button>
-      <div v-if="canEdit" class="workspace-form">
+      <button v-if="!compact" class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!decomposing" @click="load">查看需求</button>
+      <div v-if="canEdit" v-show="!compact || createOpen || !!editing" class="workspace-form requirement-editor">
         <label>需求标题<input v-model="title" aria-label="需求管理标题" :disabled="busy || !!requestId || !!decomposing" maxlength="255" /></label>
         <label>需求内容<textarea v-model="description" aria-label="需求管理内容" :disabled="busy || !!requestId || !!decomposing" rows="4" /></label>
         <div class="review-actions"><button v-if="!editing" class="button button-primary" type="button" :disabled="!canQuery || !title.trim() || !!decomposing" @click="save">{{ requestId ? '重试创建' : '创建需求' }}</button><button v-else-if="!previewing" class="button button-primary" type="button" :disabled="!canQuery || !title.trim() || conflict || !changed" @click="previewing = true">预览修改</button><button v-if="dirty && !requestId && !decomposing" class="button button-secondary" type="button" :disabled="busy" @click="clear">清空内容</button><button v-if="conflict" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLatest">查看最新需求</button></div>
@@ -102,7 +120,7 @@ async function showVersions(item: Requirement): Promise<void> {
         <p v-if="requestId" class="workspace-meta">创建结果尚未确认，请重试核对。</p>
         <div v-if="latest" class="workspace-history"><p>最新需求（第 {{ latest.version }} 版）</p><p>{{ latest.title }}</p><p>{{ latest.description }}</p><p>你未修改的字段会采用最新值；双方都修改的字段保留你的草稿，保存时会覆盖最新值，请先核对。</p><button class="button button-secondary" type="button" :disabled="busy" @click="rebase">基于最新版本继续编辑</button></div>
       </div>
-      <div v-if="items" class="workspace-history"><p>项目需求（最多 100 条）</p><p v-if="!items.length">当前项目暂无需求。</p><ul v-else><li v-for="item in items" :key="item.id"><span><strong>{{ item.title }}</strong> · 第 {{ item.version }} 版</span><button v-if="canEdit" class="button button-secondary" type="button" :disabled="busy || !!decomposing" :aria-label="`编辑 ${item.title}`" @click="edit(item)">编辑</button><button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!decomposing" :aria-label="`查看版本 ${item.title}`" @click="showVersions(item)">查看版本</button><button v-if="canDecompose" class="button button-secondary" type="button" :disabled="busy || dirty" :aria-label="`分解任务 ${item.title}`" @click="decomposing = item">分解任务</button></li></ul></div>
+      <div v-if="items" class="workspace-history" :class="{ 'record-list': compact }" :role="compact ? 'table' : undefined" :aria-label="compact ? '项目需求' : undefined"><p v-if="!compact">项目需求（最多 100 条）</p><div v-if="compact" class="record-head record-requirement" role="row"><span role="columnheader">需求</span><span role="columnheader">版本</span><span role="columnheader">操作</span></div><p v-if="!items.length">当前项目暂无需求。</p><ul v-else :role="compact ? 'rowgroup' : undefined"><li v-for="item in items" :key="item.id" :class="{ 'record-summary record-requirement': compact }" :role="compact ? 'row' : undefined"><span :role="compact ? 'cell' : undefined" class="record-title"><strong :title="item.title">{{ item.title }}</strong></span><span :role="compact ? 'cell' : undefined">第 {{ item.version }} 版</span><div class="record-actions" :role="compact ? 'cell' : undefined"><button v-if="canEdit" class="button button-secondary" type="button" :disabled="busy || !!decomposing" :aria-label="`编辑 ${item.title}`" @click="edit(item)">编辑</button><button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!decomposing" :aria-label="`查看版本 ${item.title}`" @click="showVersions(item)">查看版本</button><button v-if="canDecompose" class="button button-secondary" type="button" :disabled="busy || dirty" :aria-label="`分解任务 ${item.title}`" @click="decomposing = item">分解任务</button></div></li></ul><p v-if="compact && items.length === 100" class="workspace-meta">当前最多显示 100 条需求。</p></div>
       <ManualDecomposition v-if="decomposing" :access-token="accessToken" :tenant="tenant" :project="project" :requirement="decomposing" @close="decomposing = null" @session-expired="emit('session-expired')" @tasks-may-have-changed="emit('tasks-may-have-changed', $event)" />
       <div v-if="versions" class="workspace-history"><p>需求版本</p><ul><li v-for="version in versions" :key="version.version"><span><strong>第 {{ version.version }} 版 · {{ version.title }}</strong><br />{{ version.description }}</span></li></ul></div>
     </div>

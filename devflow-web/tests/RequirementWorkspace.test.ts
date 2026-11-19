@@ -4,6 +4,22 @@ import RequirementWorkspace from '../src/components/RequirementWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('loads the current project on entry without displaying a previous identity response', async () => {
+  let finish!: (value: unknown) => void
+  const oldRequest = new Promise(resolve => { finish = resolve })
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const fetchMock = vi.fn().mockReturnValueOnce(oldRequest).mockResolvedValueOnce(ok([{ id: 'new', version: 1, title: '新账号需求', description: '' }]))
+  vi.stubGlobal('fetch', fetchMock)
+  const view = render(RequirementWorkspace, { props: { accessToken: 'old', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+  await view.rerender({ accessToken: 'new' })
+  finish(ok([{ id: 'old', version: 1, title: '旧账号需求', description: '' }]))
+  expect(await screen.findByText('新账号需求')).toBeVisible()
+  expect(screen.getByRole('table', { name: '项目需求' })).toBeVisible()
+  expect(screen.getByRole('columnheader', { name: '版本' })).toBeVisible()
+  expect(screen.queryByText('旧账号需求')).not.toBeInTheDocument()
+})
+
 it('previews the original and edited requirement before confirming a versioned update', async () => {
   const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const original = { id: 'r1', version: 3, title: '身份核验', description: '原始条件' }
