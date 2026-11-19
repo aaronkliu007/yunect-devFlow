@@ -29,6 +29,11 @@ public final class ProjectController {
         var tenant = new TenantId(tenantId);
         return ApiResponse.success(projects.list(contexts.create(auth, tenant, UUID.randomUUID().toString()), tenant));
     }
+    @GetMapping("/page") public ApiResponse<ProjectPage> page(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @RequestParam(required = false) String after, @RequestParam(defaultValue = "100") int limit) {
+        var tenant = new TenantId(tenantId);
+        return ApiResponse.success(projects.listPage(contexts.create(auth, tenant, UUID.randomUUID().toString()), tenant, after, limit));
+    }
     @PostMapping public ApiResponse<ProjectSummary> create(JwtAuthenticationToken auth, @PathVariable String tenantId, @RequestBody CreateInput input) {
         if (input.projectId() == null || input.name() == null) throw new IllegalArgumentException("project identifier and name required");
         var tenant = new TenantId(tenantId);

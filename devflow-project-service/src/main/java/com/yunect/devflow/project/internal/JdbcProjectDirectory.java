@@ -59,6 +59,22 @@ public final class JdbcProjectDirectory implements ProjectDirectoryPort {
         projects.forEach(project -> access.requireAccess(context, project.project(), ProjectAction.VIEW));
         return projects;
     }
+    @Override public ProjectPage listPage(TrustedRequestContext context, TenantId tenant, String after, int limit) {
+        if (limit < 1 || limit > 100 || (after != null && !after.matches("[a-z0-9][a-z0-9_-]{0,127}")))
+            throw new IllegalArgumentException("invalid project page request");
+        requireTenant(context, tenant);
+        var projects = jdbc.query("SELECT p.project_id,p.name FROM project_catalog p WHERE BINARY p.tenant_id=BINARY ? " +
+                "AND (? IS NULL OR BINARY p.project_id > BINARY ?) AND EXISTS (SELECT 1 FROM project_grants g " +
+                "WHERE BINARY g.tenant_id=BINARY p.tenant_id AND BINARY g.project_id=BINARY p.project_id " +
+                "AND BINARY g.issuer=BINARY ? AND BINARY g.subject_id=BINARY ? AND g.action='VIEW') " +
+                "ORDER BY BINARY p.project_id LIMIT ?",
+                (rs, n) -> new ProjectSummary(new ProjectRef(tenant, rs.getString(1)), rs.getString(2)),
+                tenant.value(), after, after, context.subject().issuer(), context.subject().subject(), limit + 1);
+        var page = projects.stream().limit(limit).toList();
+        page.forEach(project -> access.requireAccess(context, project.project(), ProjectAction.VIEW));
+        requireTenant(context, tenant);
+        return new ProjectPage(page, projects.size() > limit ? page.getLast().project().localId() : null);
+    }
     @Override public ProjectMemberPermissions memberPermissions(TrustedRequestContext context, ProjectRef project, SubjectRef target) {
         Objects.requireNonNull(target);
         access.requireAccess(context, project, ProjectAction.MANAGE_PROJECT);

@@ -17,6 +17,34 @@ import static org.junit.jupiter.api.Assertions.*;
 @Testcontainers
 class JdbcProjectDirectoryTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("project_dir_test").withUsername("project_dir_test").withPassword("test_password");
+    @Test void projectPagesOnlyContainAuthorizedProjectsAndContinueAfterTheLastId() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        ProjectSchemaMigrator.migrate(ds);
+        var tenant = new TenantId("page-tenant");
+        var alice = new SubjectRef("issuer", "page-alice", true);
+        var bob = new SubjectRef("issuer", "page-bob", true);
+        var ctx = new TrustedRequestContext(alice, tenant, "page-test");
+        var bobContext = new TrustedRequestContext(bob, tenant, "page-test-bob");
+        TenantRegistryPort registry = id -> Optional.of(new TenantRecord(id, "中心", TenantStatus.ACTIVE, Instant.EPOCH, Instant.EPOCH));
+        TenantMembershipPort members = (who, id) -> true;
+        TenantAdministrationPort admins = (who, id) -> {};
+        var access = new JdbcProjectAccessService(ds, new TenantBoundaryGuard(), registry, members);
+        var directory = new JdbcProjectDirectory(ds, access, registry, members, admins, new TenantBoundaryGuard(), access);
+        for (var id : java.util.List.of("p-a", "p-b", "p-c")) directory.create(ctx, new ProjectRef(tenant, id), "同名项目");
+        directory.replacePermissions(ctx, new ProjectRef(tenant, "p-b"), bob, Set.of(ProjectAction.VIEW), 0);
+        var first = directory.listPage(ctx, tenant, null, 2);
+        assertEquals(java.util.List.of("p-a", "p-b"), first.items().stream().map(p -> p.project().localId()).toList());
+        assertEquals("p-b", first.nextCursor());
+        var second = directory.listPage(ctx, tenant, first.nextCursor(), 2);
+        assertEquals(java.util.List.of("p-c"), second.items().stream().map(p -> p.project().localId()).toList());
+        assertNull(second.nextCursor());
+        assertEquals(java.util.List.of("p-b"), directory.listPage(bobContext, tenant, null, 2).items().stream().map(p -> p.project().localId()).toList());
+        directory.replacePermissions(ctx, new ProjectRef(tenant, "p-b"), bob, Set.of(), 1);
+        assertTrue(directory.listPage(bobContext, tenant, null, 2).items().isEmpty());
+        assertThrows(TenantAccessDeniedException.class, () -> directory.listPage(ctx, new TenantId("other"), null, 2));
+        assertThrows(IllegalArgumentException.class, () -> directory.listPage(ctx, tenant, null, 0));
+        assertThrows(IllegalArgumentException.class, () -> directory.listPage(ctx, tenant, "not/a/cursor", 2));
+    }
     @Test void projectCreationAndGrantsAreAuthorizedAuditedAndScoped() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         ProjectSchemaMigrator.migrate(ds);

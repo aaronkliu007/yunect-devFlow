@@ -7,6 +7,7 @@ import java.util.Set;
 public interface ProjectDirectoryPort {
     ProjectSummary create(TrustedRequestContext context, ProjectRef project, String name);
     List<ProjectSummary> list(TrustedRequestContext context, TenantId tenant);
+    ProjectPage listPage(TrustedRequestContext context, TenantId tenant, String after, int limit);
     ProjectMemberChoices searchMembers(TrustedRequestContext context, ProjectRef project, String query);
     ProjectMemberPermissions memberPermissions(TrustedRequestContext context, ProjectRef project, SubjectRef target);
     ProjectMemberPermissions replacePermissions(TrustedRequestContext context, ProjectRef project, SubjectRef target, Set<ProjectAction> permissions, long expectedRevision);

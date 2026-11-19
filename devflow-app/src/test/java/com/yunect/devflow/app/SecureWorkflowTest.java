@@ -155,6 +155,16 @@ class SecureWorkflowTest {
             mvc.perform(post(projectUrl).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(projectBody)).andExpect(status().isForbidden());
             mvc.perform(post(projectUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(projectBody))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.name").value("交付项目"));
+            mvc.perform(post(projectUrl).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"projectId\":\"delivery-2\",\"name\":\"第二个项目\"}")).andExpect(status().isOk());
+            mvc.perform(get(projectUrl + "/page")).andExpect(status().isUnauthorized());
+            mvc.perform(get(projectUrl + "/page").header("Authorization", "Bearer " + signedToken("bob")))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+            mvc.perform(get(projectUrl + "/page").param("limit", "1").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1))
+                    .andExpect(jsonPath("$.result.nextCursor").value("delivery-1"));
+            mvc.perform(get(projectUrl + "/page").param("after", "delivery-1").param("limit", "1").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].project.localId").value("delivery-2"));
             var home = new TenantId("guest-home");
             context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(home, "协作中心"));
             jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", home.value(), ISSUER, "carol", "ACTIVE");
