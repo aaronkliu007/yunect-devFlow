@@ -71,15 +71,15 @@ onBeforeUnmount(() => requestController?.abort())
   <div v-if="viewState === 'loading'" class="state-screen" aria-live="polite">
     <div class="state-card">
       <span class="loading-mark" aria-hidden="true"></span>
-      <p>正在读取产品装配状态…</p>
+      <p>正在加载工作空间…</p>
     </div>
   </div>
 
   <div v-else-if="viewState === 'error'" class="state-screen">
     <div class="state-card state-error" role="alert">
       <span class="state-symbol" aria-hidden="true">!</span>
-      <h1>暂时无法读取产品装配状态</h1>
-      <p>请确认 DevFlow 后端已经启动，或稍后重新加载。页面不会使用模拟数据替代真实结果。</p>
+      <h1>暂时无法加载工作空间</h1>
+      <p>请检查网络连接，或稍后重新加载。</p>
       <button class="button button-primary" type="button" @click="load">重新加载</button>
     </div>
   </div>

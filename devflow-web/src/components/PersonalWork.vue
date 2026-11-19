@@ -1,0 +1,44 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+import { workflowRequest, WorkflowError } from '../api/workflow'
+import type { ProjectSelection } from '../types'
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; enabled: boolean; canChooseProject?: boolean }>()
+const emit = defineEmits<{ 'session-expired': []; 'scope-denied': []; 'choose-project': []; open: [id: string] }>()
+type Item = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'; type?: 'TASK' | 'DEFECT' }
+type Page = { items: Item[]; nextCursor: string | null }
+const items = ref<Item[] | null>(null); const cursor = ref<string | null>(null); const loading = ref(false); const error = ref('')
+let generation = 0
+const labels: Record<Item['status'], string> = { TODO:'待处理', IN_PROGRESS:'进行中', BLOCKED:'已阻塞', DONE:'已完成' }
+async function load(more = false): Promise<void> {
+  const s = props.selection; const token = props.accessToken; const current = generation
+  if (!s || !token || !props.enabled || loading.value || (more && !cursor.value)) return
+  loading.value = true; error.value = ''
+  try {
+    const suffix = more && cursor.value ? `?before=${encodeURIComponent(cursor.value)}` : ''
+    const page = await workflowRequest<Page>(token, `/api/v1/tenants/${encodeURIComponent(s.tenant)}/projects/${encodeURIComponent(s.project)}/work-items/mine${suffix}`)
+    if (current !== generation) return
+    const seen = new Set(more ? (items.value ?? []).map(item => item.id.value) : [])
+    items.value = [...(more ? items.value ?? [] : []), ...page.items.filter(item => !seen.has(item.id.value))]; cursor.value = page.nextCursor
+  } catch (cause) {
+    if (current !== generation) return
+    if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) { items.value = null; cursor.value = null; if (cause.status === 401) emit('session-expired'); else emit('scope-denied') }
+    error.value = cause instanceof Error ? cause.message : '加载失败，请重试。'
+  } finally { if (current === generation) loading.value = false }
+}
+watch(() => [props.selection?.tenant, props.selection?.project, props.accessToken, props.enabled], () => { generation++; items.value = null; cursor.value = null; loading.value = false; error.value = ''; void load() }, { immediate: true })
+</script>
+<template>
+  <section class="personal-work" aria-labelledby="personal-heading">
+    <div class="personal-heading"><div><p class="panel-kicker">我的工作</p><h1 id="personal-heading">工作台</h1><p>从与你相关的工作开始，跟进当前项目的进展。</p></div><button v-if="selection" class="button button-secondary" type="button" @click="emit('choose-project')">切换项目</button></div>
+    <div v-if="!enabled" class="content-panel"><h2>工作项暂不可用</h2><p>当前无法查看分配给你的工作，请联系管理员。</p></div>
+    <div v-else-if="!selection" class="content-panel personal-empty"><div><h2>先选择一个项目</h2><p v-if="canChooseProject">选择项目后，可以查看分配给你的工作项。</p><p v-else>当前无法选择项目，请联系管理员。</p></div><button v-if="canChooseProject" class="button button-primary" type="button" @click="emit('choose-project')">选择项目</button></div>
+    <section v-else class="content-panel personal-list" aria-label="分配给我的工作项">
+      <div class="section-heading"><div><h2>分配给我的工作项</h2><p>当前项目：{{ selection.name }} · 包括已完成事项</p></div><button class="button button-secondary" type="button" :disabled="loading" @click="load()">刷新</button></div>
+      <p v-if="loading && !items" role="status">正在加载工作项…</p><p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
+      <p v-if="items && !items.length && !loading">当前项目没有分配给你的工作项。</p>
+      <ul v-if="items?.length" class="personal-items"><li v-for="item in items" :key="item.id.value"><div><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><strong :title="item.title">{{ item.title }}</strong></div><div class="personal-item-actions"><span class="personal-status">{{ labels[item.status] }}</span><button class="button button-secondary" type="button" :aria-label="`处理 ${item.title}`" @click="emit('open', item.id.value)">处理</button></div></li></ul>
+      <button v-if="cursor" class="button button-secondary" type="button" :disabled="loading" @click="load(true)">{{ loading ? '加载中…' : '加载更多' }}</button>
+      <p class="personal-scope">目前显示所选项目中分配给你的工作；跨项目待办正在完善。</p>
+    </section>
+  </section>
+</template>

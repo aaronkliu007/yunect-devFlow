@@ -406,6 +406,13 @@ class SecureWorkflowTest {
                     mvc.perform(put(path + "/" + itemId + "/assignee").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"expectedVersion\":1,\"issuer\":\"" + ISSUER + "\",\"subject\":\"bob\"}"))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value("bob"));
+                    mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(itemId));
+                    mvc.perform(get(path + "/mine").param("assigneeSubject", "alice").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(itemId));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+                    jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?", tenant.value(), "p", ISSUER, "bob", "VIEW");
+                    mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "VIEW");
                     mvc.perform(get(path).header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk());
                     String requirements = "/api/v1/tenants/work-only/projects/p/requirements";

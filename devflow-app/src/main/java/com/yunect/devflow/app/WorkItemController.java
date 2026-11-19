@@ -59,6 +59,14 @@ public final class WorkItemController {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(queries.list(contexts.forProject(auth, project), project));
     }
+    @GetMapping("/mine") public ApiResponse<WorkItemPage> mine(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
+            @RequestParam(required = false) UUID before, @RequestParam(defaultValue = "50") int limit) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        var context = contexts.forProject(auth, project);
+        var actor = context.subject();
+        if (!actor.issuer().equals(actor.issuer().strip()) || !actor.subject().equals(actor.subject().strip())) throw new SecurityException("identity cannot be normalized for filtering");
+        return ApiResponse.success(queries.searchWorkItems(context, project, new WorkItemFilter(null, null, actor.issuer(), actor.subject(), null), before, limit));
+    }
     @GetMapping("/page") public ApiResponse<WorkItemPage> page(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
             @RequestParam(required = false) WorkItemType type, @RequestParam(required = false) WorkItemStatus status,
             @RequestParam(required = false) String assigneeIssuer, @RequestParam(required = false) String assigneeSubject, @RequestParam(required = false) String keyword,

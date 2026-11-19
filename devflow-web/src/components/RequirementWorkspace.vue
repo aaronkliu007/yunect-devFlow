@@ -92,7 +92,7 @@ async function showVersions(item: Requirement): Promise<void> {
   <section id="requirement-workspace" class="content-panel ai-workspace" aria-labelledby="requirements-title">
     <div class="section-heading"><div><p class="panel-kicker">项目协作</p><h3 id="requirements-title">需求</h3><p>记录和维护项目需求，历史版本可查。</p></div></div>
     <div class="workspace-form">
-      <div class="workspace-row"><label>租户标识<input v-model="tenant" aria-label="需求管理租户标识" :disabled="busy || dirty || !!selection" /></label><label>项目标识<input v-model="project" aria-label="需求管理项目标识" :disabled="busy || dirty || !!selection" /></label></div>
+      <div v-if="!selection" class="workspace-row"><label>租户标识<input v-model="tenant" aria-label="需求管理租户标识" :disabled="busy || dirty" /></label><label>项目标识<input v-model="project" aria-label="需求管理项目标识" :disabled="busy || dirty" /></label></div>
       <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!decomposing" @click="load">查看需求</button>
       <div v-if="canEdit" class="workspace-form">
         <label>需求标题<input v-model="title" aria-label="需求管理标题" :disabled="busy || !!requestId || !!decomposing" maxlength="255" /></label>

@@ -1,89 +1,104 @@
-import { fireEvent, render, screen } from '@testing-library/vue'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ProductShell from '../src/components/ProductShell.vue'
-
-const longProjectName = '跨研发中心超长中文项目名称用于验证窄桌面与移动端不会遮挡主要操作'
-const longProjectIdentifier = 'project-2026-cross-center-delivery-governance-very-long-identifier'
-
-describe('ProductShell', () => {
-  afterEach(() => vi.unstubAllGlobals())
-  it('keeps project management visible when AI is not assembled', () => {
-    render(ProductShell, { props: { productVersion: 'test', modules: ['project', 'work-item', 'requirement'],
-      capabilities: ['project-directory', 'work-item-api', 'requirement-api', 'requirement-work-item-link'], projectName: '项目', projectIdentifier: 'p' } })
-    expect(screen.getByRole('heading', { name: '需求' })).toBeVisible()
-    expect(screen.getAllByRole('heading', { name: '工作项' }).length).toBeGreaterThan(0)
-    expect(screen.queryByRole('link', { name: '唤起 AI 协作' })).not.toBeInTheDocument()
-  })
-  it('shows enabled module navigation, primary action and long project context', () => {
-    render(ProductShell, {
-      props: {
-        productVersion: '1.0.0-SNAPSHOT',
-        modules: ['module-management', 'security', 'tenant', 'project', 'work-item'],
-        capabilities: ['work-item-api'],
-        projectName: longProjectName,
-        projectIdentifier: longProjectIdentifier,
-      },
-    })
-
-    expect(screen.getByRole('heading', { name: longProjectName })).toBeVisible()
-    expect(screen.getByText(longProjectIdentifier)).toBeVisible()
-    expect(screen.getByRole('link', { name: '新建工作项' })).toHaveAttribute('href', '#work-item-workspace')
-    expect(screen.getAllByRole('link', { name: '工作项' }).length).toBeGreaterThan(0)
-    expect(screen.getByRole('navigation', { name: '移动端主导航' })).toBeInTheDocument()
-  })
-
-  it('does not expose work item actions when the optional module is disabled', () => {
-    render(ProductShell, {
-      props: {
-        productVersion: '1.0.0-SNAPSHOT',
-        modules: ['module-management', 'security', 'tenant', 'project'],
-        projectName: 'DevFlow 工作空间',
-        projectIdentifier: 'devflow-g1',
-      },
-    })
-
-    expect(screen.queryByRole('link', { name: '新建工作项' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: '工作项' })).not.toBeInTheDocument()
-    expect(screen.getByText('当前装配未启用工作项模块')).toBeVisible()
-  })
-
-  it('does not expose work item actions for an assembled module without its API', () => {
-    render(ProductShell, { props: { productVersion: 'test', modules: ['project', 'work-item'], projectName: '项目', projectIdentifier: 'p' } })
-    expect(screen.queryByRole('link', { name: '新建工作项' })).not.toBeInTheDocument()
-    expect(screen.getByText('工作项模块已装配，业务接口尚未启用。')).toBeVisible()
-  })
-
-  it('exposes AI collaboration only when the AI module is assembled', async () => {
-    const { rerender } = render(ProductShell, {
-      props: {
-        productVersion: '1.0.0-SNAPSHOT',
-        modules: ['module-management', 'security', 'tenant', 'project'],
-        projectName: 'DevFlow 工作空间',
-        projectIdentifier: 'devflow-g1',
-      },
-    })
-
-    expect(screen.queryByRole('link', { name: '唤起 AI 协作' })).not.toBeInTheDocument()
-
-    await rerender({
-      productVersion: '1.0.0-SNAPSHOT',
-      modules: ['module-management', 'security', 'tenant', 'project', 'ai-copilot'],
-      projectName: 'DevFlow 工作空间',
-      projectIdentifier: 'devflow-g1',
-    })
-
-    expect(screen.getByRole('link', { name: '唤起 AI 协作' })).toBeVisible()
-    expect(screen.getAllByRole('link', { name: 'AI 协作' }).length).toBeGreaterThan(0)
-  })
-
-  it('does not change the project header when a work item is being edited', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ success: true, result: [{ project: { localId: 'p2' }, name: '第二项目' }] }) }))
-    render(ProductShell, { props: { productVersion: 'test', modules: ['project', 'work-item'], capabilities: ['project-directory', 'work-item-api'], accessToken: 'token', projectName: '当前项目', projectIdentifier: 'p1' } })
-    await fireEvent.update(screen.getByLabelText('工作项标题'), '未保存标题')
-    await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 'a')
-    await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
-    await fireEvent.click(await screen.findByRole('button', { name: '选择 第二项目' }))
-    expect(screen.getByRole('heading', { name: '当前项目' })).toBeVisible()
-    expect(screen.getByRole('alert')).toHaveTextContent('尚有未保存内容')
-  })
+const base = { productVersion:'test', modules:['project','work-item','requirement'], capabilities:['project-directory','work-item-api','requirement-api','requirement-work-item-link'], projectName:'示例项目', projectIdentifier:'p', accessToken:'token' }
+beforeEach(() => { history.replaceState(null,'',location.pathname) })
+afterEach(() => { vi.unstubAllGlobals(); history.replaceState(null,'',location.pathname) })
+describe('personal-first navigation', () => {
+ it('opens my work without exposing implementation details or fake controls', () => {
+  render(ProductShell,{props:base})
+  expect(screen.getByRole('heading',{name:'工作台'})).toBeVisible()
+  expect(screen.getByRole('button',{name:'选择项目'})).toBeVisible()
+  expect(screen.queryByText(/装配|G1 本地候选/)).not.toBeInTheDocument()
+  expect(screen.queryByPlaceholderText('搜索项目或工作项')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'帮助'})).not.toBeInTheDocument()
+ })
+ it('uses addressable navigation and retains unfinished edits when switching pages', async () => {
+  const respond = (result: unknown) => ({ok:true,json:async()=>({success:true,result})})
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(respond([{project:{localId:'p'},name:'交付项目'}])).mockResolvedValueOnce(respond({items:[],nextCursor:null})))
+  render(ProductShell,{props:base})
+  await fireEvent.click(within(screen.getByRole('navigation',{name:'工作空间导航'})).getByRole('link',{name:'项目'}))
+  expect(location.hash).toBe('#/projects')
+  expect(screen.getByRole('heading',{name:'项目'})).toBeVisible()
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t')
+  await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'选择 交付项目'}))
+  await fireEvent.click(screen.getByRole('link',{name:'需求'}))
+  expect(location.hash).toBe('#/requirements')
+  await fireEvent.update(screen.getByLabelText('需求管理标题'),'保留的需求草稿')
+  await fireEvent.click(screen.getByRole('link',{name:'工作项'}))
+  expect(screen.getByRole('heading',{name:'工作项'})).toBeVisible()
+  await fireEvent.click(screen.getByRole('link',{name:'需求'}))
+  expect(screen.getByLabelText('需求管理标题')).toHaveValue('保留的需求草稿')
+ })
+ it('supports an addressable project page without inventing a selected project', async () => {
+  history.replaceState(null,'',`${location.pathname}#/work-items`)
+  render(ProductShell,{props:base})
+  await waitFor(()=>expect(screen.getByRole('heading',{name:'先选择一个项目'})).toBeVisible())
+  expect(screen.queryByText('示例项目')).not.toBeInTheDocument()
+ })
+ it('responds to browser history changes and keeps keyboard skip navigation in the current view', async () => {
+  render(ProductShell,{props:base})
+  history.replaceState(null,'',`${location.pathname}#/requirements`); window.dispatchEvent(new HashChangeEvent('hashchange'))
+  await waitFor(()=>expect(screen.getByRole('heading',{name:'先选择一个项目'})).toBeVisible())
+  await fireEvent.click(screen.getByRole('link',{name:'跳到主要内容'}))
+  expect(location.hash).toBe('#/requirements')
+  expect(document.activeElement?.id).toBe('main-content')
+  history.replaceState(null,'',`${location.pathname}#/my-work`); window.dispatchEvent(new HashChangeEvent('hashchange'))
+  await waitFor(()=>expect(screen.getByRole('heading',{name:'工作台'})).toBeVisible())
+ })
+ it('hides work-item navigation when the capability is unavailable', () => {
+  render(ProductShell,{props:{...base,modules:['project'],capabilities:['project-directory']}})
+  expect(screen.queryByRole('link',{name:'工作项'})).not.toBeInTheDocument()
+  expect(screen.getByText('工作项暂不可用')).toBeVisible()
+ })
+ it('shows AI navigation only when both the module and its capability are enabled', async () => {
+  const view = render(ProductShell,{props:{...base,modules:[...base.modules,'ai-runtime']}})
+  expect(screen.queryByRole('link',{name:'AI 协作'})).not.toBeInTheDocument()
+  await view.rerender({capabilities:[...base.capabilities,'ai-workflow']})
+  expect(screen.getByRole('link',{name:'AI 协作'})).toBeVisible()
+ })
+ it('clears the project context and sensitive data when project access is revoked', async () => {
+  const mock = vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:[{project:{localId:'p'},name:'受限项目'}]})}).mockResolvedValueOnce({ok:false,status:403})
+  vi.stubGlobal('fetch',mock)
+  render(ProductShell,{props:base})
+  await fireEvent.click(within(screen.getByRole('navigation',{name:'工作空间导航'})).getByRole('link',{name:'项目'}))
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t')
+  await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'选择 受限项目'}))
+  expect(await screen.findByRole('alert')).toHaveTextContent('项目访问权限')
+  expect(screen.queryByText('受限项目')).not.toBeInTheDocument()
+ })
+ it('opens an assigned item from personal work through the authorized item endpoint', async () => {
+  const item = {id:{value:'i1'},title:'接口开发',status:'TODO',version:1,type:'TASK'}
+  const respond = (result: unknown) => ({ok:true,json:async()=>({success:true,result})})
+  const mock = vi.fn().mockResolvedValueOnce(respond([{project:{localId:'p'},name:'交付项目'}])).mockResolvedValueOnce(respond({items:[item],nextCursor:null})).mockResolvedValueOnce(respond(item)).mockResolvedValueOnce(respond({version:1,details:{description:'业务说明',reproduction:'',expected:'',actual:''}}))
+  vi.stubGlobal('fetch',mock)
+  render(ProductShell,{props:base})
+  await fireEvent.click(within(screen.getByRole('navigation',{name:'工作空间导航'})).getByRole('link',{name:'项目'}))
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t')
+  await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'选择 交付项目'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'处理 接口开发'}))
+  await waitFor(()=>expect(location.hash).toBe('#/work-items'))
+  expect(screen.getByDisplayValue('业务说明')).toBeVisible()
+  expect(mock.mock.calls[2]![0]).toContain('/work-items/i1')
+ })
+ it('prevents switching project while a work item draft is unsaved', async () => {
+  const respond = (result: unknown) => ({ok:true,json:async()=>({success:true,result})})
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(respond([{project:{localId:'p1'},name:'第一项目'},{project:{localId:'p2'},name:'第二项目'}])).mockResolvedValueOnce(respond({items:[],nextCursor:null})))
+  render(ProductShell,{props:base})
+  await fireEvent.click(within(screen.getByRole('navigation',{name:'工作空间导航'})).getByRole('link',{name:'项目'}))
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t')
+  await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'选择 第一项目'}))
+  await screen.findByText('当前项目没有分配给你的工作项。')
+  await fireEvent.click(screen.getByRole('link',{name:'工作项'}))
+  await fireEvent.update(screen.getByLabelText('工作项标题'),'未保存标题')
+  await fireEvent.click(within(screen.getByRole('navigation',{name:'工作空间导航'})).getByRole('link',{name:'项目'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'选择 第二项目'}))
+  expect(screen.getByRole('alert')).toHaveTextContent('尚有未保存内容')
+  await fireEvent.click(screen.getByRole('link',{name:'工作项'}))
+  expect(screen.getByLabelText('工作项标题')).toHaveValue('未保存标题')
+ })
 })

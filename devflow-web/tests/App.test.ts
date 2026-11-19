@@ -1,52 +1,25 @@
 import { render, screen, waitFor } from '@testing-library/vue'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App.vue'
-
-describe('App assembly states', () => {
-  afterEach(() => vi.unstubAllGlobals())
-
-  it('renders the assembly returned by the backend', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        success: true,
-        result: {
-          productVersion: '1.0.0-SNAPSHOT',
-          modules: ['module-management', 'security', 'tenant', 'project', 'work-item'],
-          capabilities: ['work-item-api'],
-        },
-      }),
-    }))
-
+beforeEach(() => history.replaceState(null,'',location.pathname))
+afterEach(() => vi.unstubAllGlobals())
+describe('App loading states', () => {
+  it('opens the workbench after reading available capabilities', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok:true, json:async()=>({success:true,result:{productVersion:'1.0',modules:['project','work-item'],capabilities:['work-item-api']}}) }))
     render(App)
-
-    expect(screen.getByText('正在读取产品装配状态…')).toBeVisible()
-    expect(await screen.findByRole('link', { name: '新建工作项' })).toBeVisible()
+    expect(screen.getByText('正在加载工作空间…')).toBeVisible()
+    expect(await screen.findByRole('heading',{name:'工作台'})).toBeVisible()
+    expect(screen.queryByText(/装配/)).not.toBeInTheDocument()
   })
-
-  it('shows a recoverable error state when assembly loading fails', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network unavailable')))
-
+  it('shows a recoverable, user-facing error when loading fails', async () => {
+    vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new Error('offline')))
     render(App)
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('暂时无法读取产品装配状态')
-    expect(screen.getByRole('button', { name: '重新加载' })).toBeVisible()
+    expect(await screen.findByRole('alert')).toHaveTextContent('暂时无法加载工作空间')
+    expect(screen.getByRole('button',{name:'重新加载'})).toBeVisible()
   })
-
-  it('shows an honest empty state when no business module is assembled', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        success: true,
-        result: {
-          productVersion: '1.0.0-SNAPSHOT',
-          modules: ['module-management', 'security', 'tenant'],
-        },
-      }),
-    }))
-
+  it('does not fabricate an empty task count when work items are unavailable',async()=>{
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{productVersion:'1.0',modules:['tenant']}})}))
     render(App)
-
-    await waitFor(() => expect(screen.getByText('尚未装配业务模块')).toBeVisible())
+    await waitFor(()=>expect(screen.getByText('工作项暂不可用')).toBeVisible())
   })
 })

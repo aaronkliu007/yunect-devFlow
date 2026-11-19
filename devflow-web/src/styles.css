@@ -189,6 +189,21 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .workspace-form .time-entry-checkbox input[type="checkbox"] { width: 16px; min-width: 16px; padding: 0; }
 .workspace-form :disabled, .workspace-result textarea:disabled { color: #68798a; background: #f2f5f8; }
 .workspace-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.personal-work { display: grid; gap: 1.25rem; }
+.personal-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; }
+.personal-heading h1 { margin: 0; color: var(--ink-900); font-size: 1.7rem; }
+.personal-heading p:not(.panel-kicker), .personal-list .section-heading p, .personal-empty p { margin: 0.45rem 0 0; color: var(--ink-500); line-height: 1.55; }
+.personal-empty { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.personal-empty h2, .personal-list h2 { margin: 0; font-size: 1.05rem; }
+.personal-items { list-style: none; padding: 0; margin: 0; }
+.personal-items li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
+.personal-items li > div:first-child { display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
+.personal-items strong, .selected-project strong { overflow-wrap: anywhere; min-width: 0; }
+.personal-type, .personal-status { flex: 0 0 auto; padding: 0.25rem 0.5rem; border-radius: 4px; background: var(--blue-100); color: var(--blue-700); font-size: 0.75rem; }
+.personal-item-actions { display: flex; align-items: center; gap: 0.6rem; flex: 0 0 auto; }
+.personal-scope { margin: 1rem 0 0; color: var(--ink-500); font-size: 0.78rem; }
+.selected-project { display: grid; gap: 0.4rem; margin: 1.75rem 0.4rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--ink-500); font-size: 0.75rem; }
+.selected-project strong { color: var(--ink-700); font-size: 0.85rem; }
 .workspace-actions { align-items: end; grid-template-columns: minmax(0, 1fr) auto; }
 .workspace-meta { margin: 0; color: var(--ink-500); font-size: 0.72rem; overflow-wrap: anywhere; }
 .workspace-alert, .workspace-notice, .workspace-message { padding: 0.75rem 1rem; border-radius: 6px; line-height: 1.5; font-size: 0.85rem; }

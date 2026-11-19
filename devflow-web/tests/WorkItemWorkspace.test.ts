@@ -5,6 +5,22 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('opens a specific work item from personal work without discarding an existing draft', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '接口开发', status: 'TODO', version: 1, type: 'TASK' }
+  const mock = vi.fn().mockResolvedValueOnce(respond(item)).mockResolvedValueOnce(respond({ version: 1, details: { description: '说明', reproduction:'', expected:'', actual:'' } }))
+  vi.stubGlobal('fetch', mock)
+  let child: { openAssigned: (id: string) => Promise<boolean> } | null = null
+  const Harness = defineComponent({ setup: () => () => h(WorkItemWorkspace, { accessToken:'token', selection:{tenant:'t',project:'p',name:'项目'}, ref:(v: unknown) => { child = v as typeof child } }) })
+  render(Harness)
+  await fireEvent.update(screen.getByLabelText('工作项标题'), '尚未保存')
+  expect(await child!.openAssigned('i1')).toBe(false); expect(mock).not.toHaveBeenCalled()
+  await fireEvent.update(screen.getByLabelText('工作项标题'), '')
+  expect(await child!.openAssigned('i1')).toBe(true)
+  await waitFor(() => expect(screen.getByDisplayValue('说明')).toBeVisible())
+  expect(mock.mock.calls[0]![0]).toContain('/work-items/i1')
+})
+
 it('opens time entry for a work item and protects an unfinished draft from project switching', async () => {
   const item = { id: { value: 'i1' }, title: '开发接口', status: 'TODO', type: 'TASK', version: 1 }
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ success: true, result: [item] }) }))
@@ -638,12 +654,15 @@ it('reloads the latest state after a concurrent update instead of overwriting it
 })
 
 it('applies project selection only when there is no unsaved title', async () => {
+  const mock = vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:[]})})
+  vi.stubGlobal('fetch',mock)
   const view = render(WorkItemWorkspace, { props: { accessToken: 'token' } })
   await view.rerender({ accessToken: 'token', selection: { tenant: 'a', project: 'p1', name: '项目一' } })
-  expect(screen.getByLabelText('工作项项目标识')).toHaveValue('p1')
-  expect(screen.getByLabelText('工作项项目标识')).toBeDisabled()
+  expect(screen.queryByLabelText('工作项项目标识')).not.toBeInTheDocument()
   await fireEvent.update(screen.getByLabelText('工作项标题'), '尚未保存')
   await view.rerender({ accessToken: 'token', selection: { tenant: 'a', project: 'p2', name: '项目二' } })
-  expect(screen.getByLabelText('工作项项目标识')).toHaveValue('p1')
   expect(screen.getByText(/当前工作项尚未保存/)).toBeVisible()
+  await fireEvent.click(screen.getByRole('button',{name:'查看工作项'}))
+  await waitFor(()=>expect(mock).toHaveBeenCalled())
+  expect(mock.mock.calls[0]![0]).toContain('/projects/p1/work-items')
 })

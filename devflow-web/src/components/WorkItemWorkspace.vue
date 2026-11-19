@@ -78,7 +78,22 @@ function notifyExternalTasks(scope: { tenant: string; project: string }): void {
     externalTasksChanged.value = true
   }
 }
-defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !blockingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value && !timeDirty.value, notifyExternalTasks })
+function canSwitchProject(): boolean { return !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !blockingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value && !timeDirty.value }
+async function openAssigned(id: string): Promise<boolean> {
+  if (!canSwitchProject()) { error.value = '当前内容尚未保存，请先处理后再打开工作项。'; return false }
+  if (!canQuery.value || !id) return false
+  busy.value = true; error.value = ''
+  try {
+    const item = await workflowRequest<Item>(props.accessToken, `${path.value}/${encodeURIComponent(id)}`)
+    typeFilter.value = 'ALL'; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''
+    appliedFilter.value = 'ALL'; appliedCriteria.value = { type: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '' }
+    items.value = [item]; itemCursor.value = null; detailsId.value = null
+    busy.value = false; await openDetails(item)
+    if (detailsId.value === id) { notice.value = '正在查看这条工作项；选择“查看工作项”可返回项目列表。'; return true }
+    return false
+  } catch (cause) { failed(cause); return false } finally { busy.value = false }
+}
+defineExpose({ canSwitchProject, notifyExternalTasks, openAssigned })
 watch([tenant, project], () => { externalTaskGeneration++; externalTasksChanged.value = false; timeItem.value = null; projectTimeOpen.value = false })
 watch([tenant, project], () => { items.value = null; itemCursor.value = null; memberChoices.value = null; membersIncomplete.value = false; memberQuery.value = ''; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
@@ -439,7 +454,7 @@ async function showPlanHistory(item: Item): Promise<void> {
   <section id="work-item-workspace" class="content-panel ai-workspace" aria-labelledby="work-items-title">
     <div class="section-heading"><div><p class="panel-kicker">项目协作</p><h3 id="work-items-title">工作项</h3><p>创建和查看当前项目的工作项。</p></div></div>
     <form class="workspace-form" @submit.prevent="create">
-      <div class="workspace-row">
+      <div v-if="!selection" class="workspace-row">
         <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty" required /></label>
         <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty" required /></label>
       </div>
