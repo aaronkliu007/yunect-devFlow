@@ -12,7 +12,13 @@ const maxPages = 20
 const maxProjects = 200
 
 /** Discovers sources through their public APIs; incomplete sources are never reported as a complete portfolio. */
-export async function loadPersonalPortfolio(token: string, current: () => boolean): Promise<{ items: PortfolioItem[]; incomplete: boolean }> {
+export async function loadPersonalPortfolio(token: string, current: () => boolean, serverAggregation = false): Promise<{ items: PortfolioItem[]; incomplete: boolean }> {
+  if (serverAggregation) {
+    if (!current()) throw new DOMException('Cancelled', 'AbortError')
+    const result = await workflowRequest<{ items: { project: { project: { tenantId: { value: string }; localId: string }; name: string }; item: WorkItem }[]; incomplete: boolean }>(token, '/api/v1/my/work-items')
+    if (!current()) throw new DOMException('Cancelled', 'AbortError')
+    return { items: result.items.map(entry => ({ ...entry.item, project: { tenant: entry.project.project.tenantId.value, project: entry.project.project.localId, name: entry.project.name } })), incomplete: result.incomplete }
+  }
   let incomplete = false
   let fatal: unknown = null
   const projects = new Map<string, ProjectSelection>()

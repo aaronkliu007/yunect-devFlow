@@ -4,6 +4,16 @@ import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('uses server-side portfolio aggregation when the server advertises it', async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, result: { items: [{ project: { project: { tenantId: { value: 't' }, localId: 'p' }, name: '交付项目' }, item: { id: { value: 'i' }, title: '服务端待办', status: 'TODO', type: 'TASK' } }], incomplete: false } }) })
+  vi.stubGlobal('fetch', fetchMock)
+  render(PersonalPortfolio, { props: { accessToken: 'token', active: true, serverAggregation: true } })
+  expect(await screen.findByText('服务端待办')).toBeVisible()
+  expect(screen.getByRole('cell', { name: '交付项目' })).toBeVisible()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/my/work-items')
+})
+
 it('shows work across projects without requiring a current project', async () => {
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {

@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { loadPersonalPortfolio, type PortfolioItem } from '../api/personalPortfolio'
 import { WorkflowError } from '../api/workflow'
-const props = defineProps<{ accessToken: string; active: boolean; opening?: boolean }>()
+const props = defineProps<{ accessToken: string; active: boolean; opening?: boolean; serverAggregation?: boolean }>()
 const emit = defineEmits<{ 'session-expired': []; open: [item: PortfolioItem] }>()
 const items = ref<PortfolioItem[] | null>(null); const loading = ref(false); const incomplete = ref(false); const error = ref('')
 const statusFilter = ref<'unfinished' | 'all' | 'done'>('unfinished')
@@ -34,7 +34,7 @@ async function load(): Promise<void> {
   const current = ++generation
   items.value = null; visibleLimit.value = 50; loading.value = true; error.value = ''; incomplete.value = false
   try {
-    const result = await loadPersonalPortfolio(props.accessToken, () => generation === current)
+    const result = await loadPersonalPortfolio(props.accessToken, () => generation === current, props.serverAggregation)
     if (generation === current) { items.value = result.items; incomplete.value = result.incomplete }
   } catch (cause) {
     if (generation !== current) return
@@ -43,6 +43,7 @@ async function load(): Promise<void> {
   } finally { if (generation === current) loading.value = false }
 }
 function invalidateProject(tenant: string, project: string): void {
+  generation++; loading.value = false
   items.value = items.value?.filter(item => item.project.tenant !== tenant || item.project.project !== project) ?? null
   incomplete.value = true
 }
