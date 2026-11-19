@@ -84,19 +84,29 @@ class TestManagementServiceTest {
         assertEquals(1, service.assignments(managerContext, project, id).size());
         assertThrows(ProjectAccessDeniedException.class, () -> service.assignments(testerContext, project, id));
         assertEquals(1, service.myAssignments(testerContext, project).size());
+        assertEquals(assignment, service.myAssignment(testerContext, project, assignmentId));
+        assertEquals(1, service.myAssignmentsPage(testerContext, project, null, 1).items().size());
+        var moreId = UUID.randomUUID(); service.assign(managerContext, project, id, moreId, 1, tester, null);
+        var firstPage = service.myAssignmentsPage(testerContext, project, null, 1);
+        assertNotNull(firstPage.nextCursor());
+        var nextPage = service.myAssignmentsPage(testerContext, project, firstPage.nextCursor(), 1);
+        assertEquals(1, nextPage.items().size()); assertNull(nextPage.nextCursor());
+        assertNotEquals(firstPage.items().getFirst().id(), nextPage.items().getFirst().id());
+        service.executeAssignment(testerContext, project, moreId, UUID.randomUUID(), "PASS", "");
         service.revise(managerContext, project, id, 1, "新版本", "操作2", "预期2", null, null);
         var another = new SubjectRef("issuer", "other-tester", true);
         access.grant(another, project, Set.of(ProjectAction.VIEW, ProjectAction.EXECUTE_TESTS));
         assertThrows(ProjectAccessDeniedException.class, () -> service.executeAssignment(new TrustedRequestContext(another, tenant, "other"), project, assignmentId, UUID.randomUUID(), "PASS", ""));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.myAssignment(new TrustedRequestContext(another, tenant, "other"), project, assignmentId));
         var runId = UUID.randomUUID();
         var completed = service.executeAssignment(testerContext, project, assignmentId, runId, "FAIL", "结果不符");
         assertEquals("COMPLETED", completed.status());
-        assertEquals("COMPLETED", service.assignments(managerContext, project, id).getFirst().status());
-        assertEquals("FAIL", service.assignments(managerContext, project, id).getFirst().outcome());
+        assertEquals("COMPLETED", service.assignments(managerContext, project, id).stream().filter(a -> a.id().equals(assignmentId)).findFirst().orElseThrow().status());
+        assertEquals("FAIL", service.assignments(managerContext, project, id).stream().filter(a -> a.id().equals(assignmentId)).findFirst().orElseThrow().outcome());
         assertEquals(1, completed.caseVersion());
         assertEquals(completed, service.executeAssignment(testerContext, project, assignmentId, runId, "FAIL", "结果不符"));
         assertThrows(RuntimeException.class, () -> service.executeAssignment(testerContext, project, assignmentId, UUID.randomUUID(), "PASS", ""));
-        assertEquals(1, service.executions(testerContext, project, id).size());
+        assertEquals(2, service.executions(testerContext, project, id).size());
         assertTrue(service.myAssignments(testerContext, project).isEmpty());
         var blockedId=UUID.randomUUID(); var blockedRun=UUID.randomUUID();
         service.assign(managerContext, project, id, blockedId, 2, tester, null);
@@ -121,4 +131,18 @@ class TestManagementServiceTest {
         assertThrows(ProjectAccessDeniedException.class, () -> service.myAssignments(testerContext, project));
     }
 
+    @Test void pagesCasesWithoutDuplicatesAndEnforcesProjectAccess() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        TestManagementSchemaMigrator.migrate(ds);
+        var subject = new SubjectRef("issuer", "pager", true); var tenant = new TenantId("paging"); var project = new ProjectRef(tenant, "p");
+        var actor = new TrustedRequestContext(subject, tenant, "request"); var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        access.grant(subject, project, Set.of(ProjectAction.VIEW, ProjectAction.MANAGE_TEST_CASES));
+        var service = new TestManagementService(ds, access, (a,p,id,v) -> {});
+        for (int i=1; i<=5; i++) service.create(actor, project, new UUID(0,i), "用例"+i, "步骤", "预期", null, null);
+        var page1 = service.page(actor, project, null, 2); var page2 = service.page(actor, project, page1.nextCursor(), 2); var page3 = service.page(actor, project, page2.nextCursor(), 2);
+        assertEquals(2, page1.items().size()); assertEquals(2, page2.items().size()); assertEquals(1, page3.items().size()); assertNull(page3.nextCursor());
+        assertEquals(5, java.util.stream.Stream.of(page1, page2, page3).flatMap(p -> p.items().stream()).map(c -> c.id()).distinct().count());
+        assertThrows(IllegalArgumentException.class, () -> service.page(actor, project, null, 0));
+        access.revoke(subject, project); assertThrows(ProjectAccessDeniedException.class, () -> service.page(actor, project, page1.nextCursor(), 2));
+    }
 }

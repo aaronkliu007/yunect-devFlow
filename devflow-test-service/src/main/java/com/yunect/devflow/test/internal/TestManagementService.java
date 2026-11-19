@@ -53,6 +53,14 @@ public final class TestManagementService implements TestAssignmentQueryPort {
         authorize(actor, project, ProjectAction.VIEW);
         return jdbc.query("SELECT h.id,h.current_version,v.title,v.steps,v.expected,v.requirement_id,v.requirement_version FROM test_case_heads h JOIN test_case_versions v ON v.case_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY h.id LIMIT 100", (rs,n) -> new TestCaseVersion(UUID.fromString(rs.getString(1)), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6) == null ? null : UUID.fromString(rs.getString(6)), (Long) rs.getObject(7)), project.tenantId().value(), project.localId());
     }
+    public TestCasePage page(TrustedRequestContext actor, ProjectRef project, UUID after, int limit) {
+        authorize(actor, project, ProjectAction.VIEW);
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid page size");
+        var rows = jdbc.query("SELECT h.id,h.current_version,v.title,v.steps,v.expected,v.requirement_id,v.requirement_version FROM test_case_heads h JOIN test_case_versions v ON v.case_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR h.id>?) ORDER BY h.id LIMIT ?", (rs,n) -> new TestCaseVersion(UUID.fromString(rs.getString(1)), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6) == null ? null : UUID.fromString(rs.getString(6)), (Long) rs.getObject(7)), project.tenantId().value(), project.localId(), after == null ? null : after.toString(), after == null ? null : after.toString(), limit + 1);
+        boolean more = rows.size() > limit;
+        var items = more ? rows.subList(0, limit) : rows;
+        return new TestCasePage(items, more ? items.getLast().id() : null);
+    }
     public TestExecution execute(TrustedRequestContext actor, ProjectRef project, UUID id, UUID executionId, long version, String result, String notes) {
         authorize(actor, project, ProjectAction.EXECUTE_TESTS); Objects.requireNonNull(executionId);
         if (version < 1 || result == null || !Set.of("PASS", "FAIL", "BLOCKED", "SKIPPED").contains(result) || notes == null || notes.getBytes(StandardCharsets.UTF_8).length > 65536 || (!result.equals("PASS") && notes.isBlank())) throw new IllegalArgumentException("invalid test execution");
@@ -100,6 +108,19 @@ public final class TestManagementService implements TestAssignmentQueryPort {
     @Override public List<TestAssignment> myAssignments(TrustedRequestContext actor, ProjectRef project) {
         authorize(actor, project, ProjectAction.EXECUTE_TESTS);
         return jdbc.query("SELECT a.id,a.case_id,a.case_version,v.title,a.assignee_issuer,a.assignee_subject,a.due_date,a.status,a.execution_id,e.result FROM test_assignments a JOIN test_case_heads h ON h.id=a.case_id JOIN test_case_versions v ON v.case_id=a.case_id AND v.version=a.case_version LEFT JOIN test_executions e ON e.id=a.execution_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND BINARY a.assignee_issuer=BINARY ? AND BINARY a.assignee_subject=BINARY ? AND a.status='PENDING' ORDER BY a.id LIMIT 101", (rs,n) -> new TestAssignment(UUID.fromString(rs.getString(1)), UUID.fromString(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getObject(7, LocalDate.class), rs.getString(8), rs.getString(9) == null ? null : UUID.fromString(rs.getString(9)), rs.getString(10)), project.tenantId().value(), project.localId(), actor.subject().issuer(), actor.subject().subject());
+    }
+    @Override public TestAssignmentPage myAssignmentsPage(TrustedRequestContext actor, ProjectRef project, UUID after, int limit) {
+        authorize(actor, project, ProjectAction.EXECUTE_TESTS);
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid page size");
+        var rows = jdbc.query("SELECT a.id,a.case_id,a.case_version,v.title,a.assignee_issuer,a.assignee_subject,a.due_date,a.status,a.execution_id,e.result FROM test_assignments a JOIN test_case_heads h ON h.id=a.case_id JOIN test_case_versions v ON v.case_id=a.case_id AND v.version=a.case_version LEFT JOIN test_executions e ON e.id=a.execution_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND BINARY a.assignee_issuer=BINARY ? AND BINARY a.assignee_subject=BINARY ? AND a.status='PENDING' AND (? IS NULL OR a.id>?) ORDER BY a.id LIMIT ?", (rs,n) -> new TestAssignment(UUID.fromString(rs.getString(1)), UUID.fromString(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getObject(7, LocalDate.class), rs.getString(8), rs.getString(9) == null ? null : UUID.fromString(rs.getString(9)), rs.getString(10)), project.tenantId().value(), project.localId(), actor.subject().issuer(), actor.subject().subject(), after == null ? null : after.toString(), after == null ? null : after.toString(), limit + 1);
+        boolean more=rows.size()>limit; var items=more ? rows.subList(0,limit) : rows;
+        return new TestAssignmentPage(items,more ? items.getLast().id() : null);
+    }
+    public TestAssignment myAssignment(TrustedRequestContext actor, ProjectRef project, UUID id) {
+        authorize(actor, project, ProjectAction.EXECUTE_TESTS);
+        var value=assignment(project,id,false);
+        if (!value.assigneeIssuer().equals(actor.subject().issuer()) || !value.assigneeSubject().equals(actor.subject().subject()) || !value.status().equals("PENDING")) throw new ProjectAccessDeniedException("assignment unavailable");
+        return value;
     }
     public TestAssignment executeAssignment(TrustedRequestContext actor, ProjectRef project, UUID assignmentId, UUID executionId, String result, String notes) {
         authorize(actor, project, ProjectAction.EXECUTE_TESTS);

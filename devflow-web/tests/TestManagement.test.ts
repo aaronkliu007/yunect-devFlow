@@ -131,7 +131,7 @@ it('assigns a pinned case version to a project member with execution permission'
 it('opens an assigned historical version and records its result against the assignment', async () => {
   const old={...item,version:1,steps:'历史测试步骤'}
   const assignment={id:'a1',caseId:item.id,caseVersion:1,title:item.title,status:'PENDING'}
-  const mock=vi.fn().mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok([assignment])).mockResolvedValueOnce(ok(old)).mockResolvedValueOnce(ok({...assignment,status:'COMPLETED'})).mockResolvedValueOnce(ok([]))
+  const mock=vi.fn().mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok(assignment)).mockResolvedValueOnce(ok(old)).mockResolvedValueOnce(ok({...assignment,status:'COMPLETED'})).mockResolvedValueOnce(ok([]))
   vi.stubGlobal('fetch',mock)
   let component: {openAssignment:(id:string)=>Promise<boolean>} | null = null
   const wrapper=defineComponent({setup(){return ()=>h(TestManagement,{ref:(value:unknown)=>{component=value as typeof component},accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EXECUTE_TESTS']},active:true})}})
@@ -164,4 +164,45 @@ it('clears manager assignment records if project permission is revoked', async (
   await fireEvent.click(screen.getByRole('button',{name:'分派测试 登录校验'}))
   await screen.findByRole('alert')
   expect(screen.queryByText(/秘密人员/)).not.toBeInTheDocument()
+})
+
+it('loads additional test cases without hiding records beyond the first page', async () => {
+  const first = Array.from({ length: 100 }, (_, i) => ({ ...item, id: `case-${i}`, title: `用例${i}` }))
+  const mock = vi.fn().mockResolvedValueOnce(ok(first)).mockResolvedValueOnce(ok({ items: [{ ...item, id: 'case-more', title: '后续用例' }], nextCursor: null }))
+  vi.stubGlobal('fetch', mock)
+  render(TestManagement, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW'] }, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '加载更多用例' }))
+  expect(await screen.findByRole('button', { name: '查看用例 后续用例' })).toBeVisible()
+  expect(String(mock.mock.calls[1]![0])).toContain('after=case-99')
+})
+it('pages authorized requirements and pins the selected version', async () => {
+  const first = Array.from({ length: 100 }, (_, i) => ({ id: `req-${i}`, version: 1, title: `需求${i}` }))
+  const mock = vi.fn().mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok(first)).mockResolvedValueOnce(ok({ items: [{ id: 'req-more', version: 3, title: '目标需求' }], nextCursor: null }))
+  vi.stubGlobal('fetch', mock)
+  render(TestManagement, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'MANAGE_TEST_CASES'] }, active: true, requirementEnabled: true } })
+  await waitFor(() => expect(screen.getByRole('button', { name: '新建用例' })).toBeEnabled())
+  await fireEvent.click(screen.getByRole('button', { name: '新建用例' }))
+  await fireEvent.click(screen.getByRole('button', { name: '选择需求' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '加载更多需求' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '关联目标需求 第 3 版' }))
+  expect(screen.getByText(/目标需求 · 第 3 版/)).toBeVisible()
+  expect(String(mock.mock.calls[2]![0])).toContain('after=req-99')
+})
+
+it('searches requirements by title and clears project data on denied pagination', async () => {
+  const mock=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok([{ id:'req-a',version:1,title:'需求A' }])).mockResolvedValueOnce(ok({items:[{id:'req-b',version:2,title:'搜索目标'}],nextCursor:'next'})).mockResolvedValueOnce({ok:false,status:403})
+  vi.stubGlobal('fetch',mock)
+  render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true,requirementEnabled:true}})
+  await waitFor(()=>expect(screen.getByRole('button',{name:'新建用例'})).toBeEnabled())
+  await fireEvent.click(screen.getByRole('button',{name:'新建用例'}))
+  await fireEvent.update(screen.getByLabelText('用例标题'),'草稿')
+  await fireEvent.click(screen.getByRole('button',{name:'选择需求'}))
+  await fireEvent.update(await screen.findByLabelText('搜索需求'),'目标')
+  await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+  expect(await screen.findByRole('button',{name:'关联搜索目标 第 2 版'})).toBeVisible()
+  expect(decodeURIComponent(String(mock.mock.calls[2]![0]))).toContain('keyword=目标')
+  await fireEvent.click(screen.getByRole('button',{name:'加载更多需求'}))
+  expect((await screen.findByLabelText('未保存测试草稿') as HTMLTextAreaElement).value).toContain('草稿')
+  expect(screen.queryByText('登录校验')).not.toBeInTheDocument()
+  expect(screen.queryByText('搜索目标')).not.toBeInTheDocument()
 })

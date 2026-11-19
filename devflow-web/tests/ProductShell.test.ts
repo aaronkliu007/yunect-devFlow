@@ -240,7 +240,7 @@ it('opens a personal test assignment after rechecking project access and pinned 
   const mock=vi.fn(async (path:string) => {
     if (path==='/api/v1/my/test-assignments') return ok({items:[{project:{project:{tenantId:{value:'t'},localId:'p'},name:'项目'},assignment}],incomplete:false})
     if (path.endsWith('/my-permissions')) return ok(['VIEW','EXECUTE_TESTS'])
-    if (path.endsWith('/test-cases/assignments/mine')) return ok([assignment])
+    if (path.endsWith('/test-cases/assignments/mine/a1')) return ok(assignment)
     if (path.endsWith('/test-cases/c1/versions/1')) return ok(caseVersion)
     if (path.endsWith('/test-cases')) return ok([caseVersion])
     if (path.endsWith('/work-items/mine')) return ok({items:[],nextCursor:null})

@@ -28,10 +28,17 @@ public final class PersonalTestAssignmentsController {
             try {
                 var context=contexts.forProject(auth,project);
                 try { access.requireAccess(context,project,ProjectAction.EXECUTE_TESTS); } catch (ProjectAccessDeniedException noExecutionPermission) { continue; }
-                var summary=projects.get(context,project); var rows=tests.myAssignments(context,project);
+                var summary=projects.get(context,project); var pending=new ArrayList<Entry>(); UUID cursor=null; int pages=0;
+                do {
+                    var page=tests.myAssignmentsPage(contexts.forProject(auth,project),project,cursor,100);
+                    for (var row:page.items()) { if (result.size()+pending.size() >= 10000) { incomplete=true; break; } pending.add(new Entry(summary,row)); }
+                    var next=page.nextCursor();
+                    if (next != null && next.equals(cursor)) throw new IllegalStateException("non-advancing cursor");
+                    cursor=next; pages++;
+                    if (cursor != null && (pages >= 100 || result.size()+pending.size() >= 10000)) { incomplete=true; break; }
+                } while (cursor != null);
                 projects.get(contexts.forProject(auth,project),project); access.requireAccess(contexts.forProject(auth,project),project,ProjectAction.EXECUTE_TESTS);
-                if (rows.size()>100) incomplete=true;
-                for (var row:rows.stream().limit(100).toList()) { if (result.size() >= 10000) { incomplete=true; break; } result.add(new Entry(summary,row)); }
+                result.addAll(pending);
                 if (result.size()>=10000) { incomplete=true; break; }
             } catch (RuntimeException failure) { LOG.warn("Personal test assignments project read failed: {}",failure.getClass().getSimpleName()); incomplete=true; }
         }
