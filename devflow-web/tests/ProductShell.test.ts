@@ -7,6 +7,13 @@ const longProjectIdentifier = 'project-2026-cross-center-delivery-governance-ver
 
 describe('ProductShell', () => {
   afterEach(() => vi.unstubAllGlobals())
+  it('keeps project management visible when AI is not assembled', () => {
+    render(ProductShell, { props: { productVersion: 'test', modules: ['project', 'work-item', 'requirement'],
+      capabilities: ['project-directory', 'work-item-api', 'requirement-api', 'requirement-work-item-link'], projectName: '项目', projectIdentifier: 'p' } })
+    expect(screen.getByRole('heading', { name: '需求' })).toBeVisible()
+    expect(screen.getAllByRole('heading', { name: '工作项' }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('link', { name: '唤起 AI 协作' })).not.toBeInTheDocument()
+  })
   it('shows enabled module navigation, primary action and long project context', () => {
     render(ProductShell, {
       props: {

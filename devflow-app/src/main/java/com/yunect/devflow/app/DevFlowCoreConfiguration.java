@@ -40,6 +40,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.core.env.Environment;
+import org.springframework.beans.factory.ObjectProvider;
 
 import javax.sql.DataSource;
 import java.util.List;
@@ -71,6 +72,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("work-item-api");
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("project-directory");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) capabilities.add("requirement-api");
+        if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("requirement-work-item-link");
         return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), capabilities);
     }
 
@@ -125,9 +127,13 @@ public class DevFlowCoreConfiguration {
         }
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
-        JdbcWorkItemService persistentWorkItemService(DataSource dataSource, JdbcProjectAccessService projectAccessService, JdbcTenantRegistryRepository tenantRegistry) {
+        JdbcWorkItemService persistentWorkItemService(DataSource dataSource, JdbcProjectAccessService projectAccessService, JdbcTenantRegistryRepository tenantRegistry, ObjectProvider<RequirementReadPort> requirementPorts) {
             WorkItemSchemaMigrator.migrate(dataSource);
-            return new JdbcWorkItemService(dataSource, projectAccessService, projectAccessService);
+            return new JdbcWorkItemService(dataSource, projectAccessService, projectAccessService, (actor, project, id, version) -> {
+                var port = requirementPorts.getIfAvailable();
+                if (port == null) throw new IllegalArgumentException("requirement module unavailable");
+                port.getVersion(actor, project, id, version);
+            });
         }
     }
 

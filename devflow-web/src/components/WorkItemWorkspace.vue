@@ -3,12 +3,15 @@ import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import type { ProjectSelection } from '../types'
 
-const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; requirementLinksEnabled?: boolean }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 type Status = 'TODO' | 'IN_PROGRESS' | 'DONE'
 type Item = { id: { value: string }; title: string; status: Status; version: number; assigneeIssuer?: string | null; assigneeSubject?: string | null }
 type Event = { version: number; from: Status; to: Status; actorSubject: string; occurredAt: string }
 type AssignmentEvent = { version: number; oldSubject: string | null; newSubject: string | null; actorSubject: string; occurredAt: string }
+type RequirementChoice = { id: string; version: number; title: string }
+type RequirementLink = { requirementId: string; requirementVersion: number; title?: string }
+type LinkEvent = { version: number; oldRequirementId: string | null; oldRequirementVersion: number | null; newRequirementId: string | null; newRequirementVersion: number | null; actorSubject: string; occurredAt: string }
 const tenant = ref('')
 const project = ref('')
 const title = ref('')
@@ -21,6 +24,8 @@ const historyId = ref<string | null>(null)
 const events = ref<Event[]>([])
 const assigningId = ref<string | null>(null); const assigneeIssuer = ref(''); const assigneeSubject = ref('')
 const assignmentHistoryId = ref<string | null>(null); const assignmentEvents = ref<AssignmentEvent[]>([])
+const linkingId = ref<string | null>(null); const requirementChoices = ref<RequirementChoice[]>([]); const chosenRequirement = ref('')
+const links = ref<Record<string, RequirementLink | null>>({}); const linkHistoryId = ref<string | null>(null); const linkEvents = ref<LinkEvent[]>([])
 const statusLabel = (status: Status): string => ({ TODO: '待处理', IN_PROGRESS: '进行中', DONE: '已完成' }[status] ?? '未知')
 const actionLabel = (status: Status): string => ({ TODO: '开始处理', IN_PROGRESS: '完成', DONE: '重新打开' }[status] ?? '状态不可用')
 const nextStatus = (status: Status): Status => status === 'IN_PROGRESS' ? 'DONE' : 'IN_PROGRESS'
@@ -28,23 +33,23 @@ const path = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.t
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value)
 const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
-defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value })
-watch([tenant, project], () => { items.value = null; historyId.value = null; assignmentHistoryId.value = null })
+defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value })
+watch([tenant, project], () => { items.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null })
 watch(() => props.selection, value => {
   if (!value) return
-  if (requestId.value || title.value.trim() || assigningId.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
+  if (requestId.value || title.value.trim() || assigningId.value || linkingId.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
   tenant.value = value.tenant; project.value = value.project; notice.value = `已选择项目：${value.name}`
 }, { immediate: true })
 
 function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && cause.status === 401) { emit('session-expired'); return }
-  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; historyId.value = null; events.value = []; assigningId.value = null; assignmentHistoryId.value = null; assignmentEvents.value = [] }
+  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; historyId.value = null; events.value = []; assigningId.value = null; assignmentHistoryId.value = null; assignmentEvents.value = []; linkingId.value = null; links.value = {}; linkHistoryId.value = null }
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
 async function refresh(): Promise<void> {
   if (!canQuery.value) return
   busy.value = true; error.value = ''; notice.value = ''
-  try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value) }
+  try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value); links.value = {}; linkHistoryId.value = null }
   catch (cause) { failed(cause) }
   finally { busy.value = false }
 }
@@ -88,6 +93,7 @@ async function showHistory(item: Item): Promise<void> {
   finally { busy.value = false }
 }
 function editAssignee(item: Item): void {
+  if (linkingId.value) { error.value = '请先保存或取消当前关联。'; return }
   if (assigningId.value && assigningId.value !== item.id.value) { error.value = '请先保存或取消当前分派。'; return }
   assigningId.value = item.id.value; assigneeIssuer.value = item.assigneeIssuer ?? ''; assigneeSubject.value = item.assigneeSubject ?? ''; error.value = ''
 }
@@ -115,6 +121,52 @@ async function showAssignmentHistory(item: Item): Promise<void> {
   try { assignmentEvents.value = await workflowRequest<AssignmentEvent[]>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/assignment-history`); assignmentHistoryId.value = item.id.value }
   catch (cause) { failed(cause) } finally { busy.value = false }
 }
+const requirementPath = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}/requirements`)
+const linkPath = (item: Item): string => `${path.value}/${encodeURIComponent(item.id.value)}/requirement-link`
+async function editLink(item: Item): Promise<void> {
+  if (!canQuery.value || !canUpdate.value || assigningId.value || (linkingId.value && linkingId.value !== item.id.value)) { error.value = '请先处理当前未保存的操作。'; return }
+  linkingId.value = item.id.value; chosenRequirement.value = ''; busy.value = true; error.value = ''; notice.value = ''
+  try { requirementChoices.value = await workflowRequest<RequirementChoice[]>(props.accessToken, requirementPath.value) }
+  catch (cause) { linkingId.value = null; failed(cause) } finally { busy.value = false }
+}
+async function showLink(item: Item): Promise<void> {
+  if (!canQuery.value || linkingId.value || assigningId.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const result = await workflowRequest<{ link?: RequirementLink | null }>(props.accessToken, linkPath(item))
+    const link = result.link ?? null
+    if (link) {
+      const source = await workflowRequest<RequirementChoice>(props.accessToken, `${requirementPath.value}/${encodeURIComponent(link.requirementId)}/versions/${link.requirementVersion}`)
+      link.title = source.title
+    }
+    links.value = { ...links.value, [item.id.value]: link }
+  }
+  catch (cause) { failed(cause) } finally { busy.value = false }
+}
+async function saveLink(item: Item, unlink = false): Promise<void> {
+  if (!canQuery.value || !canUpdate.value || linkingId.value !== item.id.value) return
+  const selected = requirementChoices.value.find(choice => `${choice.id}:${choice.version}` === chosenRequirement.value)
+  if (!unlink && !selected) { error.value = '请选择需求版本。'; return }
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const updated = await workflowRequest<Item>(props.accessToken, linkPath(item), unlink ? 'DELETE' : 'PUT', unlink ? { expectedVersion: item.version } : { expectedVersion: item.version, requirementId: selected!.id, requirementVersion: selected!.version })
+    items.value = items.value?.map(value => value.id.value === updated.id.value ? updated : value) ?? []
+    linkingId.value = null; linkHistoryId.value = null; notice.value = unlink ? '需求关联已解除' : '需求关联已保存'
+    const result = await workflowRequest<{ link?: RequirementLink | null }>(props.accessToken, linkPath(item))
+    links.value = { ...links.value, [item.id.value]: result.link ? { ...result.link, title: selected?.title } : null }
+  } catch (cause) {
+    if (cause instanceof WorkflowError && cause.status === 409) {
+      try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value); linkingId.value = null; error.value = '工作项已被更新，请核对后重新关联。' } catch (refreshError) { failed(refreshError) }
+    } else if (cause instanceof WorkflowError && cause.status === 400) { error.value = '需求版本不可用，请重新查看需求后选择。' }
+    else failed(cause)
+  } finally { busy.value = false }
+}
+async function showLinkHistory(item: Item): Promise<void> {
+  if (!canQuery.value || linkingId.value || assigningId.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try { linkEvents.value = await workflowRequest<LinkEvent[]>(props.accessToken, `${linkPath(item)}/history`); linkHistoryId.value = item.id.value }
+  catch (cause) { failed(cause) } finally { busy.value = false }
+}
 </script>
 
 <template>
@@ -122,13 +174,13 @@ async function showAssignmentHistory(item: Item): Promise<void> {
     <div class="section-heading"><div><p class="panel-kicker">项目协作</p><h3 id="work-items-title">工作项</h3><p>创建和查看当前项目的工作项。</p></div></div>
     <form class="workspace-form" @submit.prevent="create">
       <div class="workspace-row">
-        <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection || !!assigningId" required /></label>
-        <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection || !!assigningId" required /></label>
+        <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId" required /></label>
+        <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId" required /></label>
       </div>
       <label v-if="canCreate">工作项标题<input v-model="title" aria-label="工作项标题" :disabled="busy || !!requestId" maxlength="255" required /></label>
       <div class="review-actions">
         <button v-if="canCreate" class="button button-primary" type="submit" :disabled="!canQuery || !title.trim()">{{ busy ? '处理中…' : requestId ? '重试创建' : '创建工作项' }}</button>
-        <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId" @click="refresh">查看工作项</button>
+        <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId" @click="refresh">查看工作项</button>
       </div>
       <p v-if="requestId && error" class="workspace-meta">请求结果尚未确认，请重试以核对，避免重复创建。</p>
     </form>
@@ -142,9 +194,16 @@ async function showAssignmentHistory(item: Item): Promise<void> {
         <div class="work-item-buttons">
           <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
           <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId" :aria-label="`分派负责人 ${item.title}`" @click="editAssignee(item)">分派负责人</button>
+          <button v-if="requirementLinksEnabled && canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId" :aria-label="`关联需求 ${item.title}`" @click="editLink(item)">关联需求</button>
+          <button v-if="requirementLinksEnabled" class="button button-secondary" type="button" :disabled="busy || !!linkingId || !!assigningId" :aria-label="`查看关联 ${item.title}`" @click="showLink(item)">查看关联</button>
+          <button v-if="requirementLinksEnabled" class="button button-secondary" type="button" :disabled="busy || !!linkingId || !!assigningId" :aria-label="`查看关联记录 ${item.title}`" @click="showLinkHistory(item)">关联记录</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`查看记录 ${item.title}`" @click="showHistory(item)">{{ historyId === item.id.value ? '收起记录' : '查看记录' }}</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!assigningId" :aria-label="`查看分派记录 ${item.title}`" @click="showAssignmentHistory(item)">{{ assignmentHistoryId === item.id.value ? '收起分派记录' : '分派记录' }}</button>
         </div>
+        <p v-if="item.id.value in links" :title="links[item.id.value]?.requirementId">{{ links[item.id.value] ? `关联需求：${links[item.id.value]?.title ?? links[item.id.value]?.requirementId} · 第 ${links[item.id.value]?.requirementVersion} 版` : '尚未关联需求。' }}</p>
+        <div v-if="linkingId === item.id.value" class="workspace-form"><label>选择需求版本<select v-model="chosenRequirement" aria-label="选择需求版本" :disabled="busy"><option value="">请选择需求</option><option v-for="choice in requirementChoices" :key="`${choice.id}:${choice.version}`" :value="`${choice.id}:${choice.version}`">{{ choice.title }} · 第 {{ choice.version }} 版</option></select></label>
+          <p v-if="!requirementChoices.length">当前项目暂无可关联的需求。</p><div class="review-actions"><button class="button button-primary" type="button" :disabled="busy || !chosenRequirement" @click="saveLink(item)">保存关联</button><button class="button button-secondary" type="button" :disabled="busy" @click="saveLink(item, true)">解除关联</button><button class="button button-secondary" type="button" :disabled="busy" @click="linkingId = null">取消关联操作</button></div></div>
+        <div v-if="linkHistoryId === item.id.value" class="work-item-events"><p v-if="!linkEvents.length">暂无关联记录。</p><p v-for="event in linkEvents" :key="event.version">{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · {{ event.oldRequirementId ?? '未关联' }} → {{ event.newRequirementId ?? '未关联' }}</p></div>
         <div v-if="assigningId === item.id.value" class="workspace-form">
           <p>只可分派给当前有权查看此项目的成员；跨中心成员需先接受邀请。</p>
           <div class="workspace-row"><label>身份签发方<input v-model="assigneeIssuer" aria-label="负责人身份签发方" :disabled="busy" /></label><label>账号标识<input v-model="assigneeSubject" aria-label="负责人账号标识" :disabled="busy" /></label></div>

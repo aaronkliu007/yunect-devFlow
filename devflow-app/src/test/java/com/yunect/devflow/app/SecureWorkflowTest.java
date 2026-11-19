@@ -245,6 +245,32 @@ class SecureWorkflowTest {
         return signedToken("alice");
     }
 
+    @Test void workItemsRemainAvailableWhenRequirementsAndAiAreDisabled() throws Exception {
+        key = new RSAKeyGenerator(2048).keyID("test").generate();
+        new WebApplicationContextRunner().withUserConfiguration(DevFlowApplication.class, TestPorts.class)
+                .withPropertyValues("spring.datasource.url=" + MYSQL.getJdbcUrl(), "spring.datasource.username=" + MYSQL.getUsername(),
+                        "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
+                        "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER,
+                        "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK, "devflow.authorization.mode=database", "devflow.work-item.api.enabled=true")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api")
+                            .doesNotContain("requirement-api", "requirement-work-item-link", "ai-workflow");
+                    var tenant = new TenantId("work-without-requirement");
+                    context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "独立测试"));
+                    var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
+                    jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", tenant.value(), ISSUER, "alice", "ACTIVE");
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "VIEW");
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "CREATE_WORK_ITEM");
+                    var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
+                    String path = "/api/v1/tenants/work-without-requirement/projects/p/work-items";
+                    String id = UUID.randomUUID().toString();
+                    mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"id\":\"" + id + "\",\"title\":\"独立工作项\"}")).andExpect(status().isOk());
+                    mvc.perform(get(path + "/" + id + "/requirement-link").header("Authorization", "Bearer " + signedToken())).andExpect(status().isNotFound());
+                });
+    }
+
     @Test void workItemsRunWithoutAiModuleOrModel() throws Exception {
         key = new RSAKeyGenerator(2048).keyID("test").generate();
         new WebApplicationContextRunner().withUserConfiguration(DevFlowApplication.class, TestPorts.class)
@@ -296,6 +322,25 @@ class SecureWorkflowTest {
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements").header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isForbidden());
                     mvc.perform(get(requirements + "/" + requirementId + "/versions").header("Authorization", "Bearer " + signedToken()))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
+                    String link = path + "/" + itemId + "/requirement-link";
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "other", ISSUER, "alice", "VIEW");
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "other", ISSUER, "alice", "EDIT_REQUIREMENT");
+                    String foreignId = UUID.randomUUID().toString();
+                    mvc.perform(post("/api/v1/tenants/work-only/projects/other/requirements").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"id\":\"" + foreignId + "\",\"title\":\"其他项目需求\",\"description\":\"内容\"}")).andExpect(status().isOk());
+                    mvc.perform(put(link).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedVersion\":2,\"requirementId\":\"" + foreignId + "\",\"requirementVersion\":1}"))
+                            .andExpect(status().isBadRequest());
+                    mvc.perform(put(link).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedVersion\":2,\"requirementId\":\"" + requirementId + "\",\"requirementVersion\":2}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(3));
+                    mvc.perform(get(link).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.link.requirementId").value(requirementId));
+                    mvc.perform(delete(link).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedVersion\":3}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(4));
+                    mvc.perform(get(link + "/history").header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
                 });
     }

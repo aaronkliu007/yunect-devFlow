@@ -17,6 +17,31 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void requirementLinksAreVerifiedVersionedAndAudited() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "manager", true);
+        var tenant = new TenantId("link-tenant"); var project = new ProjectRef(tenant, "p");
+        var context = new TrustedRequestContext(actor, tenant, "request");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        UUID requirement = UUID.randomUUID();
+        var service = new JdbcWorkItemService(ds, access, (person, scope) -> false,
+                (who, scope, id, version) -> { if (!scope.equals(project) || !id.equals(requirement) || version != 1) throw new IllegalArgumentException("unavailable"); });
+        var item = service.create(context, new CreateWorkItemCommand(project, "实施事项"));
+        assertThrows(IllegalArgumentException.class, () -> service.linkRequirement(context, project, item.id(), 1, UUID.randomUUID(), 1));
+        var linked = service.linkRequirement(context, project, item.id(), 1, requirement, 1);
+        assertEquals(2, linked.version());
+        assertEquals(requirement, service.requirementLink(context, project, item.id()).requirementId());
+        assertThrows(WorkItemConflictException.class, () -> service.unlinkRequirement(context, project, item.id(), 1));
+        var unlinked = service.unlinkRequirement(context, project, item.id(), 2);
+        assertEquals(3, unlinked.version());
+        assertNull(service.requirementLink(context, project, item.id()));
+        assertEquals(2, service.requirementLinkHistory(context, project, item.id()).size());
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.requirementLink(context, project, item.id()));
+    }
+
     @Test void assignmentRequiresProjectAccessAndKeepsVersionedAudit() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);

@@ -4,6 +4,35 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('links a work item to a selected project requirement version without AI', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '实施事项', status: 'TODO', version: 1 }
+  const fetchMock = vi.fn().mockResolvedValueOnce(respond([item]))
+    .mockResolvedValueOnce(respond([{ id: 'r1', version: 2, title: '需求一' }]))
+    .mockResolvedValueOnce(respond({ ...item, version: 2 }))
+    .mockResolvedValueOnce(respond({ link: { requirementId: 'r1', requirementVersion: 2 } }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', requirementLinksEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '关联需求 实施事项' }))
+  await screen.findByRole('option', { name: '需求一 · 第 2 版' })
+  await fireEvent.update(screen.getByLabelText('选择需求版本'), 'r1:2')
+  await fireEvent.click(screen.getByRole('button', { name: '保存关联' }))
+  expect(await screen.findByText('关联需求：需求一 · 第 2 版')).toBeVisible()
+  expect(JSON.parse(fetchMock.mock.calls[2]?.[1].body as string)).toEqual({ expectedVersion: 1, requirementId: 'r1', requirementVersion: 2 })
+})
+
+it('reads the title of the linked historical version', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([{ id: { value: 'i1' }, title: '事项', status: 'TODO', version: 2 }]))
+    .mockResolvedValueOnce(respond({ link: { requirementId: 'r1', requirementVersion: 1 } }))
+    .mockResolvedValueOnce(respond({ id: 'r1', version: 1, title: '历史需求标题' })))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', requirementLinksEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看关联 事项' }))
+  expect(await screen.findByText('关联需求：历史需求标题 · 第 1 版')).toBeVisible()
+})
+
 it('assigns a work item with the current version and displays the responsible person', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const item = { id: { value: 'i1' }, title: '交付事项', status: 'TODO', version: 1, assigneeIssuer: null, assigneeSubject: null }

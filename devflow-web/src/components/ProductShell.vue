@@ -216,7 +216,7 @@ function moduleName(id: string): string {
         </section>
         <ProjectWorkspace v-if="hasProjectApi" :access-token="accessToken ?? ''" :allow-selection="canSwitchProject" @select="selectedProject = $event" @session-expired="emit('session-expired')" />
         <RequirementWorkspace v-if="hasRequirementApi" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" @session-expired="emit('session-expired')" />
-        <WorkItemWorkspace v-if="hasWorkItemApi" ref="workItemWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" @session-expired="emit('session-expired')" />
+        <WorkItemWorkspace v-if="hasWorkItemApi" ref="workItemWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :requirement-links-enabled="(capabilities ?? []).includes('requirement-work-item-link')" @session-expired="emit('session-expired')" />
         <AiWorkspace v-if="hasAiCopilot" ref="aiWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" @session-expired="emit('session-expired')" />
       </main>
     </div>

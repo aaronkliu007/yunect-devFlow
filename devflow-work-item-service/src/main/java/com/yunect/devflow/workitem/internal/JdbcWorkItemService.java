@@ -14,18 +14,23 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-public final class JdbcWorkItemService implements IdempotentWorkItemCommandService, WorkItemQueryService, WorkItemStatusService, WorkItemAssignmentService {
+public final class JdbcWorkItemService implements IdempotentWorkItemCommandService, WorkItemQueryService, WorkItemStatusService, WorkItemAssignmentService, WorkItemRequirementLinkService {
     private final JdbcTemplate jdbc;
     private final ProjectAccessPort access;
     private final ProjectSubjectEligibilityPort eligibility;
+    private final RequirementReferenceVerifier requirements;
     private final TransactionTemplate transactions;
     public JdbcWorkItemService(DataSource dataSource, ProjectAccessPort access) {
         this(dataSource, access, (subject, project) -> false);
     }
     public JdbcWorkItemService(DataSource dataSource, ProjectAccessPort access, ProjectSubjectEligibilityPort eligibility) {
+        this(dataSource, access, eligibility, (actor, project, id, version) -> { throw new IllegalArgumentException("requirement module unavailable"); });
+    }
+    public JdbcWorkItemService(DataSource dataSource, ProjectAccessPort access, ProjectSubjectEligibilityPort eligibility, RequirementReferenceVerifier requirements) {
         this.jdbc = new JdbcTemplate(Objects.requireNonNull(dataSource));
         this.access = Objects.requireNonNull(access);
         this.eligibility = Objects.requireNonNull(eligibility);
+        this.requirements = Objects.requireNonNull(requirements);
         this.transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
     @Override public WorkItemView create(TrustedRequestContext context, CreateWorkItemCommand command) {
@@ -104,6 +109,54 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         return jdbc.query("SELECT version,old_issuer,old_subject,new_issuer,new_subject,actor_issuer,actor_subject,occurred_at FROM work_item_assignment_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",
                 (rs,n) -> new WorkItemAssignmentEntry(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getTimestamp(8, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), id.value().toString());
     }
+    @Override public WorkItemView linkRequirement(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, UUID requirementId, long requirementVersion) {
+        Objects.requireNonNull(requirementId);
+        if (requirementVersion < 1) throw new IllegalArgumentException("invalid requirement version");
+        access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
+        requirements.verify(context, project, requirementId, requirementVersion);
+        return changeRequirementLink(context, project, id, expectedVersion, new WorkItemRequirementLink(requirementId, requirementVersion));
+    }
+    @Override public WorkItemView unlinkRequirement(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
+        return changeRequirementLink(context, project, id, expectedVersion, null);
+    }
+    private WorkItemView changeRequirementLink(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, WorkItemRequirementLink next) {
+        Objects.requireNonNull(id); Objects.requireNonNull(project);
+        if (expectedVersion < 1) throw new IllegalArgumentException("invalid version");
+        return transactions.execute(tx -> {
+            var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=? FOR UPDATE",
+                    (rs,n) -> new WorkItemView(id, project, rs.getString(1), WorkItemStatus.valueOf(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5)), project.tenantId().value(), project.localId(), id.value().toString());
+            if (rows.isEmpty()) throw new IllegalArgumentException("work item not found");
+            var item = rows.getFirst();
+            if (item.version() != expectedVersion) throw new WorkItemConflictException();
+            access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
+            if (next != null) requirements.verify(context, project, next.requirementId(), next.requirementVersion());
+            var old = findRequirementLink(project, id);
+            if (Objects.equals(old, next)) return item;
+            long version = Math.addExact(expectedVersion, 1);
+            jdbc.update("UPDATE work_items SET version=? WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?", version, project.tenantId().value(), project.localId(), id.value().toString());
+            jdbc.update("DELETE FROM work_item_requirement_links WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=?", project.tenantId().value(), project.localId(), id.value().toString());
+            if (next != null) jdbc.update("INSERT INTO work_item_requirement_links VALUES (?,?,?,?,?)", project.tenantId().value(), project.localId(), id.value().toString(), next.requirementId().toString(), next.requirementVersion());
+            jdbc.update("INSERT INTO work_item_requirement_link_history VALUES (?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", project.tenantId().value(), project.localId(), id.value().toString(), version,
+                    old == null ? null : old.requirementId().toString(), old == null ? null : old.requirementVersion(), next == null ? null : next.requirementId().toString(), next == null ? null : next.requirementVersion(), context.subject().issuer(), context.subject().subject());
+            return new WorkItemView(id, project, item.title(), item.status(), version, item.assigneeIssuer(), item.assigneeSubject());
+        });
+    }
+    @Override public WorkItemRequirementLink requirementLink(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return findRequirementLink(project, id);
+    }
+    private WorkItemRequirementLink findRequirementLink(ProjectRef project, WorkItemId id) {
+        return jdbc.query("SELECT requirement_id,requirement_version FROM work_item_requirement_links WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=?",
+                (rs,n) -> new WorkItemRequirementLink(UUID.fromString(rs.getString(1)), rs.getLong(2)), project.tenantId().value(), project.localId(), id.value().toString()).stream().findFirst().orElse(null);
+    }
+    @Override public List<WorkItemRequirementLinkEvent> requirementLinkHistory(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return jdbc.query("SELECT version,old_requirement_id,old_requirement_version,new_requirement_id,new_requirement_version,actor_issuer,actor_subject,occurred_at FROM work_item_requirement_link_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",
+                (rs,n) -> new WorkItemRequirementLinkEvent(rs.getLong(1), nullableUuid(rs.getString(2)), rs.getObject(3, Long.class), nullableUuid(rs.getString(4)), rs.getObject(5, Long.class), rs.getString(6), rs.getString(7), rs.getTimestamp(8, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), id.value().toString());
+    }
+    private static UUID nullableUuid(String value) { return value == null ? null : UUID.fromString(value); }
     @Override public List<WorkItemHistoryEntry> history(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         return jdbc.query("SELECT version,old_status,new_status,actor_issuer,actor_subject,occurred_at FROM work_item_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",
