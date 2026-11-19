@@ -11,6 +11,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ScopedFileStorageTest {
  @TempDir Path root;
+ @Test void isolatesEvidenceFromRequirementFilesEvenWhenIdentifiersMatch() throws Exception {
+  var project=new ProjectRef(new TenantId("tenant"),"project");var id=UUID.randomUUID();var upload=FileUpload.fromBytes("notes.txt","text/plain","hello".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  var requirements=new ScopedFileStorage(root,1024);var evidence=new ScopedFileStorage(root,1024,"test-evidence");var ref=requirements.store(project,id,upload);var evidenceRef=evidence.store(project,id,upload);
+  assertNotEquals(ref.scopeId(),evidenceRef.scopeId());assertThrows(RuntimeException.class,()->evidence.open(project,id,ref));evidence.clearPendingObjects(project,id);try(var in=requirements.open(project,id,ref)){assertEquals(5,in.readAllBytes().length);}
+ }
  @Test void isolatesProjectsAndRejectsUnsafeContent() throws Exception {
   var files=new ScopedFileStorage(root,1024);
   var project=new ProjectRef(new TenantId("tenant"),"project");var other=new ProjectRef(new TenantId("tenant"),"other");

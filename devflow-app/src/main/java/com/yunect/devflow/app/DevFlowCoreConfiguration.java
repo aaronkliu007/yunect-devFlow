@@ -85,7 +85,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false)) capabilities.add("requirement-attachments");
         if (environment.getProperty("devflow.modules.personal-workbench.enabled", Boolean.class, false)) capabilities.add("personal-workbench-settings");
         if (environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("time-entry-api");
-        if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) { capabilities.add("test-management-api"); if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("test-execution-defect-links"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) { capabilities.add("personal-test-assignments"); capabilities.add("personal-test-reviews"); } }
+        if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) { capabilities.add("test-management-api"); if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("test-execution-defect-links"); if (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false)) capabilities.add("test-execution-evidence"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) { capabilities.add("personal-test-assignments"); capabilities.add("personal-test-reviews"); } }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("personal-time-portfolio");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("requirement-work-item-link");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("requirement-target-version");capabilities.add("requirement-version-references");}
@@ -203,6 +203,13 @@ public class DevFlowCoreConfiguration {
         String root=environment.getRequiredProperty("devflow.attachments.local-root");if(root.isBlank() || !java.nio.file.Path.of(root).isAbsolute())throw new IllegalStateException("attachment storage root must be an absolute path");
         long limit=environment.getProperty("devflow.attachments.max-bytes",Long.class,10485760L);
         return new com.yunect.devflow.attachment.internal.RequirementAttachmentService(dataSource,java.nio.file.Path.of(root),limit,access,requirements::getVersion);
+    }
+    @Bean
+    @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.modules.test-management.enabled:false}' == 'true'")
+    com.yunect.devflow.attachment.internal.TestExecutionEvidenceService testExecutionEvidence(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.test.api.TestExecutionReadPort executions,Environment environment){
+        String root=environment.getRequiredProperty("devflow.attachments.local-root");if(root.isBlank() || !java.nio.file.Path.of(root).isAbsolute())throw new IllegalStateException("attachment storage root must be an absolute path");
+        long limit=environment.getProperty("devflow.attachments.max-bytes",Long.class,10485760L);
+        return new com.yunect.devflow.attachment.internal.TestExecutionEvidenceService(dataSource,java.nio.file.Path.of(root),limit,access,(actor,project,caseId,executionId)->executions.getExecution(actor,project,caseId,executionId));
     }
     @Bean
     @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")

@@ -15,7 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-public final class TestManagementService implements TestAssignmentQueryPort, TestReviewQueryPort {
+public final class TestManagementService implements TestAssignmentQueryPort, TestReviewQueryPort, TestExecutionReadPort {
     @FunctionalInterface public interface RequirementValidator { void validate(TrustedRequestContext actor, ProjectRef project, UUID id, long version); }
     private final JdbcTemplate jdbc; private final TransactionTemplate tx; private final ProjectAccessPort access; private final RequirementValidator requirements; private final ProjectSubjectEligibilityPort eligibility;
     public TestManagementService(DataSource ds, ProjectAccessPort access, RequirementValidator requirements) {
