@@ -8,4 +8,5 @@ import java.util.UUID;
 public interface WorkItemCommentService {
     WorkItemComment addComment(TrustedRequestContext context, ProjectRef project, WorkItemId item, UUID id, String body);
     List<WorkItemComment> comments(TrustedRequestContext context, ProjectRef project, WorkItemId item);
+    WorkItemCommentPage commentPage(TrustedRequestContext context, ProjectRef project, WorkItemId item, UUID before, int limit);
 }

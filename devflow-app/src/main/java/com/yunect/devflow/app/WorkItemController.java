@@ -43,6 +43,11 @@ public final class WorkItemController {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(comments.comments(contexts.forProject(auth, project), project, new WorkItemId(id)));
     }
+    @GetMapping("/{id}/comments/page") public ApiResponse<WorkItemCommentPage> commentPage(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id, @RequestParam(required = false) UUID before, @RequestParam(defaultValue = "50") int limit) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(comments.commentPage(contexts.forProject(auth, project), project, new WorkItemId(id), before, limit));
+    }
     @PostMapping public ApiResponse<WorkItemView> create(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @RequestBody CreateInput input) {
         if (input.id() == null || input.title() == null) throw new IllegalArgumentException("id and title required");

@@ -254,6 +254,22 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         return jdbc.query("SELECT id,body,actor_issuer,actor_subject,created_at FROM work_item_comments WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY created_at DESC,id DESC LIMIT 100",
             (rs,n) -> new WorkItemComment(UUID.fromString(rs.getString(1)), rs.getString(2), rs.getString(3), rs.getString(4), rs.getTimestamp(5, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), item.value().toString());
     }
+    @Override public WorkItemCommentPage commentPage(TrustedRequestContext context, ProjectRef project, WorkItemId item, UUID before, int limit) {
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid page size");
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        String tenant = project.tenantId().value(), projectId = project.localId(), itemId = item.value().toString();
+        if (before != null) {
+            Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM work_item_comments WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? AND id=?", Integer.class, tenant, projectId, itemId, before.toString());
+            if (exists == null || exists != 1) throw new IllegalArgumentException("invalid cursor");
+        }
+        String base = "SELECT id,body,actor_issuer,actor_subject,created_at FROM work_item_comments WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=?";
+        String position = before == null ? "" : " AND (created_at,id) < (SELECT created_at,id FROM work_item_comments WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? AND id=?)";
+        var args = before == null ? new Object[]{tenant, projectId, itemId, limit + 1} : new Object[]{tenant, projectId, itemId, tenant, projectId, itemId, before.toString(), limit + 1};
+        var rows = jdbc.query(base + position + " ORDER BY created_at DESC,id DESC LIMIT ?",
+            (rs,n) -> new WorkItemComment(UUID.fromString(rs.getString(1)), rs.getString(2), rs.getString(3), rs.getString(4), rs.getTimestamp(5, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), args);
+        var selected = rows.subList(0, Math.min(limit, rows.size()));
+        return new WorkItemCommentPage(selected, rows.size() > limit ? selected.getLast().id() : null);
+    }
     @Override public List<WorkItemHistoryEntry> history(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         return jdbc.query("SELECT version,old_status,new_status,actor_issuer,actor_subject,occurred_at FROM work_item_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",

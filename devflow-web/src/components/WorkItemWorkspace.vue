@@ -21,6 +21,7 @@ type PlanForm = { title: string; priority: Priority; startDate: string; dueDate:
 type PlanView = { version: number; plan: { title: string; priority: Priority; startDate: string | null; dueDate: string | null } }
 type PlanEvent = { version: number; previous: PlanView['plan']; current: PlanView['plan']; actorSubject: string; occurredAt: string }
 type Comment = { id: string; body: string; actorSubject: string; createdAt: string }
+type CommentPage = { items: Comment[]; nextCursor: string | null }
 const tenant = ref('')
 const project = ref('')
 const title = ref('')
@@ -45,6 +46,7 @@ const planHistoryId = ref<string | null>(null); const planEvents = ref<PlanEvent
 const planDirty = computed(() => !!editPlan.value && !!originalPlan.value && JSON.stringify(editPlan.value) !== JSON.stringify(originalPlan.value))
 const planConflict = ref(false); const latestPlan = ref<PlanView | null>(null); const recoveredDraft = ref(''); const reauthenticationRequired = ref(false)
 const commentsId = ref<string | null>(null); const comments = ref<Comment[]>([]); const commentBody = ref(''); const commentRequestId = ref<string | null>(null)
+const commentCursor = ref<string | null>(null)
 const commentDirty = computed(() => !!commentBody.value.trim() || !!commentRequestId.value)
 const priorityText = (value: Priority): string => ({ LOW: '低', NORMAL: '普通', HIGH: '高', URGENT: '紧急' }[value])
 const statusLabel = (status: Status): string => ({ TODO: '待处理', IN_PROGRESS: '进行中', DONE: '已完成' }[status] ?? '未知')
@@ -56,7 +58,7 @@ const canCreate = computed(() => !props.selection?.permissions || props.selectio
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
 const filteredItems = computed(() => items.value?.filter(item => typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value) ?? [])
 defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value })
-watch([tenant, project], () => { items.value = null; commentsId.value = null; comments.value = []; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
+watch([tenant, project], () => { items.value = null; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
   if (!value) return
   if (requestId.value || title.value.trim() || assigningId.value || linkingId.value || detailsDirty.value || planDirty.value || commentDirty.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
@@ -90,17 +92,25 @@ async function showComments(item: Item): Promise<void> {
   if (!canQuery.value || (commentDirty.value && commentsId.value !== item.id.value)) return
   if (commentsId.value === item.id.value) { if (!commentDirty.value) commentsId.value = null; return }
   busy.value = true; error.value = ''
-  try { comments.value = await workflowRequest<Comment[]>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/comments`); commentsId.value = item.id.value }
+  try { const page = await workflowRequest<CommentPage>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/comments/page`); comments.value = page.items; commentCursor.value = page.nextCursor; commentsId.value = item.id.value }
   catch (cause) { failed(cause) } finally { busy.value = false }
+}
+async function loadOlderComments(item: Item): Promise<void> {
+  if (!canQuery.value || commentsId.value !== item.id.value || !commentCursor.value) return
+  busy.value = true; error.value = ''
+  try {
+    const page = await workflowRequest<CommentPage>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/comments/page?before=${encodeURIComponent(commentCursor.value)}`)
+    const known = new Set(comments.value.map(comment => comment.id))
+    comments.value = [...comments.value, ...page.items.filter(comment => !known.has(comment.id))]; commentCursor.value = page.nextCursor
+  } catch (cause) { failed(cause) } finally { busy.value = false }
 }
 async function addComment(item: Item): Promise<void> {
   if (!canQuery.value || !canUpdate.value || !commentBody.value.trim()) return
   busy.value = true; error.value = ''; commentRequestId.value ??= crypto.randomUUID()
   try {
     const result = await workflowRequest<Comment>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/comments`, 'POST', { id: commentRequestId.value, body: commentBody.value })
-    comments.value = [result, ...comments.value.filter(value => value.id !== result.id)].slice(0, 100)
+    comments.value = [result, ...comments.value.filter(value => value.id !== result.id)]
     commentRequestId.value = null; commentBody.value = ''; notice.value = '评论已发表'
-    try { comments.value = await workflowRequest<Comment[]>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/comments`) } catch (cause) { failed(cause) }
   } catch (cause) {
     if (cause instanceof WorkflowError && [400, 403, 409].includes(cause.status)) commentRequestId.value = null
     failed(cause)
@@ -365,7 +375,7 @@ async function showPlanHistory(item: Item): Promise<void> {
           <div class="review-actions"><button v-if="canUpdate" class="button button-primary" type="button" :disabled="busy || !planDirty || planConflict || detailsDirty" @click="savePlan(item)">保存计划</button><button v-if="planDirty" class="button button-secondary" type="button" :disabled="busy" @click="editPlan = originalPlan ? { ...originalPlan } : null">放弃计划修改</button><button class="button button-secondary" type="button" :disabled="busy || planDirty" @click="showPlanHistory(item)">查看计划记录</button><button v-if="planConflict" class="button button-secondary" type="button" :disabled="busy" @click="loadLatestPlan(item)">查看最新计划</button></div>
           <div v-if="latestPlan" class="workspace-history"><p>最新计划（第 {{ latestPlan.version }} 版）</p><p>{{ latestPlan.plan.title }} · {{ priorityText(latestPlan.plan.priority) }} · {{ latestPlan.plan.startDate ?? '未定' }} 至 {{ latestPlan.plan.dueDate ?? '未定' }}</p><p>你未修改的字段会采用最新值；双方都修改的字段保留你的草稿，保存时会覆盖最新值，请先核对。</p><button class="button button-secondary" type="button" :disabled="busy" @click="rebasePlan">基于最新版本继续编辑</button></div>
         </div>
-        <div v-if="commentsId === item.id.value" class="workspace-form"><p>最近 100 条评论</p><p v-if="!comments.length">暂无评论。</p><div v-for="comment in comments" :key="comment.id" class="work-item-events"><p>{{ comment.actorSubject }} · {{ new Date(comment.createdAt).toLocaleString() }}</p><p>{{ comment.body }}</p></div><template v-if="canUpdate"><label>评论内容<textarea v-model="commentBody" aria-label="评论内容" :disabled="busy || !!commentRequestId" rows="3" /></label><button class="button button-primary" type="button" :disabled="!canQuery || !commentBody.trim()" @click="addComment(item)">{{ commentRequestId ? '重试发表评论' : '发表评论' }}</button><p v-if="commentRequestId">提交结果尚未确认，请重试以避免重复发表。</p></template></div>
+        <div v-if="commentsId === item.id.value" class="workspace-form"><p>评论</p><template v-if="canUpdate"><label>评论内容<textarea v-model="commentBody" aria-label="评论内容" :disabled="busy || !!commentRequestId" rows="3" /></label><button class="button button-primary" type="button" :disabled="!canQuery || !commentBody.trim()" @click="addComment(item)">{{ commentRequestId ? '重试发表评论' : '发表评论' }}</button><p v-if="commentRequestId">提交结果尚未确认，请重试以避免重复发表。</p></template><p v-if="!comments.length">暂无评论。</p><div v-for="comment in comments" :key="comment.id" class="work-item-events"><p>{{ comment.actorSubject }} · {{ new Date(comment.createdAt).toLocaleString() }}</p><p>{{ comment.body }}</p></div><button v-if="commentCursor" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadOlderComments(item)">加载更早评论</button></div>
         <div v-if="planHistoryId === item.id.value" class="work-item-events"><p v-if="!planEvents.length">暂无计划修改记录。</p><div v-for="event in planEvents" :key="event.version"><p>{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · 第 {{ event.version }} 版</p><p>标题：{{ event.previous.title }} → {{ event.current.title }}</p><p>优先级：{{ priorityText(event.previous.priority) }} → {{ priorityText(event.current.priority) }}</p><p>开始：{{ event.previous.startDate ?? '未定' }} → {{ event.current.startDate ?? '未定' }}；结束：{{ event.previous.dueDate ?? '未定' }} → {{ event.current.dueDate ?? '未定' }}</p></div></div>
         <div v-if="detailsId === item.id.value && editDetails" class="workspace-form">
           <label>工作说明<textarea v-model="editDetails.description" aria-label="工作说明" :disabled="busy || !canUpdate || planDirty" rows="3" /></label>

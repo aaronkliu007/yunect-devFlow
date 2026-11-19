@@ -82,6 +82,13 @@ class LocalFullStackHarness {
                 jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "local-project", ISSUER, "local-user", "EDIT_REQUIREMENT");
                 jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "local-project", ISSUER, "local-user", "CREATE_WORK_ITEM");
                 jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "local-project", ISSUER, "local-user", "UPDATE_WORK_ITEM");
+                if ("1".equals(System.getenv("DEVFLOW_LOCAL_COMMENT_FIXTURES"))) {
+                    String itemId = "00000000-0000-0000-0000-000000000001";
+                    jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,original_title,creator_issuer,creator_subject,item_type,created_at) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", itemId, tenant.value(), "local-project", "本地评论分页验证", "本地评论分页验证", ISSUER, "local-user", "TASK");
+                    for (int n = 1; n <= 51; n++) {
+                        jdbc.update("INSERT INTO work_item_comments VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", tenant.value(), "local-project", itemId, java.util.UUID.randomUUID().toString(), "本地测试评论 " + n, ISSUER, "local-user");
+                    }
+                }
                 System.out.println("LOCAL_FULL_STACK_READY localhost:8082; temporary MySQL and mock identity only");
                 new CountDownLatch(1).await(4, TimeUnit.MINUTES);
             }

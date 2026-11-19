@@ -17,6 +17,48 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void commentPagesRemainStableWhenNewCommentsArriveAndTimestampsTie() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "pager", true); var tenant = new TenantId("comment-pages");
+        var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "r");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access); var item = service.create(context, new CreateWorkItemCommand(project, "分页"));
+        var first = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        var second = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        var third = UUID.fromString("00000000-0000-0000-0000-000000000003");
+        service.addComment(context, project, item.id(), first, "一");
+        service.addComment(context, project, item.id(), second, "二");
+        service.addComment(context, project, item.id(), third, "三");
+        new org.springframework.jdbc.core.JdbcTemplate(ds).update("UPDATE work_item_comments SET created_at='2026-01-01 00:00:00' WHERE tenant_id=?", tenant.value());
+        var page = service.commentPage(context, project, item.id(), null, 2);
+        assertEquals(java.util.List.of(third, second), page.items().stream().map(WorkItemComment::id).toList());
+        assertEquals(second, page.nextCursor());
+        service.addComment(context, project, item.id(), UUID.randomUUID(), "后加的评论");
+        var next = service.commentPage(context, project, item.id(), page.nextCursor(), 2);
+        assertEquals(java.util.List.of(first), next.items().stream().map(WorkItemComment::id).toList());
+        assertNull(next.nextCursor());
+        assertThrows(IllegalArgumentException.class, () -> service.commentPage(context, project, item.id(), UUID.randomUUID(), 2));
+        assertThrows(IllegalArgumentException.class, () -> service.commentPage(context, project, item.id(), null, 101));
+        var other = service.create(context, new CreateWorkItemCommand(project, "另一工作项"));
+        assertThrows(IllegalArgumentException.class, () -> service.commentPage(context, project, other.id(), second, 2));
+        var bulkItem = service.create(context, new CreateWorkItemCommand(project, "大量评论"));
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
+        for (int index = 0; index < 105; index++) {
+            jdbc.update("INSERT INTO work_item_comments VALUES (?,?,?,?,?,?,?,?)", tenant.value(), project.localId(), bulkItem.id().value().toString(), UUID.randomUUID().toString(), "记录", "issuer", "pager", java.sql.Timestamp.valueOf("2026-01-01 00:00:00"));
+        }
+        var seen = new java.util.HashSet<UUID>(); UUID cursor = null; int pages = 0;
+        do {
+            var part = service.commentPage(context, project, bulkItem.id(), cursor, 50);
+            part.items().forEach(comment -> assertTrue(seen.add(comment.id())));
+            cursor = part.nextCursor(); pages++;
+        } while (cursor != null && pages < 5);
+        assertEquals(3, pages); assertEquals(105, seen.size()); assertNull(cursor);
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.commentPage(context, project, item.id(), second, 2));
+    }
+
     @Test void commentsAreScopedAuthorizedAndIdempotent() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);
