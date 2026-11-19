@@ -674,3 +674,11 @@ it('keeps a design draft on external session expiry while hiding the requirement
  await fireEvent.click(await screen.findByRole('button',{name:'查看详情 身份核验'}));await waitFor(()=>expect(screen.getByRole('button',{name:'添加设计成果'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'添加设计成果'}));await fireEvent.update(screen.getByLabelText('成果名称'),'我的外部草稿');await view.rerender({accessToken:''})
  expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('我的外部草稿');expect(screen.queryByText('秘密需求内容')).not.toBeInTheDocument()
 })
+
+it('shows current lifecycle status alongside requirements',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});const req={id:'r1',version:2,title:'身份核验',description:''};vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/requirements')?ok([req]):url.includes('/requirements/lifecycle/batch')?ok({r1:{requirementVersion:2,lifecycle:{revision:3,status:'ACCEPTED',acceptedRequirementVersion:1,acceptanceOutdated:true}}}):Promise.reject(new Error(`unexpected ${url}`))));render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,lifecycleEnabled:true}});expect(await screen.findByText('需重新验收')).toBeVisible()
+})
+
+it('marks an outdated list row instead of showing a newer status as its own',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/requirements')?ok([{id:'r1',version:1,title:'旧版需求',description:''}]):ok({r1:{requirementVersion:2,lifecycle:{status:'ACCEPTED',acceptanceOutdated:false}}})));render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,lifecycleEnabled:true}});expect(await screen.findByText('内容已更新')).toBeVisible()
+})

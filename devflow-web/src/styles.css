@@ -439,6 +439,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .project-versions .record-actions .button:hover:not(:disabled) { text-decoration:underline; }
 .project-versions .record-actions .button:focus-visible { outline:2px solid #246bfe; outline-offset:2px; }
 .record-requirement { grid-template-columns: minmax(0, 1fr) 90px 340px; }
+.record-requirement.has-lifecycle { grid-template-columns: minmax(0,1fr) 110px 70px 340px; }
 .workspace-history li.record-summary.record-requirement { display: grid; }
 @media (max-width: 700px) { .record-requirement { grid-template-columns: minmax(0, 1fr) 65px 220px; } }
 .record-head { padding: .7rem .65rem; background: #fafbfc; color: #788a9e; font-size: .8rem; }

@@ -632,6 +632,9 @@ class SecureWorkflowTest {
                             .content("{\"expectedVersion\":1,\"title\":\"人工修改\",\"description\":\"第二版\"}"))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
                     mvc.perform(get(lifecycle).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.acceptanceOutdated").value(true));
+                    mvc.perform(get(requirements+"/lifecycle/batch").param("ids",requirementId,UUID.randomUUID().toString()).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result."+requirementId+".lifecycle.acceptanceOutdated").value(true));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/lifecycle/batch").param("ids",requirementId).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+
                     mvc.perform(put(requirements + "/" + requirementId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"expectedVersion\":1,\"title\":\"覆盖\",\"description\":\"旧版本\"}"))
                             .andExpect(status().isConflict());
