@@ -68,7 +68,7 @@ public final class DesignArtifactService implements DesignReviewQueryPort {
   authorize(actor,project,true);reviewUnchecked(project,id,false);
   return jdbc.query("SELECT request_id,action_type,actor_issuer,actor_subject,old_issuer,old_subject,new_issuer,new_subject,reason,created_at FROM design_review_actions WHERE review_id=? ORDER BY created_at,request_id",(rs,n)->new DesignReviewAction(UUID.fromString(rs.getString(1)),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getString(9),rs.getTimestamp(10).toLocalDateTime()),id.toString());
  }
- public DesignReview transferReview(TrustedRequestContext actor,ProjectRef project,UUID id,UUID request,SubjectRef next,String reason){if(next==null || !next.active() || !eligibility.canView(next,project))throw new IllegalArgumentException("invalid reviewer");return changeReview(actor,project,id,request,next,reason);}
+ public DesignReview transferReview(TrustedRequestContext actor,ProjectRef project,UUID id,UUID request,SubjectRef next,String reason){authorize(actor,project,true);if(next==null || !next.active() || !eligibility.canView(next,project))throw new IllegalArgumentException("invalid reviewer");return changeReview(actor,project,id,request,next,reason);}
  public DesignReview cancelReview(TrustedRequestContext actor,ProjectRef project,UUID id,UUID request,String reason){return changeReview(actor,project,id,request,null,reason);}
  private DesignReview changeReview(TrustedRequestContext actor,ProjectRef project,UUID id,UUID request,SubjectRef next,String reason){
   authorize(actor,project,true);if(id==null || request==null || reason==null || reason.isBlank() || reason.length()>1000)throw new IllegalArgumentException("reason required");
