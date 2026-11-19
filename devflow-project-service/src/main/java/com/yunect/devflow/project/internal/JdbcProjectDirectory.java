@@ -93,6 +93,12 @@ public final class JdbcProjectDirectory implements ProjectDirectoryPort {
         });
     }
     @Override public ProjectMemberChoices searchMembers(TrustedRequestContext context, ProjectRef project, String query) {
+        return searchMembers(context, project, query, false);
+    }
+    @Override public ProjectMemberChoices searchMembersForVerification(TrustedRequestContext context, ProjectRef project, String query) {
+        return searchMembers(context, project, query, true);
+    }
+    private ProjectMemberChoices searchMembers(TrustedRequestContext context, ProjectRef project, String query, boolean verification) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         String text = query == null ? "" : query.strip();
         if (text.length() > 120) throw new IllegalArgumentException("query too long");
@@ -102,7 +108,10 @@ public final class JdbcProjectDirectory implements ProjectDirectoryPort {
                 "UNION SELECT target_issuer COLLATE utf8mb4_0900_bin,target_subject COLLATE utf8mb4_0900_bin FROM project_invitations WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND status='ACCEPTED' AND expires_at>UTC_TIMESTAMP(6)" +
                 ") candidates WHERE subject_id LIKE ? ESCAPE '!' OR issuer LIKE ? ESCAPE '!' ORDER BY subject_id,issuer LIMIT 101";
         var candidates = jdbc.query(sql, (rs,n) -> new ProjectMemberChoice(rs.getString(1), rs.getString(2)), project.tenantId().value(), project.localId(), project.tenantId().value(), project.localId(), pattern, pattern);
-        var choices = candidates.stream().limit(100).filter(value -> eligibility.canView(new SubjectRef(value.issuer(), value.subject(), true), project)).toList();
+        var choices = candidates.stream().limit(100).filter(value -> {
+            var target = new SubjectRef(value.issuer(), value.subject(), true);
+            return verification ? eligibility.canPerform(target, project, ProjectAction.VERIFY_DEFECT) : eligibility.canView(target, project);
+        }).toList();
         access.requireAccess(context, project, ProjectAction.VIEW);
         return new ProjectMemberChoices(choices.stream().limit(20).toList(), candidates.size() > 100 || choices.size() > 20);
     }

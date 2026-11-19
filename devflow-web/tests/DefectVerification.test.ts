@@ -45,6 +45,14 @@ it('keeps a copy of notes after verification permission is revoked', async () =>
   expect(screen.queryByRole('button', { name: '复测通过' })).not.toBeInTheDocument()
 })
 
+it('tells the tester when the previous handler was not restored', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok({ id: { value: 'i' }, status: 'IN_PROGRESS', version: 4, assigneeIssuer: 'issuer', assigneeSubject: 'qa' })))
+  render(DefectVerification, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'i', status: 'READY_FOR_TEST', version: 3, assigneeIssuer: 'issuer', assigneeSubject: 'qa', canVerify: true, canUpdate: false } })
+  await fireEvent.update(screen.getByLabelText('复测说明'), '仍失败')
+  await fireEvent.click(screen.getByRole('button', { name: '复测未通过' }))
+  expect(await screen.findByText(/负责人未自动变更/)).toBeVisible()
+})
+
 it('preserves a note when a refreshed status no longer allows verification', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ ok: false, status: 409 }).mockResolvedValueOnce(ok({ id: { value: 'i' }, status: 'IN_PROGRESS', version: 4 })))
   const view = render(DefectVerification, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'i', status: 'READY_FOR_TEST', version: 2, canVerify: true, canUpdate: false } })

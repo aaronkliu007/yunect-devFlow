@@ -224,6 +224,38 @@ class JdbcWorkItemServiceTest {
         assertThrows(ProjectAccessDeniedException.class, () -> service.comments(context, project, item.id()));
     }
 
+    @Test void defectHandoffIsAtomicAndReturnsToAnEligibleDeveloper() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard()); var tenant = new TenantId("handoff"); var project = new ProjectRef(tenant, "p");
+        var dev = new SubjectRef("issuer", "dev", true); var qa = new SubjectRef("issuer", "qa", true); var outsider = new SubjectRef("issuer", "outsider", true);
+        var dc = new TrustedRequestContext(dev, tenant, "dev"); var qc = new TrustedRequestContext(qa, tenant, "qa");
+        access.grant(dev, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        access.grant(qa, project, Set.of(ProjectAction.VIEW, ProjectAction.VERIFY_DEFECT)); access.grant(outsider, project, Set.of(ProjectAction.VIEW));
+        var eligibility = new ProjectSubjectEligibilityPort() {
+            public boolean canView(SubjectRef s, ProjectRef p) { return canPerform(s, p, ProjectAction.VIEW); }
+            public boolean canPerform(SubjectRef s, ProjectRef p, ProjectAction action) { try { var target = new TrustedRequestContext(s, p.tenantId(), "target"); access.requireAccess(target, p, ProjectAction.VIEW); access.requireAccess(target, p, action); return true; } catch (ProjectAccessDeniedException ex) { return false; } }
+        };
+        var service = new JdbcWorkItemService(ds, access, eligibility);
+        var item = service.create(dc, new CreateWorkItemCommand(project, "缺陷", WorkItemType.DEFECT));
+        var assigned = service.assign(dc, project, item.id(), 1, dev);
+        var started = service.transition(dc, project, item.id(), assigned.version(), WorkItemStatus.IN_PROGRESS);
+        assertThrows(IllegalArgumentException.class, () -> service.submitDefectForVerification(dc, project, item.id(), started.version(), outsider));
+        assertEquals(started.version(), service.get(dc, project, item.id()).version());
+        var ready = service.submitDefectForVerification(dc, project, item.id(), started.version(), qa);
+        assertEquals(WorkItemStatus.READY_FOR_TEST, ready.status()); assertEquals("qa", ready.assigneeSubject());
+        assertEquals("dev", service.assignmentHistory(dc, project, item.id()).getLast().oldSubject());
+        var failed = service.verifyDefect(qc, project, item.id(), ready.version(), DefectVerificationResult.FAIL, "仍失败");
+        assertEquals(WorkItemStatus.IN_PROGRESS, failed.status()); assertEquals("dev", failed.assigneeSubject());
+        assertThrows(WorkItemConflictException.class, () -> service.submitDefectForVerification(dc, project, item.id(), ready.version(), qa));
+        var readyAgain = service.submitDefectForVerification(dc, project, item.id(), failed.version(), qa);
+        var withdrawn = service.transition(dc, project, item.id(), readyAgain.version(), WorkItemStatus.IN_PROGRESS, "需要继续修复");
+        assertEquals("dev", withdrawn.assigneeSubject());
+        var readyAfterWithdrawal = service.submitDefectForVerification(dc, project, item.id(), withdrawn.version(), qa);
+        access.revoke(dev, project);
+        var failedAfterRevoke = service.verifyDefect(qc, project, item.id(), readyAfterWithdrawal.version(), DefectVerificationResult.FAIL, "仍失败");
+        assertEquals("qa", failedAfterRevoke.assigneeSubject());
+    }
+
     @Test void defectVerificationRequiresExplicitPermissionAndRecordsOutcomes() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);
@@ -233,11 +265,15 @@ class JdbcWorkItemServiceTest {
         var dc = new TrustedRequestContext(developer, tenant, "dev"); var qc = new TrustedRequestContext(tester, tenant, "qa");
         access.grant(developer, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
         access.grant(tester, project, Set.of(ProjectAction.VIEW, ProjectAction.VERIFY_DEFECT));
-        var service = new JdbcWorkItemService(ds, access);
+        var eligibility = new ProjectSubjectEligibilityPort() {
+            public boolean canView(SubjectRef s, ProjectRef p) { return canPerform(s, p, ProjectAction.VIEW); }
+            public boolean canPerform(SubjectRef s, ProjectRef p, ProjectAction action) { try { access.requireAccess(new TrustedRequestContext(s, p.tenantId(), "target"), p, action); return true; } catch (ProjectAccessDeniedException ex) { return false; } }
+        };
+        var service = new JdbcWorkItemService(ds, access, eligibility);
         var defect = service.create(dc, new CreateWorkItemCommand(project, "保存失败", WorkItemType.DEFECT));
         var started = service.transition(dc, project, defect.id(), 1, WorkItemStatus.IN_PROGRESS);
         assertThrows(IllegalArgumentException.class, () -> service.transition(dc, project, defect.id(), started.version(), WorkItemStatus.DONE));
-        var ready = service.transition(dc, project, defect.id(), started.version(), WorkItemStatus.READY_FOR_TEST);
+        var ready = service.submitDefectForVerification(dc, project, defect.id(), started.version(), tester);
         assertThrows(IllegalArgumentException.class, () -> service.transition(dc, project, defect.id(), ready.version(), WorkItemStatus.IN_PROGRESS));
         assertThrows(IllegalArgumentException.class, () -> service.transition(dc, project, defect.id(), ready.version(), WorkItemStatus.DONE));
         assertThrows(ProjectAccessDeniedException.class, () -> service.verifyDefect(dc, project, defect.id(), ready.version(), DefectVerificationResult.PASS, "已复测"));
@@ -245,7 +281,7 @@ class JdbcWorkItemServiceTest {
         var failed = service.verifyDefect(qc, project, defect.id(), ready.version(), DefectVerificationResult.FAIL, "仍无法保存，测试环境 A");
         assertEquals(WorkItemStatus.IN_PROGRESS, failed.status());
         assertThrows(WorkItemConflictException.class, () -> service.verifyDefect(qc, project, defect.id(), ready.version(), DefectVerificationResult.PASS, "通过"));
-        var readyAgain = service.transition(dc, project, defect.id(), failed.version(), WorkItemStatus.READY_FOR_TEST);
+        var readyAgain = service.submitDefectForVerification(dc, project, defect.id(), failed.version(), tester);
         var done = service.verifyDefect(qc, project, defect.id(), readyAgain.version(), DefectVerificationResult.PASS, "测试环境 A 保存成功");
         assertEquals(WorkItemStatus.DONE, done.status());
         var events = service.defectVerifications(qc, project, defect.id());
@@ -257,7 +293,7 @@ class JdbcWorkItemServiceTest {
         assertEquals(WorkItemStatus.DONE, service.transition(dc, project, task.id(), taskStarted.version(), WorkItemStatus.DONE).status());
         var withdrawn = service.create(dc, new CreateWorkItemCommand(project, "需继续修复", WorkItemType.DEFECT));
         service.transition(dc, project, withdrawn.id(), 1, WorkItemStatus.IN_PROGRESS);
-        service.transition(dc, project, withdrawn.id(), 2, WorkItemStatus.READY_FOR_TEST);
+        service.submitDefectForVerification(dc, project, withdrawn.id(), 2, tester);
         assertEquals(WorkItemStatus.IN_PROGRESS, service.transition(dc, project, withdrawn.id(), 3, WorkItemStatus.IN_PROGRESS, "发现遗漏").status());
         assertEquals("发现遗漏", service.history(dc, project, withdrawn.id()).getLast().reason());
         access.revoke(tester, project);

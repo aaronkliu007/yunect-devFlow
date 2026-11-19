@@ -33,7 +33,14 @@ public final class WorkItemController {
     public record PlanInput(long expectedVersion, String title, WorkItemPriority priority, java.time.LocalDate startDate, java.time.LocalDate dueDate) {}
     public record EstimateInput(long expectedVersion, java.math.BigDecimal hours, Boolean clear) {}
     public record VerificationInput(long expectedVersion, DefectVerificationResult result, String notes) {}
+    public record SubmitVerificationInput(long expectedVersion, String reviewerIssuer, String reviewerSubject) {}
     public record CommentInput(UUID id, String body) {}
+    @PostMapping("/{id}/submit-verification") public ApiResponse<WorkItemView> submitDefectForVerification(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id, @RequestBody SubmitVerificationInput input) {
+        if (input.reviewerIssuer() == null || input.reviewerSubject() == null) throw new IllegalArgumentException("reviewer required");
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(statuses.submitDefectForVerification(contexts.forProject(auth, project), project, new WorkItemId(id), input.expectedVersion(), new SubjectRef(input.reviewerIssuer(), input.reviewerSubject(), true)));
+    }
     @PostMapping("/{id}/verification") public ApiResponse<WorkItemView> verifyDefect(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID id, @RequestBody VerificationInput input) {
         if (input.result() == null) throw new IllegalArgumentException("verification result required");

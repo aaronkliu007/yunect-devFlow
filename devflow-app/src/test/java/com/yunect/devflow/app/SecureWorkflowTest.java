@@ -421,14 +421,24 @@ class SecureWorkflowTest {
                     String defectId = UUID.randomUUID().toString(); String defectPath = path + "/" + defectId;
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"id\":\"" + defectId + "\",\"title\":\"缺陷\",\"type\":\"DEFECT\"}")).andExpect(status().isOk());
-                    mvc.perform(patch(defectPath + "/status").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"status\":\"IN_PROGRESS\"}")).andExpect(status().isOk());
-                    mvc.perform(patch(defectPath + "/status").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"status\":\"DONE\"}")).andExpect(status().isBadRequest());
-                    mvc.perform(patch(defectPath + "/status").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"status\":\"READY_FOR_TEST\"}")).andExpect(status().isOk());
-                    String verification = "{\"expectedVersion\":3,\"result\":\"PASS\",\"notes\":\"测试环境验证通过\"}";
-                    mvc.perform(post(defectPath + "/verification").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(verification)).andExpect(status().isForbidden());
+                    mvc.perform(put(defectPath + "/assignee").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"issuer\":\"" + ISSUER + "\",\"subject\":\"alice\"}")).andExpect(status().isOk());
+                    mvc.perform(patch(defectPath + "/status").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"status\":\"IN_PROGRESS\"}")).andExpect(status().isOk());
+                    mvc.perform(patch(defectPath + "/status").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":3,\"status\":\"DONE\"}")).andExpect(status().isBadRequest());
+                    mvc.perform(patch(defectPath + "/status").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":3,\"status\":\"READY_FOR_TEST\"}")).andExpect(status().isBadRequest());
+                    String handoff = "{\"expectedVersion\":3,\"reviewerIssuer\":\"" + ISSUER + "\",\"reviewerSubject\":\"bob\"}";
+                    mvc.perform(post(defectPath + "/submit-verification").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(handoff)).andExpect(status().isBadRequest());
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "VERIFY_DEFECT");
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/p/members/choices").param("purpose", "verification").param("query", "bob").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.members[0].subject").value("bob"));
+                    mvc.perform(post(defectPath + "/submit-verification").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(handoff)).andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value("bob"));
+                    mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString(defectId)));
+                    String failedVerification = "{\"expectedVersion\":4,\"result\":\"FAIL\",\"notes\":\"仍然失败\"}";
+                    mvc.perform(post(defectPath + "/verification").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(failedVerification)).andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value("alice"));
+                    mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString(defectId)));
+                    mvc.perform(post(defectPath + "/submit-verification").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(handoff.replace("\"expectedVersion\":3", "\"expectedVersion\":5"))).andExpect(status().isOk());
+                    String verification = "{\"expectedVersion\":6,\"result\":\"PASS\",\"notes\":\"测试环境验证通过\"}";
+                    mvc.perform(post(defectPath + "/verification").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(verification)).andExpect(status().isForbidden());
                     mvc.perform(post(defectPath + "/verification").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(verification)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("DONE"));
-                    mvc.perform(get(defectPath + "/verification").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].notes").value("测试环境验证通过"));
+                    mvc.perform(get(defectPath + "/verification").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result[1].notes").value("测试环境验证通过"));
                     String timePath = "/api/v1/tenants/work-only/projects/p/time-entries";
                     String timeId = UUID.randomUUID().toString();
                     String timeBody = "{\"id\":\"" + timeId + "\",\"workItemId\":\"" + itemId + "\",\"workDate\":\"2026-11-19\",\"hours\":1.5,\"activity\":\"研发\",\"description\":\"实现接口\"}";
@@ -502,8 +512,8 @@ class SecureWorkflowTest {
                             .content("{\"expectedVersion\":1,\"issuer\":\"" + ISSUER + "\",\"subject\":\"bob\"}"))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value("bob"));
                     mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
-                    mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(itemId));
-                    mvc.perform(get(path + "/mine").param("assigneeSubject", "alice").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(itemId));
+                    mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].id.value", org.hamcrest.Matchers.hasItem(itemId)));
+                    mvc.perform(get(path + "/mine").param("assigneeSubject", "alice").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].id.value", org.hamcrest.Matchers.hasItem(itemId)));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?", tenant.value(), "p", ISSUER, "bob", "VIEW");
                     mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());

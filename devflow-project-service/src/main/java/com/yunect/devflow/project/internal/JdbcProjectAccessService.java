@@ -32,6 +32,9 @@ public final class JdbcProjectAccessService implements ProjectAccessPort, Projec
     @Override public boolean canView(SubjectRef subject, ProjectRef project) {
         return subject != null && subject.active() && project != null && allows(subject, project, ProjectAction.VIEW);
     }
+    @Override public boolean canPerform(SubjectRef subject, ProjectRef project, ProjectAction action) {
+        return subject != null && subject.active() && project != null && action != null && allows(subject, project, ProjectAction.VIEW) && allows(subject, project, action);
+    }
     private boolean allows(SubjectRef subject, ProjectRef project, ProjectAction action) {
         var tenant = tenants.findById(project.tenantId()).orElseThrow(() -> new ProjectAccessDeniedException("tenant unavailable"));
         if (!tenant.id().equals(project.tenantId()) || tenant.status() != TenantStatus.ACTIVE)

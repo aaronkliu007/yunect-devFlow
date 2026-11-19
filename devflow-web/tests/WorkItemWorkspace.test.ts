@@ -9,18 +9,20 @@ it('hands a defect to verification and records a failed retest without closing i
   const item = { id: { value: 'd1' }, title: '保存失败', status: 'IN_PROGRESS', version: 2, type: 'DEFECT' }
   const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
   const ready = { ...item, status: 'READY_FOR_TEST', version: 3 }; const failed = { ...item, status: 'IN_PROGRESS', version: 4 }
-  const mock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 2, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond(ready)).mockResolvedValueOnce(respond(failed))
+  const mock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 2, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond({ members: [{ issuer: 'issuer', subject: 'qa' }], incomplete: false })).mockResolvedValueOnce(respond(ready)).mockResolvedValueOnce(respond(failed))
   vi.stubGlobal('fetch', mock)
   render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'UPDATE_WORK_ITEM', 'VERIFY_DEFECT'] }, compact: true, active: true, defectVerificationEnabled: true } })
   await fireEvent.click(await screen.findByRole('button', { name: '查看详情 保存失败' }))
   await fireEvent.click(await screen.findByRole('button', { name: '提交复测' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 qa（issuer）' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认提交复测' }))
   expect(await within(screen.getByRole('dialog', { name: '保存失败' })).findByText('待复测')).toBeVisible()
   await fireEvent.update(screen.getByLabelText('复测说明'), '测试环境仍然失败')
   expect(screen.getByRole('button', { name: '关闭详情' })).toBeDisabled()
   await fireEvent.click(screen.getByRole('button', { name: '复测未通过' }))
   expect(await screen.findByText('复测结果已记录。')).toBeVisible()
-  expect(JSON.parse(mock.mock.calls[2]![1].body as string)).toMatchObject({ expectedVersion: 2, status: 'READY_FOR_TEST' })
-  expect(JSON.parse(mock.mock.calls[3]![1].body as string)).toMatchObject({ expectedVersion: 3, result: 'FAIL', notes: '测试环境仍然失败' })
+  expect(JSON.parse(mock.mock.calls[3]![1].body as string)).toMatchObject({ expectedVersion: 2, reviewerIssuer: 'issuer', reviewerSubject: 'qa' })
+  expect(JSON.parse(mock.mock.calls[4]![1].body as string)).toMatchObject({ expectedVersion: 3, result: 'FAIL', notes: '测试环境仍然失败' })
 })
 
 it('does not offer verification to a project member without verification permission', async () => {
@@ -33,6 +35,46 @@ it('does not offer verification to a project member without verification permiss
   expect(screen.queryByRole('button', { name: '复测通过' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '复测未通过' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '撤回修复' })).not.toBeInTheDocument()
+})
+
+it('protects a selected reviewer from being lost while switching work items', async () => {
+  const item = { id: { value: 'd1' }, title: '缺陷', status: 'IN_PROGRESS', version: 2, type: 'DEFECT' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 2, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond({ members: [{ issuer: 'issuer', subject: 'qa' }], incomplete: false })))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'UPDATE_WORK_ITEM'] }, compact: true, active: true, defectVerificationEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 缺陷' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '提交复测' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 qa（issuer）' }))
+  expect(screen.getByRole('button', { name: '关闭详情' })).toBeDisabled()
+  expect(screen.getByLabelText('工作说明')).toBeDisabled()
+})
+
+it('keeps the selected reviewer for copying when the session expires during handoff', async () => {
+  const item = { id: { value: 'd1' }, title: '缺陷', status: 'IN_PROGRESS', version: 2, type: 'DEFECT' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 2, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond({ members: [{ issuer: 'issuer', subject: 'qa' }], incomplete: false })).mockResolvedValueOnce({ ok: false, status: 401 }))
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'UPDATE_WORK_ITEM'] }, compact: true, active: true, defectVerificationEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 缺陷' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '提交复测' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 qa（issuer）' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认提交复测' }))
+  await waitFor(() => expect(view.emitted('session-expired')).toBeTruthy())
+  await view.rerender({ accessToken: '' })
+  expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('qa')
+})
+
+it('clears the project contents and preserves the reviewer when handoff access is denied', async () => {
+  const item = { id: { value: 'd1' }, title: '受保护缺陷', status: 'IN_PROGRESS', version: 2, type: 'DEFECT' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 2, details: { description: '敏感信息', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond({ members: [{ issuer: 'issuer', subject: 'qa' }], incomplete: false })).mockResolvedValueOnce({ ok: false, status: 403 }))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'UPDATE_WORK_ITEM'] }, compact: true, active: true, defectVerificationEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 受保护缺陷' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '提交复测' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 qa（issuer）' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认提交复测' }))
+  expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('qa')
+  expect(screen.queryByText('受保护缺陷')).not.toBeInTheDocument()
+  expect(screen.queryByDisplayValue('敏感信息')).not.toBeInTheDocument()
 })
 
 it('keeps verification notes for copying if the session expires', async () => {

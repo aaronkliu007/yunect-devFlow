@@ -1,0 +1,37 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { afterEach, expect, it, vi } from 'vitest'
+import DefectHandoff from '../src/components/DefectHandoff.vue'
+const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+afterEach(() => vi.unstubAllGlobals())
+
+it('selects an eligible reviewer and submits the handoff with the observed version', async () => {
+  const mock = vi.fn().mockResolvedValueOnce(ok({ members: [{ issuer: 'issuer', subject: 'qa' }], incomplete: false })).mockResolvedValueOnce(ok({ id: { value: 'i' }, status: 'READY_FOR_TEST', version: 3, assigneeSubject: 'qa' }))
+  vi.stubGlobal('fetch', mock)
+  const view = render(DefectHandoff, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'i', version: 2, status: 'IN_PROGRESS' } })
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 qa（issuer）' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认提交复测' }))
+  expect(await screen.findByText('已提交复测。')).toBeVisible()
+  expect(String(mock.mock.calls[0]?.[0])).toContain('purpose=verification')
+  expect(JSON.parse(mock.mock.calls[1]![1].body as string)).toEqual({ expectedVersion: 2, reviewerIssuer: 'issuer', reviewerSubject: 'qa' })
+  expect(view.emitted('changed')?.[0]).toEqual([{ id: { value: 'i' }, status: 'READY_FOR_TEST', version: 3, assigneeSubject: 'qa' }])
+})
+
+it('keeps the selection if the target loses permission before submission', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok({ members: [{ issuer: 'issuer', subject: 'qa' }], incomplete: false })).mockResolvedValueOnce({ ok: false, status: 400 }))
+  render(DefectHandoff, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'i', version: 2, status: 'IN_PROGRESS' } })
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 qa（issuer）' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认提交复测' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('复测人员不可用')
+  expect(screen.getByText(/已选择：qa/)).toBeVisible()
+})
+
+it('keeps the selection on conflict and requires reviewing the latest item', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok({ members: [{ issuer: 'issuer', subject: 'qa' }], incomplete: false })).mockResolvedValueOnce({ ok: false, status: 409 }).mockResolvedValueOnce(ok({ id: { value: 'i' }, status: 'IN_PROGRESS', version: 4 })))
+  const view = render(DefectHandoff, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'i', version: 2, status: 'IN_PROGRESS' } })
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 qa（issuer）' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认提交复测' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('已被更新')
+  await fireEvent.click(screen.getByRole('button', { name: '查看最新状态' }))
+  await waitFor(() => expect(view.emitted('refreshed')).toBeTruthy())
+  expect(screen.getByText(/已选择：qa/)).toBeVisible()
+})

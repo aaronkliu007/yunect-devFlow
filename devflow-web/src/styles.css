@@ -192,6 +192,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .workspace-form .time-entry-checkbox input[type="checkbox"] { width: 16px; min-width: 16px; padding: 0; }
 .workspace-form :disabled, .workspace-result textarea:disabled { color: #68798a; background: #f2f5f8; }
 .workspace-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.defect-handoff .workspace-row { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.defect-handoff .handoff-selection { min-width: 0; overflow-wrap: anywhere; }
 .project-organization { display: flex; align-items: end; flex-wrap: wrap; gap: 0.75rem; }
 .project-organization label { flex: 1 1 18rem; max-width: 32rem; }
 .personal-work { display: grid; gap: 1.25rem; }

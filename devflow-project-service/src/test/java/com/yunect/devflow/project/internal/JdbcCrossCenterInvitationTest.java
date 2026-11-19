@@ -37,7 +37,7 @@ class JdbcCrossCenterInvitationTest {
         var invitations = new JdbcProjectInvitationService(ds, access, tenants, members, guard);
         var id = UUID.randomUUID();
         var expiry = Instant.now().plusSeconds(3600);
-        var invite = invitations.invite(manager, project, id, bob, home, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM), expiry);
+        var invite = invitations.invite(manager, project, id, bob, home, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.VERIFY_DEFECT), expiry);
         var otherProject = new ProjectRef(owner, "other-page");
         directory.create(manager, otherProject, "第二项目");
         var otherId = id; // Invitation IDs are only unique within a project.
@@ -53,7 +53,7 @@ class JdbcCrossCenterInvitationTest {
         invitations.revoke(manager, otherProject, otherId);
         assertEquals(InvitationStatus.PENDING, invite.status());
         assertEquals(1, invitations.managed(manager, project).size());
-        assertEquals(invite, invitations.invite(manager, project, id, bob, home, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM), expiry));
+        assertEquals(invite, invitations.invite(manager, project, id, bob, home, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.VERIFY_DEFECT), expiry));
         assertThrows(ProjectInvitationConflictException.class, () -> invitations.invite(manager, project, UUID.randomUUID(), bob, home, Set.of(ProjectAction.VIEW), expiry));
         assertFalse(guests.allows(bob, project, ProjectAction.VIEW));
         assertEquals(1, invitations.incoming(recipient, home).size());
@@ -61,6 +61,7 @@ class JdbcCrossCenterInvitationTest {
         assertThrows(TenantAccessDeniedException.class, () -> invitations.accept(wrong, project, id));
         assertEquals(InvitationStatus.ACCEPTED, invitations.accept(recipient, project, id).status());
         assertEquals("bob", directory.searchMembers(manager, project, "bob").members().getFirst().subject());
+        assertEquals("bob", directory.searchMembersForVerification(manager, project, "bob").members().getFirst().subject());
         assertEquals(InvitationStatus.ACCEPTED, invitations.accept(recipient, project, id).status());
         var guestContext = new TrustedRequestContext(bob, owner, "guest");
         assertDoesNotThrow(() -> access.requireAccess(guestContext, project, ProjectAction.VIEW));
@@ -72,6 +73,7 @@ class JdbcCrossCenterInvitationTest {
         var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
         jdbc.update("UPDATE project_invitations SET expires_at=UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id=?", id.toString());
         assertTrue(directory.searchMembers(manager, project, "bob").members().isEmpty());
+        assertTrue(directory.searchMembersForVerification(manager, project, "bob").members().isEmpty());
         assertThrows(ProjectAccessDeniedException.class, () -> access.requireAccess(guestContext, project, ProjectAction.VIEW));
         assertThrows(IllegalArgumentException.class, () -> invitations.accept(recipient, project, id));
         jdbc.update("UPDATE project_invitations SET expires_at=UTC_TIMESTAMP(6) + INTERVAL 1 HOUR WHERE id=?", id.toString());

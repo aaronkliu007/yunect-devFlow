@@ -75,6 +75,7 @@ class JdbcProjectDirectoryTest {
         assertThrows(ProjectAccessDeniedException.class, () -> directory.replacePermissions(bobContext, project, alice, Set.of(ProjectAction.VIEW), 0));
         directory.replacePermissions(ctx, project, bob, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM), 0);
         assertEquals(java.util.Set.of("alice", "bob"), directory.searchMembers(ctx, project, "").members().stream().map(ProjectMemberChoice::subject).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(java.util.Set.of("alice"), directory.searchMembersForVerification(ctx, project, "").members().stream().map(ProjectMemberChoice::subject).collect(java.util.stream.Collectors.toSet()));
         assertEquals("bob", directory.searchMembers(bobContext, project, "bob").members().getFirst().subject());
         var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
         for (int i = 0; i < 21; i++) jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), project.localId(), "issuer", "candidate-" + i, "VIEW");

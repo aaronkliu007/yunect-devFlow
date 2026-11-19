@@ -22,9 +22,11 @@ public final class ProjectController {
     public record PermissionsInput(String issuer, String subject, Set<ProjectAction> permissions, Long expectedRevision) {}
     public record MemberInput(String issuer, String subject) {}
     @GetMapping("/{projectId}/members/choices") public ApiResponse<ProjectMemberChoices> members(JwtAuthenticationToken auth, @PathVariable String tenantId,
-            @PathVariable String projectId, @RequestParam(defaultValue = "") String query) {
+            @PathVariable String projectId, @RequestParam(defaultValue = "") String query, @RequestParam(required = false) String purpose) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
-        return ApiResponse.success(projects.searchMembers(projectContexts.forProject(auth, project), project, query));
+        if (purpose != null && !"verification".equals(purpose)) throw new IllegalArgumentException("invalid member choice purpose");
+        var context = projectContexts.forProject(auth, project);
+        return ApiResponse.success(purpose == null ? projects.searchMembers(context, project, query) : projects.searchMembersForVerification(context, project, query));
     }
     @GetMapping("/{projectId}/my-permissions") public ApiResponse<Set<ProjectAction>> myPermissions(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import { formatRecoveryDraft } from '../formatRecoveryDraft'
-const props = defineProps<{ accessToken: string; tenant: string; project: string; workItemId: string; status: string; version: number; canVerify: boolean; canUpdate: boolean; blocked?: boolean }>()
+const props = defineProps<{ accessToken: string; tenant: string; project: string; workItemId: string; status: string; version: number; assigneeIssuer?: string | null; assigneeSubject?: string | null; canVerify: boolean; canUpdate: boolean; blocked?: boolean }>()
 const emit = defineEmits<{ 'session-expired': []; 'dirty-change': [value: boolean]; 'draft-change': [value: string | null]; changed: [value: { id: { value: string }; status: string; version: number }] }>()
 type Verification = { version: number; result: 'PASS' | 'FAIL'; notes: string; actorSubject: string; occurredAt: string }
 const path = computed(() => `/api/v1/tenants/${encodeURIComponent(props.tenant)}/projects/${encodeURIComponent(props.project)}/work-items/${encodeURIComponent(props.workItemId)}`)
@@ -22,9 +22,10 @@ async function submit(action: 'PASS' | 'FAIL' | 'WITHDRAW'): Promise<void> {
   if (busy.value || props.blocked || conflict.value || props.status !== 'READY_FOR_TEST' || !notes.value.trim() || notes.value.trim().length > 1000 || (action === 'WITHDRAW' ? !props.canUpdate : !props.canVerify)) return
   const token = props.accessToken; const request = ++generation; busy.value = true; error.value = ''; notice.value = ''
   try {
-    const result = await workflowRequest<{ id: { value: string }; status: string; version: number }>(token, `${path.value}/${action === 'WITHDRAW' ? 'status' : 'verification'}`, action === 'WITHDRAW' ? 'PATCH' : 'POST', action === 'WITHDRAW' ? { expectedVersion: props.version, status: 'IN_PROGRESS', reason: notes.value.trim() } : { expectedVersion: props.version, result: action, notes: notes.value.trim() })
+    const result = await workflowRequest<{ id: { value: string }; status: string; version: number; assigneeIssuer?: string | null; assigneeSubject?: string | null }>(token, `${path.value}/${action === 'WITHDRAW' ? 'status' : 'verification'}`, action === 'WITHDRAW' ? 'PATCH' : 'POST', action === 'WITHDRAW' ? { expectedVersion: props.version, status: 'IN_PROGRESS', reason: notes.value.trim() } : { expectedVersion: props.version, result: action, notes: notes.value.trim() })
     if (request !== generation || token !== props.accessToken) return
-    notes.value = ''; history.value = null; conflict.value = false; notice.value = action === 'WITHDRAW' ? '已撤回修复。' : '复测结果已记录。'; emit('changed', result)
+    const unchanged = action !== 'PASS' && result.assigneeSubject !== undefined && result.assigneeSubject === props.assigneeSubject && result.assigneeIssuer === props.assigneeIssuer
+    notes.value = ''; history.value = null; conflict.value = false; notice.value = unchanged ? '结果已记录，负责人未自动变更，请确认是否需要重新分派。' : action === 'WITHDRAW' ? '已撤回修复。' : '复测结果已记录。'; emit('changed', result)
   } catch (cause) { if (request !== generation || token !== props.accessToken) return; if (cause instanceof WorkflowError && cause.status === 409) { conflict.value = true; error.value = '工作项已被更新，请核对最新状态。' } else fail(cause) }
   finally { if (request === generation) busy.value = false }
 }

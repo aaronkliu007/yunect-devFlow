@@ -10,4 +10,5 @@ public interface WorkItemStatusService {
     List<WorkItemHistoryEntry> history(TrustedRequestContext context, ProjectRef project, WorkItemId id);
     WorkItemView verifyDefect(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, DefectVerificationResult result, String notes);
     List<DefectVerification> defectVerifications(TrustedRequestContext context, ProjectRef project, WorkItemId id);
+    WorkItemView submitDefectForVerification(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, com.yunect.devflow.security.api.SubjectRef reviewer);
 }
