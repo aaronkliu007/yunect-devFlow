@@ -8,7 +8,13 @@ afterEach(() => { vi.unstubAllGlobals(); history.replaceState(null,'',location.p
 function stubFetch(mock: (...args: any[]) => any): void {
   vi.stubGlobal('fetch', vi.fn((...args: any[]) => {
     if (String(args[0]).endsWith('/my-permissions')) return Promise.resolve({ ok: true, json: async () => ({ success: true, result: ['VIEW', 'MANAGE_PROJECT', 'CREATE_WORK_ITEM', 'UPDATE_WORK_ITEM', 'EDIT_REQUIREMENT', 'LOG_TIME'] }) })
-    return mock(...args)
+    const result = mock(...args)
+    if (!String(args[0]).includes('/projects/page?')) return result
+    return Promise.resolve(result).then(async (response: any) => {
+      if (!response?.ok) return response
+      const payload = await response.json()
+      return { ...response, json: async () => Array.isArray(payload.result) ? { ...payload, result: { items: payload.result, nextCursor: null } } : payload }
+    })
   }))
 }
 describe('personal-first navigation', () => {
@@ -17,7 +23,7 @@ describe('personal-first navigation', () => {
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     if (path === '/api/v1/my/tenants') return ok(orgs)
     if (path.endsWith('/my-permissions')) return ok(['VIEW'])
-    if (path.endsWith('/projects')) return ok([{ project: { localId: 'p' }, name: '只读项目' }])
+    if (path.includes('/projects/page?')) return ok({ items: [{ project: { localId: 'p' }, name: '只读项目' }], nextCursor: null })
     if (path.endsWith('/work-items/mine')) return ok({ items: [], nextCursor: null })
     if (path.endsWith('/work-items')) return ok([])
     throw new Error(`unexpected ${path}`)

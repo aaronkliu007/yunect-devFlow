@@ -6,7 +6,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 it('checks current permissions before selecting a project', async () => {
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
-  const fetchMock = vi.fn().mockResolvedValueOnce(ok([{ project: { localId: 'p' }, name: '只读项目' }])).mockResolvedValueOnce(ok(['VIEW']))
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok({ items: [{ project: { localId: 'p' }, name: '只读项目' }], nextCursor: null })).mockResolvedValueOnce(ok(['VIEW']))
   vi.stubGlobal('fetch', fetchMock)
   const view = render(ProjectWorkspace, { props: { accessToken: 'token' } })
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 't')
@@ -19,7 +19,7 @@ it('checks current permissions before selecting a project', async () => {
 
 it('does not enter a project when access is revoked after listing', async () => {
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok([{ project: { localId: 'p' }, name: '项目' }])).mockResolvedValueOnce({ ok: false, status: 403 }))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok({ items: [{ project: { localId: 'p' }, name: '项目' }], nextCursor: null })).mockResolvedValueOnce({ ok: false, status: 403 }))
   const view = render(ProjectWorkspace, { props: { accessToken: 'token' } })
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 't')
   await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
@@ -33,7 +33,7 @@ it('ignores a delayed project permission response from a previous identity', asy
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
   let finish!: (value: unknown) => void
   const pending = new Promise(resolve => { finish = resolve })
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok([{ project: { localId: 'p' }, name: '旧项目' }])).mockReturnValueOnce(pending))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok({ items: [{ project: { localId: 'p' }, name: '旧项目' }], nextCursor: null })).mockReturnValueOnce(pending))
   const view = render(ProjectWorkspace, { props: { accessToken: 'old' } })
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 't')
   await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
@@ -51,7 +51,7 @@ it('checks for a new unsaved draft again before committing a delayed project swi
   let finish!: (value: unknown) => void
   let canSwitch = true
   const pending = new Promise(resolve => { finish = resolve })
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok([{ project: { localId: 'p' }, name: '项目' }])).mockReturnValueOnce(pending))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok({ items: [{ project: { localId: 'p' }, name: '项目' }], nextCursor: null })).mockReturnValueOnce(pending))
   const view = render(ProjectWorkspace, { props: { accessToken: 'token', allowSelection: () => canSwitch } })
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 't')
   await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
@@ -65,7 +65,7 @@ it('checks for a new unsaved draft again before committing a delayed project swi
 it('checks permissions before entering a newly created project', async () => {
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
   const project = { project: { localId: 'new' }, name: '新项目' }
-  const mock = vi.fn().mockResolvedValueOnce(ok(project)).mockResolvedValueOnce(ok(['VIEW', 'MANAGE_PROJECT'])).mockResolvedValueOnce(ok([project]))
+  const mock = vi.fn().mockResolvedValueOnce(ok(project)).mockResolvedValueOnce(ok(['VIEW', 'MANAGE_PROJECT'])).mockResolvedValueOnce(ok({ items: [project], nextCursor: null }))
   vi.stubGlobal('fetch', mock)
   const view = render(ProjectWorkspace, { props: { accessToken: 'token' } })
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 't')
@@ -77,10 +77,66 @@ it('checks permissions before entering a newly created project', async () => {
   expect(mock.mock.calls[1]?.[0]).toContain('/projects/new/my-permissions')
 })
 
+it('loads more authorized projects without losing previous pages', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(ok({ items: [{ project: { localId: 'a' }, name: '项目一' }], nextCursor: 'a' }))
+    .mockResolvedValueOnce(ok({ items: [{ project: { localId: 'b' }, name: '项目二' }], nextCursor: null }))
+  vi.stubGlobal('fetch', mock)
+  render(ProjectWorkspace, { props: { accessToken: 'token' } })
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 't')
+  await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
+  expect(await screen.findByText('项目一')).toBeVisible()
+  await fireEvent.click(screen.getByRole('button', { name: '加载更多项目' }))
+  expect(await screen.findByText('项目二')).toBeVisible()
+  expect(screen.getByText('项目一')).toBeVisible()
+  expect(mock.mock.calls[1]?.[0]).toContain('/projects/page?limit=100&after=a')
+  expect(screen.queryByRole('button', { name: '加载更多项目' })).not.toBeInTheDocument()
+})
+
+it('loads additional received invitations using the full project cursor', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const invitation = (owner: string, project: string) => ({ id: 'same-id', project: { tenantId: { value: owner }, localId: project }, homeTenant: { value: 'home' }, permissions: ['VIEW'], status: 'PENDING', expiresAt: '2099-01-01T00:00:00Z' })
+  const mock = vi.fn().mockResolvedValueOnce(ok({ items: [invitation('owner', 'p1')], nextCursor: { ownerTenant: 'owner', projectId: 'p1', id: 'same-id' } }))
+    .mockResolvedValueOnce(ok({ items: [invitation('owner', 'p2')], nextCursor: null }))
+  vi.stubGlobal('fetch', mock)
+  render(ProjectWorkspace, { props: { accessToken: 'token' } })
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 'home')
+  await fireEvent.click(screen.getByRole('button', { name: '查看收到的邀请' }))
+  expect(await screen.findByText('p1')).toBeVisible()
+  await fireEvent.click(screen.getByRole('button', { name: '加载更多邀请' }))
+  expect(await screen.findByText('p2')).toBeVisible()
+  expect(screen.getByText('p1')).toBeVisible()
+  expect(mock.mock.calls[1]?.[0]).toContain('afterTenant=owner&afterProject=p1&afterId=same-id')
+})
+
+it('ignores a late invitation acceptance after the identity changes', async () => {
+  const invitation = { id: 'invite', project: { tenantId: { value: 'owner' }, localId: 'p' }, homeTenant: { value: 'home' }, permissions: ['VIEW'], status: 'PENDING', expiresAt: '2099-01-01T00:00:00Z' }
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  let finish!: (value: unknown) => void
+  const pending = new Promise(resolve => { finish = resolve })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok({ items: [invitation], nextCursor: null })).mockReturnValueOnce(pending))
+  const view = render(ProjectWorkspace, { props: { accessToken: 'old' } })
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 'home')
+  await fireEvent.click(screen.getByRole('button', { name: '查看收到的邀请' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '接受邀请' }))
+  await view.rerender({ accessToken: 'new' })
+  expect(screen.getByLabelText('项目目录租户标识')).toBeEnabled()
+  finish(ok({ ...invitation, status: 'ACCEPTED' }))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(screen.queryByText('邀请已接受，可以进入项目。')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '进入受邀项目' })).not.toBeInTheDocument()
+})
+
 function stubFetch(mock: (...args: any[]) => any, guest = false): void {
   vi.stubGlobal('fetch', vi.fn((...args: any[]) => {
     if (String(args[0]).endsWith('/my-permissions')) return Promise.resolve({ ok: true, json: async () => ({ success: true, result: guest ? ['VIEW'] : ['VIEW', 'MANAGE_PROJECT', 'CREATE_WORK_ITEM', 'UPDATE_WORK_ITEM', 'EDIT_REQUIREMENT', 'LOG_TIME'] }) })
-    return mock(...args)
+    const result = mock(...args)
+    if (!String(args[0]).includes('/projects/page?') && !String(args[0]).includes('/invitations/page?')) return result
+    return Promise.resolve(result).then(async (response: any) => {
+      if (!response?.ok) return response
+      const payload = await response.json()
+      return { ...response, json: async () => Array.isArray(payload.result) ? { ...payload, result: { items: payload.result, nextCursor: null } } : payload }
+    })
   }))
 }
 
@@ -115,6 +171,7 @@ it('does not show a previous users delayed project list after the login changes'
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t')
   await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
   await view.rerender({accessToken:'new'})
+  expect(screen.getByLabelText('项目目录租户标识')).toBeEnabled()
   finish({ok:true,json:async()=>({success:true,result:[{project:{localId:'secret'},name:'旧账号项目'}]})})
   await new Promise(resolve => setTimeout(resolve,0))
   expect(screen.queryByText('旧账号项目')).not.toBeInTheDocument()
