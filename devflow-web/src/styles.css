@@ -341,3 +341,4 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .project-permissions { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; border: 1px solid #dbe4ef; border-radius: 8px; }
 .workspace-form .project-permissions label { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 .workspace-form .project-permissions input[type="checkbox"] { width: 16px; height: 16px; min-width: 16px; padding: 0; flex: none; }
+.requirement-preview p { white-space: pre-wrap; overflow-wrap: anywhere; }

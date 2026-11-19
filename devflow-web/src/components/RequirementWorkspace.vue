@@ -11,13 +11,16 @@ const editing = ref<Requirement | null>(null); const requestId = ref<string | nu
 const items = ref<Requirement[] | null>(null); const versions = ref<Requirement[] | null>(null)
 const busy = ref(false); const error = ref(''); const notice = ref('')
 const conflict = ref(false); const latest = ref<Requirement | null>(null)
+const previewing = ref(false)
 const recoveredDraft = ref(''); const reauthenticationRequired = ref(false)
 const path = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}/requirements`)
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value && !reauthenticationRequired.value)
 const canEdit = computed(() => !props.selection?.permissions || props.selection.permissions.includes('EDIT_REQUIREMENT'))
 const dirty = computed(() => !!requestId.value || !!editing.value || !!title.value.trim() || !!description.value.trim())
+const changed = computed(() => !!editing.value && (title.value !== editing.value.title || description.value !== editing.value.description))
 defineExpose({ canSwitchProject: () => !busy.value && !dirty.value })
 watch([tenant, project], () => { items.value = null; versions.value = null })
+watch([title, description], () => { previewing.value = false })
 watch(() => props.selection, value => {
   if (!value) return
   if (dirty.value) { notice.value = '当前需求尚未保存，项目未切换。'; return }
@@ -41,9 +44,9 @@ function edit(item: Requirement): void {
   if (dirty.value) { error.value = '请先保存或清空当前需求内容。'; return }
   editing.value = item; title.value = item.title; description.value = item.description; versions.value = null; error.value = ''
 }
-function clear(): void { if (requestId.value) return; editing.value = null; title.value = ''; description.value = ''; error.value = ''; conflict.value = false; latest.value = null }
+function clear(): void { if (requestId.value) return; editing.value = null; title.value = ''; description.value = ''; error.value = ''; conflict.value = false; latest.value = null; previewing.value = false }
 async function save(): Promise<void> {
-  if (!canQuery.value || !canEdit.value || !title.value.trim() || conflict.value) return
+  if (!canQuery.value || !canEdit.value || !title.value.trim() || conflict.value || (editing.value && (!previewing.value || !changed.value))) return
   busy.value = true; error.value = ''; notice.value = ''
   try {
     if (editing.value) {
@@ -52,11 +55,11 @@ async function save(): Promise<void> {
       requestId.value ??= crypto.randomUUID()
       await workflowRequest<Requirement>(props.accessToken, path.value, 'POST', { id: requestId.value, title: title.value, description: description.value })
     }
-    requestId.value = null; editing.value = null; title.value = ''; description.value = ''; notice.value = '需求已保存'
+    requestId.value = null; editing.value = null; title.value = ''; description.value = ''; previewing.value = false; notice.value = '需求已保存'
     try { items.value = await workflowRequest<Requirement[]>(props.accessToken, path.value) } catch (cause) { failed(cause) }
   } catch (cause) {
     if (cause instanceof WorkflowError && [400, 403, 409].includes(cause.status)) requestId.value = null
-    if (cause instanceof WorkflowError && cause.status === 409 && editing.value) { conflict.value = true; error.value = '需求已发生变化，请保留当前内容并查看最新版本。' }
+    if (cause instanceof WorkflowError && cause.status === 409 && editing.value) { previewing.value = false; conflict.value = true; error.value = '需求已发生变化，请保留当前内容并查看最新版本。' }
     else failed(cause)
   } finally { busy.value = false }
 }
@@ -91,7 +94,8 @@ async function showVersions(item: Requirement): Promise<void> {
       <div v-if="canEdit" class="workspace-form">
         <label>需求标题<input v-model="title" aria-label="需求管理标题" :disabled="busy || !!requestId" maxlength="255" /></label>
         <label>需求内容<textarea v-model="description" aria-label="需求管理内容" :disabled="busy || !!requestId" rows="4" /></label>
-        <div class="review-actions"><button class="button button-primary" type="button" :disabled="!canQuery || !title.trim() || conflict" @click="save">{{ requestId ? '重试创建' : editing ? '保存修改' : '创建需求' }}</button><button v-if="dirty && !requestId" class="button button-secondary" type="button" :disabled="busy" @click="clear">清空内容</button><button v-if="conflict" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLatest">查看最新需求</button></div>
+        <div class="review-actions"><button v-if="!editing" class="button button-primary" type="button" :disabled="!canQuery || !title.trim()" @click="save">{{ requestId ? '重试创建' : '创建需求' }}</button><button v-else-if="!previewing" class="button button-primary" type="button" :disabled="!canQuery || !title.trim() || conflict || !changed" @click="previewing = true">预览修改</button><button v-if="dirty && !requestId" class="button button-secondary" type="button" :disabled="busy" @click="clear">清空内容</button><button v-if="conflict" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLatest">查看最新需求</button></div>
+        <div v-if="previewing && editing" class="workspace-history requirement-preview" aria-label="需求修改预览"><p>修改预览 · 基于第 {{ editing.version }} 版</p><p>原标题：{{ editing.title }}</p><p>修改后标题：{{ title }}</p><p>原内容：{{ editing.description }}</p><p>修改后内容：{{ description }}</p><div class="review-actions"><button class="button button-primary" type="button" :disabled="!canQuery || conflict" @click="save">确认保存修改</button><button class="button button-secondary" type="button" :disabled="busy" @click="previewing = false">继续编辑</button></div></div>
         <p v-if="requestId" class="workspace-meta">创建结果尚未确认，请重试核对。</p>
         <div v-if="latest" class="workspace-history"><p>最新需求（第 {{ latest.version }} 版）</p><p>{{ latest.title }}</p><p>{{ latest.description }}</p><p>你未修改的字段会采用最新值；双方都修改的字段保留你的草稿，保存时会覆盖最新值，请先核对。</p><button class="button button-secondary" type="button" :disabled="busy" @click="rebase">基于最新版本继续编辑</button></div>
       </div>
