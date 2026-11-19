@@ -1,0 +1,30 @@
+package com.yunect.devflow.app;
+
+import com.yunect.devflow.project.api.ProjectRef;
+import com.yunect.devflow.security.api.TenantId;
+import com.yunect.devflow.test.api.*;
+import com.yunect.devflow.test.internal.TestManagementService;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.bind.annotation.*;
+import org.yunect.foundation.web.ApiResponse;
+
+@RestController
+@RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/test-cases")
+@ConditionalOnProperty(prefix="devflow.modules.test-management", name="enabled", havingValue="true")
+public final class TestManagementController {
+    private final ProjectContextFactory contexts; private final TestManagementService tests;
+    public TestManagementController(ProjectContextFactory contexts, TestManagementService tests) { this.contexts = contexts; this.tests = tests; }
+    public record CaseInput(UUID id, String title, String steps, String expected, UUID requirementId, Long requirementVersion) {}
+    public record CaseRevision(long expectedVersion, String title, String steps, String expected, UUID requirementId, Long requirementVersion) {}
+    public record ExecutionInput(UUID id, long caseVersion, String result, String notes) {}
+    private ProjectRef project(String tenant, String id) { return new ProjectRef(new TenantId(tenant), id); }
+    @GetMapping public ApiResponse<List<TestCaseVersion>> list(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) { var p=project(tenantId,projectId); return ApiResponse.success(tests.list(contexts.forProject(auth,p),p)); }
+    @PostMapping public ApiResponse<TestCaseVersion> create(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @RequestBody CaseInput input) { var p=project(tenantId,projectId); if (input.id()==null) throw new IllegalArgumentException("id required"); return ApiResponse.success(tests.create(contexts.forProject(auth,p),p,input.id(),input.title(),input.steps(),input.expected(),input.requirementId(),input.requirementVersion())); }
+    @PutMapping("/{id}") public ApiResponse<TestCaseVersion> revise(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestBody CaseRevision input) { var p=project(tenantId,projectId); return ApiResponse.success(tests.revise(contexts.forProject(auth,p),p,id,input.expectedVersion(),input.title(),input.steps(),input.expected(),input.requirementId(),input.requirementVersion())); }
+    @GetMapping("/{id}/versions/{version}") public ApiResponse<TestCaseVersion> version(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @PathVariable long version) { var p=project(tenantId,projectId); return ApiResponse.success(tests.get(contexts.forProject(auth,p),p,id,version)); }
+    @GetMapping("/{id}/executions") public ApiResponse<List<TestExecution>> executions(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) { var p=project(tenantId,projectId); return ApiResponse.success(tests.executions(contexts.forProject(auth,p),p,id)); }
+    @PostMapping("/{id}/executions") public ApiResponse<TestExecution> execute(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestBody ExecutionInput input) { var p=project(tenantId,projectId); if (input.id()==null) throw new IllegalArgumentException("id required"); return ApiResponse.success(tests.execute(contexts.forProject(auth,p),p,id,input.id(),input.caseVersion(),input.result(),input.notes())); }
+}

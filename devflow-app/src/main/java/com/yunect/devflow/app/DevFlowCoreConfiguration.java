@@ -23,6 +23,8 @@ import com.yunect.devflow.workitem.internal.InMemoryWorkItemCommandService;
 import com.yunect.devflow.workitem.internal.JdbcWorkItemService;
 import com.yunect.devflow.workitem.internal.WorkItemSchemaMigrator;
 import com.yunect.devflow.workitem.api.WorkItemQueryService;
+import com.yunect.devflow.test.internal.TestManagementService;
+import com.yunect.devflow.test.internal.TestManagementSchemaMigrator;
 import com.yunect.devflow.time.internal.JdbcTimeEntryService;
 import com.yunect.devflow.time.internal.TimeSchemaMigrator;
 import com.yunect.devflow.ai.internal.AiRunService;
@@ -77,6 +79,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("personal-portfolio"); capabilities.add("personal-portfolio-server"); }
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) capabilities.add("requirement-api");
         if (environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("time-entry-api");
+        if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) capabilities.add("test-management-api");
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("personal-time-portfolio");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("requirement-work-item-link");
         return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), capabilities);
@@ -153,6 +156,17 @@ public class DevFlowCoreConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(prefix = "devflow.modules.test-management", name = "enabled", havingValue = "true")
+    TestManagementService testManagementService(DataSource dataSource, ProjectAccessPort access, ObjectProvider<RequirementReadPort> requirements) {
+        TestManagementSchemaMigrator.migrate(dataSource);
+        return new TestManagementService(dataSource, access, (actor, project, id, version) -> {
+            var port = requirements.getIfAvailable();
+            if (port == null) throw new IllegalArgumentException("requirement module unavailable");
+            port.getVersion(actor, project, id, version);
+        });
+    }
+
+    @Bean
     JdbcTenantRegistryRepository tenantRegistry(DataSource dataSource) {
         TenantSchemaMigrator.migrate(dataSource);
         return new JdbcTenantRegistryRepository(dataSource);
@@ -170,7 +184,7 @@ public class DevFlowCoreConfiguration {
     }
 
     @Bean
-    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.modules.time.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.modules.time.enabled:false}' == 'true' || '${devflow.modules.test-management.enabled:false}' == 'true'")
     OidcContextFactory oidcContextFactory(Environment environment, JdbcTenantRegistryRepository tenants,
             JdbcTenantMembershipRepository memberships, AssemblyPlan plan) {
         if (!"resource-server".equals(environment.getProperty("yun.oidc.mode"))
@@ -178,13 +192,14 @@ public class DevFlowCoreConfiguration {
                 || (environment.getProperty("devflow.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement", "ai-runtime")))
                 || (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "work-item")))
                 || (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement")))
-                || (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && !plan.startupOrder().contains("project"))) {
+                || (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && !plan.startupOrder().contains("project"))
+                || (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "test-management")))) {
             throw new IllegalStateException("API requires OIDC resource-server, database authorization and required modules");
         }
         return new OidcContextFactory(tenants, memberships);
     }
     @Bean
-    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.modules.time.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.modules.time.enabled:false}' == 'true' || '${devflow.modules.test-management.enabled:false}' == 'true'")
     ProjectContextFactory projectContextFactory(OidcContextFactory identities, JdbcProjectGuestEligibility guests) {
         return new ProjectContextFactory(identities, guests);
     }
@@ -261,7 +276,8 @@ public class DevFlowCoreConfiguration {
                 environment.getProperty("devflow.modules.requirement.enabled", Boolean.class, false));
         var aiRuntime = selection(module("ai-runtime", requires("project"), requires("requirement")), ModuleRole.BUSINESS,
                 environment.getProperty("devflow.modules.ai-runtime.enabled", Boolean.class, false));
-        return List.of(moduleManagement, security, tenant, project, workItem, time, requirement, aiRuntime);
+        var testManagement = selection(module("test-management", requires("project")), ModuleRole.BUSINESS, environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false));
+        return List.of(moduleManagement, security, tenant, project, workItem, time, requirement, aiRuntime, testManagement);
     }
 
     private static boolean enabled(Environment environment, String moduleId) {

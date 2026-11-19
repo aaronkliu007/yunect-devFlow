@@ -223,3 +223,13 @@ describe('personal-first navigation', () => {
   expect(screen.getByLabelText('工作项标题')).toHaveValue('未保存标题')
  })
 })
+
+it('offers testing only when the testing module and its API are enabled', async () => {
+  location.hash = '#/test-cases'
+  const view = render(ProductShell, { props: { ...base, modules: [...base.modules, 'test-management'], capabilities: [...base.capabilities, 'test-management-api'] } })
+  expect(screen.getByRole('link', { name: '测试用例' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: '先选择一个项目' })).toBeVisible()
+  await view.rerender({ modules: base.modules, capabilities: base.capabilities })
+  expect(screen.queryByRole('link', { name: '测试用例' })).not.toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '当前页面不可用' })).toBeVisible()
+})

@@ -380,10 +380,10 @@ class SecureWorkflowTest {
                         "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
                         "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER,
                         "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK, "devflow.authorization.mode=database",
-                        "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.time.enabled=true")
+                        "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "personal-portfolio").doesNotContain("ai-workflow");
+                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "personal-portfolio", "test-management-api").doesNotContain("ai-workflow");
                     var tenant = new TenantId("work-only");
                     context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "测试中心"));
                     var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
@@ -585,6 +585,22 @@ class SecureWorkflowTest {
                             .andExpect(jsonPath("$.result.items[0].body").value("客户已确认")).andExpect(jsonPath("$.result.items[0].source").value("项目会议"))
                             .andExpect(jsonPath("$.result.items[0].actorSubject").value("alice"));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/" + requirementId + "/conclusions").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+                    String testCases = "/api/v1/tenants/work-only/projects/p/test-cases";
+                    String testId = UUID.randomUUID().toString();
+                    String testBody = "{\"id\":\"" + testId + "\",\"title\":\"登录校验\",\"steps\":\"输入密码\",\"expected\":\"登录成功\",\"requirementId\":\"" + requirementId + "\",\"requirementVersion\":2}";
+                    mvc.perform(post(testCases).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(testBody)).andExpect(status().isForbidden());
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "MANAGE_TEST_CASES");
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "EXECUTE_TESTS");
+                    mvc.perform(post(testCases).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(testBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(1));
+                    mvc.perform(post(testCases).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(testBody)).andExpect(status().isOk());
+                    mvc.perform(get(testCases).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].requirementVersion").value(2));
+                    String testRun = testCases + "/" + testId + "/executions";
+                    String testRunBody = "{\"id\":\"" + UUID.randomUUID() + "\",\"caseVersion\":1,\"result\":\"PASS\",\"notes\":\"实际验证通过\"}";
+                    mvc.perform(post(testRun).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(testRunBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(testRun).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(testRunBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.actorSubject").value("alice"));
+                    mvc.perform(post(testRun).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(testRunBody)).andExpect(status().isOk());
+                    mvc.perform(get(testRun).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(1));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/test-cases").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     String link = path + "/" + itemId + "/requirement-link";
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "other", ISSUER, "alice", "VIEW");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "other", ISSUER, "alice", "EDIT_REQUIREMENT");

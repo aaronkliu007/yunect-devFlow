@@ -4,7 +4,7 @@ import { WorkflowError, workflowRequest } from '../api/workflow'
 
 const props = defineProps<{ accessToken: string; allowSelection?: () => boolean; discoverTenants?: boolean; active?: boolean }>()
 const emit = defineEmits<{ 'session-expired': []; select: [value: { tenant: string; project: string; name: string; permissions?: string[] }] }>()
-type Action = 'VIEW' | 'CREATE_WORK_ITEM' | 'UPDATE_WORK_ITEM' | 'VERIFY_DEFECT' | 'EDIT_REQUIREMENT' | 'MANAGE_PROJECT' | 'LOG_TIME' | 'VIEW_PROJECT_TIME' | 'MANAGE_PROJECT_TIME'
+type Action = 'VIEW' | 'CREATE_WORK_ITEM' | 'UPDATE_WORK_ITEM' | 'VERIFY_DEFECT' | 'MANAGE_TEST_CASES' | 'EXECUTE_TESTS' | 'EDIT_REQUIREMENT' | 'MANAGE_PROJECT' | 'LOG_TIME' | 'VIEW_PROJECT_TIME' | 'MANAGE_PROJECT_TIME'
 type Project = { project: { localId: string }; name: string }
 type ProjectPage = { items: Project[]; nextCursor: string | null }
 type Member = { issuer: string; subject: string; permissions: Action[]; revision: number }
@@ -16,7 +16,7 @@ type InvitationEvent = { type: string; actorSubject: string; occurredAt: string 
 const options: { value: Action; label: string }[] = [
   { value: 'VIEW', label: '查看项目' }, { value: 'CREATE_WORK_ITEM', label: '创建工作项' },
   { value: 'UPDATE_WORK_ITEM', label: '更新工作项' }, { value: 'EDIT_REQUIREMENT', label: '编辑需求' },
-  { value: 'VERIFY_DEFECT', label: '复测缺陷' },
+  { value: 'VERIFY_DEFECT', label: '复测缺陷' }, { value: 'MANAGE_TEST_CASES', label: '维护测试用例' }, { value: 'EXECUTE_TESTS', label: '执行测试用例' },
   { value: 'LOG_TIME', label: '登记工时' },
   { value: 'VIEW_PROJECT_TIME', label: '查看项目工时' },
   { value: 'MANAGE_PROJECT_TIME', label: '代为更正项目工时（需同时授予查看项目工时）' },
