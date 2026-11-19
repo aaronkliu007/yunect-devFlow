@@ -12,6 +12,7 @@ type Review = { id:string; caseId:string; caseVersion:number; title:string; revi
 type Requirement = { id: string; version: number; title: string }
 type Run = { id: string; caseVersion: number; result: string; notes: string; actorSubject: string; actorIssuer: string; executedAt: string }
 type RunRequest = { id: string; caseVersion: number; result: string; notes: string }
+type SavedRun = {caseId:string;assignmentId:string|null;request:RunRequest}
 const props = defineProps<{ accessToken: string; selection: ProjectSelection | null; active?: boolean; requirementEnabled?: boolean; defectLinksEnabled?:boolean }>()
 const emit = defineEmits<{ 'session-expired': []; 'login-requested': []; 'assignments-changed': []; 'reviews-changed': []; 'open-work-item':[id:string] }>()
 const defectRun=ref<string|null>(null);const defectLinks=ref<InstanceType<typeof TestExecutionDefects>|null>(null)
@@ -30,6 +31,11 @@ const reviewCase=ref<Case|null>(null); const reviewRows=ref<Review[]|null>(null)
 const runCursor=ref<string | null>(null); const assignmentCursor=ref<string | null>(null);
 const assignmentId=ref<string | null>(null); const assignmentRows=ref<TestAssignment[] | null>(null); const assignmentCase=ref<Case | null>(null)
 const createId = ref<string | null>(null); const pendingRun = ref<RunRequest | null>(null); const executing = ref<Case | null>(null); const result = ref(''); const notes = ref('')
+const savedRun=ref<SavedRun|null>(null);const storageWarning=ref(false)
+function runStorageKey(token:string,project:ProjectSelection|null):string|null{try{const encoded=token.split('.')[1];if(!encoded || !project)return null;const bytes=Uint8Array.from(atob(encoded.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const identity=JSON.parse(new TextDecoder().decode(bytes)) as {iss?:unknown;sub?:unknown};if(typeof identity.iss!=='string' || !identity.iss || typeof identity.sub!=='string' || !identity.sub)return null;return `devflow:test-run-pending:${JSON.stringify([identity.iss,identity.sub,project.tenant,project.project])}`}catch{return null}}
+function readSavedRun(key:string|null):SavedRun|null{if(!key)return null;try{const value=JSON.parse(sessionStorage.getItem(key) || 'null') as SavedRun|null;if(!value || typeof value.caseId!=='string' || !value.caseId || !(value.assignmentId===null || typeof value.assignmentId==='string' && !!value.assignmentId) || !value.request || !/^[0-9a-f-]{36}$/i.test(value.request.id) || !Number.isSafeInteger(value.request.caseVersion) || value.request.caseVersion<1 || !['PASS','FAIL','BLOCKED','SKIPPED'].includes(value.request.result) || typeof value.request.notes!=='string' || value.request.notes.length>65536)return null;return value}catch{return null}}
+function writeSavedRun(key:string|null,value:SavedRun):boolean{if(!key)return false;try{const raw=sessionStorage.getItem(key);if(raw && (JSON.parse(raw) as SavedRun)?.request?.id!==value.request.id)return false;sessionStorage.setItem(key,JSON.stringify(value));return true}catch{return false}}
+function removeSavedRun(key:string|null,id:string):boolean{if(!key)return true;try{const raw=sessionStorage.getItem(key);if(!raw)return true;if((JSON.parse(raw) as SavedRun)?.request?.id!==id)return false;sessionStorage.removeItem(key);return true}catch{return false}}
 let automaticAttempt = ''
 const busy = ref(false); const error = ref(''); const notice = ref(''); const recovered = ref(''); const reauthenticationRequired = ref(false)
 const path = computed(() => `/api/v1/tenants/${encodeURIComponent(props.selection?.tenant ?? '')}/projects/${encodeURIComponent(props.selection?.project ?? '')}/test-cases`)
@@ -48,7 +54,8 @@ watch(() => [props.accessToken, props.selection?.tenant, props.selection?.projec
   reset()
   defectRun.value=null
   if (retain) { recovered.value = retain; reauthenticationRequired.value = true }
-})
+  savedRun.value=readSavedRun(runStorageKey(props.accessToken,props.selection ?? null));storageWarning.value=false
+},{immediate:true})
 function fail(cause: unknown): void {
   if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) {
     if (dirty.value) { recovered.value = draftSnapshot(); reauthenticationRequired.value = cause.status === 401 }
@@ -237,12 +244,21 @@ async function openAssignment(id: string): Promise<boolean> {
 }
 function startRun(item: Case): void { if (busy.value || dirty.value || !canExecute.value) return; executing.value=item; assignmentId.value=null; result.value=''; notes.value=''; error.value='' }
 function cancelRun(): void { if (!busy.value && !pendingRun.value) { executing.value=null; assignmentId.value=null; notes.value='' } }
+async function restoreRun():Promise<void>{
+  if(busy.value || dirty.value || !savedRun.value || !canExecute.value || !props.accessToken)return
+  const saved=savedRun.value,token=props.accessToken,url=path.value;busy.value=true;error.value=''
+  try{const item=await workflowRequest<Case>(token,`${url}/${encodeURIComponent(saved.caseId)}/versions/${saved.request.caseVersion}`);if(props.accessToken!==token || path.value!==url)return;if(item.id!==saved.caseId || item.version!==saved.request.caseVersion)throw new Error('用例版本不匹配，请核实后重试。');executing.value=item;assignmentId.value=saved.assignmentId;pendingRun.value=saved.request;result.value=saved.request.result;notes.value=saved.request.notes}
+  catch(e){if(props.accessToken===token && path.value===url)fail(e)}finally{busy.value=false}
+}
+function clearSavedRun():void{if(!savedRun.value || busy.value || dirty.value)return;if(!removeSavedRun(runStorageKey(props.accessToken,props.selection ?? null),savedRun.value.request.id)){error.value='无法清除本地记录，请检查浏览器存储后重试。';return}savedRun.value=null}
 async function saveRun(): Promise<void> {
   if (busy.value || !canExecute.value || !executing.value || !result.value || (result.value !== 'PASS' && !notes.value.trim())) return
-  const token=props.accessToken; const url=path.value; const item=executing.value; busy.value=true; error.value=''
-  pendingRun.value ??= { id:crypto.randomUUID(), caseVersion:item.version, result:result.value, notes:notes.value }
-  try { await workflowRequest(token,assignmentId.value ? `${url}/assignments/${encodeURIComponent(assignmentId.value)}/execute` : `${url}/${encodeURIComponent(item.id)}/executions`,'POST',assignmentId.value ? { id:pendingRun.value.id, result:pendingRun.value.result, notes:pendingRun.value.notes } : pendingRun.value); if (props.accessToken!==token || path.value!==url) return; pendingRun.value=null; executing.value=null; assignmentId.value=null; assignmentRows.value=null; assignmentCase.value=null; notes.value=''; notice.value='执行结果已记录。'; emit('assignments-changed') }
-  catch (cause) { if (props.accessToken===token && path.value===url) { if (cause instanceof WorkflowError && [400,409].includes(cause.status)) pendingRun.value=null; fail(cause) } }
+  const token=props.accessToken; const url=path.value; const item=executing.value;const key=runStorageKey(token,props.selection ?? null);const existing=readSavedRun(key)
+  if(existing && existing.request.id!==pendingRun.value?.id){savedRun.value=existing;error.value='当前项目有尚未确认的执行，请先取消当前输入并恢复或清除本地记录。';return}
+  busy.value=true; error.value='';pendingRun.value ??= { id:crypto.randomUUID(), caseVersion:item.version, result:result.value, notes:notes.value }
+  const sent=pendingRun.value;const saved:SavedRun={caseId:item.id,assignmentId:assignmentId.value,request:sent};storageWarning.value=!writeSavedRun(key,saved);if(!storageWarning.value)savedRun.value=saved
+  try { await workflowRequest(token,assignmentId.value ? `${url}/assignments/${encodeURIComponent(assignmentId.value)}/execute` : `${url}/${encodeURIComponent(item.id)}/executions`,'POST',assignmentId.value ? { id:sent.id, result:sent.result, notes:sent.notes } : sent); if (props.accessToken!==token || path.value!==url) return;const cleared=removeSavedRun(key,sent.id);savedRun.value=cleared?null:readSavedRun(key);storageWarning.value=false;pendingRun.value=null; executing.value=null; assignmentId.value=null; assignmentRows.value=null; assignmentCase.value=null; notes.value=''; notice.value=cleared?'执行结果已记录。':'执行结果已记录，但本地恢复记录未能清除，请检查浏览器存储。'; emit('assignments-changed') }
+  catch (cause) { if (props.accessToken===token && path.value===url) { if (cause instanceof WorkflowError && [400,409].includes(cause.status)) {removeSavedRun(key,sent.id);savedRun.value=null;pendingRun.value=null} fail(cause) } }
   finally { busy.value=false }
   if (props.accessToken===token && path.value===url && !dirty.value) await showRuns(item)
 }
@@ -254,6 +270,8 @@ async function saveRun(): Promise<void> {
     <div v-show="selectedView === 'cases'">
     <div class="work-item-toolbar"><button class="button button-secondary" :disabled="busy || dirty" @click="load">刷新列表</button><button v-if="canManage" class="button button-primary" :disabled="busy || dirty" @click="edit()">新建用例</button></div>
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
+    <div v-if="savedRun && !pendingRun" class="workspace-alert" role="status"><p>本项目有一条尚未确认的测试执行。</p><div class="review-actions"><button class="button button-secondary" :disabled="busy || dirty || !canExecute" @click="restoreRun">恢复未确认执行</button><button class="button button-secondary" :disabled="busy || dirty" @click="clearSavedRun">清除本地记录</button></div><p>清除本地记录不会更改服务端已保存的执行结果。</p></div>
+    <p v-if="storageWarning && pendingRun" class="workspace-alert" role="status">浏览器无法保存恢复记录，请保持当前页面并重试。</p>
     <div v-if="recovered" class="workspace-form"><label>未保存内容<textarea :value="recovered" aria-label="未保存测试草稿" readonly rows="5" /></label><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('login-requested')">重新登录</button><button v-else class="button button-secondary" type="button" @click="recovered = ''">清除本地草稿</button></div>
     <div v-if="creating || editing" class="workspace-form requirement-editor">
       <label>用例标题<input v-model="title" aria-label="用例标题" maxlength="255" :disabled="busy || !!createId" /></label>
