@@ -9,6 +9,8 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.*;
 import org.yunect.foundation.web.ApiResponse;
@@ -76,5 +78,20 @@ public final class TimeEntryController {
             @RequestParam(required = false) String actorIssuer, @RequestParam(required = false) String actorSubject) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(entries.summary(contexts.forProject(auth, project), project, new TimeEntryFilter(from,to,workItemId,actorIssuer,actorSubject)));
+    }
+    @GetMapping("/export") public ResponseEntity<String> exportMine(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
+            @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to, @RequestParam(required = false) UUID workItemId) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return csv(new TimeEntryCsvExport(entries).export(contexts.forProject(auth, project), project, new TimeEntryFilter(from,to,workItemId,null,null), false));
+    }
+    @GetMapping("/project-export") public ResponseEntity<String> exportProject(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
+            @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to, @RequestParam(required = false) UUID workItemId,
+            @RequestParam(required = false) String actorIssuer, @RequestParam(required = false) String actorSubject) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return csv(new TimeEntryCsvExport(entries).export(contexts.forProject(auth, project), project, new TimeEntryFilter(from,to,workItemId,actorIssuer,actorSubject), true));
+    }
+    private static ResponseEntity<String> csv(String content) {
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+                .header("Content-Disposition", "attachment; filename=devflow-time.csv").header("Cache-Control", "no-store").body(content);
     }
 }

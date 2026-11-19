@@ -176,3 +176,16 @@ it('clears loaded project data when access is revoked', async () => {
   expect(screen.queryByText(/private-member/)).not.toBeInTheDocument()
   expect(screen.queryByLabelText('项目工时人员筛选')).not.toBeInTheDocument()
 })
+it('exports personal records with the applied filters and current bearer token', async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(['csv'], { type: 'text/csv' }) })
+  class MockURL extends URL { static createObjectURL = vi.fn().mockReturnValue('blob:test'); static revokeObjectURL = vi.fn() }
+  vi.stubGlobal('fetch', fetchMock); vi.stubGlobal('URL', MockURL)
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  render(TimeEntryPanel, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'item-1', title: '接口', canLog: true } })
+  await fireEvent.update(screen.getByLabelText('工时开始日期'), '2026-11-01')
+  await fireEvent.click(screen.getByRole('button', { name: '导出我的工时' }))
+  await waitFor(() => expect(click).toHaveBeenCalled())
+  expect(fetchMock.mock.calls[0]![0]).toContain('/export?from=2026-11-01')
+  expect(fetchMock.mock.calls[0]![1].headers.Authorization).toBe('Bearer token')
+  click.mockRestore()
+})
