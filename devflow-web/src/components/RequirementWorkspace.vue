@@ -19,7 +19,7 @@ const designView=ref<InstanceType<typeof DesignArtifacts>|null>(null); const det
 const attachmentView=ref<InstanceType<typeof RequirementAttachments>|null>(null)
 const targetVersionView=ref<InstanceType<typeof RequirementTargetVersion>|null>(null)
 const lifecycleView=ref<InstanceType<typeof RequirementLifecycle>|null>(null)
-const criteriaView=ref<InstanceType<typeof RequirementCriteria>|null>(null);const criteriaDirty=ref(false)
+const criteriaView=ref<InstanceType<typeof RequirementCriteria>|null>(null);const criteriaDirty=ref(false);const criteriaRefreshPending=ref<number|null>(null);const criteriaRefreshError=ref('')
 const acceptanceOwnerView=ref<InstanceType<typeof RequirementAcceptanceOwner>|null>(null)
 const hierarchyView=ref<InstanceType<typeof RequirementHierarchy>|null>(null)
 const treeView=ref<InstanceType<typeof RequirementTree>|null>(null); const viewMode=ref<'list'|'tree'>('list'); const treeNeedsRefresh=ref(false)
@@ -309,16 +309,20 @@ function closeDetail(): void {
   if (!(lifecycleView.value?.canClose() ?? true)) { detailNotice.value='请先处理尚未完成的需求验收操作。'; return }
   if (!(criteriaView.value?.canClose() ?? true)) { detailNotice.value='请先保存或取消验收条件。'; return }
   if (!(acceptanceOwnerView.value?.canClose() ?? true)) { detailNotice.value='请先处理验收负责人设置。'; return }
-  detailNotice.value=''; detail.value = null; linkedItems.value = null; linkedCursor.value = null
+  if(criteriaRefreshPending.value!==null) notice.value='验收条件已保存，请刷新列表以查看最新需求版本。'
+  detailNotice.value=''; criteriaRefreshPending.value=null;criteriaRefreshError.value=''; detail.value = null; linkedItems.value = null; linkedCursor.value = null
   if(viewMode.value==='tree' && treeNeedsRefresh.value){treeNeedsRefresh.value=false;void nextTick(()=>treeView.value?.refresh())}
   const opener = detailOpener; detailOpener = null
   if (opener?.isConnected) void nextTick(() => opener.focus())
 }
-function criteriaChanged(version:number):void {
- if(!detail.value)return
- const updated={...detail.value,version};detail.value=updated
- if(items.value)items.value=items.value.map(item=>item.id===updated.id?updated:item)
- treeNeedsRefresh.value=true;void lifecycleChanged()
+function criteriaChanged(version:number):void {criteriaRefreshPending.value=version;criteriaRefreshError.value='';void refreshCriteriaResult()}
+async function refreshCriteriaResult():Promise<void>{
+ if(!detail.value || criteriaRefreshPending.value===null || busy.value)return
+ const token=props.accessToken,base=path.value,id=detail.value.id,saved=criteriaRefreshPending.value;busy.value=true;criteriaRefreshError.value=''
+ try{const page=await workflowRequest<{items:Requirement[]}>(token,`${base}/${encodeURIComponent(id)}/versions/page?limit=1`);if(token!==props.accessToken || base!==path.value || detail.value?.id!==id || criteriaRefreshPending.value!==saved)return;const latest=page.items[0];if(!latest || latest.version<saved)throw new Error('最新版本暂不可用');detail.value=latest;if(items.value)items.value=items.value.map(item=>item.id===id?latest:item);criteriaRefreshPending.value=null;treeNeedsRefresh.value=true}
+ catch(cause){if(token===props.accessToken && base===path.value && detail.value?.id===id){if(cause instanceof WorkflowError && [401,403].includes(cause.status)){criteriaRefreshPending.value=null;failed(cause)}else criteriaRefreshError.value='验收条件已保存，最新需求暂未加载，请重试。'}}
+ finally{busy.value=false}
+ if(criteriaRefreshPending.value===null && detail.value?.id===id)void lifecycleChanged()
 }
 function trapDetailFocus(event: KeyboardEvent): void {
   const panel = (event.currentTarget as HTMLElement).querySelector<HTMLElement>('.requirement-detail')
@@ -359,8 +363,9 @@ function trapDetailFocus(event: KeyboardEvent): void {
           <div class="detail-panel-header"><div><span class="workspace-meta">需求 · 第 {{ detail.version }} 版</span><h2>{{ detail.title }}</h2></div><button class="detail-close" type="button" aria-label="关闭需求详情" @click="closeDetail">×</button></div>
           <div><strong>需求描述</strong><p class="requirement-detail-description">{{ detail.description || '暂无描述' }}</p></div>
           <p v-if="detailNotice && (!(designView?.canClose() ?? true) || !(attachmentView?.canClose() ?? true) || !(targetVersionView?.canClose() ?? true) || !(lifecycleView?.canClose() ?? true) || !(criteriaView?.canClose() ?? true) || !(acceptanceOwnerView?.canClose() ?? true) || !(hierarchyView?.canClose() ?? true))" class="workspace-alert" role="alert">{{ detailNotice }}</p>
-          <RequirementCriteria v-if="criteriaEnabled && selection" ref="criteriaView" :access-token="accessToken" :selection="selection" :requirement="detail" :blocked="!(acceptanceOwnerView?.canClose() ?? true) || !(hierarchyView?.canClose() ?? true) || !(lifecycleView?.canClose() ?? true) || !(targetVersionView?.canClose() ?? true) || !(designView?.canClose() ?? true) || !(attachmentView?.canClose() ?? true)" @dirty-change="criteriaDirty=$event" @changed="criteriaChanged" @access-denied="designDenied" />
-          <div :inert="criteriaDirty || undefined">
+          <p v-if="criteriaRefreshError" class="workspace-alert" role="alert">{{ criteriaRefreshError }} <button class="button button-secondary" :disabled="busy" @click="refreshCriteriaResult">重试加载</button></p>
+          <RequirementCriteria v-if="criteriaEnabled && selection" ref="criteriaView" :access-token="accessToken" :selection="selection" :requirement="detail" :blocked="criteriaRefreshPending!==null || !(acceptanceOwnerView?.canClose() ?? true) || !(hierarchyView?.canClose() ?? true) || !(lifecycleView?.canClose() ?? true) || !(targetVersionView?.canClose() ?? true) || !(designView?.canClose() ?? true) || !(attachmentView?.canClose() ?? true)" @dirty-change="criteriaDirty=$event" @changed="criteriaChanged" @access-denied="designDenied" />
+          <div :inert="(criteriaDirty || criteriaRefreshPending!==null) || undefined">
           <RequirementHierarchy v-if="hierarchyEnabled && selection" ref="hierarchyView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" @open="openRelated" @changed="treeNeedsRefresh=true" />
           <RequirementAcceptanceOwner v-if="acceptanceOwnerEnabled && selection" ref="acceptanceOwnerView" :access-token="accessToken" :selection="selection" :requirement="detail" @changed="lifecycleChanged" @access-denied="designDenied" />
           <RequirementLifecycle v-if="lifecycleEnabled && selection" ref="lifecycleView" :access-token="accessToken" :selection="selection" :requirement="detail" @changed="lifecycleChanged" @access-denied="designDenied" />
