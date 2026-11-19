@@ -27,7 +27,7 @@ public final class RequirementHierarchyService {
    if(!prior.isEmpty())return prior.getFirst();
    var rows=jdbc.query("SELECT current_version FROM requirement_heads WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? FOR UPDATE",(rs,n)->rs.getLong(1),id.toString(),project.tenantId().value(),project.localId());if(rows.size()!=1 || rows.getFirst()!=expectedRequirement)throw new RequirementConflictException();
    var old=head(id,true);if(old.revision()!=expectedLink)throw new RequirementConflictException();
-   if(parent!=null){requirements.getCurrent(actor,project,parent);var seen=new HashSet<UUID>();UUID ancestor=parent;while(ancestor!=null){if(ancestor.equals(id) || !seen.add(ancestor) || seen.size()>100)throw new RequirementConflictException();ancestor=head(ancestor,true).parentId();}}
+   if(parent!=null){requirements.getCurrent(actor,project,parent);var seen=new HashSet<UUID>();UUID ancestor=parent;while(ancestor!=null){if(ancestor.equals(id) || !seen.add(ancestor))throw new RequirementConflictException();ancestor=head(ancestor,true).parentId();}}
    jdbc.update("INSERT INTO requirement_tree_heads VALUES (?,?,?) ON DUPLICATE KEY UPDATE parent_id=VALUES(parent_id),revision=VALUES(revision)",id.toString(),parent==null?null:parent.toString(),expectedLink+1);
    jdbc.update("INSERT INTO requirement_tree_events VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",request.toString(),id.toString(),expectedLink+1,expectedRequirement,old.parentId()==null?null:old.parentId().toString(),parent==null?null:parent.toString(),actor.subject().issuer(),actor.subject().subject());
    return new RequirementParent(expectedLink+1,parent);
