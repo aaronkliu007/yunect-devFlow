@@ -32,6 +32,7 @@
         <module>devflow-test-service</module>
         <module>devflow-design-api</module>
         <module>devflow-design-service</module>
+        <module>devflow-attachment-service</module>
         <module>devflow-app</module>
     </modules>
 
