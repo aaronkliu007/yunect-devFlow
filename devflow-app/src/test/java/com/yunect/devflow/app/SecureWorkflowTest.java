@@ -851,6 +851,14 @@ class SecureWorkflowTest {
                     mvc.perform(get(subWorkPath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(subDefectId));
                     mvc.perform(get(path+"/tree/roots").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].id.value",org.hamcrest.Matchers.hasItem(itemId))).andExpect(jsonPath("$.result.items[*].id.value",org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem(subWorkId))));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/tree/roots").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    String criteriaPath=requirements+"/"+nestedId+"/acceptance-criteria",criteriaBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedVersion\":1,\"criteria\":\"客户可以登录\"}";
+                    mvc.perform(get(criteriaPath+"/1").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.criteria").value(""));
+                    mvc.perform(put(criteriaPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(criteriaBody)).andExpect(status().isForbidden());
+                    mvc.perform(put(criteriaPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(criteriaBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+                    mvc.perform(put(criteriaPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(criteriaBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+                    mvc.perform(get(criteriaPath+"/2").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.criteria").value("客户可以登录"));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/"+nestedId+"/acceptance-criteria/2").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+
                 });
     }
     private static String signedToken(String subject) throws Exception {

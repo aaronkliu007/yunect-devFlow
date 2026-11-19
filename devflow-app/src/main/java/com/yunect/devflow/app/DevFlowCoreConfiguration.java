@@ -79,7 +79,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("work-item-api"); capabilities.add("work-item-estimate"); capabilities.add("defect-verification"); capabilities.add("work-item-hierarchy"); }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("project-directory");capabilities.add("project-versions");}
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("personal-portfolio"); capabilities.add("personal-portfolio-server"); }
-        if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) { capabilities.add("requirement-api"); capabilities.add("requirement-hierarchy"); capabilities.add("requirement-lifecycle"); }
+        if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) { capabilities.add("requirement-api"); capabilities.add("requirement-hierarchy"); capabilities.add("requirement-lifecycle"); capabilities.add("requirement-acceptance-criteria"); }
         if (environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false)) { capabilities.add("design-artifact-api"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-design-reviews"); }
         if (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false)) capabilities.add("requirement-attachments");
         if (environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("time-entry-api");
@@ -197,6 +197,9 @@ public class DevFlowCoreConfiguration {
     @Bean
     @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
     com.yunect.devflow.requirement.internal.RequirementLifecycleService requirementLifecycle(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements){return new com.yunect.devflow.requirement.internal.RequirementLifecycleService(dataSource,access,requirements);}
+    @Bean
+    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
+    com.yunect.devflow.requirement.internal.RequirementCriteriaService requirementCriteria(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements){return new com.yunect.devflow.requirement.internal.RequirementCriteriaService(dataSource,access,requirements);}
     @Bean
     @ConditionalOnExpression("'${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
     com.yunect.devflow.workitem.internal.WorkItemTargetVersionService workItemTargetVersions(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService items,com.yunect.devflow.project.api.ProjectReleaseVersionReadPort versions){return new com.yunect.devflow.workitem.internal.WorkItemTargetVersionService(dataSource,access,items,versions);}

@@ -31,6 +31,7 @@ public final class JdbcRequirementStore {
             int changed = jdbc.update("UPDATE requirement_heads SET current_version=? WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND current_version=?", value.version(), value.id().toString(), value.project().tenantId().value(), value.project().localId(), previousVersion);
             if (changed != 1) throw new RequirementConflictException();
             insertVersion(value);
+            copyCriteria(value.id(),previousVersion,value.version());
             return value;
         });
     }
@@ -46,12 +47,16 @@ public final class JdbcRequirementStore {
             String description = (previous.description().isEmpty() ? "" : previous.description() + "\n\n") + "业务结论：\n" + body;
             var version = new RequirementVersion(id, project, Math.addExact(previousVersion, 1), previous.title(), description);
             insertVersion(version);
+            copyCriteria(id,previousVersion,version.version());
             jdbc.update("INSERT INTO requirement_conclusions (requirement_id,version,body,source,actor_issuer,actor_subject,occurred_at,request_id) VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6),?)", id.toString(), version.version(), body, source, actor.issuer(), actor.subject(), requestId.toString());
             return version;
         }); } catch (DuplicateKeyException duplicate) { throw new RequirementConflictException(); }
     }
     public List<RequirementConclusion> conclusions(ProjectRef project, UUID id, Long before, int limit) {
         return jdbc.query("SELECT c.version,c.body,c.source,c.actor_issuer,c.actor_subject,c.occurred_at FROM requirement_conclusions c JOIN requirement_heads h ON h.id=c.requirement_id WHERE h.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR c.version < ?) ORDER BY c.version DESC LIMIT ?", (rs,n) -> new RequirementConclusion(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getTimestamp(6).toLocalDateTime()), id.toString(), project.tenantId().value(), project.localId(), before, before, limit);
+    }
+    private void copyCriteria(UUID id,long oldVersion,long newVersion) {
+        jdbc.update("INSERT INTO requirement_acceptance_criteria(requirement_id,version,criteria) SELECT requirement_id,?,criteria FROM requirement_acceptance_criteria WHERE requirement_id=? AND version=?",newVersion,id.toString(),oldVersion);
     }
     private void insertVersion(RequirementVersion value) {
         jdbc.update("INSERT INTO requirement_versions VALUES (?,?,?,?)", value.id().toString(), value.version(), value.title(), value.description());
