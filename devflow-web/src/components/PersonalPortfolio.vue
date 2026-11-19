@@ -6,10 +6,27 @@ const props = defineProps<{ accessToken: string; active: boolean; opening?: bool
 const emit = defineEmits<{ 'session-expired': []; open: [item: PortfolioItem] }>()
 const items = ref<PortfolioItem[] | null>(null); const loading = ref(false); const incomplete = ref(false); const error = ref('')
 const statusFilter = ref<'unfinished' | 'all' | 'done'>('unfinished')
-const visibleItems = computed(() => (items.value ?? []).filter(item => statusFilter.value === 'all' || (statusFilter.value === 'done' ? item.status === 'DONE' : item.status !== 'DONE')))
+const projectFilter = ref(''); const typeFilter = ref<'ALL' | 'TASK' | 'DEFECT'>('ALL'); const keyword = ref('')
+const projectKey = (item: PortfolioItem): string => JSON.stringify([item.project.tenant, item.project.project])
+const projectOptions = computed(() => {
+  const options = new Map<string, PortfolioItem['project']>()
+  for (const item of items.value ?? []) options.set(projectKey(item), item.project)
+  const counts = new Map<string, number>()
+  for (const project of options.values()) counts.set(project.name, (counts.get(project.name) ?? 0) + 1)
+  return [...options.entries()].map(([key, project]) => ({ key, label: (counts.get(project.name) ?? 0) > 1 ? `${project.name} · ${project.tenant}/${project.project}` : project.name }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
+})
+const visibleItems = computed(() => {
+  const query = keyword.value.trim().toLocaleLowerCase()
+  return (items.value ?? []).filter(item => (statusFilter.value === 'all' || (statusFilter.value === 'done' ? item.status === 'DONE' : item.status !== 'DONE'))
+    && (!projectFilter.value || projectKey(item) === projectFilter.value)
+    && (typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value)
+    && (!query || item.title.toLocaleLowerCase().includes(query)))
+})
 const visibleLimit = ref(50)
 const shownItems = computed(() => visibleItems.value.slice(0, visibleLimit.value))
-watch(statusFilter, () => { visibleLimit.value = 50 })
+watch([statusFilter, projectFilter, typeFilter, keyword], () => { visibleLimit.value = 50 })
+function clearFilters(): void { statusFilter.value = 'unfinished'; projectFilter.value = ''; typeFilter.value = 'ALL'; keyword.value = '' }
 let generation = 0
 const labels: Record<PortfolioItem['status'], string> = { TODO: '待处理', IN_PROGRESS: '进行中', BLOCKED: '已阻塞', DONE: '已完成' }
 async function load(): Promise<void> {
@@ -31,6 +48,7 @@ function invalidateProject(tenant: string, project: string): void {
 }
 defineExpose({ invalidateProject })
 watch(() => [props.active, props.accessToken], () => { generation++; items.value = null; error.value = ''; loading.value = false; if (props.active && props.accessToken) void load() }, { immediate: true })
+watch(() => props.accessToken, () => { clearFilters() })
 </script>
 <template>
   <section class="personal-work" aria-labelledby="portfolio-heading">
@@ -38,6 +56,7 @@ watch(() => [props.active, props.accessToken], () => { generation++; items.value
     <section class="content-panel personal-list" aria-label="分配给我的工作项">
       <div class="section-heading"><h2>分配给我的工作项</h2><button class="button button-secondary" type="button" :disabled="loading" @click="load">刷新</button></div>
       <div class="portfolio-filters" aria-label="工作项状态筛选"><button v-for="filter in [{ id: 'unfinished', label: '未完成' }, { id: 'all', label: '全部' }, { id: 'done', label: '已完成' }] as const" :key="filter.id" type="button" :class="{ active: statusFilter === filter.id }" :aria-pressed="statusFilter === filter.id" @click="statusFilter = filter.id">{{ filter.label }}</button></div>
+      <div class="portfolio-criteria"><label>项目<select v-model="projectFilter" aria-label="项目筛选"><option value="">全部项目</option><option v-for="project in projectOptions" :key="project.key" :value="project.key">{{ project.label }}</option></select></label><label>类型<select v-model="typeFilter" aria-label="工作项类型筛选"><option value="ALL">全部类型</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label><label>标题<input v-model="keyword" aria-label="搜索工作项标题" maxlength="120" placeholder="搜索工作项" /></label><button v-if="projectFilter || typeFilter !== 'ALL' || keyword || statusFilter !== 'unfinished'" class="button button-secondary" type="button" @click="clearFilters">清除筛选</button></div>
       <p v-if="loading" role="status">正在汇总各项目工作项…</p>
       <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
       <p v-if="incomplete" class="workspace-alert" role="status">部分项目或工作项未能汇总，当前结果可能不完整。</p>

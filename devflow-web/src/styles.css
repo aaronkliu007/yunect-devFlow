@@ -174,8 +174,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 
 .ai-workspace { scroll-margin-top: 20px; }
 .workspace-form { display: grid; gap: 1rem; margin-top: 1.2rem; }
-.workspace-form label, .workspace-result label { display: grid; gap: 0.4rem; min-width: 0; color: var(--ink-700); font-size: 0.82rem; font-weight: 700; }
-.workspace-form input, .workspace-form textarea, .workspace-form select, .workspace-result textarea {
+.workspace-form label, .workspace-result label, .portfolio-criteria label { display: grid; gap: 0.4rem; min-width: 0; color: var(--ink-700); font-size: 0.82rem; font-weight: 700; }
+.workspace-form input, .workspace-form textarea, .workspace-form select, .workspace-result textarea, .portfolio-criteria input, .portfolio-criteria select {
   width: 100%; min-width: 0; padding: 0.65rem 0.75rem; border: 1px solid #cbd6e0; border-radius: 6px;
   color: var(--ink-900); background: #fff; font: inherit; font-weight: 400; line-height: 1.5;
 }
@@ -460,5 +460,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .portfolio-filters button { border: 0; border-radius: 4px; background: transparent; color: #576b84; padding: 6px 12px; cursor: pointer; }
 .portfolio-filters button.active { background: #eaf2ff; color: #1769e8; }
 .portfolio-filters button:focus-visible { outline: 2px solid #1769e8; outline-offset: 2px; }
+.portfolio-criteria { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin-bottom: .8rem; }
+.portfolio-criteria label { display: flex; flex-direction: column; gap: .3rem; flex: 0 1 200px; min-width: 0; }
+.portfolio-criteria input, .portfolio-criteria select { width: 100%; min-width: 0; }
 .personal-table strong { font-weight: 500; }
 @media (max-width: 760px) { .product-shell .global-header { padding: 0 16px; gap: 1rem; } .product-shell .main-content { padding: 20px 16px 30px; } .project-navigation { padding: 0 16px; gap: 14px; } .project-navigation-context { max-width: 190px; } }
