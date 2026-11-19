@@ -53,6 +53,7 @@ const events = ref<Event[]>([])
 const assigningId = ref<string | null>(null); const assigneeIssuer = ref(''); const assigneeSubject = ref('')
 const assignmentHistoryId = ref<string | null>(null); const assignmentEvents = ref<AssignmentEvent[]>([])
 const linkingId = ref<string | null>(null); const requirementChoices = ref<RequirementChoice[]>([]); const chosenRequirement = ref('')
+const requirementChoiceCursor = ref<string | null>(null)
 const links = ref<Record<string, RequirementLink | null>>({}); const linkHistoryId = ref<string | null>(null); const linkEvents = ref<LinkEvent[]>([])
 const detailsId = ref<string | null>(null); const detailVersion = ref(0); const originalDetails = ref<Details | null>(null); const editDetails = ref<Details | null>(null)
 const detailHistoryId = ref<string | null>(null); const detailEvents = ref<DetailEvent[]>([])
@@ -104,7 +105,7 @@ async function openAssigned(id: string): Promise<boolean> {
 }
 defineExpose({ canSwitchProject, notifyExternalTasks, openAssigned, wasOpenDenied: () => lastOpenDenied })
 watch([tenant, project], () => { externalTaskGeneration++; externalTasksChanged.value = false; timeItem.value = null; projectTimeOpen.value = false })
-watch([tenant, project], () => { items.value = null; itemCursor.value = null; memberChoices.value = null; membersIncomplete.value = false; memberQuery.value = ''; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
+watch([tenant, project], () => { items.value = null; itemCursor.value = null; requirementChoices.value = []; requirementChoiceCursor.value = null; memberChoices.value = null; membersIncomplete.value = false; memberQuery.value = ''; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
   if (!value) return
   if (requestId.value || title.value.trim() || assigningId.value || linkingId.value || blockingId.value || detailsDirty.value || planDirty.value || commentDirty.value || timeDirty.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
@@ -129,6 +130,7 @@ function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) {
     const draft = snapshotDraft()
     if (Object.keys(draft).length) recoveredDraft.value = JSON.stringify(draft, null, 2)
+    requirementChoices.value = []; requirementChoiceCursor.value = null
     if (cause.status === 401 && !recoveredDraft.value) { emit('session-expired'); return }
     if (cause.status === 401) reauthenticationRequired.value = true
   }
@@ -207,7 +209,7 @@ watch(() => props.accessToken, (token, previous) => {
   timeItem.value = null; projectTimeOpen.value = false; timeDirty.value = false; timeDraft.value = null
   detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; latestDetails.value = null; detailConflict.value = false
   planId.value = null; editPlan.value = null; originalPlan.value = null; planHistoryId.value = null; planCache.value = {}; latestPlan.value = null; planConflict.value = false
-  title.value = ''; requestId.value = null; assigningId.value = null; assigneeIssuer.value = ''; assigneeSubject.value = ''; linkingId.value = null; chosenRequirement.value = ''; blockingId.value = null; blockReason.value = ''
+  title.value = ''; requestId.value = null; assigningId.value = null; assigneeIssuer.value = ''; assigneeSubject.value = ''; linkingId.value = null; chosenRequirement.value = ''; requirementChoices.value = []; requirementChoiceCursor.value = null; blockingId.value = null; blockReason.value = ''
   commentsId.value = null; comments.value = []; commentBody.value = ''; commentRequestId.value = null; commentCursor.value = null
   historyId.value = null; events.value = []; assignmentHistoryId.value = null; assignmentEvents.value = []; links.value = {}; linkHistoryId.value = null; linkEvents.value = []; memberChoices.value = null; assignmentMemberChoices.value = null
 })
@@ -363,9 +365,26 @@ const requirementPath = computed(() => `/api/v1/tenants/${encodeURIComponent(ten
 const linkPath = (item: Item): string => `${path.value}/${encodeURIComponent(item.id.value)}/requirement-link`
 async function editLink(item: Item): Promise<void> {
   if (!canQuery.value || !canUpdate.value || assigningId.value || (linkingId.value && linkingId.value !== item.id.value)) { error.value = '请先处理当前未保存的操作。'; return }
-  linkingId.value = item.id.value; chosenRequirement.value = ''; busy.value = true; error.value = ''; notice.value = ''
-  try { requirementChoices.value = await workflowRequest<RequirementChoice[]>(props.accessToken, requirementPath.value) }
-  catch (cause) { linkingId.value = null; failed(cause) } finally { busy.value = false }
+  const token = props.accessToken; const requestPath = requirementPath.value
+  linkingId.value = item.id.value; chosenRequirement.value = ''; requirementChoices.value = []; requirementChoiceCursor.value = null; busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const choices = await workflowRequest<RequirementChoice[]>(token, requestPath)
+    if (props.accessToken !== token || requirementPath.value !== requestPath || linkingId.value !== item.id.value) return
+    requirementChoices.value = choices; requirementChoiceCursor.value = choices.length === 100 ? choices[choices.length - 1]!.id : null
+  } catch (cause) { if (props.accessToken === token && requirementPath.value === requestPath && linkingId.value === item.id.value) { failed(cause); if (!(cause instanceof WorkflowError && cause.status === 401)) linkingId.value = null } } finally { busy.value = false }
+}
+async function loadMoreRequirements(): Promise<void> {
+  if (!canQuery.value || !linkingId.value || !requirementChoiceCursor.value) return
+  const token = props.accessToken; const requestPath = requirementPath.value; const cursor = requirementChoiceCursor.value; const itemId = linkingId.value
+  busy.value = true; error.value = ''
+  try {
+    const page = await workflowRequest<{ items: RequirementChoice[]; nextCursor: string | null }>(token, `${requestPath}/page?after=${encodeURIComponent(cursor)}`)
+    if (props.accessToken !== token || requirementPath.value !== requestPath || linkingId.value !== itemId || requirementChoiceCursor.value !== cursor) return
+    const seen = new Set(requirementChoices.value.map(choice => choice.id))
+    requirementChoices.value = [...requirementChoices.value, ...page.items.filter(choice => !seen.has(choice.id))]
+    requirementChoiceCursor.value = page.nextCursor
+  } catch (cause) { if (props.accessToken === token && requirementPath.value === requestPath && linkingId.value === itemId) failed(cause) }
+  finally { busy.value = false }
 }
 async function showLink(item: Item): Promise<void> {
   if (!canQuery.value || linkingId.value || assigningId.value) return
@@ -613,7 +632,7 @@ async function showPlanHistory(item: Item): Promise<void> {
         </div>
         <p v-if="item.id.value in links" :title="links[item.id.value]?.requirementId">{{ links[item.id.value] ? `关联需求：${links[item.id.value]?.title ?? links[item.id.value]?.requirementId} · 第 ${links[item.id.value]?.requirementVersion} 版` : '尚未关联需求。' }}</p>
         <div v-if="linkingId === item.id.value" class="workspace-form"><label>选择需求版本<select v-model="chosenRequirement" aria-label="选择需求版本" :disabled="busy"><option value="">请选择需求</option><option v-for="choice in requirementChoices" :key="`${choice.id}:${choice.version}`" :value="`${choice.id}:${choice.version}`">{{ choice.title }} · 第 {{ choice.version }} 版</option></select></label>
-          <p v-if="!requirementChoices.length">当前项目暂无可关联的需求。</p><div class="review-actions"><button class="button button-primary" type="button" :disabled="busy || !chosenRequirement" @click="saveLink(item)">保存关联</button><button class="button button-secondary" type="button" :disabled="busy" @click="saveLink(item, true)">解除关联</button><button class="button button-secondary" type="button" :disabled="busy" @click="linkingId = null">取消关联操作</button></div></div>
+          <p v-if="!requirementChoices.length && !busy && !reauthenticationRequired">当前项目暂无可关联的需求。</p><div class="review-actions"><button v-if="requirementChoiceCursor" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadMoreRequirements">加载更多需求</button><button class="button button-primary" type="button" :disabled="!canQuery || !chosenRequirement" @click="saveLink(item)">保存关联</button><button class="button button-secondary" type="button" :disabled="!canQuery" @click="saveLink(item, true)">解除关联</button><button class="button button-secondary" type="button" :disabled="busy" @click="linkingId = null; requirementChoices = []; requirementChoiceCursor = null">取消关联操作</button></div></div>
         <div v-if="linkHistoryId === item.id.value" class="work-item-events"><p v-if="!linkEvents.length">暂无关联记录。</p><p v-for="event in linkEvents" :key="event.version">{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · {{ event.oldRequirementId ?? '未关联' }} → {{ event.newRequirementId ?? '未关联' }}</p></div>
         <div v-if="assigningId === item.id.value" class="workspace-form">
           <p>只可分派给当前有权查看此项目的成员；跨中心成员需先接受邀请。</p>

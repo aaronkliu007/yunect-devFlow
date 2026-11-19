@@ -774,6 +774,60 @@ it('links a work item to a selected project requirement version without AI', asy
   expect(JSON.parse(fetchMock.mock.calls[2]?.[1].body as string)).toEqual({ expectedVersion: 1, requirementId: 'r1', requirementVersion: 2 })
 })
 
+it('can link a requirement beyond the first page while keeping the current selection', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '实施事项', status: 'TODO', version: 1 }
+  const first = Array.from({ length: 100 }, (_, i) => ({ id: `r${i}`, version: 1, title: `需求${i}` }))
+  const fetchMock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond(first))
+    .mockResolvedValueOnce(respond({ items: [{ id: 'r100', version: 2, title: '需求一百零一' }], nextCursor: null }))
+    .mockResolvedValueOnce(respond({ ...item, version: 2 })).mockResolvedValueOnce(respond({ link: { requirementId: 'r100', requirementVersion: 2 } }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', requirementLinksEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '关联需求 实施事项' }))
+  await screen.findByRole('option', { name: '需求0 · 第 1 版' })
+  await fireEvent.update(screen.getByLabelText('选择需求版本'), 'r0:1')
+  await fireEvent.click(screen.getByRole('button', { name: '加载更多需求' }))
+  expect(await screen.findByRole('option', { name: '需求一百零一 · 第 2 版' })).toBeInTheDocument()
+  expect(screen.getByLabelText('选择需求版本')).toHaveValue('r0:1')
+  expect(fetchMock.mock.calls[2]?.[0]).toContain('/requirements/page?after=r99')
+  await fireEvent.update(screen.getByLabelText('选择需求版本'), 'r100:2')
+  await fireEvent.click(screen.getByRole('button', { name: '保存关联' }))
+  expect(await screen.findByText('关联需求：需求一百零一 · 第 2 版')).toBeVisible()
+  expect(JSON.parse(fetchMock.mock.calls[3]?.[1].body as string)).toEqual({ expectedVersion: 1, requirementId: 'r100', requirementVersion: 2 })
+})
+
+it('clears loaded requirement choices when access is revoked during pagination', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '实施事项', status: 'TODO', version: 1 }
+  const first = Array.from({ length: 100 }, (_, i) => ({ id: `r${i}`, version: 1, title: `需求${i}` }))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond(first)).mockResolvedValueOnce({ ok: false, status: 403 }))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', requirementLinksEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '关联需求 实施事项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '加载更多需求' }))
+  await waitFor(() => expect(screen.queryByLabelText('选择需求版本')).not.toBeInTheDocument())
+  expect(screen.queryByText('实施事项')).not.toBeInTheDocument()
+})
+
+it('does not display a delayed requirement page after an identity switch', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '实施事项', status: 'TODO', version: 1 }
+  const first = Array.from({ length: 100 }, (_, i) => ({ id: `r${i}`, version: 1, title: `需求${i}` }))
+  let finish!: (value: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond(first)).mockReturnValueOnce(delayed))
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'old', requirementLinksEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '关联需求 实施事项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '加载更多需求' }))
+  await view.rerender({ accessToken: 'new' })
+  finish(respond({ items: [{ id: 'secret', version: 1, title: '旧账号需求' }], nextCursor: null }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '查看工作项' })).toBeEnabled())
+  expect(screen.queryByText('旧账号需求 · 第 1 版')).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('选择需求版本')).not.toBeInTheDocument()
+})
+
 it('reads the title of the linked historical version', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([{ id: { value: 'i1' }, title: '事项', status: 'TODO', version: 2 }]))
