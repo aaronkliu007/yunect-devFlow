@@ -381,7 +381,7 @@ class SecureWorkflowTest {
                         "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
                         "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER,
                         "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK, "devflow.authorization.mode=database",
-                        "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true", "devflow.modules.design-artifact.enabled=true", "devflow.modules.attachments.enabled=true", "devflow.attachments.local-root="+attachmentRoot.toString())
+                        "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.personal-workbench.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true", "devflow.modules.design-artifact.enabled=true", "devflow.modules.attachments.enabled=true", "devflow.attachments.local-root="+attachmentRoot.toString())
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "personal-portfolio", "test-management-api", "design-artifact-api").doesNotContain("ai-workflow");
@@ -540,6 +540,12 @@ class SecureWorkflowTest {
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "VIEW");
                     mvc.perform(get(path).header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk());
+                    String workbenchPreferences="/api/v1/my/workbench/preferences",preferenceBody="{\"expectedRevision\":0,\"requestId\":\""+UUID.randomUUID()+"\",\"preset\":\"product\",\"order\":[\"requirement-acceptance\",\"work-items\"],\"hidden\":[\"design-reviews\"]}";
+                    mvc.perform(get(workbenchPreferences).header("Authorization","Bearer "+signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(0));
+                    mvc.perform(put(workbenchPreferences).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(preferenceBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(1));
+                    mvc.perform(put(workbenchPreferences).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(preferenceBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(1));
+                    mvc.perform(get(workbenchPreferences).param("subject","alice").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(0));
+                    mvc.perform(get(workbenchPreferences)).andExpect(status().isUnauthorized());
                     String requirements = "/api/v1/tenants/work-only/projects/p/requirements";
                     String requirementId = UUID.randomUUID().toString();
                     String initial = "{\"id\":\"" + requirementId + "\",\"title\":\"人工需求\",\"description\":\"无 AI 也可使用\"}";

@@ -68,7 +68,7 @@ class LocalFullStackHarness {
                     Map.entry("yun.oidc.audience", "devflow"), Map.entry("yun.oidc.jwk-set-uri", MOCK_JWKS),
                     Map.entry("devflow.authorization.mode", "database"), Map.entry("devflow.api.enabled", Boolean.toString(aiEnabled)), Map.entry("devflow.work-item.api.enabled", "true"), Map.entry("devflow.project.api.enabled", "true"), Map.entry("devflow.requirement.api.enabled", "true"),
                     Map.entry("devflow.local.mock-model.enabled", Boolean.toString(aiEnabled)),
-                    Map.entry("devflow.modules.requirement.enabled", "true"), Map.entry("devflow.modules.ai-runtime.enabled", Boolean.toString(aiEnabled)))).run()) {
+                    Map.entry("devflow.modules.requirement.enabled", "true"), Map.entry("devflow.modules.personal-workbench.enabled", "true"), Map.entry("devflow.modules.ai-runtime.enabled", Boolean.toString(aiEnabled)))).run()) {
                 var tenant = new TenantId("local-demo");
                 app.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "本地演示"));
                 var guestHome = new TenantId("local-guest-home");

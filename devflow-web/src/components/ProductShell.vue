@@ -11,6 +11,7 @@ import TestManagement from './TestManagement.vue'
 import PersonalTestAssignments from './PersonalTestAssignments.vue'
 import PersonalTestReviews from './PersonalTestReviews.vue'
 import PersonalRequirementAcceptance from './PersonalRequirementAcceptance.vue'
+import WorkbenchCustomizer from './WorkbenchCustomizer.vue'
 import PersonalDesignReviews from './PersonalDesignReviews.vue'
 import ProjectReleaseVersions from './ProjectReleaseVersions.vue'
 import type { PersonalTestReviewOpen } from '../testReviews'
@@ -32,10 +33,31 @@ const personalTime = ref<InstanceType<typeof PersonalTime> | null>(null)
 const personalTests = ref<InstanceType<typeof PersonalTestAssignments> | null>(null)
 const personalReviews = ref<InstanceType<typeof PersonalTestReviews> | null>(null)
 const personalAcceptance = ref<InstanceType<typeof PersonalRequirementAcceptance> | null>(null)
+const workbenchCustomizer=ref<InstanceType<typeof WorkbenchCustomizer>|null>(null)
+const customizerEditing=ref(false)
 const personalDesignReviews = ref<InstanceType<typeof PersonalDesignReviews> | null>(null)
 const projectVersions = ref<InstanceType<typeof ProjectReleaseVersions> | null>(null)
 const testManagement = ref<InstanceType<typeof TestManagement> | null>(null)
-const canSwitchProject = (): boolean => (aiWorkspace.value?.canSwitchProject() ?? true) && (workItemWorkspace.value?.canSwitchProject() ?? true) && (requirementWorkspace.value?.canSwitchProject() ?? true) && (testManagement.value?.canSwitchProject() ?? true) && (personalDesignReviews.value?.canSwitchProject() ?? true) && (projectVersions.value?.canSwitchProject() ?? true)
+function setPersonalWidgetRef(id:string,value:unknown):void {
+ if(id==='work-items')personalPortfolio.value=value as InstanceType<typeof PersonalPortfolio>|null
+ else if(id==='requirement-acceptance')personalAcceptance.value=value as InstanceType<typeof PersonalRequirementAcceptance>|null
+ else if(id==='test-assignments')personalTests.value=value as InstanceType<typeof PersonalTestAssignments>|null
+ else if(id==='test-reviews')personalReviews.value=value as InstanceType<typeof PersonalTestReviews>|null
+ else if(id==='design-reviews')personalDesignReviews.value=value as InstanceType<typeof PersonalDesignReviews>|null
+}
+
+const businessCanSwitchProject = (): boolean => (aiWorkspace.value?.canSwitchProject() ?? true) && (workItemWorkspace.value?.canSwitchProject() ?? true) && (requirementWorkspace.value?.canSwitchProject() ?? true) && (testManagement.value?.canSwitchProject() ?? true) && (personalDesignReviews.value?.canSwitchProject() ?? true) && (projectVersions.value?.canSwitchProject() ?? true)
+const canSwitchProject = ():boolean => businessCanSwitchProject() && (workbenchCustomizer.value?.canSwitchProject() ?? true)
+const defaultWidgets=['work-items','requirement-acceptance','test-assignments','test-reviews','design-reviews']
+const workbenchLayout=ref<{revision:number;preset:string;order:string[];hidden:string[]}>({revision:0,preset:'default',order:[...defaultWidgets],hidden:[]})
+const availableWorkbenchWidgets=computed(()=>[
+ {id:'work-items',label:'我的工作项',available:true},
+ {id:'requirement-acceptance',label:'我的需求验收',available:hasRequirementApi.value && hasProjectApi.value && capabilities.value.has('personal-requirement-acceptance')},
+ {id:'test-assignments',label:'我的测试任务',available:hasTests.value && capabilities.value.has('personal-test-assignments')},
+ {id:'test-reviews',label:'我的测试评审',available:hasTests.value && capabilities.value.has('personal-test-reviews')},
+ {id:'design-reviews',label:'我的成果评审',available:moduleSet.value.has('design-artifact') && capabilities.value.has('personal-design-reviews')}
+ ].filter(item=>item.available).map(({id,label})=>({id,label})))
+const renderedWidgets=computed(()=>{const available=new Set(availableWorkbenchWidgets.value.map(item=>item.id));return [...workbenchLayout.value.order,...defaultWidgets.filter(id=>!workbenchLayout.value.order.includes(id))].filter((id,index,all)=>all.indexOf(id)===index && available.has(id) && !workbenchLayout.value.hidden.includes(id))})
 const moduleSet = computed(() => new Set(props.modules)); const capabilities = computed(() => new Set(props.capabilities ?? []))
 const hasProjectApi = computed(() => moduleSet.value.has('project') && capabilities.value.has('project-directory'))
 const hasWorkItemApi = computed(() => moduleSet.value.has('work-item') && capabilities.value.has('work-item-api'))
@@ -181,12 +203,18 @@ async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
       <main id="main-content" class="main-content" tabindex="-1">
         <p v-if="scopeError" class="workspace-alert" role="alert">{{ scopeError }}</p>
         <div v-if="scopeDraft" class="workspace-form"><label>未保存的版本内容<textarea :value="scopeDraft" aria-label="未保存的版本草稿" readonly rows="4" /></label><button class="button button-secondary" @click="scopeDraft=''">清除草稿</button></div>
-        <PersonalPortfolio v-if="hasPortfolio" v-show="route === 'my-work'" ref="personalPortfolio" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" :server-aggregation="capabilities.has('personal-portfolio-server')" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
-        <PersonalWork v-else v-show="route === 'my-work'" :enabled="hasWorkItemApi" :can-choose-project="hasProjectApi" :access-token="accessToken ?? ''" :selection="selectedProject" @choose-project="navigate('projects')" @open="openAssigned" @session-expired="emit('session-expired')" @scope-denied="clearRevokedProject" />
-        <PersonalRequirementAcceptance v-if="hasRequirementApi && hasProjectApi && capabilities.has('personal-requirement-acceptance')" v-show="route === 'my-work'" ref="personalAcceptance" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalAcceptance" @session-expired="emit('session-expired')" />
-        <PersonalTestAssignments v-if="hasTests && capabilities.has('personal-test-assignments')" v-show="route === 'my-work'" ref="personalTests" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalTest" @session-expired="emit('session-expired')" />
-        <PersonalTestReviews v-if="hasTests && capabilities.has('personal-test-reviews')" v-show="route === 'my-work'" ref="personalReviews" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalReview" @session-expired="emit('session-expired')" />
-        <PersonalDesignReviews v-if="moduleSet.has('design-artifact') && capabilities.has('personal-design-reviews')" v-show="route === 'my-work'" ref="personalDesignReviews" :access-token="accessToken ?? ''" :active="route === 'my-work'" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" />
+        <div v-show="route === 'my-work'" class="personal-heading"><h1>工作台</h1><button v-if="!hasPortfolio && selectedProject && renderedWidgets.includes('work-items')" class="button button-secondary" @click="navigate('projects')">切换项目</button></div>
+        <WorkbenchCustomizer v-if="capabilities.has('personal-workbench-settings')" v-show="route === 'my-work'" ref="workbenchCustomizer" :access-token="accessToken ?? ''" :active="route === 'my-work'" :available="availableWorkbenchWidgets" :allow-save="businessCanSwitchProject" @change="workbenchLayout=$event" @edit-change="customizerEditing=$event" @session-expired="emit('session-expired')" />
+        <div v-show="route === 'my-work'" :inert="customizerEditing || undefined" class="personal-widgets">
+          <template v-for="widget in renderedWidgets" :key="widget">
+            <PersonalPortfolio v-if="widget === 'work-items' && hasPortfolio" :ref="el=>setPersonalWidgetRef('work-items',el)" hide-heading :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" :server-aggregation="capabilities.has('personal-portfolio-server')" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
+            <PersonalWork v-else-if="widget === 'work-items'" hide-heading :enabled="hasWorkItemApi" :can-choose-project="hasProjectApi" :access-token="accessToken ?? ''" :selection="selectedProject" @choose-project="navigate('projects')" @open="openAssigned" @session-expired="emit('session-expired')" @scope-denied="clearRevokedProject" />
+            <PersonalRequirementAcceptance v-else-if="widget === 'requirement-acceptance'" :ref="el=>setPersonalWidgetRef('requirement-acceptance',el)" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalAcceptance" @session-expired="emit('session-expired')" />
+            <PersonalTestAssignments v-else-if="widget === 'test-assignments'" :ref="el=>setPersonalWidgetRef('test-assignments',el)" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalTest" @session-expired="emit('session-expired')" />
+            <PersonalTestReviews v-else-if="widget === 'test-reviews'" :ref="el=>setPersonalWidgetRef('test-reviews',el)" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalReview" @session-expired="emit('session-expired')" />
+            <PersonalDesignReviews v-else-if="widget === 'design-reviews'" :ref="el=>setPersonalWidgetRef('design-reviews',el)" :access-token="accessToken ?? ''" :active="route === 'my-work'" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" />
+          </template>
+        </div>
         <PersonalTime v-if="hasPersonalTime" v-show="route === 'my-time'" ref="personalTime" :access-token="accessToken ?? ''" :active="route === 'my-time'" :opening="portfolioOpening" :can-open="hasWorkItemApi" :can-edit="capabilities.has('time-entry-api')" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
         <ProjectWorkspace v-if="hasProjectApi" v-show="route === 'projects'" :key="scopeEpoch" :access-token="accessToken ?? ''" :allow-selection="canSwitchProject" :active="route === 'projects'" discover-tenants @select="selectProject" @session-expired="emit('session-expired')" />
         <RequirementWorkspace v-if="hasRequirementApi" v-show="route === 'requirements' && !!selectedProject" :key="scopeEpoch" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :hierarchy-enabled="capabilities.has('requirement-hierarchy')" :manual-decomposition-enabled="hasWorkItemApi && capabilities.has('requirement-work-item-link')" :design-enabled="capabilities.has('design-artifact-api')" :attachments-enabled="capabilities.has('requirement-attachments')" :target-version-enabled="capabilities.has('requirement-target-version')" :lifecycle-enabled="capabilities.has('requirement-lifecycle')" :criteria-enabled="capabilities.has('requirement-acceptance-criteria')" :acceptance-owner-enabled="capabilities.has('requirement-acceptance-owner')" :active="route === 'requirements' && !!selectedProject" compact @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @tasks-may-have-changed="workItemWorkspace?.notifyExternalTasks($event)" @open-work-item="openRequirementWorkItem" />

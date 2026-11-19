@@ -14,6 +14,7 @@
         <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-attachment-service</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-design-service</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-test-service</artifactId><version>${project.version}</version></dependency>
+        <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-personal-service</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-time-service</artifactId><version>${project.version}</version></dependency>
         <dependency>
             <groupId>com.yunect.devflow</groupId>

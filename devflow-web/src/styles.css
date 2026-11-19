@@ -589,3 +589,14 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .deadline-hint.overdue { color:#bc4b3d; }
 
 .historical-criteria { display: block; margin-top: .5rem; }
+
+.personal-widgets { display: flex; flex-direction: column; }
+.workbench-customizer-toolbar { display: flex; justify-content: flex-end; margin-bottom: .75rem; }
+.workbench-config .review-actions { align-items: center; }
+.workbench-config .review-actions label { display: flex; align-items: center; gap: .65rem; }
+.workbench-config .review-actions select { min-width: 9rem; height: 2.25rem; padding: 0 .7rem; color: #253858; background: #fff; border: 1px solid #d8e0eb; border-radius: 4px; }
+.workbench-config { margin-bottom: 1rem; }
+.workbench-widget-list { list-style: none; margin: 1rem 0; padding: 0; max-width: 640px; }
+.workbench-widget-list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .65rem 0; border-bottom: 1px solid #edf0f4; }
+.workbench-widget-list li label { display: flex; align-items: center; gap: .55rem; }
+.workbench-widget-list li div { display: flex; gap: .4rem; }

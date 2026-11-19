@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { loadPersonalPortfolio, type PortfolioItem } from '../api/personalPortfolio'
 import { WorkflowError } from '../api/workflow'
-const props = defineProps<{ accessToken: string; active: boolean; opening?: boolean; serverAggregation?: boolean }>()
+const props = defineProps<{ accessToken: string; active: boolean; opening?: boolean; serverAggregation?: boolean; hideHeading?: boolean }>()
 const emit = defineEmits<{ 'session-expired': []; open: [item: PortfolioItem] }>()
 const items = ref<PortfolioItem[] | null>(null); const loading = ref(false); const incomplete = ref(false); const error = ref('')
 const statusFilter = ref<'unfinished' | 'all' | PortfolioItem['status']>('unfinished')
@@ -68,8 +68,8 @@ watch(() => [props.active, props.accessToken], () => { generation++; items.value
 watch(() => props.accessToken, () => { clearFilters() })
 </script>
 <template>
-  <section class="personal-work" aria-labelledby="portfolio-heading">
-    <div class="personal-heading"><h1 id="portfolio-heading">工作台</h1></div>
+  <section class="personal-work" :aria-labelledby="hideHeading ? undefined : 'portfolio-heading'" :aria-label="hideHeading ? '我的工作' : undefined">
+    <div v-if="!hideHeading" class="personal-heading"><h1 id="portfolio-heading">工作台</h1></div>
     <section class="content-panel personal-list" aria-label="分配给我的工作项">
       <div class="section-heading"><h2>分配给我的工作项</h2><button class="button button-secondary" type="button" :disabled="loading" @click="load">刷新</button></div>
       <div class="portfolio-filters" aria-label="工作项状态筛选"><button v-for="filter in [{ id: 'unfinished', label: '未完成' }, { id: 'TODO', label: '待处理' }, { id: 'IN_PROGRESS', label: '进行中' }, { id: 'BLOCKED', label: '已阻塞' }, { id: 'READY_FOR_TEST', label: '待复测' }, { id: 'DONE', label: '已完成' }, { id: 'all', label: '全部' }] as const" :key="filter.id" type="button" :class="{ active: statusFilter === filter.id }" :aria-pressed="statusFilter === filter.id" @click="statusFilter = filter.id">{{ filter.label }}</button></div>

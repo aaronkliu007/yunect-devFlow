@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { workflowRequest, WorkflowError } from '../api/workflow'
 import type { ProjectSelection } from '../types'
-const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; enabled: boolean; canChooseProject?: boolean }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; enabled: boolean; canChooseProject?: boolean; hideHeading?: boolean }>()
 const emit = defineEmits<{ 'session-expired': []; 'scope-denied': []; 'choose-project': []; open: [id: string] }>()
 type Item = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'; type?: 'TASK' | 'DEFECT' }
 type Page = { items: Item[]; nextCursor: string | null }
@@ -28,8 +28,8 @@ async function load(more = false): Promise<void> {
 watch(() => [props.selection?.tenant, props.selection?.project, props.accessToken, props.enabled], () => { generation++; items.value = null; cursor.value = null; loading.value = false; error.value = ''; void load() }, { immediate: true })
 </script>
 <template>
-  <section class="personal-work" aria-labelledby="personal-heading">
-    <div class="personal-heading"><div><h1 id="personal-heading">工作台</h1></div><button v-if="selection" class="button button-secondary" type="button" @click="emit('choose-project')">切换项目</button></div>
+  <section class="personal-work" :aria-labelledby="hideHeading ? undefined : 'personal-heading'" :aria-label="hideHeading ? '我的工作' : undefined">
+    <div v-if="!hideHeading" class="personal-heading"><div><h1 id="personal-heading">工作台</h1></div><button v-if="selection" class="button button-secondary" type="button" @click="emit('choose-project')">切换项目</button></div>
     <div v-if="!enabled" class="content-panel"><h2>工作项暂不可用</h2><p>当前无法查看分配给你的工作，请联系管理员。</p></div>
     <div v-else-if="!selection" class="content-panel personal-empty"><div><h2>先选择一个项目</h2><p v-if="canChooseProject">选择项目后，可以查看分配给你的工作项。</p><p v-else>当前无法选择项目，请联系管理员。</p></div><button v-if="canChooseProject" class="button button-primary" type="button" @click="emit('choose-project')">选择项目</button></div>
     <section v-else class="content-panel personal-list" aria-label="分配给我的工作项">
