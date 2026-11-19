@@ -346,7 +346,7 @@ class SecureWorkflowTest {
                         "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
                         "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER,
                         "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK, "devflow.authorization.mode=database",
-                        "devflow.work-item.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.time.enabled=true")
+                        "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.time.enabled=true")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api").doesNotContain("ai-workflow");
@@ -355,12 +355,18 @@ class SecureWorkflowTest {
                     var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
                     jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", tenant.value(), ISSUER, "alice", "ACTIVE");
                     jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", tenant.value(), ISSUER, "bob", "ACTIVE");
+                    var secondTenant = new TenantId("zz-private");
+                    context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(secondTenant, "仅爱丽丝所属"));
+                    jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", secondTenant.value(), ISSUER, "alice", "ACTIVE");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "VIEW");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "CREATE_WORK_ITEM");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "UPDATE_WORK_ITEM");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "EDIT_REQUIREMENT");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "VIEW");
                     var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
+                    mvc.perform(get("/api/v1/my/tenants")).andExpect(status().isUnauthorized());
+                    mvc.perform(get("/api/v1/my/tenants").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value("work-only"));
+                    mvc.perform(get("/api/v1/my/tenants").param("subject", "alice").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1)).andExpect(jsonPath("$.result.items[0].id.value").value("work-only"));
                     String path = "/api/v1/tenants/work-only/projects/p/work-items";
                     String itemId = UUID.randomUUID().toString();
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)

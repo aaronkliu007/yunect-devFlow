@@ -4,6 +4,49 @@ import ProjectWorkspace from '../src/components/ProjectWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('loads organizations from the verified user context and lists projects without asking for tenant ids', async () => {
+  const respond = (result: unknown) => ({ok:true,json:async()=>({success:true,result})})
+  const mock = vi.fn().mockResolvedValueOnce(respond({items:[{id:{value:'rd'},name:'研发中心'}],incomplete:false})).mockResolvedValueOnce(respond([{project:{localId:'p'},name:'交付项目'}]))
+  vi.stubGlobal('fetch',mock)
+  render(ProjectWorkspace,{props:{accessToken:'token',discoverTenants:true}})
+  await fireEvent.click(screen.getByRole('button',{name:'加载所属组织'}))
+  expect(await screen.findByText('研发中心')).toBeVisible()
+  expect(screen.queryByLabelText('项目目录租户标识')).not.toBeInTheDocument()
+  await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
+  expect(await screen.findByText('交付项目')).toBeVisible()
+  expect(mock.mock.calls[1]![0]).toContain('/tenants/rd/projects')
+})
+it('ignores a delayed organization response after the login identity changes', async () => {
+  let finish!: (value: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve })
+  vi.stubGlobal('fetch',vi.fn().mockReturnValueOnce(delayed))
+  const view = render(ProjectWorkspace,{props:{accessToken:'old',discoverTenants:true}})
+  await fireEvent.click(screen.getByRole('button',{name:'加载所属组织'}))
+  await view.rerender({accessToken:'new'})
+  finish({ok:true,json:async()=>({success:true,result:{items:[{id:{value:'old'},name:'旧账号组织'}],incomplete:false}})})
+  await new Promise(resolve => setTimeout(resolve,0))
+  expect(screen.queryByText('旧账号组织')).not.toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'加载所属组织'})).toBeEnabled()
+})
+it('does not show a previous users delayed project list after the login changes', async () => {
+  let finish!: (value: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve }); vi.stubGlobal('fetch',vi.fn().mockReturnValueOnce(delayed))
+  const view = render(ProjectWorkspace,{props:{accessToken:'old'}})
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t')
+  await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
+  await view.rerender({accessToken:'new'})
+  finish({ok:true,json:async()=>({success:true,result:[{project:{localId:'secret'},name:'旧账号项目'}]})})
+  await new Promise(resolve => setTimeout(resolve,0))
+  expect(screen.queryByText('旧账号项目')).not.toBeInTheDocument()
+})
+it('distinguishes organizations that have the same display name', async () => {
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[{id:{value:'a'},name:'研发中心'},{id:{value:'b'},name:'研发中心'}],incomplete:false}})}))
+  render(ProjectWorkspace,{props:{accessToken:'token',discoverTenants:true}})
+  await fireEvent.click(screen.getByRole('button',{name:'加载所属组织'}))
+  expect(await screen.findByRole('option',{name:'研发中心（a）'})).toBeInTheDocument()
+  expect(screen.getByRole('option',{name:'研发中心（b）'})).toBeInTheDocument()
+})
+
 it('accepts an invitation in the home tenant and enters only the invited project', async () => {
   const invitation = { id: 'invite-1', project: { tenantId: { value: 'owner' }, localId: 'p1' }, homeTenant: { value: 'home' }, permissions: ['VIEW'], status: 'PENDING', expiresAt: '2099-01-01T00:00:00Z' }
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })

@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 
-const props = defineProps<{ accessToken: string; allowSelection?: () => boolean }>()
+const props = defineProps<{ accessToken: string; allowSelection?: () => boolean; discoverTenants?: boolean; active?: boolean }>()
 const emit = defineEmits<{ 'session-expired': []; select: [value: { tenant: string; project: string; name: string; permissions?: string[] }] }>()
 type Action = 'VIEW' | 'CREATE_WORK_ITEM' | 'UPDATE_WORK_ITEM' | 'EDIT_REQUIREMENT' | 'MANAGE_PROJECT' | 'LOG_TIME' | 'VIEW_PROJECT_TIME' | 'MANAGE_PROJECT_TIME'
 type Project = { project: { localId: string }; name: string }
@@ -19,6 +19,10 @@ const options: { value: Action; label: string }[] = [
   { value: 'MANAGE_PROJECT', label: '管理项目成员' },
 ]
 const tenant = ref(''); const projectId = ref(''); const name = ref('')
+type TenantChoices = { items: { id: { value: string }; name: string }[]; incomplete: boolean }
+const tenants = ref<TenantChoices | null>(null)
+const duplicateTenantNames = computed(() => { const counts = new Map<string, number>(); for (const item of tenants.value?.items ?? []) counts.set(item.name, (counts.get(item.name) ?? 0) + 1); return counts })
+const loadingTenants = ref(false); let tenantLookupAttempted = false; let tenantGeneration = 0
 const projects = ref<Project[] | null>(null); const selected = ref<Project | null>(null)
 const issuer = ref(''); const subject = ref(''); const member = ref<Member | null>(null); const actions = ref<Action[]>([])
 const changes = ref<Change[] | null>(null); const busy = ref(false); const error = ref(''); const notice = ref('')
@@ -34,12 +38,26 @@ const base = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.t
 const selectedPath = computed(() => `/api/v1/tenants/${encodeURIComponent(selectedTenant.value)}/projects/${encodeURIComponent(selected.value?.project.localId ?? '')}`)
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !busy.value && !pendingCreate.value)
 watch(tenant, () => { projects.value = null; selected.value = null; member.value = null; memberConflict.value = false; changes.value = null; incoming.value = null; sent.value = null })
+watch(() => props.accessToken, () => { tenantGeneration++; tenants.value = null; tenant.value = ''; projects.value = null; selected.value = null; member.value = null; changes.value = null; incoming.value = null; sent.value = null; invitationHistory.value = null; tenantLookupAttempted = false; if (loadingTenants.value) { loadingTenants.value = false; busy.value = false } })
 watch([issuer, subject], () => { member.value = null; memberConflict.value = false })
 
 function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && cause.status === 401) { emit('session-expired'); return }
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
+async function loadTenants(): Promise<void> {
+  if (!props.accessToken || busy.value || pendingCreate.value || memberDirty.value || inviteDirty.value) return
+  const generation = tenantGeneration; const token = props.accessToken
+  tenantLookupAttempted = true; loadingTenants.value = true; busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const choices = await workflowRequest<TenantChoices>(token, '/api/v1/my/tenants')
+    if (generation !== tenantGeneration) return
+    tenants.value = choices
+    if (tenants.value.items.length === 1) tenant.value = tenants.value.items[0]!.id.value
+    else if (!tenants.value.items.some(item => item.id.value === tenant.value)) tenant.value = ''
+  } catch (cause) { if (generation === tenantGeneration) { tenants.value = null; tenant.value = ''; failed(cause) } } finally { if (generation === tenantGeneration) { loadingTenants.value = false; busy.value = false } }
+}
+watch(() => [props.active, props.discoverTenants, props.accessToken, busy.value], () => { if (props.active && props.discoverTenants && props.accessToken && !busy.value && !tenantLookupAttempted) void loadTenants() }, { immediate: true })
 function select(project: Project, ownerTenant = tenant.value.trim(), canManage = true, permissions?: Action[]): boolean {
   if (memberDirty.value) { error.value = '成员权限尚未保存，请先保存或撤销更改。'; return false }
   if (inviteDirty.value) { error.value = '邀请内容尚未处理，请先创建或清空。'; return false }
@@ -51,9 +69,10 @@ function select(project: Project, ownerTenant = tenant.value.trim(), canManage =
 }
 async function load(): Promise<void> {
   if (!canQuery.value) return
+  const generation = tenantGeneration; const token = props.accessToken; const path = base.value
   busy.value = true; error.value = ''; notice.value = ''
-  try { projects.value = await workflowRequest<Project[]>(props.accessToken, base.value) }
-  catch (cause) { failed(cause) }
+  try { const result = await workflowRequest<Project[]>(token, path); if (generation === tenantGeneration) projects.value = result }
+  catch (cause) { if (generation === tenantGeneration) failed(cause) }
   finally { busy.value = false }
 }
 async function create(): Promise<void> {
@@ -103,8 +122,9 @@ function discardMemberEdits(): void { actions.value = member.value ? [...member.
 function clearInvite(): void { if (pendingInvite.value) return; inviteIssuer.value = ''; inviteSubject.value = ''; inviteHome.value = ''; inviteExpiry.value = ''; inviteActions.value = ['VIEW']; error.value = '' }
 async function loadIncoming(): Promise<void> {
   if (!canQuery.value) return
+  const generation = tenantGeneration; const token = props.accessToken; const home = tenant.value.trim()
   busy.value = true; error.value = ''; notice.value = ''
-  try { incoming.value = await workflowRequest<Invitation[]>(props.accessToken, `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/invitations`) } catch (cause) { failed(cause) } finally { busy.value = false }
+  try { const result = await workflowRequest<Invitation[]>(token, `/api/v1/tenants/${encodeURIComponent(home)}/invitations`); if (generation === tenantGeneration) incoming.value = result } catch (cause) { if (generation === tenantGeneration) failed(cause) } finally { busy.value = false }
 }
 async function acceptInvite(invitation: Invitation): Promise<void> {
   if (!canQuery.value) return
@@ -152,9 +172,9 @@ const isValidInvite = (item: Invitation): boolean => new Date(item.expiresAt).ge
   <section id="project-workspace" class="content-panel ai-workspace" aria-labelledby="projects-title">
     <div class="section-heading"><div><p class="panel-kicker">项目协作</p><h3 id="projects-title">项目</h3><p>选择有权访问的项目，或由租户管理员创建项目。</p></div></div>
     <div class="workspace-form">
-      <label>租户标识<input v-model="tenant" aria-label="项目目录租户标识" :disabled="busy || pendingCreate || memberDirty || inviteDirty" /></label>
-      <button class="button button-secondary" type="button" :disabled="!canQuery" @click="load">查看我的项目</button>
-      <button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadIncoming">查看收到的邀请</button>
+      <template v-if="discoverTenants"><div class="project-organization"><label>所属组织<select v-model="tenant" aria-label="选择所属组织" :disabled="busy || pendingCreate || memberDirty || inviteDirty || !tenants"><option value="">请选择组织</option><option v-for="item in tenants?.items" :key="item.id.value" :value="item.id.value">{{ item.name }}{{ (duplicateTenantNames.get(item.name) ?? 0) > 1 ? `（${item.id.value}）` : '' }}</option></select></label><button class="button button-secondary" type="button" :disabled="busy || !accessToken || memberDirty || inviteDirty" @click="loadTenants">{{ tenants ? '刷新所属组织' : '加载所属组织' }}</button></div><p v-if="loadingTenants" role="status">正在加载所属组织…</p><p v-if="tenants && !tenants.items.length">当前账号没有可用的所属组织。</p><p v-if="tenants?.incomplete">所属组织超过 100 个，请联系管理员协助查找。</p></template>
+      <label v-else>租户标识<input v-model="tenant" aria-label="项目目录租户标识" :disabled="busy || pendingCreate || memberDirty || inviteDirty" /></label>
+      <div class="review-actions"><button class="button button-primary" type="button" :disabled="!canQuery" @click="load">查看我的项目</button><button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadIncoming">查看收到的邀请</button></div>
       <div v-if="incoming" class="workspace-history"><p>收到的项目邀请（最多 100 条）</p><p v-if="!incoming.length">暂无邀请。</p><ul v-else>
         <li v-for="item in incoming" :key="`${item.project.tenantId.value}:${item.project.localId}:${item.id}`"><span><strong>{{ item.project.localId }}</strong> · 所属租户 {{ item.project.tenantId.value }} · {{ isValidInvite(item) ? (item.status === 'ACCEPTED' ? '已接受' : '待接受') : '已过期' }} · {{ actionText(item.permissions) }} · 有效期至 {{ new Date(item.expiresAt).toLocaleString() }}</span>
           <button v-if="item.status === 'PENDING' && isValidInvite(item)" class="button button-secondary" type="button" :disabled="busy" @click="acceptInvite(item)">接受邀请</button>

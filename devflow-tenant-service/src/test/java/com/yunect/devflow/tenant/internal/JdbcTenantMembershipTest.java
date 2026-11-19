@@ -14,6 +14,31 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcTenantMembershipTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("membership_test").withUsername("membership_test").withPassword("test_password");
 
+    @Test void listsOnlyActiveTenantsOfTheExactAuthenticatedIdentity() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); TenantSchemaMigrator.migrate(ds);
+        var registry = new JdbcTenantRegistryRepository(ds); var jdbc = new JdbcTemplate(ds);
+        var a = new TenantId("membership-a"); var b = new TenantId("membership-b"); var c = new TenantId("membership-c");
+        registry.register(new RegisterTenantCommand(a,"研发一部")); registry.register(new RegisterTenantCommand(b,"研发二部")); registry.register(new RegisterTenantCommand(c,"停用部门"));
+        jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", a.value(), "issuer", "Alice", "ACTIVE");
+        jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", b.value(), "issuer", "alice", "ACTIVE");
+        jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", c.value(), "issuer", "Alice", "ACTIVE");
+        registry.updateStatus(c, TenantStatus.SUSPENDED);
+        var store = new JdbcTenantMembershipRepository(ds);
+        assertEquals(java.util.List.of(a), store.choices(new SubjectRef("issuer","Alice",true)).items().stream().map(TenantChoice::id).toList());
+        assertEquals(java.util.List.of(b), store.choices(new SubjectRef("issuer","alice",true)).items().stream().map(TenantChoice::id).toList());
+        assertTrue(store.choices(new SubjectRef("issuer","Alice",false)).items().isEmpty());
+        jdbc.update("UPDATE tenant_memberships SET status='SUSPENDED' WHERE tenant_id=?", a.value());
+        assertTrue(store.choices(new SubjectRef("issuer","Alice",true)).items().isEmpty());
+    }
+
+    @Test void tellsTheCallerWhenTenantChoicesAreIncomplete() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); TenantSchemaMigrator.migrate(ds);
+        var registry = new JdbcTenantRegistryRepository(ds); var jdbc = new JdbcTemplate(ds); var actor = new SubjectRef("issuer","many-tenants",true);
+        for (int i = 0; i < 101; i++) { var id = new TenantId("many-" + i); registry.register(new RegisterTenantCommand(id,"组织" + i)); jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", id.value(), actor.issuer(), actor.subject(), "ACTIVE"); }
+        var choices = new JdbcTenantMembershipRepository(ds).choices(actor);
+        assertEquals(100, choices.items().size()); assertTrue(choices.incomplete());
+    }
+
     @Test void deniesAbsentSuspendedAndCaseMismatchedMemberships() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         TenantSchemaMigrator.migrate(ds);

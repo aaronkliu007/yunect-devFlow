@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ProductShell from '../src/components/ProductShell.vue'
+const orgs = {items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}
 const base = { productVersion:'test', modules:['project','work-item','requirement'], capabilities:['project-directory','work-item-api','requirement-api','requirement-work-item-link'], projectName:'示例项目', projectIdentifier:'p', accessToken:'token' }
 beforeEach(() => { history.replaceState(null,'',location.pathname) })
 afterEach(() => { vi.unstubAllGlobals(); history.replaceState(null,'',location.pathname) })
@@ -15,12 +16,12 @@ describe('personal-first navigation', () => {
  })
  it('uses addressable navigation and retains unfinished edits when switching pages', async () => {
   const respond = (result: unknown) => ({ok:true,json:async()=>({success:true,result})})
-  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(respond([{project:{localId:'p'},name:'交付项目'}])).mockResolvedValueOnce(respond({items:[],nextCursor:null})))
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(respond(orgs)).mockResolvedValueOnce(respond([{project:{localId:'p'},name:'交付项目'}])).mockResolvedValueOnce(respond({items:[],nextCursor:null})))
   render(ProductShell,{props:base})
   await fireEvent.click(within(screen.getByRole('navigation',{name:'工作空间导航'})).getByRole('link',{name:'项目'}))
   expect(location.hash).toBe('#/projects')
   expect(screen.getByRole('heading',{name:'项目'})).toBeVisible()
-  await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t')
+  await waitFor(()=>expect(screen.getByLabelText('选择所属组织')).toHaveValue('t'))
   await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
   await fireEvent.click(await screen.findByRole('button',{name:'选择 交付项目'}))
   await fireEvent.click(screen.getByRole('link',{name:'需求'}))
@@ -59,11 +60,11 @@ describe('personal-first navigation', () => {
   expect(screen.getByRole('link',{name:'AI 协作'})).toBeVisible()
  })
  it('clears the project context and sensitive data when project access is revoked', async () => {
-  const mock = vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:[{project:{localId:'p'},name:'受限项目'}]})}).mockResolvedValueOnce({ok:false,status:403})
+  const mock = vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:orgs})}).mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:[{project:{localId:'p'},name:'受限项目'}]})}).mockResolvedValueOnce({ok:false,status:403})
   vi.stubGlobal('fetch',mock)
   render(ProductShell,{props:base})
   await fireEvent.click(within(screen.getByRole('navigation',{name:'工作空间导航'})).getByRole('link',{name:'项目'}))
-  await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t')
+  await waitFor(()=>expect(screen.getByLabelText('选择所属组织')).toHaveValue('t'))
   await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
   await fireEvent.click(await screen.findByRole('button',{name:'选择 受限项目'}))
   expect(await screen.findByRole('alert')).toHaveTextContent('项目访问权限')
@@ -72,24 +73,24 @@ describe('personal-first navigation', () => {
  it('opens an assigned item from personal work through the authorized item endpoint', async () => {
   const item = {id:{value:'i1'},title:'接口开发',status:'TODO',version:1,type:'TASK'}
   const respond = (result: unknown) => ({ok:true,json:async()=>({success:true,result})})
-  const mock = vi.fn().mockResolvedValueOnce(respond([{project:{localId:'p'},name:'交付项目'}])).mockResolvedValueOnce(respond({items:[item],nextCursor:null})).mockResolvedValueOnce(respond(item)).mockResolvedValueOnce(respond({version:1,details:{description:'业务说明',reproduction:'',expected:'',actual:''}}))
+  const mock = vi.fn().mockResolvedValueOnce(respond(orgs)).mockResolvedValueOnce(respond([{project:{localId:'p'},name:'交付项目'}])).mockResolvedValueOnce(respond({items:[item],nextCursor:null})).mockResolvedValueOnce(respond(item)).mockResolvedValueOnce(respond({version:1,details:{description:'业务说明',reproduction:'',expected:'',actual:''}}))
   vi.stubGlobal('fetch',mock)
   render(ProductShell,{props:base})
   await fireEvent.click(within(screen.getByRole('navigation',{name:'工作空间导航'})).getByRole('link',{name:'项目'}))
-  await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t')
+  await waitFor(()=>expect(screen.getByLabelText('选择所属组织')).toHaveValue('t'))
   await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
   await fireEvent.click(await screen.findByRole('button',{name:'选择 交付项目'}))
   await fireEvent.click(await screen.findByRole('button',{name:'处理 接口开发'}))
   await waitFor(()=>expect(location.hash).toBe('#/work-items'))
   expect(screen.getByDisplayValue('业务说明')).toBeVisible()
-  expect(mock.mock.calls[2]![0]).toContain('/work-items/i1')
+  expect(mock.mock.calls[3]![0]).toContain('/work-items/i1')
  })
  it('prevents switching project while a work item draft is unsaved', async () => {
   const respond = (result: unknown) => ({ok:true,json:async()=>({success:true,result})})
-  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(respond([{project:{localId:'p1'},name:'第一项目'},{project:{localId:'p2'},name:'第二项目'}])).mockResolvedValueOnce(respond({items:[],nextCursor:null})))
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(respond(orgs)).mockResolvedValueOnce(respond([{project:{localId:'p1'},name:'第一项目'},{project:{localId:'p2'},name:'第二项目'}])).mockResolvedValueOnce(respond({items:[],nextCursor:null})))
   render(ProductShell,{props:base})
   await fireEvent.click(within(screen.getByRole('navigation',{name:'工作空间导航'})).getByRole('link',{name:'项目'}))
-  await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t')
+  await waitFor(()=>expect(screen.getByLabelText('选择所属组织')).toHaveValue('t'))
   await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
   await fireEvent.click(await screen.findByRole('button',{name:'选择 第一项目'}))
   await screen.findByText('当前项目没有分配给你的工作项。')
