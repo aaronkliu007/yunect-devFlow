@@ -603,3 +603,6 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .test-defect-links .workbench-widget-list li > span,.test-defect-links .record-title-button { min-width: 0; overflow-wrap: anywhere; }
 .test-defect-links .workbench-widget-list li > .button { flex: 0 0 auto; white-space: nowrap; }
 .test-defect-links .portfolio-criteria { align-items: end; }
+.test-execution-reference { display: grid; gap: .3rem; padding: .7rem 0; border-top: 1px solid #e5eaf1; }
+.test-execution-reference .record-title-button { justify-self: start; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+.test-execution-reference > span { color: #75849a; font-size: .875rem; overflow-wrap: anywhere; }

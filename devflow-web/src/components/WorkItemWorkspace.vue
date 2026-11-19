@@ -6,18 +6,19 @@ import TimeEntryPanel from './TimeEntryPanel.vue'
 import WorkItemEstimate from './WorkItemEstimate.vue'
 import DefectVerification from './DefectVerification.vue'
 import DefectHandoff from './DefectHandoff.vue'
+import DefectTestReferences from './DefectTestReferences.vue'
 import RequirementTargetVersion from './RequirementTargetVersion.vue'
 import WorkItemHierarchy from './WorkItemHierarchy.vue'
 import RequirementTree from './RequirementTree.vue'
 import { formatRecoveryDraft } from '../formatRecoveryDraft'
 
-const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; requirementLinksEnabled?: boolean; timeEnabled?: boolean; estimateEnabled?: boolean; defectVerificationEnabled?: boolean; targetVersionEnabled?: boolean; hierarchyEnabled?: boolean; compact?: boolean; active?: boolean }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; requirementLinksEnabled?: boolean; timeEnabled?: boolean; estimateEnabled?: boolean; defectVerificationEnabled?: boolean; testReferencesEnabled?:boolean; targetVersionEnabled?: boolean; hierarchyEnabled?: boolean; compact?: boolean; active?: boolean }>()
 const createOpen = ref(false)
 const treeView=ref<InstanceType<typeof RequirementTree>|null>(null);const viewMode=ref<'list'|'tree'>('list');const treeNeedsRefresh=ref(false);let treeEphemeralId:string|null=null
 const expandedActionsId = ref<string | null>(null)
 let detailOpener: HTMLElement | null = null
 function focusDetailClose(): void { document.querySelector<HTMLButtonElement>('.detail-panel .detail-close')?.focus() }
-const emit = defineEmits<{ 'session-expired': []; 'login-requested': [] }>()
+const emit = defineEmits<{ 'session-expired': []; 'login-requested': []; 'open-test-execution':[entry:{caseId:string;executionId:string}] }>()
 type Status = 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'
 type ItemType = 'TASK' | 'DEFECT'
 type Item = { id: { value: string }; title: string; status: Status; version: number; type?: ItemType; assigneeIssuer?: string | null; assigneeSubject?: string | null }
@@ -714,6 +715,7 @@ async function showPlanHistory(item: Item): Promise<void> {
           <RequirementTargetVersion v-if="targetVersionEnabled && selection" :access-token="accessToken" :selection="selection" :requirement="{ id: item.id.value, version: detailVersion }" kind="work-item" :blocked="busy || hierarchyDirty || detailsDirty || planDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" @dirty-change="targetVersionDirty = $event" @draft-change="targetVersionDraft = $event" @access-denied="targetVersionDenied" />
           <WorkItemEstimate v-if="estimateEnabled" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="item.id.value" :can-update="canUpdate" :can-view-actual="!!timeEnabled && !!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :blocked="busy || hierarchyDirty || targetVersionDirty || detailsDirty || planDirty || timeDirty || verificationDirty || handoffDirty" @dirty-change="estimateDirty = $event" @draft-change="estimateDraft = $event" @changed="estimateChanged" @session-expired="emit('session-expired')" />
           <DefectVerification v-if="defectVerificationEnabled && item.type === 'DEFECT'" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="item.id.value" :status="item.status" :version="item.version" :assignee-issuer="item.assigneeIssuer" :assignee-subject="item.assigneeSubject" :can-verify="!!selection?.permissions?.includes('VERIFY_DEFECT')" :can-update="canUpdate" :blocked="busy || hierarchyDirty || targetVersionDirty || detailsDirty || planDirty || timeDirty || estimateDirty || handoffDirty" @dirty-change="verificationDirty = $event" @draft-change="verificationDraft = $event" @changed="verificationChanged" @session-expired="emit('session-expired')" />
+          <DefectTestReferences v-if="testReferencesEnabled && item.type === 'DEFECT' && selection" :access-token="accessToken" :selection="selection" :defect-id="item.id.value" :blocked="!canSwitchProject()" @open="emit('open-test-execution',$event)" @scope-denied="failed(new WorkflowError(403))" @session-expired="emit('session-expired')" />
           <label>工作说明<textarea v-model="editDetails.description" aria-label="工作说明" :disabled="busy || hierarchyDirty || targetVersionDirty || !canUpdate || planDirty || estimateDirty || verificationDirty || handoffDirty" rows="3" /></label>
           <template v-if="item.type === 'DEFECT'"><label>复现步骤<textarea v-model="editDetails.reproduction" aria-label="复现步骤" :disabled="busy || hierarchyDirty || targetVersionDirty || !canUpdate || planDirty || estimateDirty || verificationDirty || handoffDirty" rows="3" /></label><label>期望结果<textarea v-model="editDetails.expected" aria-label="期望结果" :disabled="busy || hierarchyDirty || targetVersionDirty || !canUpdate || planDirty || estimateDirty || verificationDirty || handoffDirty" rows="2" /></label><label>实际结果<textarea v-model="editDetails.actual" aria-label="实际结果" :disabled="busy || hierarchyDirty || targetVersionDirty || !canUpdate || planDirty || estimateDirty || verificationDirty || handoffDirty" rows="2" /></label></template>
           <div class="review-actions"><button v-if="canUpdate" class="button button-primary" type="button" :disabled="busy || !detailsDirty || planDirty || detailConflict || reauthenticationRequired" @click="saveDetails(item)">保存详情</button><button v-if="detailsDirty" class="button button-secondary" type="button" :disabled="busy" @click="editDetails = originalDetails ? { ...originalDetails } : null">放弃详情修改</button><button class="button button-secondary" type="button" :disabled="busy || detailsDirty" @click="showDetailHistory(item)">查看详情记录</button><button v-if="detailConflict" class="button button-secondary" type="button" :disabled="busy" @click="loadLatestDetails(item)">查看最新详情</button></div>

@@ -1,0 +1,6 @@
+import {fireEvent,render,screen} from '@testing-library/vue'
+import {afterEach,expect,it,vi} from 'vitest'
+import DefectTestReferences from '../src/components/DefectTestReferences.vue'
+afterEach(()=>vi.unstubAllGlobals())
+it('opens a linked execution with its original case version',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[{linkId:'l',caseId:'c',executionId:'e',caseVersion:2,caseTitle:'登录测试',result:'FAIL',actorSubject:'tester',executedAt:'2026-11-20T00:00:00'}],nextCursor:null}})}));const view=render(DefectTestReferences,{props:{accessToken:'t',selection:{tenant:'a',project:'p',name:'项目'},defectId:'d',blocked:false}});await fireEvent.click(screen.getByRole('button',{name:'查看关联测试'}));expect(await screen.findByText(/第 2 版 · 失败/)).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'登录测试'}));expect(view.emitted('open')).toEqual([[{caseId:'c',executionId:'e'}]])})
+it('clears linked data if project access is revoked',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:false,status:403}));const view=render(DefectTestReferences,{props:{accessToken:'t',selection:{tenant:'a',project:'p',name:'项目'},defectId:'d',blocked:false}});await fireEvent.click(screen.getByRole('button',{name:'查看关联测试'}));expect(view.emitted('scope-denied')).toHaveLength(1)})

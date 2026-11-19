@@ -752,12 +752,18 @@ class SecureWorkflowTest {
                     mvc.perform(post(executionDefects).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(linkBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.defectId").value(defectId));
                     mvc.perform(post(executionDefects).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(linkBody)).andExpect(status().isOk());
                     mvc.perform(get(executionDefects).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
+                    String defectExecutions=path+"/"+defectId+"/test-executions";
+                    mvc.perform(get(defectExecutions).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].executionId").value(testRunId)).andExpect(jsonPath("$.result.items[0].caseTitle").value("登录校验"));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/"+defectId+"/test-executions").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(get(path+"/"+itemId+"/test-executions").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isBadRequest());
+                    mvc.perform(get(testRun+"/"+testRunId).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.result").value("PASS"));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/test-cases/"+testId+"/executions/"+testRunId+"/defects").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     String unlink=executionDefects+"/"+linkId+"/unlink",unlinkBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"reason\":\"误关联\"}";
                     mvc.perform(post(unlink).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(unlinkBody)).andExpect(status().isForbidden());
                     mvc.perform(post(unlink).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(unlinkBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.reason").value("误关联"));
                     mvc.perform(post(unlink).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(unlinkBody)).andExpect(status().isOk());
                     mvc.perform(get(executionDefects).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    mvc.perform(get(defectExecutions).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
                     mvc.perform(get(executionDefects+"/history").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].revocation.reason").value("误关联"));
                     String assignmentId = UUID.randomUUID().toString();
                     String assignmentBody = "{\"id\":\"" + assignmentId + "\",\"caseVersion\":1,\"assigneeIssuer\":\"" + ISSUER + "\",\"assigneeSubject\":\"bob\",\"dueDate\":\"2026-11-25\"}";

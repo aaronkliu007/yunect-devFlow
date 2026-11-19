@@ -1,0 +1,1 @@
+CREATE INDEX ix_test_defect_active ON test_execution_defect_links(defect_id,revoked_at,request_id);

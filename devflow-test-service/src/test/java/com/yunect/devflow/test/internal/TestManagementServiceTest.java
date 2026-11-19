@@ -23,7 +23,9 @@ class TestManagementServiceTest {
         var removal=UUID.randomUUID();var revoked=links.unlink(actor,project,caseId,run,link,removal,"误关联");assertEquals(revoked,links.unlink(actor,project,caseId,run,link,removal,"误关联"));assertEquals("误关联",revoked.reason());assertTrue(links.page(actor,project,caseId,run,null,50).items().isEmpty());
         assertThrows(TestManagementConflictException.class,()->links.link(actor,project,caseId,run,link,defect));
         assertThrows(TestManagementConflictException.class,()->links.unlink(actor,project,caseId,run,link,removal,"其他原因"));assertThrows(TestManagementConflictException.class,()->links.unlink(actor,project,caseId,run,link,UUID.randomUUID(),"误关联"));
+        assertTrue(links.byDefect(actor,project,defect,null,50).items().isEmpty());
         links.link(actor,project,caseId,run,UUID.randomUUID(),defect);assertEquals(1,links.page(actor,project,caseId,run,null,50).items().size());assertEquals(2,links.history(actor,project,caseId,run,null,50).items().size());
+        var references=links.byDefect(actor,project,defect,null,50);assertEquals(1,references.items().size());assertEquals(caseId,references.items().getFirst().caseId());assertEquals("测试",references.items().getFirst().caseTitle());assertEquals("FAIL",references.items().getFirst().result());
         access.revoke(subject,project);assertThrows(ProjectAccessDeniedException.class,()->links.unlink(actor,project,caseId,run,link,removal,"误关联"));
     }
     @Test void executionDefectLinksCheckScopePermissionsAndIdempotency() {
