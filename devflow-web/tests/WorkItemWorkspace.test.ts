@@ -41,6 +41,19 @@ it('preserves an estimate draft for copying when the session expires', async () 
   expect(draft).toContain('预计小时'); expect(draft).toContain('8')
 })
 
+it('offers project actual time only when the project grants time-summary permission', async () => {
+  const item = { id: { value: 'i1' }, title: '任务', status: 'TODO', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond({ version: 1, hours: null })))
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW'] }, compact: true, active: true, estimateEnabled: true, timeEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 任务' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '预计工时' }))
+  await screen.findByLabelText('预计工时（小时）')
+  expect(screen.queryByRole('button', { name: '查看工作项实际工时' })).not.toBeInTheDocument()
+  await view.rerender({ selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'VIEW_PROJECT_TIME'] } })
+  expect(screen.getByRole('button', { name: '查看工作项实际工时' })).toBeVisible()
+})
+
 it('loads the selected project list on entry and ignores responses from a previous identity', async () => {
   let finish!: (value: unknown) => void
   const delayed = new Promise(resolve => { finish = resolve })

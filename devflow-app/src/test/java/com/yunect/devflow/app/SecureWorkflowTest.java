@@ -462,12 +462,16 @@ class SecureWorkflowTest {
                     mvc.perform(put(timePath + "/" + timeId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(correction)).andExpect(status().isConflict());
                     mvc.perform(get(timePath + "/" + timeId + "/history").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].reason").value("遗漏工时"));
                     mvc.perform(get(timePath + "/summary").header("Authorization", "Bearer " + signedToken())).andExpect(status().isForbidden());
+                    mvc.perform(get(timePath + "/summary").param("workItemId", itemId).header("Authorization", "Bearer " + signedToken())).andExpect(status().isForbidden());
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "VIEW_PROJECT_TIME");
                     mvc.perform(get(timePath + "/summary").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.hours").value(2.0));
+                    mvc.perform(get(timePath + "/summary").param("workItemId", itemId).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.hours").value(2.0)).andExpect(jsonPath("$.result.entryCount").value(1));
+                    mvc.perform(get(timePath + "/summary").param("workItemId", estimateItem).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.entryCount").value(0));
                     mvc.perform(post(timePath + "/" + timeId + "/void").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"reason\":\"重复登记\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.voided").value(true));
                     mvc.perform(get(timePath + "/" + timeId + "/project-history").param("actorIssuer", ISSUER).param("actorSubject", "alice").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(get(timePath + "/" + timeId + "/project-history").param("actorIssuer", ISSUER).param("actorSubject", "alice").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
                     mvc.perform(get(timePath + "/summary").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.entryCount").value(0));
+                    mvc.perform(get(timePath + "/summary").param("workItemId", itemId).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.entryCount").value(0));
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "LOG_TIME");
                     String bobId = UUID.randomUUID().toString(); String bobBody = timeBody.replace(timeId, bobId);
                     mvc.perform(post(timePath).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(bobBody)).andExpect(status().isOk());
