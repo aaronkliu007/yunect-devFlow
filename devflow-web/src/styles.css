@@ -357,6 +357,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .requirement-search { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
 .requirement-search label { flex: 1 1 260px; min-width: 0; }
 .requirement-search button { flex: none; }
+.requirement-list-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin: .8rem 0; }
+.requirement-list-filters label { flex: 0 1 260px; min-width: 0; }
 .workspace-history li > button { flex: none; white-space: nowrap; }
 .workspace-history li.work-item-row { display: block; }
 .work-item-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }

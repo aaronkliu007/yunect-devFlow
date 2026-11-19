@@ -15,6 +15,7 @@ const editing = ref<Requirement | null>(null); const requestId = ref<string | nu
 const decomposing = ref<Requirement | null>(null)
 const items = ref<Requirement[] | null>(null); const versions = ref<Requirement[] | null>(null)
 const nextCursor = ref<string | null>(null)
+const keyword = ref(''); const appliedKeyword = ref('')
 const historyId = ref<string | null>(null); const historyBefore = ref<number | null>(null)
 const busy = ref(false); const error = ref(''); const notice = ref('')
 const conflict = ref(false); const latest = ref<Requirement | null>(null)
@@ -28,7 +29,7 @@ const dirty = computed(() => !!requestId.value || !!editing.value || !!decomposi
 const changed = computed(() => !!editing.value && (title.value !== editing.value.title || description.value !== editing.value.description))
 defineExpose({ canSwitchProject: () => !busy.value && !dirty.value })
 function clearHistory(): void { versions.value = null; historyId.value = null; historyBefore.value = null; latest.value = null }
-watch([tenant, project], () => { items.value = null; nextCursor.value = null; clearHistory(); detail.value = null; detailOpener = null })
+watch([tenant, project], () => { items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; clearHistory(); detail.value = null; detailOpener = null })
 watch([title, description], () => { previewing.value = false })
 watch(() => props.selection, value => {
   if (!value) return
@@ -46,24 +47,30 @@ function failed(cause: unknown): void {
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
 async function load(): Promise<void> {
-  if (!canQuery.value || requestId.value || decomposing.value) return
+  if (!canQuery.value || dirty.value) return
   busy.value = true; error.value = ''; notice.value = ''
-  const token = props.accessToken; const requestPath = path.value
-  try { const result = await workflowRequest<Requirement[]>(token, requestPath); if (props.accessToken === token && path.value === requestPath) setFirstPage(result) } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) } finally { busy.value = false }
+  const token = props.accessToken; const requestPath = path.value; const filter = keyword.value.trim()
+  try { const page = await firstPage(token, requestPath, filter); if (props.accessToken === token && path.value === requestPath) { items.value = page.items; nextCursor.value = page.nextCursor; appliedKeyword.value = filter; clearHistory() } } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) } finally { busy.value = false }
 }
+function clearSearch(): void { if (!canQuery.value || dirty.value) return; keyword.value = ''; void load() }
 function setFirstPage(result: Requirement[]): void { items.value = result; nextCursor.value = result.length === 100 ? result[result.length - 1]!.id : null }
+async function firstPage(token: string, requestPath: string, filter: string): Promise<{ items: Requirement[]; nextCursor: string | null }> {
+  if (!filter) { const result = await workflowRequest<Requirement[]>(token, requestPath); return { items: result, nextCursor: result.length === 100 ? result[result.length - 1]!.id : null } }
+  return workflowRequest(token, `${requestPath}/page?${new URLSearchParams({ keyword: filter })}`)
+}
 async function loadMore(): Promise<void> {
   if (!canQuery.value || !nextCursor.value || dirty.value) return
   const token = props.accessToken; const requestPath = path.value; const cursor = nextCursor.value
   busy.value = true; error.value = ''
   try {
-    const page = await workflowRequest<{ items: Requirement[]; nextCursor: string | null }>(token, `${requestPath}/page?after=${encodeURIComponent(cursor)}`)
+    const query = new URLSearchParams({ after: cursor }); if (appliedKeyword.value) query.set('keyword', appliedKeyword.value)
+    const page = await workflowRequest<{ items: Requirement[]; nextCursor: string | null }>(token, `${requestPath}/page?${query}`)
     if (props.accessToken === token && path.value === requestPath && nextCursor.value === cursor) { items.value = [...(items.value ?? []), ...page.items]; nextCursor.value = page.nextCursor }
   } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) }
   finally { busy.value = false }
 }
 let automaticAttempt = ''
-watch(() => props.accessToken, () => { items.value = null; nextCursor.value = null; clearHistory(); detail.value = null; detailOpener = null; automaticAttempt = '' })
+watch(() => props.accessToken, () => { items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; clearHistory(); detail.value = null; detailOpener = null; automaticAttempt = '' })
 async function loadOnEntry(): Promise<void> {
   if (!props.active || !props.selection || !canQuery.value || items.value || dirty.value) return
   const requestPath = path.value; const token = props.accessToken
@@ -85,17 +92,20 @@ function edit(item: Requirement): void {
 function clear(): void { if (requestId.value) return; editing.value = null; title.value = ''; description.value = ''; error.value = ''; conflict.value = false; latest.value = null; previewing.value = false }
 async function save(): Promise<void> {
   if (!canQuery.value || !canEdit.value || decomposing.value || !title.value.trim() || conflict.value || (editing.value && (!previewing.value || !changed.value))) return
+  const token = props.accessToken; const requestPath = path.value; const filter = appliedKeyword.value
   busy.value = true; error.value = ''; notice.value = ''
   try {
     if (editing.value) {
-      await workflowRequest<Requirement>(props.accessToken, `${path.value}/${encodeURIComponent(editing.value.id)}`, 'PUT', { expectedVersion: editing.value.version, title: title.value, description: description.value })
+      await workflowRequest<Requirement>(token, `${requestPath}/${encodeURIComponent(editing.value.id)}`, 'PUT', { expectedVersion: editing.value.version, title: title.value, description: description.value })
     } else {
       requestId.value ??= crypto.randomUUID()
-      await workflowRequest<Requirement>(props.accessToken, path.value, 'POST', { id: requestId.value, title: title.value, description: description.value })
+      await workflowRequest<Requirement>(token, requestPath, 'POST', { id: requestId.value, title: title.value, description: description.value })
     }
+    if (props.accessToken !== token || path.value !== requestPath) return
     requestId.value = null; editing.value = null; title.value = ''; description.value = ''; previewing.value = false; notice.value = '需求已保存'
-    try { setFirstPage(await workflowRequest<Requirement[]>(props.accessToken, path.value)) } catch (cause) { failed(cause) }
+    try { const page = await firstPage(token, requestPath, filter); if (props.accessToken === token && path.value === requestPath) { items.value = page.items; nextCursor.value = page.nextCursor } } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) }
   } catch (cause) {
+    if (props.accessToken !== token || path.value !== requestPath) return
     if (cause instanceof WorkflowError && [400, 403, 409].includes(cause.status)) requestId.value = null
     if (cause instanceof WorkflowError && cause.status === 409 && editing.value) { previewing.value = false; conflict.value = true; error.value = '需求已发生变化，请保留当前内容并查看最新版本。' }
     else failed(cause)
@@ -170,10 +180,12 @@ function trapDetailFocus(event: KeyboardEvent): void {
 <template>
   <section id="requirement-workspace" class="content-panel ai-workspace" aria-labelledby="requirements-title">
     <h3 id="requirements-title" :class="{ 'sr-only': !!selection }">需求</h3>
-    <div v-if="compact" class="work-item-toolbar"><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!decomposing" @click="load">刷新列表</button><button v-if="canEdit" class="button button-primary" type="button" :aria-expanded="createOpen || !!editing" :disabled="!!editing" @click="createOpen = !createOpen">{{ createOpen ? '收起新建' : '新建需求' }}</button></div>
+    <div v-if="compact" class="work-item-toolbar"><button class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="load">刷新列表</button><button v-if="canEdit" class="button button-primary" type="button" :aria-expanded="createOpen || !!editing" :disabled="!!editing" @click="createOpen = !createOpen">{{ createOpen ? '收起新建' : '新建需求' }}</button></div>
     <div class="workspace-form">
       <div v-if="!selection" class="workspace-row"><label>租户标识<input v-model="tenant" aria-label="需求管理租户标识" :disabled="busy || dirty" /></label><label>项目标识<input v-model="project" aria-label="需求管理项目标识" :disabled="busy || dirty" /></label></div>
-      <button v-if="!compact" class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!decomposing" @click="load">查看需求</button>
+      <button v-if="!compact" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="load">查看需求</button>
+      <div class="requirement-list-filters"><label>需求标题<input v-model="keyword" aria-label="需求标题筛选" maxlength="120" :disabled="busy || dirty || reauthenticationRequired" @keydown.enter.prevent="load" /></label><button class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="load">搜索需求</button><button v-if="keyword || appliedKeyword" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="clearSearch">清除筛选</button></div>
+      <p v-if="keyword.trim() !== appliedKeyword" class="workspace-meta">搜索条件已修改，当前列表仍是上次搜索结果。</p>
       <div v-if="canEdit" v-show="!compact || createOpen || !!editing" class="workspace-form requirement-editor">
         <label>需求标题<input v-model="title" aria-label="需求管理标题" :disabled="busy || !!requestId || !!decomposing" maxlength="255" /></label>
         <label>需求内容<textarea v-model="description" aria-label="需求管理内容" :disabled="busy || !!requestId || !!decomposing" rows="4" /></label>
@@ -182,7 +194,7 @@ function trapDetailFocus(event: KeyboardEvent): void {
         <p v-if="requestId" class="workspace-meta">创建结果尚未确认，请重试核对。</p>
         <div v-if="latest" class="workspace-history"><p>最新需求（第 {{ latest.version }} 版）</p><p>{{ latest.title }}</p><p>{{ latest.description }}</p><p>你未修改的字段会采用最新值；双方都修改的字段保留你的草稿，保存时会覆盖最新值，请先核对。</p><button class="button button-secondary" type="button" :disabled="busy" @click="rebase">基于最新版本继续编辑</button></div>
       </div>
-      <div v-if="items" class="workspace-history" :class="{ 'record-list': compact }" :role="compact ? 'table' : undefined" :aria-label="compact ? '项目需求' : undefined"><p v-if="!compact">项目需求</p><div v-if="compact" class="record-head record-requirement" role="row"><span role="columnheader">需求</span><span role="columnheader">版本</span><span role="columnheader">操作</span></div><p v-if="!items.length">当前项目暂无需求。</p><ul v-else :role="compact ? 'rowgroup' : undefined"><li v-for="item in items" :key="item.id" :class="{ 'record-summary record-requirement': compact }" :role="compact ? 'row' : undefined"><span :role="compact ? 'cell' : undefined" class="record-title"><button v-if="compact" class="record-title-button" type="button" :disabled="busy || dirty" :aria-label="`查看详情 ${item.title}`" :title="item.title" @click="showDetail(item, $event.currentTarget as HTMLElement)">{{ item.title }}</button><strong v-else :title="item.title">{{ item.title }}</strong></span><span :role="compact ? 'cell' : undefined">第 {{ item.version }} 版</span><div class="record-actions" :role="compact ? 'cell' : undefined"><button v-if="canEdit" class="button button-secondary" type="button" :disabled="busy || !!decomposing" :aria-label="`编辑 ${item.title}`" @click="edit(item)">编辑</button><button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!decomposing" :aria-label="`查看版本 ${item.title}`" @click="showVersions(item)">查看版本</button><button v-if="canDecompose" class="button button-secondary" type="button" :disabled="busy || dirty" :aria-label="`分解任务 ${item.title}`" @click="decomposing = item">分解任务</button></div></li></ul><button v-if="nextCursor" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="loadMore">加载更多</button></div>
+      <div v-if="items" class="workspace-history" :class="{ 'record-list': compact }" :role="compact ? 'table' : undefined" :aria-label="compact ? '项目需求' : undefined"><p v-if="!compact">项目需求</p><div v-if="compact" class="record-head record-requirement" role="row"><span role="columnheader">需求</span><span role="columnheader">版本</span><span role="columnheader">操作</span></div><p v-if="!items.length">{{ appliedKeyword ? '没有找到匹配的需求。' : '当前项目暂无需求。' }}</p><ul v-else :role="compact ? 'rowgroup' : undefined"><li v-for="item in items" :key="item.id" :class="{ 'record-summary record-requirement': compact }" :role="compact ? 'row' : undefined"><span :role="compact ? 'cell' : undefined" class="record-title"><button v-if="compact" class="record-title-button" type="button" :disabled="busy || dirty" :aria-label="`查看详情 ${item.title}`" :title="item.title" @click="showDetail(item, $event.currentTarget as HTMLElement)">{{ item.title }}</button><strong v-else :title="item.title">{{ item.title }}</strong></span><span :role="compact ? 'cell' : undefined">第 {{ item.version }} 版</span><div class="record-actions" :role="compact ? 'cell' : undefined"><button v-if="canEdit" class="button button-secondary" type="button" :disabled="busy || !!decomposing" :aria-label="`编辑 ${item.title}`" @click="edit(item)">编辑</button><button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!decomposing" :aria-label="`查看版本 ${item.title}`" @click="showVersions(item)">查看版本</button><button v-if="canDecompose" class="button button-secondary" type="button" :disabled="busy || dirty" :aria-label="`分解任务 ${item.title}`" @click="decomposing = item">分解任务</button></div></li></ul><button v-if="nextCursor" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="loadMore">加载更多</button></div>
       <ManualDecomposition v-if="decomposing" :access-token="accessToken" :tenant="tenant" :project="project" :requirement="decomposing" @close="decomposing = null" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @tasks-may-have-changed="emit('tasks-may-have-changed', $event)" />
       <div v-if="detail" class="detail-overlay" @keydown.esc.stop.prevent="closeDetail" @keydown.tab="trapDetailFocus">
         <section class="workspace-form detail-panel requirement-detail" role="dialog" aria-modal="true" :aria-label="detail.title">

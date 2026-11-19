@@ -4,6 +4,101 @@ import RequirementWorkspace from '../src/components/RequirementWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('searches the full requirement list and keeps the applied keyword while paging', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok([{ id: 'r0', version: 1, title: '其他需求', description: '' }]))
+    .mockResolvedValueOnce(ok({ items: [{ id: 'r1', version: 1, title: '授权需求', description: '' }], nextCursor: 'r1' }))
+    .mockResolvedValueOnce(ok({ items: [{ id: 'r2', version: 1, title: '授权核验', description: '' }], nextCursor: null }))
+    .mockResolvedValueOnce(ok([{ id: 'r0', version: 1, title: '其他需求', description: '' }]))
+  vi.stubGlobal('fetch', fetchMock)
+  render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await screen.findByText('其他需求')
+  await fireEvent.update(screen.getByLabelText('需求标题筛选'), '授权')
+  await fireEvent.click(screen.getByRole('button', { name: '搜索需求' }))
+  expect(await screen.findByText('授权需求')).toBeVisible()
+  expect(screen.queryByText('其他需求')).not.toBeInTheDocument()
+  await fireEvent.update(screen.getByLabelText('需求标题筛选'), '未应用')
+  await fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
+  expect(await screen.findByText('授权核验')).toBeVisible()
+  const query = new URL(String(fetchMock.mock.calls[2]?.[0]), 'http://localhost').searchParams
+  expect(query.get('keyword')).toBe('授权')
+  expect(query.get('after')).toBe('r1')
+  expect(screen.getByText('搜索条件已修改，当前列表仍是上次搜索结果。')).toBeVisible()
+  await fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
+  expect(await screen.findByText('其他需求')).toBeVisible()
+  expect(screen.queryByText('授权核验')).not.toBeInTheDocument()
+})
+
+it('keeps prior results after a failed search and clears them after access is revoked', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok([{ id: 'r1', version: 1, title: '原需求', description: '' }]))
+    .mockResolvedValueOnce({ ok: false, status: 500 }).mockResolvedValueOnce({ ok: false, status: 403 }))
+  render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await screen.findByText('原需求')
+  await fireEvent.update(screen.getByLabelText('需求标题筛选'), '授权')
+  await fireEvent.click(screen.getByRole('button', { name: '搜索需求' }))
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.getByText('原需求')).toBeVisible()
+  await fireEvent.click(screen.getByRole('button', { name: '搜索需求' }))
+  await waitFor(() => expect(screen.queryByText('原需求')).not.toBeInTheDocument())
+})
+
+it('keeps the applied search when saving a requirement', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: 'r1', version: 1, title: '授权需求', description: '初始' }
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({ items: [item], nextCursor: null }))
+    .mockResolvedValueOnce(ok({ ...item, version: 2, description: '修改' })).mockResolvedValueOnce(ok({ items: [{ ...item, version: 2, description: '修改' }], nextCursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await screen.findByText('授权需求')
+  await fireEvent.update(screen.getByLabelText('需求标题筛选'), '授权')
+  await fireEvent.click(screen.getByRole('button', { name: '搜索需求' }))
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+  await fireEvent.click(screen.getByRole('button', { name: '编辑 授权需求' }))
+  await fireEvent.update(screen.getByLabelText('需求管理内容'), '修改')
+  await fireEvent.click(screen.getByRole('button', { name: '预览修改' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认保存修改' }))
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
+  expect(new URL(String(fetchMock.mock.calls[3]?.[0]), 'http://localhost').searchParams.get('keyword')).toBe('授权')
+})
+
+it('ignores a search result from a previous identity', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  let finish!: (value: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok([{ id: 'old', version: 1, title: '旧需求', description: '' }]))
+    .mockReturnValueOnce(delayed).mockResolvedValueOnce(ok([{ id: 'new', version: 1, title: '新需求', description: '' }])))
+  const view = render(RequirementWorkspace, { props: { accessToken: 'old', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await screen.findByText('旧需求')
+  await fireEvent.update(screen.getByLabelText('需求标题筛选'), '秘密')
+  await fireEvent.click(screen.getByRole('button', { name: '搜索需求' }))
+  await view.rerender({ accessToken: 'new' })
+  finish(ok({ items: [{ id: 'secret', version: 1, title: '旧账号搜索结果', description: '' }], nextCursor: null }))
+  expect(await screen.findByText('新需求')).toBeVisible()
+  expect(screen.queryByText('旧账号搜索结果')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('需求标题筛选')).toHaveValue('')
+})
+
+it('does not expose a saved-list response after an identity switch', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: 'r1', version: 1, title: '需求', description: '原始' }
+  let finish!: (value: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve })
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({ ...item, version: 2 }))
+    .mockReturnValueOnce(delayed).mockResolvedValueOnce(ok([{ id: 'new', version: 1, title: '新账号需求', description: '' }]))
+  vi.stubGlobal('fetch', fetchMock)
+  const view = render(RequirementWorkspace, { props: { accessToken: 'old', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '编辑 需求' }))
+  await fireEvent.update(screen.getByLabelText('需求管理内容'), '修改')
+  await fireEvent.click(screen.getByRole('button', { name: '预览修改' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认保存修改' }))
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+  await view.rerender({ accessToken: 'new' })
+  finish(ok([{ ...item, title: '旧账号保存后的结果' }]))
+  expect(await screen.findByText('新账号需求')).toBeVisible()
+  expect(screen.queryByText('旧账号保存后的结果')).not.toBeInTheDocument()
+})
+
 it('loads older requirement versions and clears history on permission revocation', async () => {
   const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const requirement = { id: 'r1', version: 101, title: '需求', description: '' }
