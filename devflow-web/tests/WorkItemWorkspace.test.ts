@@ -217,6 +217,9 @@ it('registers work time in the detail panel and protects the draft from closing'
   await fireEvent.update(within(panel).getByLabelText('工作日期'), '2026-11-19')
   await fireEvent.update(within(panel).getByLabelText('登记小时'), '2')
   expect(within(panel).getByRole('button', { name: '关闭详情' })).toBeDisabled()
+  expect(screen.getByLabelText('筛选工作项类型')).toBeDisabled()
+  expect(screen.getByRole('button', { name: '刷新列表' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '应用筛选' })).toBeDisabled()
   await fireEvent.click(within(panel).getByRole('button', { name: '登记工时' }))
   await waitFor(() => expect(JSON.parse(mock.mock.calls[2]![1].body as string)).toMatchObject({ workItemId: 'i1', workDate: '2026-11-19', hours: 2 }))
   expect(await within(panel).findByText('工时已登记。')).toBeVisible()
@@ -1118,4 +1121,34 @@ it('applies project selection only when there is no unsaved title', async () => 
   await fireEvent.click(screen.getByRole('button',{name:'查看工作项'}))
   await waitFor(()=>expect(mock).toHaveBeenCalled())
   expect(mock.mock.calls[0]![0]).toContain('/projects/p1/work-items')
+})
+
+it('keeps a selected reviewer and prevents list filters from replacing the draft', async () => {
+  const item = { id: { value: 'd1' }, title: '交接缺陷', status: 'IN_PROGRESS', version: 2, type: 'DEFECT' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 2, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond({ members: [{ issuer: 'issuer', subject: 'qa' }], incomplete: false }))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'UPDATE_WORK_ITEM'] }, compact: true, active: true, defectVerificationEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 交接缺陷' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '提交复测' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 qa（issuer）' }))
+  expect(screen.getByLabelText('筛选工作项类型')).toBeDisabled()
+  expect(screen.getByRole('button', { name: '应用筛选' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '清除筛选' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '确认提交复测' })).toBeEnabled()
+  expect(mock).toHaveBeenCalledTimes(3)
+})
+
+it('keeps the applied list visible while a type filter request is pending', async () => {
+  const task = { id: { value: 't1' }, title: '原列表任务', status: 'TODO', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  let resolveFilter!: (response: ReturnType<typeof respond>) => void
+  const pending = new Promise<ReturnType<typeof respond>>(resolve => { resolveFilter = resolve })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([task])).mockReturnValueOnce(pending))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目' }, compact: true, active: true } })
+  await screen.findByRole('button', { name: '查看详情 原列表任务' })
+  await fireEvent.update(screen.getByLabelText('筛选工作项类型'), 'DEFECT')
+  expect(screen.getByRole('button', { name: '查看详情 原列表任务' })).toBeVisible()
+  resolveFilter(respond({ items: [], nextCursor: null }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: '查看详情 原列表任务' })).not.toBeInTheDocument())
 })
