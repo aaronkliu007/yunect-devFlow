@@ -37,5 +37,30 @@ class PersonalTimeControllerTest {
         assertTrue(json.path("result").path("incomplete").asBoolean());
         assertEquals(0, json.path("result").path("items").size());
         assertThrows(IllegalArgumentException.class, () -> controller.list(auth, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 11, 1)));
+        assertThrows(IllegalArgumentException.class, () -> controller.export(auth, null, null));
+    }
+
+    @Test void exportsFreshPersonalRecordsWithSafeSpreadsheetCells() {
+        var identities = mock(OidcContextFactory.class); var contexts = mock(ProjectContextFactory.class);
+        var memberships = mock(TenantMembershipDirectoryPort.class); var projects = mock(ProjectDirectoryPort.class);
+        var invitations = mock(ProjectInvitationPort.class); var entries = mock(TimeEntryService.class);
+        var auth = mock(JwtAuthenticationToken.class); var actor = new SubjectRef("issuer", "alice", true);
+        var tenant = new TenantId("t"); var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "r");
+        when(identities.authenticatedSubject(auth)).thenReturn(actor);
+        when(memberships.choices(actor)).thenReturn(new TenantChoices(List.of(new TenantChoice(tenant, "组织")), false));
+        when(identities.create(eq(auth), eq(tenant), anyString())).thenReturn(context);
+        var summary = new ProjectSummary(project, "=恶意项目");
+        when(projects.listPage(context, tenant, null, 100)).thenReturn(new ProjectPage(List.of(summary), null));
+        when(invitations.incomingPage(context, tenant, null, 100)).thenReturn(new ProjectInvitationPage(List.of(), null));
+        when(contexts.forProject(auth, project)).thenReturn(context); when(projects.get(context, project)).thenReturn(summary);
+        var entry = new TimeEntryView(UUID.randomUUID(), new WorkItemId(UUID.randomUUID()), LocalDate.of(2026, 11, 19), BigDecimal.ONE, "研发", "=1+1", 2, true);
+        when(entries.myPage(eq(context), eq(project), any(), isNull(), eq(100))).thenReturn(new TimeEntryPage(List.of(new ProjectTimeEntry(entry, "issuer", "alice")), null));
+        var controller = new PersonalTimeController(identities, contexts, memberships, projects, invitations, entries);
+        var response = controller.export(auth, LocalDate.of(2026, 11, 1), null);
+        assertTrue(response.getBody().startsWith("\uFEFF"));
+        assertTrue(response.getBody().contains("\"'=恶意项目\""));
+        assertTrue(response.getBody().contains("\"'=1+1\""));
+        assertTrue(response.getBody().contains("已作废"));
+        assertTrue(response.getHeaders().getContentType().toString().contains("text/csv"));
     }
 }

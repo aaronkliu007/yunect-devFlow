@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.yunect.foundation.web.ApiResponse;
 
@@ -29,6 +30,23 @@ public final class PersonalTimeController {
     public record Row(ProjectSummary project, TimeEntryView entry) {}
     public record Result(List<Row> items, boolean incomplete) { public Result { items = List.copyOf(items); } }
     @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth, @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to) {
+        return ApiResponse.success(collect(auth, from, to));
+    }
+    @GetMapping("/export") public ResponseEntity<String> export(JwtAuthenticationToken auth, @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to) {
+        var result = collect(auth, from, to);
+        if (result.incomplete()) throw new IllegalArgumentException("incomplete export; narrow date range or retry");
+        var csv = new StringBuilder("\uFEFF组织标识,项目标识,项目,登记编号,工作项编号,工作日期,小时,工作类型,工作内容,状态,版本\r\n");
+        for (var row : result.items()) {
+            var p = row.project(); var e = row.entry();
+            csv.append(TimeEntryCsvExport.cell(p.project().tenantId().value())).append(',').append(TimeEntryCsvExport.cell(p.project().localId())).append(',')
+                .append(TimeEntryCsvExport.cell(p.name())).append(',').append(TimeEntryCsvExport.cell(e.id().toString())).append(',')
+                .append(TimeEntryCsvExport.cell(e.workItemId().value().toString())).append(',').append(TimeEntryCsvExport.cell(e.workDate().toString())).append(',')
+                .append(TimeEntryCsvExport.cell(e.hours().toPlainString())).append(',').append(TimeEntryCsvExport.cell(e.activity())).append(',')
+                .append(TimeEntryCsvExport.cell(e.description())).append(',').append(TimeEntryCsvExport.cell(e.voided() ? "已作废" : "有效")).append(',').append(e.version()).append("\r\n");
+        }
+        return TimeEntryController.csv(csv.toString());
+    }
+    private Result collect(JwtAuthenticationToken auth, LocalDate from, LocalDate to) {
         var filter = new TimeEntryFilter(from, to, null, null, null);
         var discovery = PersonalProjectDiscovery.discover(auth, identities, memberships, projects, invitations);
         boolean incomplete = discovery.incomplete(); var result = new ArrayList<Row>();
@@ -49,6 +67,6 @@ public final class PersonalTimeController {
             } catch (RuntimeException failure) { LOG.warn("Personal time project read failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
         }
         result.sort(Comparator.comparing((Row row) -> row.entry().workDate()).reversed().thenComparing(row -> row.entry().id()));
-        return ApiResponse.success(new Result(result, incomplete));
+        return new Result(result, incomplete);
     }
 }

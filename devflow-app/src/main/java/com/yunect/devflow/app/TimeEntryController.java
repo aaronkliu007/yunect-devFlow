@@ -90,7 +90,7 @@ public final class TimeEntryController {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return csv(new TimeEntryCsvExport(entries).export(contexts.forProject(auth, project), project, new TimeEntryFilter(from,to,workItemId,actorIssuer,actorSubject), true));
     }
-    private static ResponseEntity<String> csv(String content) {
+    static ResponseEntity<String> csv(String content) {
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
                 .header("Content-Disposition", "attachment; filename=devflow-time.csv").header("Cache-Control", "no-store").body(content);
     }

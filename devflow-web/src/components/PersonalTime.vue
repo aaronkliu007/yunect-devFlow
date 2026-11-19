@@ -5,7 +5,7 @@ import type { PersonalTimeEntry, PersonalTimeEdit, ProjectSelection } from '../t
 const props = withDefaults(defineProps<{ accessToken: string; active: boolean; opening?: boolean; canOpen?: boolean; canEdit?: boolean }>(), { canOpen: true, canEdit: true })
 const emit = defineEmits<{ 'session-expired': []; open: [target: { id: { value: string }; project: ProjectSelection; timeEdit?: PersonalTimeEdit }] }>()
 type Row = { project: { project: { tenantId: { value: string }; localId: string }; name: string }; entry: PersonalTimeEntry }
-const rows = ref<Row[] | null>(null); const incomplete = ref(false); const busy = ref(false); const error = ref('')
+const rows = ref<Row[] | null>(null); const incomplete = ref(false); const busy = ref(false); const error = ref(''); const notice = ref('')
 const from = ref(''); const to = ref(''); const applied = ref('')
 const visibleLimit = ref(50)
 const shownRows = computed(() => rows.value?.slice(0, visibleLimit.value) ?? [])
@@ -19,7 +19,7 @@ async function load(): Promise<void> {
   if (from.value && to.value && from.value > to.value) { error.value = '开始日期不能晚于结束日期。'; return }
   const token = props.accessToken; const request = ++generation; const query = new URLSearchParams()
   if (from.value) query.set('from', from.value); if (to.value) query.set('to', to.value)
-  const filter = query.toString(); busy.value = true; error.value = ''
+  const filter = query.toString(); busy.value = true; error.value = ''; notice.value = ''
   try {
     const result = await workflowRequest<{ items: Row[]; incomplete: boolean }>(token, `/api/v1/my/time-entries${filter ? `?${filter}` : ''}`)
     if (generation !== request || props.accessToken !== token) return
@@ -30,18 +30,37 @@ async function load(): Promise<void> {
     if (!(cause instanceof WorkflowError && cause.status === 401)) error.value = cause instanceof Error ? cause.message : '工时暂时无法查询。'
   } finally { if (generation === request) busy.value = false }
 }
+async function exportCsv(): Promise<void> {
+  if (!props.active || !props.accessToken || busy.value || !rows.value?.length || incomplete.value || filters.value !== applied.value) return
+  const token = props.accessToken; const request = ++generation; const query = applied.value
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const response = await fetch(`/api/v1/my/time-entries/export${query ? `?${query}` : ''}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'text/csv' } })
+    if (generation !== request || props.accessToken !== token) return
+    if (!response.ok) { if (response.status === 400) throw new Error('导出失败，结果可能不完整，请缩小日期范围或稍后重试。'); throw new WorkflowError(response.status) }
+    const blob = await response.blob()
+    if (generation !== request || props.accessToken !== token) return
+    const url = URL.createObjectURL(blob); const link = document.createElement('a')
+    try { link.href = url; link.download = '我的工时.csv'; document.body.appendChild(link); link.click() } finally { link.remove(); URL.revokeObjectURL(url) }
+    notice.value = '工时已导出。'
+  } catch (cause) {
+    if (generation !== request || props.accessToken !== token) return
+    if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) { rows.value = null; incomplete.value = false; if (cause.status === 401) emit('session-expired') }
+    if (!(cause instanceof WorkflowError && cause.status === 401)) error.value = cause instanceof Error ? cause.message : '工时导出失败。'
+  } finally { if (generation === request) busy.value = false }
+}
 function invalidateProject(tenant: string, project: string): void {
   generation++; busy.value = false; incomplete.value = true
   rows.value = rows.value?.filter(row => row.project.project.tenantId.value !== tenant || row.project.project.localId !== project) ?? null
 }
 defineExpose({ invalidateProject })
 watch(() => props.accessToken, () => { from.value = ''; to.value = ''; applied.value = '' })
-watch(() => [props.active, props.accessToken], () => { generation++; rows.value = null; busy.value = false; incomplete.value = false; error.value = ''; if (props.active && props.accessToken) void load() }, { immediate: true })
+watch(() => [props.active, props.accessToken], () => { generation++; rows.value = null; busy.value = false; incomplete.value = false; error.value = ''; notice.value = ''; if (props.active && props.accessToken) void load() }, { immediate: true })
 </script>
 <template>
   <section class="personal-work" aria-labelledby="personal-time-heading"><div class="personal-heading"><h1 id="personal-time-heading">我的工时</h1></div>
-    <section class="content-panel personal-list"><div class="portfolio-criteria"><label>开始日期<input v-model="from" aria-label="开始日期" type="date" :disabled="busy" /></label><label>结束日期<input v-model="to" aria-label="结束日期" type="date" :disabled="busy" /></label><button class="button button-secondary" type="button" :disabled="busy" @click="load">查询</button></div>
-      <p v-if="busy" role="status">正在查询工时…</p><p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="incomplete" class="workspace-alert" role="status">部分项目未能查询或记录数量达到上限，当前结果可能不完整。</p>
+    <section class="content-panel personal-list"><div class="portfolio-criteria"><label>开始日期<input v-model="from" aria-label="开始日期" type="date" :disabled="busy" /></label><label>结束日期<input v-model="to" aria-label="结束日期" type="date" :disabled="busy" /></label><button class="button button-secondary" type="button" :disabled="busy" @click="load">查询</button><button class="button button-secondary" type="button" :disabled="busy || !rows?.length || incomplete || filters !== applied" @click="exportCsv">导出工时</button></div>
+      <p v-if="busy" role="status">正在处理工时…</p><p v-if="notice" role="status">{{ notice }}</p><p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="incomplete" class="workspace-alert" role="status">部分项目未能查询或记录数量达到上限，当前结果可能不完整。</p>
       <p v-if="rows && filters !== applied" class="workspace-meta">日期条件已修改，当前列表仍是上次查询结果。</p>
       <p v-if="rows && !rows.length && !incomplete">该时间范围没有工时记录。</p>
       <div v-if="rows?.length" class="personal-table-wrap"><table class="personal-table personal-time-table" aria-label="我的工时记录"><thead><tr><th>日期</th><th>项目</th><th>类型</th><th>工时（小时）</th><th>说明</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="row in shownRows" :key="JSON.stringify([row.project.project.tenantId.value, row.project.project.localId, row.entry.id])"><td>{{ row.entry.workDate }}</td><td :title="row.project.name">{{ row.project.name }}</td><td>{{ row.entry.activity }}</td><td>{{ row.entry.hours }}</td><td :title="row.entry.description">{{ row.entry.description || '—' }}</td><td>{{ row.entry.voided ? '已作废' : '有效' }}</td><td><div class="personal-time-actions" v-if="canOpen !== false"><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`查看工作项 ${row.entry.workItemId.value}`" @click="openRow(row)">工作项</button><template v-if="canEdit && !row.entry.voided && Number.isInteger(row.entry.version)"><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`更正工时 ${row.entry.id}`" @click="openRow(row, 'correct')">更正</button><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`作废工时 ${row.entry.id}`" @click="openRow(row, 'void')">作废</button></template></div></td></tr></tbody></table></div><button v-if="rows && shownRows.length < rows.length" class="button button-secondary" type="button" @click="visibleLimit += 50">显示更多</button>

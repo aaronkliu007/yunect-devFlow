@@ -418,6 +418,7 @@ class SecureWorkflowTest {
                     mvc.perform(get(timePath).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(1));
                     mvc.perform(get(timePath + "/page?from=2026-11-01&to=2026-11-30").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
                     mvc.perform(get("/api/v1/my/time-entries")).andExpect(status().isUnauthorized());
+                    mvc.perform(get("/api/v1/my/time-entries/export")).andExpect(status().isUnauthorized());
                     mvc.perform(get("/api/v1/my/time-entries").param("from", "2026-11-01").param("to", "2026-11-30").header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].entry.id").value(timeId)).andExpect(jsonPath("$.result.items[0].project.name").value("测试项目"));
                     mvc.perform(get("/api/v1/my/time-entries").header("Authorization", "Bearer " + signedToken("bob")))
@@ -433,8 +434,16 @@ class SecureWorkflowTest {
                             .andExpect(jsonPath("$.result.items.length()").value(2)).andExpect(jsonPath("$.result.items[0].entry.id").value(secondEntry));
                     mvc.perform(get("/api/v1/my/time-entries").param("to", "2026-11-19").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
                             .andExpect(jsonPath("$.result.items.length()").value(1)).andExpect(jsonPath("$.result.items[0].entry.id").value(timeId));
+                    mvc.perform(get("/api/v1/my/time-entries/export").param("to", "2026-11-19").header("Authorization", "Bearer " + signedToken()))
+                            .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString(timeId)))
+                            .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(secondEntry))));
+                    mvc.perform(get("/api/v1/my/time-entries/export").header("Authorization", "Bearer " + signedToken("bob")))
+                            .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(timeId))));
                     jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?", secondTenant.value(), "q", ISSUER, "alice", "VIEW");
                     mvc.perform(get("/api/v1/my/time-entries").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
+                    mvc.perform(get("/api/v1/my/time-entries/export").header("Authorization", "Bearer " + signedToken()))
+                            .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString(timeId)))
+                            .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(secondEntry))));
                     String correction = "{\"expectedVersion\":1,\"workDate\":\"2026-11-19\",\"hours\":2,\"activity\":\"研发\",\"description\":\"更正内容\",\"reason\":\"遗漏工时\"}";
                     mvc.perform(put(timePath + "/" + timeId).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(correction)).andExpect(status().isForbidden());
                     mvc.perform(put(timePath + "/" + timeId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(correction)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));

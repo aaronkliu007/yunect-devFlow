@@ -28,7 +28,7 @@ final class TimeEntryCsvExport {
         } while (cursor != null);
         return csv.toString();
     }
-    private static String cell(String value) {
+    static String cell(String value) {
         String text = value == null ? "" : value;
         String stripped = text.stripLeading();
         if ((!stripped.isEmpty() && "=+-@".indexOf(stripped.charAt(0)) >= 0) || (!text.isEmpty() && "\t\r\n".indexOf(text.charAt(0)) >= 0)) text = "'" + text;

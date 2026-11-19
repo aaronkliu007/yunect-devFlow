@@ -46,6 +46,40 @@ it('hides editing actions when the time editing capability is unavailable', asyn
   expect(screen.queryByRole('button', { name: '作废工时 e' })).not.toBeInTheDocument()
 })
 
+it('exports the applied date range only after a fresh authorized server request', async () => {
+  const project = { project: { tenantId: { value: 'a' }, localId: 'p' }, name: '项目' }
+  const entry = { id: 'e', workItemId: { value: 'i' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '', version: 1, voided: false }
+  const ok = { ok: true, json: async () => ({ success: true, result: { items: [{ project, entry }], incomplete: false } }) }
+  const mock = vi.fn().mockResolvedValueOnce(ok).mockResolvedValueOnce(ok).mockResolvedValueOnce({ ok: true, blob: async () => new Blob(['csv']) })
+  vi.stubGlobal('fetch', mock); vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:test'), revokeObjectURL: vi.fn() }))
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  render(PersonalTime, { props: { accessToken: 'token', active: true } })
+  await screen.findByRole('button', { name: '查看工作项 i' })
+  await fireEvent.update(screen.getByLabelText('开始日期'), '2026-11-01')
+  expect(screen.getByRole('button', { name: '导出工时' })).toBeDisabled()
+  await fireEvent.click(screen.getByRole('button', { name: '查询' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '导出工时' })).toBeEnabled())
+  await fireEvent.click(screen.getByRole('button', { name: '导出工时' }))
+  await waitFor(() => expect(click).toHaveBeenCalled())
+  expect(String(mock.mock.calls[2]?.[0])).toContain('/api/v1/my/time-entries/export?from=2026-11-01')
+  expect(mock.mock.calls[2]?.[1]?.headers.Authorization).toBe('Bearer token')
+  click.mockRestore()
+})
+
+it('does not export incomplete results and reports an incomplete server export', async () => {
+  const project = { project: { tenantId: { value: 'a' }, localId: 'p' }, name: '项目' }
+  const entry = { id: 'e', workItemId: { value: 'i' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '', version: 1, voided: false }
+  const ok = (incomplete: boolean) => ({ ok: true, json: async () => ({ success: true, result: { items: [{ project, entry }], incomplete } }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok(true)).mockResolvedValueOnce(ok(false)).mockResolvedValueOnce({ ok: false, status: 400 }))
+  render(PersonalTime, { props: { accessToken: 'token', active: true } })
+  expect(await screen.findByText(/结果可能不完整/)).toBeVisible()
+  expect(screen.getByRole('button', { name: '导出工时' })).toBeDisabled()
+  await fireEvent.click(screen.getByRole('button', { name: '查询' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '导出工时' })).toBeEnabled())
+  await fireEvent.click(screen.getByRole('button', { name: '导出工时' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('导出失败')
+})
+
 it('clears previous records when access is denied and ignores a previous identity response', async () => {
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
   const project = { project: { tenantId: { value: 'a' }, localId: 'p' }, name: '项目' }
