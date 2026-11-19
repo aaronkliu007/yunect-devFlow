@@ -595,6 +595,8 @@ class SecureWorkflowTest {
                     mvc.perform(post(testCases).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(testBody)).andExpect(status().isOk());
                     mvc.perform(get(testCases).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].requirementVersion").value(2));
                     mvc.perform(get(testCases + "/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(testId));
+                    mvc.perform(get(testCases + "/" + testId).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(1));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/test-cases/" + testId).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/test-cases/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     String testRun = testCases + "/" + testId + "/executions";
                     String testRunBody = "{\"id\":\"" + UUID.randomUUID() + "\",\"caseVersion\":1,\"result\":\"PASS\",\"notes\":\"实际验证通过\"}";

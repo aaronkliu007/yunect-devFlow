@@ -51,6 +51,12 @@ public final class TestManagementService implements TestAssignmentQueryPort {
         return jdbc.query("SELECT v.title,v.steps,v.expected,v.requirement_id,v.requirement_version FROM test_case_versions v JOIN test_case_heads h ON h.id=v.case_id WHERE h.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND v.version=?", (rs,n) -> new TestCaseVersion(id, version, rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4) == null ? null : UUID.fromString(rs.getString(4)), (Long) rs.getObject(5)), id.toString(), project.tenantId().value(), project.localId(), version).stream().findFirst().orElseThrow(() -> new IllegalArgumentException("test case version not found"));
     }
     public TestCaseVersion get(TrustedRequestContext actor, ProjectRef project, UUID id, long version) { authorize(actor, project, ProjectAction.VIEW); return getUnchecked(project, id, version); }
+    public TestCaseVersion current(TrustedRequestContext actor, ProjectRef project, UUID id) {
+        authorize(actor,project,ProjectAction.VIEW);
+        var versions=jdbc.query("SELECT current_version FROM test_case_heads WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?", (rs,n)->rs.getLong(1),id.toString(),project.tenantId().value(),project.localId());
+        if (versions.isEmpty()) throw new IllegalArgumentException("test case not found");
+        return getUnchecked(project,id,versions.getFirst());
+    }
     public List<TestCaseVersion> list(TrustedRequestContext actor, ProjectRef project) {
         authorize(actor, project, ProjectAction.VIEW);
         return jdbc.query("SELECT h.id,h.current_version,v.title,v.steps,v.expected,v.requirement_id,v.requirement_version FROM test_case_heads h JOIN test_case_versions v ON v.case_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY h.id LIMIT 100", (rs,n) -> new TestCaseVersion(UUID.fromString(rs.getString(1)), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6) == null ? null : UUID.fromString(rs.getString(6)), (Long) rs.getObject(7)), project.tenantId().value(), project.localId());

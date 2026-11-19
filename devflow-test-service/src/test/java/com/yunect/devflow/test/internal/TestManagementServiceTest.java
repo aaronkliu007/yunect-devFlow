@@ -30,6 +30,7 @@ class TestManagementServiceTest {
         assertTrue(service.executions(context, project, caseId).isEmpty());
         var second = service.revise(context, project, caseId, 1, "登录校验", "输入错误凭据", "提示错误", null, null);
         assertEquals(2, second.version());
+        assertEquals(second, service.current(context, project, caseId));
         assertThrows(RuntimeException.class, () -> service.revise(context, project, caseId, 1, "冲突", "步骤", "预期", null, null));
         var runId = UUID.randomUUID();
         var execution = service.execute(context, project, caseId, runId, 1, "PASS", "实际登录成功");
@@ -43,6 +44,7 @@ class TestManagementServiceTest {
         assertThrows(ProjectAccessDeniedException.class, () -> service.list(context, new ProjectRef(tenant, "other")));
         access.revoke(subject, project);
         assertThrows(ProjectAccessDeniedException.class, () -> service.executions(context, project, caseId));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.current(context, project, caseId));
     }
 
     @Test void requiresSeparatePermissionsAndRejectsUnavailableRequirementVersion() {
