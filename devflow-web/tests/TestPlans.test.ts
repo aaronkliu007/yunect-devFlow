@@ -1,0 +1,41 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { afterEach, expect, it, vi } from 'vitest'
+import TestPlans from '../src/components/TestPlans.vue'
+afterEach(() => vi.unstubAllGlobals())
+const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+const props={accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}
+it('creates a plan, pins a case, then dispatches to a permitted tester', async()=>{
+ const plan={id:'plan1',title:'回归测试',status:'DRAFT',version:1}; const caseItem={id:'case1',title:'登录验证',version:2}
+ const mock=vi.fn().mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce(ok(plan)).mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok({items:[caseItem],nextCursor:null})).mockResolvedValueOnce(ok({...plan,version:2})).mockResolvedValueOnce(ok([{caseId:'case1',caseVersion:2,title:'登录验证'}])).mockResolvedValueOnce(ok({members:[{issuer:'iss',subject:'tester'}],incomplete:false})).mockResolvedValueOnce(ok({...plan,status:'ACTIVE',version:3})).mockResolvedValueOnce(ok({items:[{...plan,status:'ACTIVE',version:3}],nextCursor:null}))
+ vi.stubGlobal('fetch',mock); render(TestPlans,{props})
+ await waitFor(()=>expect(screen.getByRole('button',{name:'新建测试计划'})).toBeEnabled())
+ await fireEvent.click(screen.getByRole('button',{name:'新建测试计划'})); await fireEvent.update(screen.getByLabelText('计划名称'),'回归测试'); await fireEvent.click(screen.getByRole('button',{name:'创建计划'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归测试'})); await fireEvent.click(await screen.findByRole('button',{name:'选择用例'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'加入用例 登录验证 第 2 版'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'发起测试计划'})); await fireEvent.update(screen.getByLabelText('搜索执行人'),'tester'); await fireEvent.click(screen.getByRole('button',{name:'搜索执行人'})); await fireEvent.click(await screen.findByRole('button',{name:'选择执行人 tester（iss）'})); await fireEvent.click(screen.getByRole('button',{name:'确认发起计划'}))
+ expect(await screen.findByText(/计划已发起/)).toBeVisible()
+ expect(JSON.parse(mock.mock.calls[8]![1].body as string)).toMatchObject({expectedVersion:2,assigneeSubject:'tester'})
+})
+
+it('shows execution progress with outcomes for an active plan', async()=>{
+ const plan={id:'plan1',title:'回归',status:'ACTIVE',version:2}
+ const mock=vi.fn().mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([{caseId:'c1',caseVersion:1,title:'登录'}])).mockResolvedValueOnce(ok({items:[{id:'a1',caseId:'c1',caseVersion:1,title:'登录',assigneeSubject:'tester',status:'COMPLETED',outcome:'FAIL'}],nextCursor:null}))
+ vi.stubGlobal('fetch',mock);render(TestPlans,{props})
+ await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'查看计划执行'}))
+ expect(await screen.findByText(/tester.*失败/)).toBeVisible()
+})
+
+it('preserves a new plan draft for reauthentication after an expired session', async()=>{
+ const mock=vi.fn().mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce({ok:false,status:401})
+ vi.stubGlobal('fetch',mock);const view=render(TestPlans,{props})
+ await waitFor(()=>expect(screen.getByRole('button',{name:'新建测试计划'})).toBeEnabled())
+ await fireEvent.click(screen.getByRole('button',{name:'新建测试计划'}));await fireEvent.update(screen.getByLabelText('计划名称'),'我的回归计划');await fireEvent.click(screen.getByRole('button',{name:'创建计划'}))
+ expect((await screen.findByLabelText('未保存计划草稿') as HTMLTextAreaElement).value).toContain('我的回归计划')
+ await fireEvent.click(screen.getByRole('button',{name:'重新登录'}));expect(view.emitted('login-requested')).toHaveLength(1)
+})
+
+it('does not continuously retry an unauthorized plan list', async()=>{
+ const mock=vi.fn().mockResolvedValue({ok:false,status:403});vi.stubGlobal('fetch',mock);render(TestPlans,{props})
+ expect(await screen.findByRole('alert')).toBeVisible();await new Promise(resolve=>setTimeout(resolve,30));expect(mock).toHaveBeenCalledTimes(1)
+})

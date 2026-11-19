@@ -185,7 +185,7 @@ class TestManagementServiceTest {
         assertThrows(TestManagementConflictException.class,()->service.cancelAssignment(actor,project,next,UUID.randomUUID(),"再次取消"));
         assertThrows(TestManagementConflictException.class,()->service.executeAssignment(new TrustedRequestContext(replacement,tenant,"r"),project,next,UUID.randomUUID(),"PASS",""));
         var history=service.assignmentTransitions(actor,project,caseId,old); assertEquals(1,history.size()); assertEquals("人员调整",history.getFirst().reason()); assertEquals(next,history.getFirst().newAssignmentId());
-        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds); assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM test_assignment_transitions",Integer.class));
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds); assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM test_assignment_transitions WHERE assignment_id IN (?,?)",Integer.class,old.toString(),next.toString()));
         var contested=UUID.randomUUID(); service.assign(actor,project,caseId,contested,1,tester,null);
         var gate=new java.util.concurrent.CountDownLatch(1); var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
@@ -203,5 +203,41 @@ class TestManagementServiceTest {
             var recorded=jdbc.queryForObject("SELECT COUNT(*) FROM test_assignment_execution_links WHERE assignment_id=?",Integer.class,executing.toString());
             assertEquals(b.get() ? 1 : 0,recorded);
         } catch (Exception failure) { throw new AssertionError(failure); } finally { pool2.shutdownNow(); }
+    }
+    @Test void testPlanPinsCaseVersionsAndDispatchesAtomicallyToPersonalWork() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword()); TestManagementSchemaMigrator.migrate(ds);
+        var manager=new SubjectRef("issuer","plan-manager",true); var tester=new SubjectRef("issuer","plan-tester",true);
+        var tenant=new TenantId("plans"); var project=new ProjectRef(tenant,"p"); var actor=new TrustedRequestContext(manager,tenant,"m"); var testerContext=new TrustedRequestContext(tester,tenant,"t");
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard()); access.grant(manager,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES)); access.grant(tester,project,Set.of(ProjectAction.VIEW,ProjectAction.EXECUTE_TESTS));
+        var eligibility=new ProjectSubjectEligibilityPort() { public boolean canView(SubjectRef s,ProjectRef p) { return s.equals(tester) || s.subject().equals("plan-replacement"); } public boolean canPerform(SubjectRef s,ProjectRef p,ProjectAction a) { return s.equals(tester) || s.subject().equals("plan-replacement"); } };
+        var service=new TestManagementService(ds,access,(a,p,id,v)->{},eligibility);
+        var c1=UUID.randomUUID(); var c2=UUID.randomUUID(); service.create(actor,project,c1,"用例一","步骤","预期",null,null); service.create(actor,project,c2,"用例二","步骤","预期",null,null);
+        var id=UUID.randomUUID(); var plan=service.createPlan(actor,project,id,"回归测试"); assertEquals("DRAFT",plan.status()); assertEquals(plan,service.createPlan(actor,project,id,"回归测试"));
+        assertThrows(IllegalArgumentException.class,()->service.dispatchPlan(actor,project,id,UUID.randomUUID(),1,tester,null));
+        assertEquals(2,service.addPlanCase(actor,project,id,c1,1,1).version());
+        assertThrows(TestManagementConflictException.class,()->service.addPlanCase(actor,project,id,c2,1,1));
+        assertEquals(3,service.addPlanCase(actor,project,id,c2,1,2).version()); assertEquals(4,service.removePlanCase(actor,project,id,c2,3).version()); assertEquals(5,service.addPlanCase(actor,project,id,c2,1,4).version()); service.revise(actor,project,c1,1,"新版","新步骤","新预期",null,null);
+        assertThrows(TestManagementConflictException.class,()->service.dispatchPlan(actor,project,id,UUID.randomUUID(),4,tester,null));
+        assertTrue(service.myAssignments(testerContext,project).isEmpty());
+        var request=UUID.randomUUID(); var dispatched=service.dispatchPlan(actor,project,id,request,5,tester,java.time.LocalDate.parse("2026-11-25"));
+        assertEquals("ACTIVE",dispatched.status()); assertEquals(dispatched,service.dispatchPlan(actor,project,id,request,5,tester,java.time.LocalDate.parse("2026-11-25")));
+        assertEquals(2,service.myAssignments(testerContext,project).size()); assertTrue(service.myAssignments(testerContext,project).stream().allMatch(a->a.caseVersion()==1));
+        assertEquals(2,service.planAssignments(actor,project,id).size());
+        assertThrows(ProjectAccessDeniedException.class,()->service.planAssignments(testerContext,project,id));
+        var original=service.myAssignments(testerContext,project).getFirst();
+        var replacement=new SubjectRef("issuer","plan-replacement",true); access.grant(replacement,project,Set.of(ProjectAction.VIEW,ProjectAction.EXECUTE_TESTS));
+        var newId=UUID.randomUUID(); service.reassign(actor,project,original.id(),UUID.randomUUID(),newId,replacement,"人员变动");
+        assertEquals(3,service.planAssignments(actor,project,id).size()); assertTrue(service.planAssignments(actor,project,id).stream().anyMatch(a->a.id().equals(newId)));
+
+        assertThrows(TestManagementConflictException.class,()->service.addPlanCase(actor,project,id,c1,2,5));
+        assertThrows(TestManagementConflictException.class,()->service.dispatchPlan(actor,project,id,request,5,tester,null));
+        assertThrows(ProjectAccessDeniedException.class,()->service.listPlans(actor,new ProjectRef(tenant,"other")));
+        var retryPlan=UUID.randomUUID(); service.createPlan(actor,project,retryPlan,"回滚测试"); service.addPlanCase(actor,project,retryPlan,c1,1,1); service.addPlanCase(actor,project,retryPlan,c2,1,2);
+        var collisionRequest=UUID.randomUUID(); var collisionCase=c1.toString().compareTo(c2.toString())>0 ? c1 : c2;
+        var collisionId=UUID.nameUUIDFromBytes(("test-plan:"+collisionRequest+":"+collisionCase).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        service.assign(actor,project,collisionCase,collisionId,1,tester,null);
+        assertThrows(TestManagementConflictException.class,()->service.dispatchPlan(actor,project,retryPlan,collisionRequest,3,tester,null));
+        assertEquals("DRAFT",service.plan(actor,project,retryPlan).status()); assertTrue(service.planAssignments(actor,project,retryPlan).isEmpty());
+
     }
 }

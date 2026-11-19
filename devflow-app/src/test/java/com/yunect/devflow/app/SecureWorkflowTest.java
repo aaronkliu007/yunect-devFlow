@@ -598,6 +598,12 @@ class SecureWorkflowTest {
                     mvc.perform(get(testCases + "/" + testId).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(1));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/test-cases/" + testId).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/test-cases/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+                    String planId=UUID.randomUUID().toString();
+                    String planBody="{\"id\":\""+planId+"\",\"title\":\"登录回归\"}";
+                    mvc.perform(post(testCases+"/plans").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(planBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(testCases+"/plans").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(planBody)).andExpect(status().isOk());
+                    mvc.perform(post(testCases+"/plans/"+planId+"/cases").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"caseId\":\""+testId+"\",\"caseVersion\":1,\"expectedVersion\":1}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+                    mvc.perform(get(testCases+"/plans/"+planId+"/cases").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].caseId").value(testId));
                     String testRun = testCases + "/" + testId + "/executions";
                     String testRunBody = "{\"id\":\"" + UUID.randomUUID() + "\",\"caseVersion\":1,\"result\":\"PASS\",\"notes\":\"实际验证通过\"}";
                     mvc.perform(post(testRun).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(testRunBody)).andExpect(status().isForbidden());
@@ -645,6 +651,12 @@ class SecureWorkflowTest {
                     mvc.perform(get(testCases + "/" + testId + "/assignments/" + handoverOld + "/transitions").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     String cancelBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"reason\":\"计划变化\"}";
                     mvc.perform(post(testCases + "/assignments/" + handoverNew + "/cancel").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(cancelBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("CANCELLED"));
+                    String planDispatch="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedVersion\":2,\"assigneeIssuer\":\""+ISSUER+"\",\"assigneeSubject\":\"bob\"}";
+                    mvc.perform(post(testCases+"/plans/"+planId+"/dispatch").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(planDispatch)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("ACTIVE"));
+                    mvc.perform(post(testCases+"/plans/"+planId+"/dispatch").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(planDispatch)).andExpect(status().isOk());
+                    mvc.perform(get(testCases+"/plans/"+planId+"/assignments/page").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
+                    mvc.perform(get(testCases+"/plans/"+planId+"/assignments/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(get("/api/v1/my/test-assignments").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
                     String revokedAssignment = UUID.randomUUID().toString();
                     mvc.perform(post(testCases + "/" + testId + "/assignments").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(assignmentBody.replace(assignmentId, revokedAssignment))).andExpect(status().isOk());
                     jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?", tenant.value(), "p", ISSUER, "bob", "EXECUTE_TESTS");

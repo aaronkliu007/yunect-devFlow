@@ -288,3 +288,10 @@ it('retains only the user draft when access is revoked while fetching a conflict
   expect(screen.queryByText('登录校验')).not.toBeInTheDocument()
   expect(screen.queryByText('输入错误密码')).not.toBeInTheDocument()
 })
+
+it('opens test plans within project testing without leaving the product workflow', async()=>{
+ const mock=vi.fn().mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok({items:[],nextCursor:null}));vi.stubGlobal('fetch',mock)
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+ await waitFor(()=>expect(screen.getByRole('button',{name:'测试计划'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'测试计划'}))
+ expect(await screen.findByRole('button',{name:'新建测试计划'})).toBeVisible();expect(String(mock.mock.calls[1]![0])).toContain('/test-cases/plans/page')
+})

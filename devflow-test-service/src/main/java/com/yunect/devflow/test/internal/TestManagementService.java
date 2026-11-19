@@ -155,6 +155,69 @@ public final class TestManagementService implements TestAssignmentQueryPort {
         if (!value.assigneeIssuer().equals(actor.subject().issuer()) || !value.assigneeSubject().equals(actor.subject().subject()) || !value.status().equals("PENDING")) throw new ProjectAccessDeniedException("assignment unavailable");
         return value;
     }
+    private TestPlan planUnchecked(ProjectRef project, UUID id, boolean lock) {
+        return jdbc.query("SELECT title,status,version FROM test_plans WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?"+(lock ? " FOR UPDATE" : ""), (rs,n)->new TestPlan(id,rs.getString(1),rs.getString(2),rs.getLong(3)),id.toString(),project.tenantId().value(),project.localId()).stream().findFirst().orElseThrow(TestManagementConflictException::new);
+    }
+    public TestPlan createPlan(TrustedRequestContext actor, ProjectRef project, UUID id, String title) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); if (id==null || title==null || title.isBlank() || title.length()>255) throw new IllegalArgumentException("invalid plan");
+        String name=title.trim();
+        try { jdbc.update("INSERT INTO test_plans VALUES (?,?,?,?,'DRAFT',1,?,?)",id.toString(),project.tenantId().value(),project.localId(),name,actor.subject().issuer(),actor.subject().subject()); }
+        catch (DuplicateKeyException duplicate) {
+            var owner=jdbc.query("SELECT creator_issuer,creator_subject FROM test_plans WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?",(rs,n)->actor.subject().issuer().equals(rs.getString(1)) && actor.subject().subject().equals(rs.getString(2)),id.toString(),project.tenantId().value(),project.localId());
+            if (owner.size()!=1 || !owner.getFirst() || !planUnchecked(project,id,false).title().equals(name)) throw new TestManagementConflictException();
+        }
+        return planUnchecked(project,id,false);
+    }
+    public TestPlanPage plans(TrustedRequestContext actor, ProjectRef project, UUID after, int limit) {
+        authorize(actor,project,ProjectAction.VIEW); if(limit<1 || limit>100) throw new IllegalArgumentException("invalid page size");
+        var rows=jdbc.query("SELECT id,title,status,version FROM test_plans WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND (? IS NULL OR id>?) ORDER BY id LIMIT ?",(rs,n)->new TestPlan(UUID.fromString(rs.getString(1)),rs.getString(2),rs.getString(3),rs.getLong(4)),project.tenantId().value(),project.localId(),after==null?null:after.toString(),after==null?null:after.toString(),limit+1);
+        boolean more=rows.size()>limit; var selected=more ? rows.subList(0,limit) : rows; return new TestPlanPage(selected,more ? selected.getLast().id() : null);
+    }
+    public List<TestPlan> listPlans(TrustedRequestContext actor, ProjectRef project) { return plans(actor,project,null,100).items(); }
+    public TestPlan plan(TrustedRequestContext actor, ProjectRef project, UUID id) { authorize(actor,project,ProjectAction.VIEW); return planUnchecked(project,id,false); }
+    public List<TestPlanItem> planCases(TrustedRequestContext actor, ProjectRef project, UUID id) {
+        authorize(actor,project,ProjectAction.VIEW); planUnchecked(project,id,false);
+        return jdbc.query("SELECT i.case_id,i.case_version,v.title FROM test_plan_cases i JOIN test_case_versions v ON v.case_id=i.case_id AND v.version=i.case_version WHERE i.plan_id=? ORDER BY i.case_id",(rs,n)->new TestPlanItem(UUID.fromString(rs.getString(1)),rs.getLong(2),rs.getString(3)),id.toString());
+    }
+    public List<TestAssignment> planAssignments(TrustedRequestContext actor, ProjectRef project, UUID id) { return planAssignmentsPage(actor,project,id,null,100).items(); }
+    public TestAssignmentPage planAssignmentsPage(TrustedRequestContext actor, ProjectRef project, UUID id, UUID after, int limit) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); planUnchecked(project,id,false); if(limit<1 || limit>100) throw new IllegalArgumentException("invalid page size");
+        var rows=jdbc.query("SELECT a.id,a.case_id,a.case_version,v.title,a.assignee_issuer,a.assignee_subject,a.due_date,a.status,a.execution_id,e.result FROM test_plan_assignment_links l JOIN test_assignments a ON a.id=l.assignment_id JOIN test_case_versions v ON v.case_id=a.case_id AND v.version=a.case_version LEFT JOIN test_executions e ON e.id=a.execution_id WHERE l.plan_id=? AND (? IS NULL OR a.id>?) ORDER BY a.id LIMIT ?",(rs,n)->new TestAssignment(UUID.fromString(rs.getString(1)),UUID.fromString(rs.getString(2)),rs.getLong(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getObject(7,LocalDate.class),rs.getString(8),rs.getString(9)==null ? null : UUID.fromString(rs.getString(9)),rs.getString(10)),id.toString(),after==null?null:after.toString(),after==null?null:after.toString(),limit+1);
+        boolean more=rows.size()>limit; var selected=more ? rows.subList(0,limit) : rows; return new TestAssignmentPage(selected,more ? selected.getLast().id() : null);
+    }
+    public TestPlan addPlanCase(TrustedRequestContext actor, ProjectRef project, UUID id, UUID caseId, long caseVersion, long expectedVersion) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); if(id==null || caseId==null || caseVersion<1 || expectedVersion<1) throw new IllegalArgumentException("invalid plan case");
+        try { return tx.execute(status->{
+            authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); var plan=planUnchecked(project,id,true);
+            if (!plan.status().equals("DRAFT") || plan.version()!=expectedVersion) throw new TestManagementConflictException();
+            getUnchecked(project,caseId,caseVersion);
+            if (jdbc.queryForObject("SELECT COUNT(*) FROM test_plan_cases WHERE plan_id=?",Integer.class,id.toString())>=100) throw new IllegalArgumentException("plan case limit exceeded");
+            jdbc.update("INSERT INTO test_plan_cases VALUES (?,?,?)",id.toString(),caseId.toString(),caseVersion);
+            jdbc.update("UPDATE test_plans SET version=version+1 WHERE id=?",id.toString()); return planUnchecked(project,id,false);
+        }); } catch (DuplicateKeyException duplicate) { throw new TestManagementConflictException(); }
+    }
+    public TestPlan removePlanCase(TrustedRequestContext actor, ProjectRef project, UUID id, UUID caseId, long expectedVersion) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); if(id==null || caseId==null || expectedVersion<1) throw new IllegalArgumentException("invalid plan case");
+        return tx.execute(status->{ authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); var plan=planUnchecked(project,id,true); if(!plan.status().equals("DRAFT") || plan.version()!=expectedVersion) throw new TestManagementConflictException();
+            if(jdbc.update("DELETE FROM test_plan_cases WHERE plan_id=? AND case_id=?",id.toString(),caseId.toString())!=1) throw new TestManagementConflictException();
+            jdbc.update("UPDATE test_plans SET version=version+1 WHERE id=?",id.toString()); return planUnchecked(project,id,false); });
+    }
+    public TestPlan dispatchPlan(TrustedRequestContext actor, ProjectRef project, UUID id, UUID requestId, long expectedVersion, SubjectRef target, LocalDate dueDate) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); if(id==null || requestId==null || expectedVersion<1 || target==null || !target.active()) throw new IllegalArgumentException("invalid dispatch");
+        try { return tx.execute(status->{
+            authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); var plan=planUnchecked(project,id,true);
+            var previous=jdbc.query("SELECT request_id,assignee_issuer,assignee_subject,due_date,actor_issuer,actor_subject,expected_version FROM test_plan_dispatches WHERE plan_id=? FOR UPDATE",(rs,n)->new Object[]{rs.getString(1),rs.getString(2),rs.getString(3),rs.getObject(4,LocalDate.class),rs.getString(5),rs.getString(6),rs.getLong(7)},id.toString());
+            if(!previous.isEmpty()) { var row=previous.getFirst(); if(!Objects.equals(row[6],expectedVersion) || !row[0].equals(requestId.toString()) || !row[1].equals(target.issuer()) || !row[2].equals(target.subject()) || !Objects.equals(row[3],dueDate) || !row[4].equals(actor.subject().issuer()) || !row[5].equals(actor.subject().subject())) throw new TestManagementConflictException(); return plan; }
+            if(!plan.status().equals("DRAFT") || plan.version()!=expectedVersion) throw new TestManagementConflictException();
+            if(!eligibility.canPerform(target,project,ProjectAction.EXECUTE_TESTS)) throw new IllegalArgumentException("invalid assignee");
+            var cases=planCases(actor,project,id); if(cases.isEmpty()) throw new IllegalArgumentException("empty plan");
+            for(var item:cases) { var assignmentId=UUID.nameUUIDFromBytes(("test-plan:"+requestId+":"+item.caseId()).getBytes(StandardCharsets.UTF_8));
+                jdbc.update("INSERT INTO test_assignments VALUES (?,?,?,?,?,?,?,?,?,NULL,UTC_TIMESTAMP(6))",assignmentId.toString(),item.caseId().toString(),item.caseVersion(),target.issuer(),target.subject(),actor.subject().issuer(),actor.subject().subject(),dueDate,"PENDING");
+                jdbc.update("INSERT INTO test_plan_assignment_links VALUES (?,?)",id.toString(),assignmentId.toString()); }
+            jdbc.update("INSERT INTO test_plan_dispatches VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",requestId.toString(),id.toString(),expectedVersion,target.issuer(),target.subject(),dueDate,actor.subject().issuer(),actor.subject().subject());
+            jdbc.update("UPDATE test_plans SET status='ACTIVE',version=version+1 WHERE id=?",id.toString()); return planUnchecked(project,id,false);
+        }); } catch(DuplicateKeyException duplicate) { throw new TestManagementConflictException(); }
+    }
     public List<TestAssignmentTransition> assignmentTransitions(TrustedRequestContext actor, ProjectRef project, UUID caseId, UUID assignmentId) {
         authorize(actor,project,ProjectAction.MANAGE_TEST_CASES);
         return jdbc.query("SELECT t.request_id,t.action,t.new_assignment_id,t.actor_issuer,t.actor_subject,t.reason,t.created_at FROM test_assignment_transitions t JOIN test_assignments a ON a.id=t.assignment_id JOIN test_case_heads h ON h.id=a.case_id WHERE a.id=? AND a.case_id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY t.created_at,t.request_id",(rs,n) -> new TestAssignmentTransition(UUID.fromString(rs.getString(1)),assignmentId,rs.getString(2),rs.getString(3)==null ? null : UUID.fromString(rs.getString(3)),rs.getString(4),rs.getString(5),rs.getString(6),rs.getTimestamp(7).toLocalDateTime()),assignmentId.toString(),caseId.toString(),project.tenantId().value(),project.localId());
@@ -185,6 +248,7 @@ public final class TestManagementService implements TestAssignmentQueryPort {
             if (target!=null) {
                 if ((current.assigneeIssuer().equals(target.issuer()) && current.assigneeSubject().equals(target.subject())) || !eligibility.canPerform(target,project,ProjectAction.EXECUTE_TESTS)) throw new IllegalArgumentException("invalid assignee");
                 jdbc.update("INSERT INTO test_assignments VALUES (?,?,?,?,?,?,?,?,?,NULL,UTC_TIMESTAMP(6))",newId.toString(),current.caseId().toString(),current.caseVersion(),target.issuer(),target.subject(),actor.subject().issuer(),actor.subject().subject(),current.dueDate(),"PENDING");
+                jdbc.update("INSERT INTO test_plan_assignment_links (plan_id,assignment_id) SELECT plan_id,? FROM test_plan_assignment_links WHERE assignment_id=?",newId.toString(),assignmentId.toString());
             }
             jdbc.update("UPDATE test_assignments SET status='CANCELLED' WHERE id=?",assignmentId.toString());
             jdbc.update("INSERT INTO test_assignment_transitions VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",requestId.toString(),assignmentId.toString(),action,newId==null ? null : newId.toString(),actor.subject().issuer(),actor.subject().subject(),normalized);

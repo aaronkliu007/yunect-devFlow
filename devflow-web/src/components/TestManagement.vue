@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import type { ProjectSelection } from '../types'
 import type { TestAssignment } from '../testAssignments'
+import TestPlans from './TestPlans.vue'
 
 type Case = { id: string; version: number; title: string; steps: string; expected: string; requirementId: string | null; requirementVersion: number | null }
 type Requirement = { id: string; version: number; title: string }
@@ -10,6 +11,8 @@ type Run = { id: string; caseVersion: number; result: string; notes: string; act
 type RunRequest = { id: string; caseVersion: number; result: string; notes: string }
 const props = defineProps<{ accessToken: string; selection: ProjectSelection | null; active?: boolean; requirementEnabled?: boolean }>()
 const emit = defineEmits<{ 'session-expired': []; 'login-requested': []; 'assignments-changed': [] }>()
+const selectedView=ref<'cases'|'plans'>('cases'); const planView=ref<{canSwitchProject:()=>boolean}|null>(null)
+const canLeavePlan=()=>!planView.value || planView.value.canSwitchProject()
 const items = ref<Case[] | null>(null); const details = ref<Case | null>(null); const runs = ref<Run[] | null>(null); const selected = ref<Case | null>(null)
 const editConflict=ref(false); const latestCase=ref<Case | null>(null);
 const editing = ref<Case | null>(null); const creating = ref(false); const title = ref(''); const steps = ref(''); const expected = ref(''); const requirementId = ref(''); const requirementVersion = ref('')
@@ -27,7 +30,7 @@ const path = computed(() => `/api/v1/tenants/${encodeURIComponent(props.selectio
 const canManage = computed(() => !!props.selection?.permissions?.includes('MANAGE_TEST_CASES'))
 const canExecute = computed(() => !!props.selection?.permissions?.includes('EXECUTE_TESTS'))
 const dirty = computed(() => creating.value || !!editing.value || !!executing.value || !!pendingRun.value || !!createId.value || !!assigning.value || !!pendingAssignment.value || !!handover.value || !!pendingTransition.value)
-defineExpose({ canSwitchProject: () => !busy.value && !dirty.value && !recovered.value, openAssignment })
+defineExpose({ canSwitchProject: () => !busy.value && !dirty.value && !recovered.value && canLeavePlan(), openAssignment })
 function reset(): void { editConflict.value=false; latestCase.value=null; handover.value=null; transitionReason.value=''; pendingTransition.value=null; transitionRows.value=null; transitionRowId.value=''; runCursor.value=null; assignmentCursor.value=null; caseCursor.value=null; requirementCursor.value=null; requirementQuery.value=''; appliedRequirementQuery.value=''; automaticAttempt = ''; assigning.value=null; members.value=null; assignee.value=null; dueDate.value=''; pendingAssignment.value=null; assignmentId.value=null; assignmentRows.value=null; assignmentCase.value=null; requirementChoices.value = null; requirementTitle.value = ''; items.value = null; details.value = null; runs.value = null; selected.value = null; editing.value = null; creating.value = false; executing.value = null; pendingRun.value = null; createId.value = null; title.value = ''; steps.value = ''; expected.value = ''; requirementId.value = ''; requirementVersion.value = ''; notes.value = ''; error.value = ''; notice.value = ''; recovered.value = ''; reauthenticationRequired.value = false }
 function draftSnapshot(): string {
   const draft = handover.value ? { assignmentId: handover.value.row.id, mode: handover.value.mode, reason: transitionReason.value, assignee: assignee.value, pending: pendingTransition.value } : assigning.value ? { caseId: assigning.value.id, assignee: assignee.value, dueDate: dueDate.value, pending: pendingAssignment.value } : creating.value ? { title: title.value, steps: steps.value, expected: expected.value, requirementId: requirementId.value, requirementVersion: requirementVersion.value, createId: createId.value } : editing.value ? { caseId: editing.value.id, title: title.value !== editing.value.title ? title.value : undefined, steps: steps.value !== editing.value.steps ? steps.value : undefined, expected: expected.value !== editing.value.expected ? expected.value : undefined, requirementId: requirementId.value !== (editing.value.requirementId ?? '') ? requirementId.value : undefined, requirementVersion: requirementVersion.value !== String(editing.value.requirementVersion ?? '') ? requirementVersion.value : undefined } : { caseId: executing.value?.id, execution: pendingRun.value ?? { result: result.value, notes: notes.value } }
@@ -162,7 +165,8 @@ async function showTransition(row: TestAssignment): Promise<void> {
   catch (cause) { if (props.accessToken===token && path.value===url) fail(cause) } finally { busy.value=false }
 }
 async function openAssignment(id: string): Promise<boolean> {
-  if (busy.value || dirty.value || !canExecute.value || !props.accessToken || !props.selection) return false
+  if (busy.value || dirty.value || !canLeavePlan() || !canExecute.value || !props.accessToken || !props.selection) return false
+  selectedView.value='cases'
   const token=props.accessToken; const url=path.value; busy.value=true; error.value=''
   try {
     const assignment=await workflowRequest<TestAssignment>(token,`${url}/assignments/mine/${encodeURIComponent(id)}`); if (!assignment) throw new Error('测试待办已完成或不可访问，请刷新工作台。')
@@ -185,6 +189,9 @@ async function saveRun(): Promise<void> {
 </script>
 <template>
   <section class="content-panel" aria-label="测试用例">
+    <nav class="workspace-tabs" aria-label="测试管理视图"><button class="button button-secondary" :aria-current="selectedView === 'cases' ? 'page' : undefined" :disabled="busy || dirty || !canLeavePlan()" @click="selectedView='cases'">测试用例</button><button class="button button-secondary" :aria-current="selectedView === 'plans' ? 'page' : undefined" :disabled="busy || dirty || !canLeavePlan()" @click="selectedView='plans'">测试计划</button></nav>
+    <TestPlans v-if="selectedView === 'plans'" ref="planView" :access-token="accessToken" :selection="selection" :active="!!active" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @assignments-changed="emit('assignments-changed')" />
+    <div v-show="selectedView === 'cases'">
     <div class="work-item-toolbar"><button class="button button-secondary" :disabled="busy || dirty" @click="load">刷新列表</button><button v-if="canManage" class="button button-primary" :disabled="busy || dirty" @click="edit()">新建用例</button></div>
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
     <div v-if="recovered" class="workspace-form"><label>未保存内容<textarea :value="recovered" aria-label="未保存测试草稿" readonly rows="5" /></label><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('login-requested')">重新登录</button><button v-else class="button button-secondary" type="button" @click="recovered = ''">清除本地草稿</button></div>
@@ -208,5 +215,6 @@ async function saveRun(): Promise<void> {
     <div v-if="details" class="workspace-history" aria-label="用例详情"><div class="section-heading"><strong>{{ details.title }} · 第 {{ details.version }} 版</strong><button class="button button-secondary" :disabled="busy || dirty" @click="details = null">关闭详情</button></div><p>测试步骤</p><p class="requirement-detail-description">{{ details.steps }}</p><p>预期结果</p><p class="requirement-detail-description">{{ details.expected }}</p><p v-if="details.requirementId" class="requirement-detail-description">关联需求：{{ details.requirementId }} · 第 {{ details.requirementVersion }} 版</p></div>
     <div v-if="assignmentRows && assignmentCase" class="workspace-history" aria-label="测试分派记录"><p>{{ assignmentCase.title }} · 分派记录</p><p v-if="!assignmentRows.length">暂无分派记录。</p><div v-for="row in assignmentRows" :key="row.id" class="requirement-detail-description"><span>{{ row.assigneeSubject }}（{{ row.assigneeIssuer }}） · 第 {{ row.caseVersion }} 版 · {{ row.status === 'CANCELLED' ? '已取消' : row.status === 'COMPLETED' ? `已完成 · ${{ PASS: '通过', FAIL: '失败', SKIPPED: '跳过' }[row.outcome ?? ''] ?? '结果未知'}` : row.outcome === 'BLOCKED' ? '待执行 · 阻塞' : '待执行' }} · 截止：{{ row.dueDate || '未设置' }}</span> <button v-if="row.status === 'PENDING'" class="button button-secondary" :disabled="busy || dirty" :aria-label="`取消 ${row.assigneeSubject} 的测试待办`" @click="beginTransition(row,'cancel')">取消待办</button> <button v-if="row.status === 'PENDING'" class="button button-secondary" :disabled="busy || dirty" :aria-label="`重新分派 ${row.assigneeSubject} 的测试待办`" @click="beginTransition(row,'reassign')">重新分派</button> <button v-if="row.status === 'CANCELLED'" class="button button-secondary" :disabled="busy || dirty" :aria-label="`查看 ${row.assigneeSubject} 的调整记录`" @click="showTransition(row)">调整记录</button><p v-if="transitionRowId === row.id && transitionRows && !transitionRows.length">暂无调整记录。</p><p v-for="entry in transitionRowId === row.id ? transitionRows : []" :key="entry.createdAt">{{ entry.action === 'REASSIGN' ? '重新分派' : '取消' }} · {{ entry.actorSubject }}（{{ entry.actorIssuer }}） · {{ entry.createdAt }} UTC · {{ entry.reason }}</p></div><button v-if="assignmentCursor" class="button button-secondary" :disabled="busy || dirty" @click="showAssignments(assignmentCase,true)">加载更多分派记录</button></div>
     <div v-if="runs && selected" class="workspace-history"><p>{{ selected.title }} · 执行记录</p><p v-if="!runs.length">暂无执行记录。</p><div v-for="run in runs" :key="run.id"><p>第 {{ run.caseVersion }} 版 · {{ ({ PASS:'通过', FAIL:'失败', BLOCKED:'阻塞', SKIPPED:'跳过' } as Record<string,string>)[run.result] ?? run.result }} · {{ run.actorSubject }} · {{ run.executedAt }} UTC</p><p class="requirement-detail-description">{{ run.notes || '无说明' }}</p><button class="button button-secondary" :disabled="busy || dirty" :aria-label="`查看执行用例第 ${run.caseVersion} 版`" @click="showRunVersion(selected, run.caseVersion)">查看执行用例</button></div><button v-if="runCursor" class="button button-secondary" :disabled="busy || dirty" @click="showRuns(selected,true)">加载更多执行记录</button></div>
+    </div>
   </section>
 </template>
