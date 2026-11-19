@@ -4,6 +4,49 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('edits defect reproduction and expected and actual results', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const defect = { id: { value: 'd1' }, title: '保存失败', status: 'TODO', type: 'DEFECT', version: 1 }
+  const fetchMock = vi.fn().mockResolvedValueOnce(respond([defect]))
+    .mockResolvedValueOnce(respond({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } }))
+    .mockResolvedValueOnce(respond({ ...defect, version: 2 }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 保存失败' }))
+  await fireEvent.update(await screen.findByLabelText('复现步骤'), '点击保存')
+  await fireEvent.update(screen.getByLabelText('期望结果'), '保存成功')
+  await fireEvent.update(screen.getByLabelText('实际结果'), '页面无响应')
+  await fireEvent.click(screen.getByRole('button', { name: '保存详情' }))
+  await waitFor(() => expect(screen.getByText('详情已保存')).toBeVisible())
+  expect(JSON.parse(fetchMock.mock.calls[2]?.[1].body as string)).toMatchObject({ expectedVersion: 1, reproduction: '点击保存', expected: '保存成功', actual: '页面无响应' })
+})
+
+it('keeps unsaved defect details after a concurrent update', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([{ id: { value: 'd1' }, title: '缺陷', status: 'TODO', type: 'DEFECT', version: 1 }]))
+    .mockResolvedValueOnce(respond({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } }))
+    .mockResolvedValueOnce({ ok: false, status: 409 }))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 缺陷' }))
+  await fireEvent.update(await screen.findByLabelText('复现步骤'), '未保存的步骤')
+  await fireEvent.click(screen.getByRole('button', { name: '保存详情' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('工作项已被修改')
+  expect(screen.getByLabelText('复现步骤')).toHaveValue('未保存的步骤')
+})
+
+it('shows defect details read-only to a guest without update permission', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([{ id: { value: 'd1' }, title: '缺陷', status: 'TODO', type: 'DEFECT', version: 1 }]))
+    .mockResolvedValueOnce(respond({ version: 1, details: { description: '说明', reproduction: '步骤', expected: '成功', actual: '失败' } })))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW'] } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 缺陷' }))
+  expect(await screen.findByLabelText('复现步骤')).toBeDisabled()
+  expect(screen.queryByRole('button', { name: '保存详情' })).not.toBeInTheDocument()
+})
+
 it('creates a defect and filters the currently loaded work items by type', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const fetchMock = vi.fn().mockResolvedValueOnce(respond({ id: { value: 'i1' }, title: '保存失败', type: 'DEFECT', status: 'TODO', version: 1 }))

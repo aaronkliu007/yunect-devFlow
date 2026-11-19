@@ -333,6 +333,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .work-item-main strong { min-width: 0; overflow-wrap: anywhere; }
 .work-item-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .work-item-events { margin-top: 10px; padding: 10px; background: #fff; border-radius: 6px; overflow-wrap: anywhere; }
+.work-item-events p { white-space: pre-wrap; }
 .project-create, .project-members { margin-top: 14px; }
 .project-members { border-top: 1px solid #dbe4ef; padding-top: 14px; }
 .project-members > p { color: #61728a; }

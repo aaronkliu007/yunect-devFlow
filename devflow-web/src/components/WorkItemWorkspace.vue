@@ -13,6 +13,9 @@ type AssignmentEvent = { version: number; oldSubject: string | null; newSubject:
 type RequirementChoice = { id: string; version: number; title: string }
 type RequirementLink = { requirementId: string; requirementVersion: number; title?: string }
 type LinkEvent = { version: number; oldRequirementId: string | null; oldRequirementVersion: number | null; newRequirementId: string | null; newRequirementVersion: number | null; actorSubject: string; occurredAt: string }
+type Details = { description: string; reproduction: string; expected: string; actual: string }
+type DetailView = { version: number; details: Details }
+type DetailEvent = { version: number; previous: Details; current: Details; actorSubject: string; occurredAt: string }
 const tenant = ref('')
 const project = ref('')
 const title = ref('')
@@ -28,6 +31,9 @@ const assigningId = ref<string | null>(null); const assigneeIssuer = ref(''); co
 const assignmentHistoryId = ref<string | null>(null); const assignmentEvents = ref<AssignmentEvent[]>([])
 const linkingId = ref<string | null>(null); const requirementChoices = ref<RequirementChoice[]>([]); const chosenRequirement = ref('')
 const links = ref<Record<string, RequirementLink | null>>({}); const linkHistoryId = ref<string | null>(null); const linkEvents = ref<LinkEvent[]>([])
+const detailsId = ref<string | null>(null); const detailVersion = ref(0); const originalDetails = ref<Details | null>(null); const editDetails = ref<Details | null>(null)
+const detailHistoryId = ref<string | null>(null); const detailEvents = ref<DetailEvent[]>([])
+const detailsDirty = computed(() => !!editDetails.value && !!originalDetails.value && JSON.stringify(editDetails.value) !== JSON.stringify(originalDetails.value))
 const statusLabel = (status: Status): string => ({ TODO: '待处理', IN_PROGRESS: '进行中', DONE: '已完成' }[status] ?? '未知')
 const actionLabel = (status: Status): string => ({ TODO: '开始处理', IN_PROGRESS: '完成', DONE: '重新打开' }[status] ?? '状态不可用')
 const nextStatus = (status: Status): Status => status === 'IN_PROGRESS' ? 'DONE' : 'IN_PROGRESS'
@@ -36,17 +42,17 @@ const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && 
 const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
 const filteredItems = computed(() => items.value?.filter(item => typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value) ?? [])
-defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value })
-watch([tenant, project], () => { items.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null })
+defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !detailsDirty.value })
+watch([tenant, project], () => { items.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null })
 watch(() => props.selection, value => {
   if (!value) return
-  if (requestId.value || title.value.trim() || assigningId.value || linkingId.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
+  if (requestId.value || title.value.trim() || assigningId.value || linkingId.value || detailsDirty.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
   tenant.value = value.tenant; project.value = value.project; notice.value = `已选择项目：${value.name}`
 }, { immediate: true })
 
 function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && cause.status === 401) { emit('session-expired'); return }
-  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; historyId.value = null; events.value = []; assigningId.value = null; assignmentHistoryId.value = null; assignmentEvents.value = []; linkingId.value = null; links.value = {}; linkHistoryId.value = null }
+  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; historyId.value = null; events.value = []; assigningId.value = null; assignmentHistoryId.value = null; assignmentEvents.value = []; linkingId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null }
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
 async function refresh(): Promise<void> {
@@ -57,7 +63,7 @@ async function refresh(): Promise<void> {
   finally { busy.value = false }
 }
 async function create(): Promise<void> {
-  if (!canQuery.value || !canCreate.value || !title.value.trim()) return
+  if (!canQuery.value || !canCreate.value || !title.value.trim() || assigningId.value || linkingId.value || detailsDirty.value) return
   busy.value = true; error.value = ''; notice.value = ''
   requestId.value ??= crypto.randomUUID()
   try {
@@ -170,6 +176,34 @@ async function showLinkHistory(item: Item): Promise<void> {
   try { linkEvents.value = await workflowRequest<LinkEvent[]>(props.accessToken, `${linkPath(item)}/history`); linkHistoryId.value = item.id.value }
   catch (cause) { failed(cause) } finally { busy.value = false }
 }
+async function openDetails(item: Item): Promise<void> {
+  if (!canQuery.value || requestId.value || assigningId.value || linkingId.value) return
+  if (detailsDirty.value) { error.value = '请先保存或放弃当前详情修改。'; return }
+  if (detailsId.value === item.id.value) { detailsId.value = null; editDetails.value = null; originalDetails.value = null; return }
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const result = await workflowRequest<DetailView>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/details`)
+    detailsId.value = item.id.value; detailVersion.value = result.version; originalDetails.value = { ...result.details }; editDetails.value = { ...result.details }; detailHistoryId.value = null
+  } catch (cause) { failed(cause) } finally { busy.value = false }
+}
+async function saveDetails(item: Item): Promise<void> {
+  if (!canQuery.value || !canUpdate.value || detailsId.value !== item.id.value || !editDetails.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const updated = await workflowRequest<Item>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/details`, 'PUT', { expectedVersion: detailVersion.value, ...editDetails.value })
+    items.value = items.value?.map(value => value.id.value === updated.id.value ? updated : value) ?? []
+    detailVersion.value = updated.version; originalDetails.value = { ...editDetails.value }; detailHistoryId.value = null; notice.value = '详情已保存'
+  } catch (cause) {
+    if (cause instanceof WorkflowError && cause.status === 409) error.value = '工作项已被修改，请保留当前内容并核对最新版本。'
+    else failed(cause)
+  } finally { busy.value = false }
+}
+async function showDetailHistory(item: Item): Promise<void> {
+  if (!canQuery.value || requestId.value || detailsDirty.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try { detailEvents.value = await workflowRequest<DetailEvent[]>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/details/history`); detailHistoryId.value = item.id.value }
+  catch (cause) { failed(cause) } finally { busy.value = false }
+}
 </script>
 
 <template>
@@ -177,14 +211,14 @@ async function showLinkHistory(item: Item): Promise<void> {
     <div class="section-heading"><div><p class="panel-kicker">项目协作</p><h3 id="work-items-title">工作项</h3><p>创建和查看当前项目的工作项。</p></div></div>
     <form class="workspace-form" @submit.prevent="create">
       <div class="workspace-row">
-        <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId" required /></label>
-        <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId" required /></label>
+        <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || detailsDirty" required /></label>
+        <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || detailsDirty" required /></label>
       </div>
       <label v-if="canCreate">工作项类型<select v-model="itemType" aria-label="工作项类型" :disabled="busy || !!requestId"><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
       <label v-if="canCreate">工作项标题<input v-model="title" aria-label="工作项标题" :disabled="busy || !!requestId" maxlength="255" required /></label>
       <div class="review-actions">
-        <button v-if="canCreate" class="button button-primary" type="submit" :disabled="!canQuery || !title.trim()">{{ busy ? '处理中…' : requestId ? '重试创建' : '创建工作项' }}</button>
-        <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId" @click="refresh">查看工作项</button>
+        <button v-if="canCreate" class="button button-primary" type="submit" :disabled="!canQuery || !title.trim() || !!assigningId || !!linkingId || detailsDirty">{{ busy ? '处理中…' : requestId ? '重试创建' : '创建工作项' }}</button>
+        <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty" @click="refresh">查看工作项</button>
       </div>
       <p v-if="requestId && error" class="workspace-meta">请求结果尚未确认，请重试以核对，避免重复创建。</p>
     </form>
@@ -192,19 +226,26 @@ async function showLinkHistory(item: Item): Promise<void> {
     <p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
     <div v-if="items" class="workspace-history" aria-label="工作项列表">
       <p>最近 100 条工作项</p>
-      <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!assigningId || !!linkingId"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
+      <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!assigningId || !!linkingId || detailsDirty"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
       <p v-if="!items.length">当前项目暂无工作项。</p><p v-else-if="!filteredItems.length">已加载的工作项中没有匹配类型。</p>
       <ul v-else><li v-for="item in filteredItems" :key="item.id.value" class="work-item-row">
         <div class="work-item-main"><strong>{{ item.title }}</strong><span class="count-chip">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><span class="count-chip">{{ statusLabel(item.status) }}</span><span :title="item.assigneeIssuer ?? ''">负责人：{{ item.assigneeSubject ?? '未分派' }}</span></div>
         <div class="work-item-buttons">
-          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
-          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId" :aria-label="`分派负责人 ${item.title}`" @click="editAssignee(item)">分派负责人</button>
-          <button v-if="requirementLinksEnabled && canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId" :aria-label="`关联需求 ${item.title}`" @click="editLink(item)">关联需求</button>
+          <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId" :aria-label="`查看详情 ${item.title}`" @click="openDetails(item)">{{ detailsId === item.id.value ? '收起详情' : '查看详情' }}</button>
+          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken || detailsDirty" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
+          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || detailsDirty" :aria-label="`分派负责人 ${item.title}`" @click="editAssignee(item)">分派负责人</button>
+          <button v-if="requirementLinksEnabled && canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || detailsDirty" :aria-label="`关联需求 ${item.title}`" @click="editLink(item)">关联需求</button>
           <button v-if="requirementLinksEnabled" class="button button-secondary" type="button" :disabled="busy || !!linkingId || !!assigningId" :aria-label="`查看关联 ${item.title}`" @click="showLink(item)">查看关联</button>
           <button v-if="requirementLinksEnabled" class="button button-secondary" type="button" :disabled="busy || !!linkingId || !!assigningId" :aria-label="`查看关联记录 ${item.title}`" @click="showLinkHistory(item)">关联记录</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`查看记录 ${item.title}`" @click="showHistory(item)">{{ historyId === item.id.value ? '收起记录' : '查看记录' }}</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!assigningId" :aria-label="`查看分派记录 ${item.title}`" @click="showAssignmentHistory(item)">{{ assignmentHistoryId === item.id.value ? '收起分派记录' : '分派记录' }}</button>
         </div>
+        <div v-if="detailsId === item.id.value && editDetails" class="workspace-form">
+          <label>工作说明<textarea v-model="editDetails.description" aria-label="工作说明" :disabled="busy || !canUpdate" rows="3" /></label>
+          <template v-if="item.type === 'DEFECT'"><label>复现步骤<textarea v-model="editDetails.reproduction" aria-label="复现步骤" :disabled="busy || !canUpdate" rows="3" /></label><label>期望结果<textarea v-model="editDetails.expected" aria-label="期望结果" :disabled="busy || !canUpdate" rows="2" /></label><label>实际结果<textarea v-model="editDetails.actual" aria-label="实际结果" :disabled="busy || !canUpdate" rows="2" /></label></template>
+          <div class="review-actions"><button v-if="canUpdate" class="button button-primary" type="button" :disabled="busy || !detailsDirty" @click="saveDetails(item)">保存详情</button><button v-if="detailsDirty" class="button button-secondary" type="button" :disabled="busy" @click="editDetails = originalDetails ? { ...originalDetails } : null">放弃详情修改</button><button class="button button-secondary" type="button" :disabled="busy || detailsDirty" @click="showDetailHistory(item)">查看详情记录</button></div>
+        </div>
+        <div v-if="detailHistoryId === item.id.value" class="work-item-events"><p v-if="!detailEvents.length">暂无详情修改记录。</p><div v-for="event in detailEvents" :key="event.version"><p>{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · 第 {{ event.version }} 版</p><p>工作说明：{{ event.previous.description || '无' }} → {{ event.current.description || '无' }}</p><template v-if="item.type === 'DEFECT'"><p>复现步骤：{{ event.previous.reproduction || '无' }} → {{ event.current.reproduction || '无' }}</p><p>期望结果：{{ event.previous.expected || '无' }} → {{ event.current.expected || '无' }}</p><p>实际结果：{{ event.previous.actual || '无' }} → {{ event.current.actual || '无' }}</p></template></div></div>
         <p v-if="item.id.value in links" :title="links[item.id.value]?.requirementId">{{ links[item.id.value] ? `关联需求：${links[item.id.value]?.title ?? links[item.id.value]?.requirementId} · 第 ${links[item.id.value]?.requirementVersion} 版` : '尚未关联需求。' }}</p>
         <div v-if="linkingId === item.id.value" class="workspace-form"><label>选择需求版本<select v-model="chosenRequirement" aria-label="选择需求版本" :disabled="busy"><option value="">请选择需求</option><option v-for="choice in requirementChoices" :key="`${choice.id}:${choice.version}`" :value="`${choice.id}:${choice.version}`">{{ choice.title }} · 第 {{ choice.version }} 版</option></select></label>
           <p v-if="!requirementChoices.length">当前项目暂无可关联的需求。</p><div class="review-actions"><button class="button button-primary" type="button" :disabled="busy || !chosenRequirement" @click="saveLink(item)">保存关联</button><button class="button button-secondary" type="button" :disabled="busy" @click="saveLink(item, true)">解除关联</button><button class="button button-secondary" type="button" :disabled="busy" @click="linkingId = null">取消关联操作</button></div></div>

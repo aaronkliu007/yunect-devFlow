@@ -262,6 +262,7 @@ class SecureWorkflowTest {
                     jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", tenant.value(), ISSUER, "alice", "ACTIVE");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "VIEW");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "CREATE_WORK_ITEM");
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "UPDATE_WORK_ITEM");
                     var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
                     String path = "/api/v1/tenants/work-without-requirement/projects/p/work-items";
                     String id = UUID.randomUUID().toString();
@@ -273,6 +274,15 @@ class SecureWorkflowTest {
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.type").value("DEFECT"));
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(defect.replace("DEFECT", "TASK")))
                             .andExpect(status().isConflict());
+                    String details = path + "/" + defectId + "/details";
+                    String detailBody = "{\"expectedVersion\":1,\"description\":\"缺陷说明\",\"reproduction\":\"点击保存\",\"expected\":\"保存成功\",\"actual\":\"页面无响应\"}";
+                    mvc.perform(put(details).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(detailBody))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+                    mvc.perform(get(details).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.details.reproduction").value("点击保存"));
+                    mvc.perform(get(details + "/history").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.length()").value(1));
+                    mvc.perform(get(details).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(get(path + "/" + id + "/requirement-link").header("Authorization", "Bearer " + signedToken())).andExpect(status().isNotFound());
                 });
     }

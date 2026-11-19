@@ -20,12 +20,14 @@ public final class WorkItemController {
     private final WorkItemQueryService queries;
     private final WorkItemStatusService statuses;
     private final WorkItemAssignmentService assignments;
-    public WorkItemController(ProjectContextFactory contexts, IdempotentWorkItemCommandService commands, WorkItemQueryService queries, WorkItemStatusService statuses, WorkItemAssignmentService assignments) {
-        this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses; this.assignments = assignments;
+    private final WorkItemDetailsService details;
+    public WorkItemController(ProjectContextFactory contexts, IdempotentWorkItemCommandService commands, WorkItemQueryService queries, WorkItemStatusService statuses, WorkItemAssignmentService assignments, WorkItemDetailsService details) {
+        this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses; this.assignments = assignments; this.details = details;
     }
     public record CreateInput(UUID id, String title, WorkItemType type) {}
     public record TransitionInput(long expectedVersion, WorkItemStatus status) {}
     public record AssignmentInput(long expectedVersion, String issuer, String subject) {}
+    public record DetailInput(long expectedVersion, String description, String reproduction, String expected, String actual) {}
     @PostMapping public ApiResponse<WorkItemView> create(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @RequestBody CreateInput input) {
         if (input.id() == null || input.title() == null) throw new IllegalArgumentException("id and title required");
@@ -60,5 +62,21 @@ public final class WorkItemController {
             @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(assignments.assignmentHistory(contexts.forProject(auth, project), project, new WorkItemId(id)));
+    }
+    @GetMapping("/{id}/details") public ApiResponse<WorkItemDetailsView> details(JwtAuthenticationToken auth,
+            @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(details.details(contexts.forProject(auth, project), project, new WorkItemId(id)));
+    }
+    @PutMapping("/{id}/details") public ApiResponse<WorkItemView> updateDetails(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id, @RequestBody DetailInput input) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(details.updateDetails(contexts.forProject(auth, project), project, new WorkItemId(id), input.expectedVersion(),
+                new WorkItemDetails(input.description(), input.reproduction(), input.expected(), input.actual())));
+    }
+    @GetMapping("/{id}/details/history") public ApiResponse<List<WorkItemDetailHistoryEntry>> detailHistory(JwtAuthenticationToken auth,
+            @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(details.detailHistory(contexts.forProject(auth, project), project, new WorkItemId(id)));
     }
 }

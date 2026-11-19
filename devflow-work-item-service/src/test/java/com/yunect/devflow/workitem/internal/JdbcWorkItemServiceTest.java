@@ -17,6 +17,31 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void defectDetailsAreEditableVersionedAndAudited() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "editor", true); var tenant = new TenantId("details");
+        var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "request");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access); var item = service.create(context, new CreateWorkItemCommand(project, "保存失败", WorkItemType.DEFECT));
+        var details = new WorkItemDetails("说明", "点击保存", "保存成功", "页面无响应");
+        assertThrows(IllegalArgumentException.class, () -> new WorkItemDetails("测".repeat(21846), "", "", ""));
+        var updated = service.updateDetails(context, project, item.id(), 1, details);
+        assertEquals(2, updated.version());
+        assertEquals(details, service.details(context, project, item.id()).details());
+        assertThrows(WorkItemConflictException.class, () -> service.updateDetails(context, project, item.id(), 1, details));
+        var history = service.detailHistory(context, project, item.id());
+        assertEquals(1, history.size());
+        assertEquals(WorkItemDetails.empty(), history.getFirst().previous());
+        assertEquals(details, history.getFirst().current());
+        assertEquals("editor", history.getFirst().actorSubject());
+        var task = service.create(context, new CreateWorkItemCommand(project, "普通任务"));
+        assertThrows(IllegalArgumentException.class, () -> service.updateDetails(context, project, task.id(), 1, details));
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.details(context, project, item.id()));
+    }
+
     @Test void itemTypeSurvivesRetriesAndStatusUpdates() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);
