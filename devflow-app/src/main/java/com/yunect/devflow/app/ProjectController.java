@@ -16,7 +16,8 @@ public final class ProjectController {
     private final OidcContextFactory contexts;
     private final ProjectContextFactory projectContexts;
     private final ProjectDirectoryPort projects;
-    public ProjectController(OidcContextFactory contexts, ProjectContextFactory projectContexts, ProjectDirectoryPort projects) { this.contexts = contexts; this.projectContexts = projectContexts; this.projects = projects; }
+    private final ProjectAccessPort access;
+    public ProjectController(OidcContextFactory contexts, ProjectContextFactory projectContexts, ProjectDirectoryPort projects, ProjectAccessPort access) { this.contexts = contexts; this.projectContexts = projectContexts; this.projects = projects; this.access = access; }
     public record CreateInput(String projectId, String name) {}
     public record PermissionsInput(String issuer, String subject, Set<ProjectAction> permissions, Long expectedRevision) {}
     public record MemberInput(String issuer, String subject) {}
@@ -24,6 +25,18 @@ public final class ProjectController {
             @PathVariable String projectId, @RequestParam(defaultValue = "") String query) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(projects.searchMembers(projectContexts.forProject(auth, project), project, query));
+    }
+    @GetMapping("/{projectId}/my-permissions") public ApiResponse<Set<ProjectAction>> myPermissions(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        var context = projectContexts.forProject(auth, project);
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        var result = EnumSet.noneOf(ProjectAction.class);
+        for (var action : ProjectAction.values()) {
+            try { access.requireAccess(context, project, action); result.add(action); }
+            catch (ProjectAccessDeniedException denied) { /* The caller does not have this action. */ }
+        }
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return ApiResponse.success(result);
     }
     @GetMapping public ApiResponse<List<ProjectSummary>> list(JwtAuthenticationToken auth, @PathVariable String tenantId) {
         var tenant = new TenantId(tenantId);
