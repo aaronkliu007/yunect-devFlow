@@ -4,6 +4,7 @@
   <artifactId>devflow-attachment-service</artifactId>
   <dependencies>
     <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-project-api</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-project-service</artifactId><version>${project.version}</version><scope>test</scope></dependency>
     <dependency><groupId>org.yunect.foundation</groupId><artifactId>yun-starter-file</artifactId><version>${yun.foundation.version}</version></dependency>
     <dependency><groupId>org.springframework</groupId><artifactId>spring-jdbc</artifactId></dependency>
     <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-core</artifactId></dependency>

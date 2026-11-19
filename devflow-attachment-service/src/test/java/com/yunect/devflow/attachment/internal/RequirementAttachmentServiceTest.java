@@ -1,0 +1,32 @@
+package com.yunect.devflow.attachment.internal;
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.project.internal.InMemoryProjectAccessService;
+import com.yunect.devflow.security.api.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import org.yunect.foundation.file.FileUpload;
+import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.UUID;
+import static org.junit.jupiter.api.Assertions.*;
+
+@Testcontainers class RequirementAttachmentServiceTest {
+ @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.13").withDatabaseName("attachment_workflow").withUsername("attachment_test").withPassword("test_password");
+ @TempDir Path root;
+ @Test void uploadsIdempotentlyAndRechecksProjectAndRequirementAccess() throws Exception {
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());var owner=new SubjectRef("iss","owner",true);var tenant=new TenantId("t");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(owner,tenant,"request");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(owner,project,Set.of(ProjectAction.VIEW,ProjectAction.EDIT_REQUIREMENT));var requirement=UUID.randomUUID();
+  var service=new RequirementAttachmentService(ds,root,1024,access,(a,p,id,version)->{if(!id.equals(requirement) || version!=1)throw new IllegalArgumentException("requirement unavailable");});var id=UUID.randomUUID();var upload=FileUpload.fromBytes("notes.txt","text/plain","hello".getBytes(StandardCharsets.UTF_8));
+  assertEquals(id,service.upload(actor,project,id,requirement,1,upload));assertEquals(id,service.upload(actor,project,id,requirement,1,upload));try(var in=service.download(actor,project,id)){assertEquals("hello",new String(in.readAllBytes(),StandardCharsets.UTF_8));}
+  assertThrows(RuntimeException.class,()->service.upload(actor,project,id,requirement,1,FileUpload.fromBytes("notes.txt","text/plain","other".getBytes(StandardCharsets.UTF_8))));assertThrows(ProjectAccessDeniedException.class,()->service.download(actor,new ProjectRef(tenant,"other"),id));access.revoke(owner,project);assertThrows(ProjectAccessDeniedException.class,()->service.download(actor,project,id));
+ }
+ @Test void recoversPendingUploadAfterFileChangesDuringWrite() throws Exception {
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());var owner=new SubjectRef("iss","owner2",true);var tenant=new TenantId("retry");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(owner,tenant,"request");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(owner,project,Set.of(ProjectAction.VIEW,ProjectAction.EDIT_REQUIREMENT));var requirement=UUID.randomUUID();var service=new RequirementAttachmentService(ds,root,1024,access,(a,p,id,version)->{});var id=UUID.randomUUID();var count=new java.util.concurrent.atomic.AtomicInteger();
+  var unstable=new FileUpload("notes.txt","text/plain",5,()->new java.io.ByteArrayInputStream((count.incrementAndGet()<3 ? "hello" : "other").getBytes(StandardCharsets.UTF_8)));assertThrows(RuntimeException.class,()->service.upload(actor,project,id,requirement,1,unstable));
+  var valid=FileUpload.fromBytes("notes.txt","text/plain","hello".getBytes(StandardCharsets.UTF_8));assertEquals(id,service.upload(actor,project,id,requirement,1,valid));try(var in=service.download(actor,project,id)){assertEquals("hello",new String(in.readAllBytes(),StandardCharsets.UTF_8));}
+ }
+}
