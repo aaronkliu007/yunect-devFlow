@@ -27,6 +27,7 @@ const projects = ref<Project[] | null>(null); const selected = ref<Project | nul
 const issuer = ref(''); const subject = ref(''); const member = ref<Member | null>(null); const actions = ref<Action[]>([])
 const changes = ref<Change[] | null>(null); const busy = ref(false); const error = ref(''); const notice = ref('')
 const pendingCreate = ref(false)
+const selecting = ref(false)
 const selectedTenant = ref(''); const selectedCanManage = ref(true)
 const incoming = ref<Invitation[] | null>(null); const sent = ref<Invitation[] | null>(null); const invitationHistory = ref<InvitationEvent[] | null>(null)
 const inviteIssuer = ref(''); const inviteSubject = ref(''); const inviteHome = ref(''); const inviteExpiry = ref(''); const inviteActions = ref<Action[]>(['VIEW'])
@@ -38,7 +39,7 @@ const base = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.t
 const selectedPath = computed(() => `/api/v1/tenants/${encodeURIComponent(selectedTenant.value)}/projects/${encodeURIComponent(selected.value?.project.localId ?? '')}`)
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !busy.value && !pendingCreate.value)
 watch(tenant, () => { projects.value = null; selected.value = null; member.value = null; memberConflict.value = false; changes.value = null; incoming.value = null; sent.value = null })
-watch(() => props.accessToken, () => { tenantGeneration++; tenants.value = null; tenant.value = ''; projects.value = null; selected.value = null; member.value = null; changes.value = null; incoming.value = null; sent.value = null; invitationHistory.value = null; tenantLookupAttempted = false; if (loadingTenants.value) { loadingTenants.value = false; busy.value = false } })
+watch(() => props.accessToken, () => { tenantGeneration++; tenants.value = null; tenant.value = ''; projects.value = null; selected.value = null; member.value = null; changes.value = null; incoming.value = null; sent.value = null; invitationHistory.value = null; tenantLookupAttempted = false; if (loadingTenants.value || selecting.value) { loadingTenants.value = false; selecting.value = false; busy.value = false } })
 watch([issuer, subject], () => { member.value = null; memberConflict.value = false })
 
 function failed(cause: unknown): void {
@@ -58,14 +59,32 @@ async function loadTenants(): Promise<void> {
   } catch (cause) { if (generation === tenantGeneration) { tenants.value = null; tenant.value = ''; failed(cause) } } finally { if (generation === tenantGeneration) { loadingTenants.value = false; busy.value = false } }
 }
 watch(() => [props.active, props.discoverTenants, props.accessToken, busy.value], () => { if (props.active && props.discoverTenants && props.accessToken && !busy.value && !tenantLookupAttempted) void loadTenants() }, { immediate: true })
-function select(project: Project, ownerTenant = tenant.value.trim(), canManage = true, permissions?: Action[]): boolean {
+async function select(project: Project, ownerTenant = tenant.value.trim()): Promise<boolean> {
   if (memberDirty.value) { error.value = '成员权限尚未保存，请先保存或撤销更改。'; return false }
   if (inviteDirty.value) { error.value = '邀请内容尚未处理，请先创建或清空。'; return false }
   if (props.allowSelection && !props.allowSelection()) { error.value = '需求或工作项尚有未保存内容，请处理后再切换项目。'; return false }
-  error.value = ''
-  selected.value = project; selectedTenant.value = ownerTenant; selectedCanManage.value = canManage; member.value = null; memberConflict.value = false; actions.value = []; changes.value = null; sent.value = null; invitationHistory.value = null
-  emit('select', { tenant: ownerTenant, project: project.project.localId, name: project.name, ...(permissions ? { permissions: [...permissions] } : {}) })
-  return true
+  const token = props.accessToken; const generation = tenantGeneration; const home = tenant.value; const inheritedBusy = busy.value
+  busy.value = true; selecting.value = true; error.value = ''
+  try {
+    const path = `/api/v1/tenants/${encodeURIComponent(ownerTenant)}/projects/${encodeURIComponent(project.project.localId)}/my-permissions`
+    const permissions = await workflowRequest<Action[]>(token, path)
+    if (token !== props.accessToken || generation !== tenantGeneration || tenant.value !== home) return false
+    if (!permissions.includes('VIEW')) throw new WorkflowError(403)
+    if (memberDirty.value || inviteDirty.value || (props.allowSelection && !props.allowSelection())) { error.value = '需求或工作项尚有未保存内容，请处理后再切换项目。'; return false }
+    selected.value = project; selectedTenant.value = ownerTenant; selectedCanManage.value = permissions.includes('MANAGE_PROJECT'); member.value = null; memberConflict.value = false; actions.value = []; changes.value = null; sent.value = null; invitationHistory.value = null
+    emit('select', { tenant: ownerTenant, project: project.project.localId, name: project.name, permissions: [...permissions] })
+    return true
+  } catch (cause) {
+    if (token === props.accessToken && generation === tenantGeneration) {
+      if (cause instanceof WorkflowError && cause.status === 403) {
+        if (ownerTenant === tenant.value.trim() && projects.value) projects.value = projects.value.filter(value => value.project.localId !== project.project.localId)
+        if (incoming.value) incoming.value = incoming.value.filter(value => value.project.tenantId.value !== ownerTenant || value.project.localId !== project.project.localId)
+      }
+      failed(cause)
+    }
+    return false
+  }
+  finally { if (token === props.accessToken && generation === tenantGeneration) { selecting.value = false; if (!inheritedBusy) busy.value = false } }
 }
 async function load(): Promise<void> {
   if (!canQuery.value) return
@@ -81,7 +100,7 @@ async function create(): Promise<void> {
   try {
     const result = await workflowRequest<Project>(props.accessToken, base.value, 'POST', { projectId: projectId.value.trim(), name: name.value })
     pendingCreate.value = false; projectId.value = ''; name.value = ''
-    notice.value = select(result) ? '项目已创建' : '项目已创建，但当前表单有未保存内容，暂未切换。'
+    notice.value = await select(result) ? '项目已创建' : '项目已创建，但未能进入，请检查权限或未保存内容。'
     try { projects.value = await workflowRequest<Project[]>(props.accessToken, base.value) } catch (cause) { failed(cause) }
   } catch (cause) {
     if (cause instanceof WorkflowError && [400, 401, 403, 409].includes(cause.status)) pendingCreate.value = false
@@ -178,7 +197,7 @@ const isValidInvite = (item: Invitation): boolean => new Date(item.expiresAt).ge
       <div v-if="incoming" class="workspace-history"><p>收到的项目邀请（最多 100 条）</p><p v-if="!incoming.length">暂无邀请。</p><ul v-else>
         <li v-for="item in incoming" :key="`${item.project.tenantId.value}:${item.project.localId}:${item.id}`"><span><strong>{{ item.project.localId }}</strong> · 所属租户 {{ item.project.tenantId.value }} · {{ isValidInvite(item) ? (item.status === 'ACCEPTED' ? '已接受' : '待接受') : '已过期' }} · {{ actionText(item.permissions) }} · 有效期至 {{ new Date(item.expiresAt).toLocaleString() }}</span>
           <button v-if="item.status === 'PENDING' && isValidInvite(item)" class="button button-secondary" type="button" :disabled="busy" @click="acceptInvite(item)">接受邀请</button>
-          <button v-if="item.status === 'ACCEPTED' && isValidInvite(item)" class="button button-secondary" type="button" :disabled="busy" @click="select({ project: { localId: item.project.localId }, name: item.project.localId }, item.project.tenantId.value, item.permissions.includes('MANAGE_PROJECT'), item.permissions)">进入受邀项目</button>
+          <button v-if="item.status === 'ACCEPTED' && isValidInvite(item)" class="button button-secondary" type="button" :disabled="busy" @click="select({ project: { localId: item.project.localId }, name: item.project.localId }, item.project.tenantId.value)">进入受邀项目</button>
         </li></ul></div>
       <div v-if="projects" class="workspace-history"><p>最多显示 100 个项目</p><p v-if="!projects.length">没有可查看的项目。</p>
         <ul v-else><li v-for="project in projects" :key="project.project.localId"><span><strong>{{ project.name }}</strong> · {{ project.project.localId }}</span><button class="button button-secondary" type="button" :disabled="busy" :aria-label="`选择 ${project.name}`" @click="select(project)">选择</button></li></ul>

@@ -4,10 +4,90 @@ import ProjectWorkspace from '../src/components/ProjectWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('checks current permissions before selecting a project', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok([{ project: { localId: 'p' }, name: '只读项目' }])).mockResolvedValueOnce(ok(['VIEW']))
+  vi.stubGlobal('fetch', fetchMock)
+  const view = render(ProjectWorkspace, { props: { accessToken: 'token' } })
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 't')
+  await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 只读项目' }))
+  await waitFor(() => expect(view.emitted('select')).toEqual([[{ tenant: 't', project: 'p', name: '只读项目', permissions: ['VIEW'] }]]))
+  expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/tenants/t/projects/p/my-permissions')
+  expect(screen.queryByText('成员权限 · 只读项目')).not.toBeInTheDocument()
+})
+
+it('does not enter a project when access is revoked after listing', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok([{ project: { localId: 'p' }, name: '项目' }])).mockResolvedValueOnce({ ok: false, status: 403 }))
+  const view = render(ProjectWorkspace, { props: { accessToken: 'token' } })
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 't')
+  await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 项目' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('无权')
+  expect(view.emitted('select')).toBeUndefined()
+  expect(screen.queryByRole('button', { name: '选择 项目' })).not.toBeInTheDocument()
+})
+
+it('ignores a delayed project permission response from a previous identity', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  let finish!: (value: unknown) => void
+  const pending = new Promise(resolve => { finish = resolve })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok([{ project: { localId: 'p' }, name: '旧项目' }])).mockReturnValueOnce(pending))
+  const view = render(ProjectWorkspace, { props: { accessToken: 'old' } })
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 't')
+  await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 旧项目' }))
+  await view.rerender({ accessToken: 'new' })
+  expect(screen.getByLabelText('项目目录租户标识')).toBeEnabled()
+  finish(ok(['VIEW', 'MANAGE_PROJECT']))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(view.emitted('select')).toBeUndefined()
+  expect(screen.queryByText('旧项目')).not.toBeInTheDocument()
+})
+
+it('checks for a new unsaved draft again before committing a delayed project switch', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  let finish!: (value: unknown) => void
+  let canSwitch = true
+  const pending = new Promise(resolve => { finish = resolve })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok([{ project: { localId: 'p' }, name: '项目' }])).mockReturnValueOnce(pending))
+  const view = render(ProjectWorkspace, { props: { accessToken: 'token', allowSelection: () => canSwitch } })
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 't')
+  await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '选择 项目' }))
+  canSwitch = false
+  finish(ok(['VIEW']))
+  expect(await screen.findByRole('alert')).toHaveTextContent('尚有未保存内容')
+  expect(view.emitted('select')).toBeUndefined()
+})
+
+it('checks permissions before entering a newly created project', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const project = { project: { localId: 'new' }, name: '新项目' }
+  const mock = vi.fn().mockResolvedValueOnce(ok(project)).mockResolvedValueOnce(ok(['VIEW', 'MANAGE_PROJECT'])).mockResolvedValueOnce(ok([project]))
+  vi.stubGlobal('fetch', mock)
+  const view = render(ProjectWorkspace, { props: { accessToken: 'token' } })
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 't')
+  await fireEvent.click(screen.getByText('创建项目', { selector: 'summary' }))
+  await fireEvent.update(screen.getByLabelText('新项目标识'), 'new')
+  await fireEvent.update(screen.getByLabelText('新项目名称'), '新项目')
+  await fireEvent.click(screen.getByRole('button', { name: '创建项目' }))
+  await waitFor(() => expect(view.emitted('select')).toEqual([[{ tenant: 't', project: 'new', name: '新项目', permissions: ['VIEW', 'MANAGE_PROJECT'] }]]))
+  expect(mock.mock.calls[1]?.[0]).toContain('/projects/new/my-permissions')
+})
+
+function stubFetch(mock: (...args: any[]) => any, guest = false): void {
+  vi.stubGlobal('fetch', vi.fn((...args: any[]) => {
+    if (String(args[0]).endsWith('/my-permissions')) return Promise.resolve({ ok: true, json: async () => ({ success: true, result: guest ? ['VIEW'] : ['VIEW', 'MANAGE_PROJECT', 'CREATE_WORK_ITEM', 'UPDATE_WORK_ITEM', 'EDIT_REQUIREMENT', 'LOG_TIME'] }) })
+    return mock(...args)
+  }))
+}
+
 it('loads organizations from the verified user context and lists projects without asking for tenant ids', async () => {
   const respond = (result: unknown) => ({ok:true,json:async()=>({success:true,result})})
   const mock = vi.fn().mockResolvedValueOnce(respond({items:[{id:{value:'rd'},name:'研发中心'}],incomplete:false})).mockResolvedValueOnce(respond([{project:{localId:'p'},name:'交付项目'}]))
-  vi.stubGlobal('fetch',mock)
+  stubFetch(mock)
   render(ProjectWorkspace,{props:{accessToken:'token',discoverTenants:true}})
   await fireEvent.click(screen.getByRole('button',{name:'加载所属组织'}))
   expect(await screen.findByText('研发中心')).toBeVisible()
@@ -19,7 +99,7 @@ it('loads organizations from the verified user context and lists projects withou
 it('ignores a delayed organization response after the login identity changes', async () => {
   let finish!: (value: unknown) => void
   const delayed = new Promise(resolve => { finish = resolve })
-  vi.stubGlobal('fetch',vi.fn().mockReturnValueOnce(delayed))
+  stubFetch(vi.fn().mockReturnValueOnce(delayed))
   const view = render(ProjectWorkspace,{props:{accessToken:'old',discoverTenants:true}})
   await fireEvent.click(screen.getByRole('button',{name:'加载所属组织'}))
   await view.rerender({accessToken:'new'})
@@ -30,7 +110,7 @@ it('ignores a delayed organization response after the login identity changes', a
 })
 it('does not show a previous users delayed project list after the login changes', async () => {
   let finish!: (value: unknown) => void
-  const delayed = new Promise(resolve => { finish = resolve }); vi.stubGlobal('fetch',vi.fn().mockReturnValueOnce(delayed))
+  const delayed = new Promise(resolve => { finish = resolve }); stubFetch(vi.fn().mockReturnValueOnce(delayed))
   const view = render(ProjectWorkspace,{props:{accessToken:'old'}})
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t')
   await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
@@ -40,7 +120,7 @@ it('does not show a previous users delayed project list after the login changes'
   expect(screen.queryByText('旧账号项目')).not.toBeInTheDocument()
 })
 it('distinguishes organizations that have the same display name', async () => {
-  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[{id:{value:'a'},name:'研发中心'},{id:{value:'b'},name:'研发中心'}],incomplete:false}})}))
+  stubFetch(vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[{id:{value:'a'},name:'研发中心'},{id:{value:'b'},name:'研发中心'}],incomplete:false}})}))
   render(ProjectWorkspace,{props:{accessToken:'token',discoverTenants:true}})
   await fireEvent.click(screen.getByRole('button',{name:'加载所属组织'}))
   expect(await screen.findByRole('option',{name:'研发中心（a）'})).toBeInTheDocument()
@@ -51,13 +131,13 @@ it('accepts an invitation in the home tenant and enters only the invited project
   const invitation = { id: 'invite-1', project: { tenantId: { value: 'owner' }, localId: 'p1' }, homeTenant: { value: 'home' }, permissions: ['VIEW'], status: 'PENDING', expiresAt: '2099-01-01T00:00:00Z' }
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const fetchMock = vi.fn().mockResolvedValueOnce(respond([invitation])).mockResolvedValueOnce(respond({ ...invitation, status: 'ACCEPTED' }))
-  vi.stubGlobal('fetch', fetchMock)
+  stubFetch( fetchMock, true)
   const view = render(ProjectWorkspace, { props: { accessToken: 'token' } })
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 'home')
   await fireEvent.click(screen.getByRole('button', { name: '查看收到的邀请' }))
   await fireEvent.click(await screen.findByRole('button', { name: '接受邀请' }))
   await fireEvent.click(await screen.findByRole('button', { name: '进入受邀项目' }))
-  expect((view.emitted('select') as unknown as Array<[unknown]>)[0]?.[0]).toEqual({ tenant: 'owner', project: 'p1', name: 'p1', permissions: ['VIEW'] })
+  await waitFor(() => expect((view.emitted('select') as unknown as Array<[unknown]>)[0]?.[0]).toEqual({ tenant: 'owner', project: 'p1', name: 'p1', permissions: ['VIEW'] }))
   expect(fetchMock.mock.calls[1]?.[0]).toContain('/tenants/home/invitations/owner/p1/invite-1/accept')
   expect(screen.queryByText('成员权限 · p1')).not.toBeInTheDocument()
 })
@@ -66,12 +146,12 @@ it('creates an invitation with explicit permissions and a fixed request id on re
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const fetchMock = vi.fn().mockResolvedValueOnce(respond([{ project: { localId: 'p1' }, name: '项目一' }]))
     .mockRejectedValueOnce(new Error('网络中断')).mockResolvedValueOnce(respond({ id: 'created' })).mockResolvedValueOnce(respond([]))
-  vi.stubGlobal('fetch', fetchMock)
+  stubFetch( fetchMock)
   render(ProjectWorkspace, { props: { accessToken: 'token' } })
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 'owner')
   await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
   await fireEvent.click(await screen.findByRole('button', { name: '选择 项目一' }))
-  await fireEvent.update(screen.getByLabelText('受邀人身份签发方'), 'issuer')
+  await fireEvent.update(await screen.findByLabelText('受邀人身份签发方'), 'issuer')
   await fireEvent.update(screen.getByLabelText('受邀人账号标识'), 'carol')
   await fireEvent.update(screen.getByLabelText('受邀人所属租户'), 'home')
   await fireEvent.update(screen.getByLabelText('邀请有效期至'), '2099-01-01T12:00')
@@ -85,13 +165,14 @@ it('creates an invitation with explicit permissions and a fixed request id on re
 
 it('lists only returned projects and emits the selected project', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(respond([{ project: { tenantId: { value: 'a' }, localId: 'p1' }, name: '交付项目' }])))
+  stubFetch( vi.fn().mockResolvedValue(respond([{ project: { tenantId: { value: 'a' }, localId: 'p1' }, name: '交付项目' }])))
   const view = render(ProjectWorkspace, { props: { accessToken: 'token' } })
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 'a')
   await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
   await fireEvent.click(await screen.findByRole('button', { name: '选择 交付项目' }))
+  await waitFor(() => expect(view.emitted('select')).toBeTruthy())
   const selections = view.emitted('select') as unknown as Array<[unknown]> | undefined
-  expect(selections?.[0]?.[0]).toEqual({ tenant: 'a', project: 'p1', name: '交付项目' })
+  expect(selections?.[0]?.[0]).toEqual({ tenant: 'a', project: 'p1', name: '交付项目', permissions: ['VIEW', 'MANAGE_PROJECT', 'CREATE_WORK_ITEM', 'UPDATE_WORK_ITEM', 'EDIT_REQUIREMENT', 'LOG_TIME'] })
 })
 
 it('loads the member version before saving permissions', async () => {
@@ -100,12 +181,12 @@ it('loads the member version before saving permissions', async () => {
     .mockResolvedValueOnce(respond([{ project: { tenantId: { value: 'a' }, localId: 'p1' }, name: '项目一' }]))
     .mockResolvedValueOnce(respond({ issuer: 'issuer', subject: 'bob', permissions: ['VIEW'], revision: 3 }))
     .mockResolvedValueOnce(respond({ issuer: 'issuer', subject: 'bob', permissions: ['VIEW', 'CREATE_WORK_ITEM'], revision: 4 }))
-  vi.stubGlobal('fetch', fetchMock)
+  stubFetch( fetchMock)
   render(ProjectWorkspace, { props: { accessToken: 'token' } })
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 'a')
   await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
   await fireEvent.click(await screen.findByRole('button', { name: '选择 项目一' }))
-  await fireEvent.update(screen.getByLabelText('成员身份签发方'), 'issuer')
+  await fireEvent.update(await screen.findByLabelText('成员身份签发方'), 'issuer')
   await fireEvent.update(screen.getByLabelText('成员账号标识'), 'bob')
   expect(screen.getByRole('button', { name: '保存成员权限' })).toBeDisabled()
   await fireEvent.click(screen.getByRole('button', { name: '查询成员权限' }))
@@ -117,7 +198,7 @@ it('loads the member version before saving permissions', async () => {
 
 it('does not change the selected project when another form cannot switch safely', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(respond([{ project: { localId: 'p2' }, name: '项目二' }])))
+  stubFetch( vi.fn().mockResolvedValue(respond([{ project: { localId: 'p2' }, name: '项目二' }])))
   const view = render(ProjectWorkspace, { props: { accessToken: 'token', allowSelection: () => false } })
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 'a')
   await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
@@ -129,13 +210,13 @@ it('does not change the selected project when another form cannot switch safely'
 
 it('protects unsaved member permission edits from an accidental context change', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([{ project: { localId: 'p1' }, name: '项目一' }, { project: { localId: 'p2' }, name: '项目二' }]))
+  stubFetch( vi.fn().mockResolvedValueOnce(respond([{ project: { localId: 'p1' }, name: '项目一' }, { project: { localId: 'p2' }, name: '项目二' }]))
     .mockResolvedValueOnce(respond({ issuer: 'issuer', subject: 'bob', permissions: ['VIEW'], revision: 1 })))
   const view = render(ProjectWorkspace, { props: { accessToken: 'token' } })
   await fireEvent.update(screen.getByLabelText('项目目录租户标识'), 'a')
   await fireEvent.click(screen.getByRole('button', { name: '查看我的项目' }))
   await fireEvent.click(await screen.findByRole('button', { name: '选择 项目一' }))
-  await fireEvent.update(screen.getByLabelText('成员身份签发方'), 'issuer')
+  await fireEvent.update(await screen.findByLabelText('成员身份签发方'), 'issuer')
   await fireEvent.update(screen.getByLabelText('成员账号标识'), 'bob')
   await fireEvent.click(screen.getByRole('button', { name: '查询成员权限' }))
   await fireEvent.click(await screen.findByRole('checkbox', { name: /^创建工作项$/ }))
