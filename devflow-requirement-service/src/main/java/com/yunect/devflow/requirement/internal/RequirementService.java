@@ -54,4 +54,11 @@ public final class RequirementService implements RequirementReadPort {
         access.requireAccess(context, project, ProjectAction.VIEW);
         return store.history(project, id);
     }
+    public RequirementHistoryPage historyPage(TrustedRequestContext context, ProjectRef project, UUID id, Long before, int limit) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        if (limit < 1 || limit > 100 || (before != null && before < 1)) throw new IllegalArgumentException("invalid history cursor or limit");
+        var rows = store.historyPage(project, id, before, limit + 1);
+        var items = rows.subList(0, Math.min(limit, rows.size()));
+        return new RequirementHistoryPage(items, rows.size() > limit ? items.getLast().version() : null);
+    }
 }

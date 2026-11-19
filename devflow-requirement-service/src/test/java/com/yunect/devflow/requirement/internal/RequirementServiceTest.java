@@ -17,6 +17,32 @@ import static org.junit.jupiter.api.Assertions.*;
 class RequirementServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("requirements_test").withUsername("requirements_test").withPassword("test_password");
 
+    @Test void pagesVersionHistoryInDescendingOrderAndRechecksAccess() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        RequirementSchemaMigrator.migrate(ds);
+        var subject = new SubjectRef("issuer", "history", true);
+        var tenant = new TenantId("history");
+        var project = new ProjectRef(tenant, "p");
+        var context = new TrustedRequestContext(subject, tenant, "request");
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        access.grant(subject, project, Set.of(ProjectAction.VIEW, ProjectAction.EDIT_REQUIREMENT));
+        var service = new RequirementService(access, new JdbcRequirementStore(ds));
+        var id = UUID.randomUUID();
+        service.create(context, id, project, "v1", "content");
+        for (int i = 1; i <= 100; i++) service.revise(context, id, project, i, "v" + (i + 1), "content");
+        var first = service.historyPage(context, project, id, null, 100);
+        assertEquals(100, first.items().size());
+        assertEquals(101, first.items().getFirst().version());
+        assertEquals(2L, first.nextBefore());
+        var second = service.historyPage(context, project, id, first.nextBefore(), 100);
+        assertEquals(1, second.items().size());
+        assertEquals(1, second.items().getFirst().version());
+        assertNull(second.nextBefore());
+        assertThrows(IllegalArgumentException.class, () -> service.historyPage(context, project, id, 0L, 100));
+        access.revoke(subject, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.historyPage(context, project, id, first.nextBefore(), 100));
+    }
+
     @Test void pagesAllRequirementsAndChecksProjectAccessOnEveryPage() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         RequirementSchemaMigrator.migrate(ds);

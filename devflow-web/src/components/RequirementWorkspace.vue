@@ -15,6 +15,7 @@ const editing = ref<Requirement | null>(null); const requestId = ref<string | nu
 const decomposing = ref<Requirement | null>(null)
 const items = ref<Requirement[] | null>(null); const versions = ref<Requirement[] | null>(null)
 const nextCursor = ref<string | null>(null)
+const historyId = ref<string | null>(null); const historyBefore = ref<number | null>(null)
 const busy = ref(false); const error = ref(''); const notice = ref('')
 const conflict = ref(false); const latest = ref<Requirement | null>(null)
 const previewing = ref(false)
@@ -26,7 +27,8 @@ const canDecompose = computed(() => !!props.manualDecompositionEnabled && (!prop
 const dirty = computed(() => !!requestId.value || !!editing.value || !!decomposing.value || !!title.value.trim() || !!description.value.trim())
 const changed = computed(() => !!editing.value && (title.value !== editing.value.title || description.value !== editing.value.description))
 defineExpose({ canSwitchProject: () => !busy.value && !dirty.value })
-watch([tenant, project], () => { items.value = null; nextCursor.value = null; versions.value = null; detail.value = null; detailOpener = null })
+function clearHistory(): void { versions.value = null; historyId.value = null; historyBefore.value = null; latest.value = null }
+watch([tenant, project], () => { items.value = null; nextCursor.value = null; clearHistory(); detail.value = null; detailOpener = null })
 watch([title, description], () => { previewing.value = false })
 watch(() => props.selection, value => {
   if (!value) return
@@ -35,12 +37,12 @@ watch(() => props.selection, value => {
 }, { immediate: true })
 function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && cause.status === 401) {
-    items.value = null; nextCursor.value = null; versions.value = null; detail.value = null
+    items.value = null; nextCursor.value = null; clearHistory(); detail.value = null
     if (!dirty.value) { emit('session-expired'); return }
     recoveredDraft.value = JSON.stringify({ tenant: tenant.value, project: project.value, title: title.value, description: description.value, editing: editing.value, requestId: requestId.value }, null, 2)
     reauthenticationRequired.value = true
   }
-  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; nextCursor.value = null; versions.value = null; detail.value = null }
+  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; nextCursor.value = null; clearHistory(); detail.value = null }
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
 async function load(): Promise<void> {
@@ -61,7 +63,7 @@ async function loadMore(): Promise<void> {
   finally { busy.value = false }
 }
 let automaticAttempt = ''
-watch(() => props.accessToken, () => { items.value = null; nextCursor.value = null; versions.value = null; detail.value = null; detailOpener = null; automaticAttempt = '' })
+watch(() => props.accessToken, () => { items.value = null; nextCursor.value = null; clearHistory(); detail.value = null; detailOpener = null; automaticAttempt = '' })
 async function loadOnEntry(): Promise<void> {
   if (!props.active || !props.selection || !canQuery.value || items.value || dirty.value) return
   const requestPath = path.value; const token = props.accessToken
@@ -78,7 +80,7 @@ async function loadOnEntry(): Promise<void> {
 watch(() => [props.active, props.selection?.tenant, props.selection?.project, props.accessToken, busy.value], () => { void loadOnEntry() }, { immediate: true })
 function edit(item: Requirement): void {
   if (dirty.value) { error.value = '请先保存或清空当前需求内容。'; return }
-  editing.value = item; title.value = item.title; description.value = item.description; versions.value = null; error.value = ''
+  editing.value = item; title.value = item.title; description.value = item.description; clearHistory(); error.value = ''
 }
 function clear(): void { if (requestId.value) return; editing.value = null; title.value = ''; description.value = ''; error.value = ''; conflict.value = false; latest.value = null; previewing.value = false }
 async function save(): Promise<void> {
@@ -101,12 +103,14 @@ async function save(): Promise<void> {
 }
 async function loadLatest(): Promise<void> {
   if (!canQuery.value || !editing.value) return
+  const token = props.accessToken; const requestPath = path.value; const editId = editing.value.id
   busy.value = true; error.value = ''
   try {
-    const history = await workflowRequest<Requirement[]>(props.accessToken, `${path.value}/${encodeURIComponent(editing.value.id)}/versions`)
+    const history = await workflowRequest<Requirement[]>(token, `${requestPath}/${encodeURIComponent(editId)}/versions`)
+    if (props.accessToken !== token || path.value !== requestPath || editing.value?.id !== editId) return
     latest.value = history.reduce<Requirement | null>((best, item) => !best || item.version > best.version ? item : best, null)
     if (!latest.value) error.value = '未找到最新版本，请稍后重试。'
-  } catch (cause) { failed(cause) } finally { busy.value = false }
+  } catch (cause) { if (props.accessToken === token && path.value === requestPath && editing.value?.id === editId) failed(cause) } finally { busy.value = false }
 }
 function rebase(): void {
   if (!editing.value || !latest.value) return
@@ -116,8 +120,25 @@ function rebase(): void {
 }
 async function showVersions(item: Requirement): Promise<void> {
   if (!canQuery.value || requestId.value) return
+  const token = props.accessToken; const requestPath = path.value
   busy.value = true; error.value = ''; notice.value = ''
-  try { versions.value = await workflowRequest<Requirement[]>(props.accessToken, `${path.value}/${encodeURIComponent(item.id)}/versions`) } catch (cause) { failed(cause) } finally { busy.value = false }
+  try {
+    const result = await workflowRequest<Requirement[]>(token, `${requestPath}/${encodeURIComponent(item.id)}/versions`)
+    if (props.accessToken !== token || path.value !== requestPath) return
+    versions.value = result; historyId.value = item.id; historyBefore.value = result.length === 100 ? result[result.length - 1]!.version : null
+  } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) } finally { busy.value = false }
+}
+async function loadOlderVersions(): Promise<void> {
+  if (!canQuery.value || !historyId.value || !historyBefore.value || dirty.value) return
+  const token = props.accessToken; const requestPath = path.value; const id = historyId.value; const before = historyBefore.value
+  busy.value = true; error.value = ''
+  try {
+    const result = await workflowRequest<{ items: Requirement[]; nextBefore: number | null }>(token, `${requestPath}/${encodeURIComponent(id)}/versions/page?before=${before}`)
+    if (props.accessToken === token && path.value === requestPath && historyId.value === id && historyBefore.value === before) {
+      versions.value = [...(versions.value ?? []), ...result.items]; historyBefore.value = result.nextBefore
+    }
+  } catch (cause) { if (props.accessToken === token && path.value === requestPath && historyId.value === id) failed(cause) }
+  finally { busy.value = false }
 }
 async function showDetail(item: Requirement, opener: HTMLElement): Promise<void> {
   if (!canQuery.value || dirty.value) return
@@ -169,7 +190,7 @@ function trapDetailFocus(event: KeyboardEvent): void {
           <div><strong>需求描述</strong><p class="requirement-detail-description">{{ detail.description || '暂无描述' }}</p></div>
         </section>
       </div>
-      <div v-if="versions" class="workspace-history"><p>需求版本</p><ul><li v-for="version in versions" :key="version.version"><span><strong>第 {{ version.version }} 版 · {{ version.title }}</strong><br />{{ version.description }}</span></li></ul></div>
+      <div v-if="versions" class="workspace-history"><p>需求版本</p><ul><li v-for="version in versions" :key="version.version"><span><strong>第 {{ version.version }} 版 · {{ version.title }}</strong><br />{{ version.description }}</span></li></ul><button v-if="historyBefore" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="loadOlderVersions">加载更早版本</button></div>
     </div>
     <div v-if="recoveredDraft" class="workspace-form"><p>登录已过期，未保存内容仅留在当前页面，请先复制保存。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存需求草稿" readonly rows="6" /></label><button class="button button-primary" type="button" @click="emit('login-requested')">重新登录</button></div>
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>

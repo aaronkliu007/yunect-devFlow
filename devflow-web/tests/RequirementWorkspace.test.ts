@@ -4,6 +4,39 @@ import RequirementWorkspace from '../src/components/RequirementWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('loads older requirement versions and clears history on permission revocation', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const requirement = { id: 'r1', version: 101, title: '需求', description: '' }
+  const history = Array.from({ length: 100 }, (_, i) => ({ ...requirement, version: 101 - i }))
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok([requirement])).mockResolvedValueOnce(ok(history))
+    .mockResolvedValueOnce(ok({ items: [{ ...requirement, version: 1 }], nextBefore: 1 }))
+    .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ message: '无权限' }) })
+  vi.stubGlobal('fetch', fetchMock)
+  render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看需求' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看版本 需求' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '加载更早版本' }))
+  expect(await screen.findByText('第 1 版 · 需求')).toBeVisible()
+  expect(fetchMock.mock.calls[2]?.[0]).toContain('/requirements/r1/versions/page?before=2')
+  await fireEvent.click(screen.getByRole('button', { name: '加载更早版本' }))
+  await waitFor(() => expect(screen.queryByText('第 1 版 · 需求')).not.toBeInTheDocument())
+})
+
+it('ignores version history returned for a previous identity', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: 'r1', version: 1, title: '需求', description: '' }
+  let finish!: (value: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok([item])).mockReturnValueOnce(delayed))
+  const view = render(RequirementWorkspace, { props: { accessToken: 'old', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看需求' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看版本 需求' }))
+  await view.rerender({ accessToken: 'new' })
+  finish(ok([{ ...item, title: '旧身份历史' }]))
+  await waitFor(() => expect(screen.getByRole('button', { name: '查看需求' })).toBeEnabled())
+  expect(screen.queryByText('第 1 版 · 旧身份历史')).not.toBeInTheDocument()
+})
+
 it('loads further requirements and removes them if access is revoked', async () => {
   const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const first = Array.from({ length: 100 }, (_, i) => ({ id: `id-${i}`, version: 1, title: `需求 ${i}`, description: '' }))
@@ -216,6 +249,26 @@ it('compares a conflicted edit and rebases unchanged fields onto the latest vers
   await fireEvent.click(screen.getByRole('button', { name: '预览修改' }))
   await fireEvent.click(screen.getByRole('button', { name: '确认保存修改' }))
   await waitFor(() => expect(JSON.parse(fetchMock.mock.calls[3]?.[1].body as string)).toMatchObject({ expectedVersion: 2, title: '同事的新标题', description: '我的修改' }))
+})
+
+it('ignores a delayed conflict comparison from the previous identity while retaining the draft', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const original = { id: 'r1', version: 1, title: '原始需求', description: '原始内容' }
+  let finish!: (value: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok([original])).mockResolvedValueOnce({ ok: false, status: 409 }).mockReturnValueOnce(delayed))
+  const view = render(RequirementWorkspace, { props: { accessToken: 'old', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看需求' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '编辑 原始需求' }))
+  await fireEvent.update(screen.getByLabelText('需求管理内容'), '我的草稿')
+  await fireEvent.click(screen.getByRole('button', { name: '预览修改' }))
+  await fireEvent.click(screen.getByRole('button', { name: '确认保存修改' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看最新需求' }))
+  await view.rerender({ accessToken: 'new' })
+  finish(ok([{ ...original, version: 2, title: '旧账号读取的最新内容' }]))
+  await waitFor(() => expect(screen.getByRole('button', { name: '查看最新需求' })).toBeEnabled())
+  expect(screen.queryByText('旧账号读取的最新内容')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('需求管理内容')).toHaveValue('我的草稿')
 })
 
 it('keeps a copyable creation draft and its request id when the session expires', async () => {

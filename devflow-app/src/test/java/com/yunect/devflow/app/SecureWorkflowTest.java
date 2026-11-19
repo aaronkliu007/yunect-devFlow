@@ -473,6 +473,12 @@ class SecureWorkflowTest {
                             .andExpect(status().isForbidden());
                     mvc.perform(get(requirements + "/" + requirementId + "/versions").header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
+                    mvc.perform(get(requirements + "/" + requirementId + "/versions/page").param("limit", "1").header("Authorization", "Bearer " + signedToken()))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].version").value(2)).andExpect(jsonPath("$.result.nextBefore").value(2));
+                    mvc.perform(get(requirements + "/" + requirementId + "/versions/page").param("before", "2").header("Authorization", "Bearer " + signedToken()))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].version").value(1));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/" + requirementId + "/versions/page").header("Authorization", "Bearer " + signedToken("bob")))
+                            .andExpect(status().isForbidden());
                     String childId = UUID.randomUUID().toString();
                     String batch = "{\"requirementVersion\":2,\"tasks\":[{\"id\":\"" + childId + "\",\"title\":\"人工拆分任务\"}]}";
                     String decomposition = requirements + "/" + requirementId + "/manual-tasks";

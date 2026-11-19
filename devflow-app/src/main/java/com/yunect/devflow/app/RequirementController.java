@@ -3,6 +3,7 @@ package com.yunect.devflow.app;
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.requirement.api.RequirementVersion;
 import com.yunect.devflow.requirement.api.RequirementPage;
+import com.yunect.devflow.requirement.api.RequirementHistoryPage;
 import com.yunect.devflow.requirement.internal.RequirementService;
 import com.yunect.devflow.security.api.TenantId;
 import java.util.List;
@@ -46,6 +47,11 @@ public final class RequirementController {
             @PathVariable String projectId, @PathVariable UUID id) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(requirements.history(contexts.forProject(auth, project), project, id));
+    }
+    @GetMapping("/{id}/versions/page") public ApiResponse<RequirementHistoryPage> historyPage(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id, @RequestParam(required = false) Long before, @RequestParam(defaultValue = "100") int limit) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(requirements.historyPage(contexts.forProject(auth, project), project, id, before, limit));
     }
     @GetMapping("/{id}/versions/{version}") public ApiResponse<RequirementVersion> version(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID id, @PathVariable long version) {

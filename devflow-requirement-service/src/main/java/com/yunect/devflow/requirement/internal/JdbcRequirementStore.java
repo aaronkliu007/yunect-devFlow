@@ -55,4 +55,8 @@ public final class JdbcRequirementStore {
         return jdbc.query("SELECT v.version,v.title,v.description FROM requirement_versions v JOIN requirement_heads h ON h.id=v.requirement_id WHERE h.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY v.version DESC LIMIT 100",
                 (rs,n) -> new RequirementVersion(id, project, rs.getLong(1), rs.getString(2), rs.getString(3)), id.toString(), project.tenantId().value(), project.localId());
     }
+    public List<RequirementVersion> historyPage(ProjectRef project, UUID id, Long before, int limit) {
+        return jdbc.query("SELECT v.version,v.title,v.description FROM requirement_versions v JOIN requirement_heads h ON h.id=v.requirement_id WHERE h.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR v.version < ?) ORDER BY v.version DESC LIMIT ?",
+                (rs,n) -> new RequirementVersion(id, project, rs.getLong(1), rs.getString(2), rs.getString(3)), id.toString(), project.tenantId().value(), project.localId(), before, before, limit);
+    }
 }
