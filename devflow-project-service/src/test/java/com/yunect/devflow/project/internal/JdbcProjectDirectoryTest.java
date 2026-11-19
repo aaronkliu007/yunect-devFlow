@@ -36,6 +36,7 @@ class JdbcProjectDirectoryTest {
         assertThrows(TenantAccessDeniedException.class, () -> directory.create(ctx, project, "交付项目"));
         allowed.set(true);
         assertEquals("交付项目", directory.create(ctx, project, "交付项目").name());
+        assertTrue(directory.memberPermissions(ctx, project, alice).permissions().contains(ProjectAction.LOG_TIME));
         assertEquals("交付项目", directory.create(ctx, project, "交付项目").name());
         assertThrows(ProjectConflictException.class, () -> directory.create(ctx, project, "不同名称"));
         assertEquals(1, directory.list(ctx, tenant).size());

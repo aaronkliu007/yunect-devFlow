@@ -147,6 +147,8 @@ class DevFlowApplicationTest {
                             .contains("project")
                             .doesNotContain("work-item");
                     assertThat(context).doesNotHaveBean(InMemoryWorkItemCommandService.class);
+                    assertThat(context).doesNotHaveBean(com.yunect.devflow.time.internal.JdbcTimeEntryService.class);
+                    assertThat(context).doesNotHaveBean(TimeEntryController.class);
                 });
     }
 

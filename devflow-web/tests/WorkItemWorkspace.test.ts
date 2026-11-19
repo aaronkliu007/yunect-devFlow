@@ -5,6 +5,19 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('opens time entry for a work item and protects an unfinished draft from project switching', async () => {
+  const item = { id: { value: 'i1' }, title: '开发接口', status: 'TODO', type: 'TASK', version: 1 }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ success: true, result: [item] }) }))
+  let child: { canSwitchProject: () => boolean } | null = null
+  const Harness = defineComponent({ setup: () => () => h(WorkItemWorkspace, { accessToken: 'token', timeEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'LOG_TIME'] }, ref: (instance: unknown) => { child = instance as typeof child } }) })
+  render(Harness)
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '工时 开发接口' }))
+  await fireEvent.update(screen.getByLabelText('工作内容'), '接口实现')
+  await waitFor(() => expect(child!.canSwitchProject()).toBe(false))
+  expect(screen.getByRole('button', { name: '关闭' })).toBeDisabled()
+})
+
 it('marks only the matching project list as potentially changed without overwriting a draft', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const mock = vi.fn().mockResolvedValueOnce(respond([])).mockResolvedValueOnce(respond([]))

@@ -4,7 +4,7 @@ import { WorkflowError, workflowRequest } from '../api/workflow'
 
 const props = defineProps<{ accessToken: string; allowSelection?: () => boolean }>()
 const emit = defineEmits<{ 'session-expired': []; select: [value: { tenant: string; project: string; name: string; permissions?: string[] }] }>()
-type Action = 'VIEW' | 'CREATE_WORK_ITEM' | 'UPDATE_WORK_ITEM' | 'EDIT_REQUIREMENT' | 'MANAGE_PROJECT'
+type Action = 'VIEW' | 'CREATE_WORK_ITEM' | 'UPDATE_WORK_ITEM' | 'EDIT_REQUIREMENT' | 'MANAGE_PROJECT' | 'LOG_TIME'
 type Project = { project: { localId: string }; name: string }
 type Member = { issuer: string; subject: string; permissions: Action[]; revision: number }
 type Change = { actorSubject: string; targetSubject: string; previousPermissions: Action[]; permissions: Action[]; occurredAt: string }
@@ -13,6 +13,7 @@ type InvitationEvent = { type: string; actorSubject: string; occurredAt: string 
 const options: { value: Action; label: string }[] = [
   { value: 'VIEW', label: '查看项目' }, { value: 'CREATE_WORK_ITEM', label: '创建工作项' },
   { value: 'UPDATE_WORK_ITEM', label: '更新工作项' }, { value: 'EDIT_REQUIREMENT', label: '编辑需求' },
+  { value: 'LOG_TIME', label: '登记工时' },
   { value: 'MANAGE_PROJECT', label: '管理项目成员' },
 ]
 const tenant = ref(''); const projectId = ref(''); const name = ref('')

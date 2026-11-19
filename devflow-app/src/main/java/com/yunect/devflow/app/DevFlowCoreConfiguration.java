@@ -22,6 +22,9 @@ import com.yunect.devflow.tenant.internal.JdbcTenantAdministrator;
 import com.yunect.devflow.workitem.internal.InMemoryWorkItemCommandService;
 import com.yunect.devflow.workitem.internal.JdbcWorkItemService;
 import com.yunect.devflow.workitem.internal.WorkItemSchemaMigrator;
+import com.yunect.devflow.workitem.api.WorkItemQueryService;
+import com.yunect.devflow.time.internal.JdbcTimeEntryService;
+import com.yunect.devflow.time.internal.TimeSchemaMigrator;
 import com.yunect.devflow.ai.internal.AiRunService;
 import com.yunect.devflow.ai.internal.AiSchemaMigrator;
 import com.yunect.devflow.ai.internal.JdbcAiRunStore;
@@ -72,6 +75,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("work-item-api");
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("project-directory");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) capabilities.add("requirement-api");
+        if (environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("time-entry-api");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("requirement-work-item-link");
         return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), capabilities);
     }
@@ -137,6 +141,15 @@ public class DevFlowCoreConfiguration {
         }
     }
 
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(prefix = "devflow.modules.time", name = "enabled", havingValue = "true")
+    static class TimeConfiguration {
+        @Bean JdbcTimeEntryService timeEntryService(DataSource dataSource, ProjectAccessPort access, WorkItemQueryService workItems) {
+            TimeSchemaMigrator.migrate(dataSource);
+            return new JdbcTimeEntryService(dataSource, access, workItems);
+        }
+    }
+
     @Bean
     JdbcTenantRegistryRepository tenantRegistry(DataSource dataSource) {
         TenantSchemaMigrator.migrate(dataSource);
@@ -155,7 +168,7 @@ public class DevFlowCoreConfiguration {
     }
 
     @Bean
-    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.modules.time.enabled:false}' == 'true'")
     OidcContextFactory oidcContextFactory(Environment environment, JdbcTenantRegistryRepository tenants,
             JdbcTenantMembershipRepository memberships, AssemblyPlan plan) {
         if (!"resource-server".equals(environment.getProperty("yun.oidc.mode"))
@@ -169,7 +182,7 @@ public class DevFlowCoreConfiguration {
         return new OidcContextFactory(tenants, memberships);
     }
     @Bean
-    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.modules.time.enabled:false}' == 'true'")
     ProjectContextFactory projectContextFactory(OidcContextFactory identities, JdbcProjectGuestEligibility guests) {
         return new ProjectContextFactory(identities, guests);
     }
@@ -240,11 +253,13 @@ public class DevFlowCoreConfiguration {
                 module("work-item", requires("project")),
                 ModuleRole.BUSINESS,
                 enabled(environment, "work-item"));
+        var time = selection(module("time", requires("project"), requires("work-item")), ModuleRole.BUSINESS,
+                environment.getProperty("devflow.modules.time.enabled", Boolean.class, false));
         var requirement = selection(module("requirement", requires("project")), ModuleRole.BUSINESS,
                 environment.getProperty("devflow.modules.requirement.enabled", Boolean.class, false));
         var aiRuntime = selection(module("ai-runtime", requires("project"), requires("requirement")), ModuleRole.BUSINESS,
                 environment.getProperty("devflow.modules.ai-runtime.enabled", Boolean.class, false));
-        return List.of(moduleManagement, security, tenant, project, workItem, requirement, aiRuntime);
+        return List.of(moduleManagement, security, tenant, project, workItem, time, requirement, aiRuntime);
     }
 
     private static boolean enabled(Environment environment, String moduleId) {

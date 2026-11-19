@@ -11,6 +11,7 @@
     <artifactId>devflow-app</artifactId>
     <name>DevFlow Application</name>
     <dependencies>
+        <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-time-service</artifactId><version>${project.version}</version></dependency>
         <dependency>
             <groupId>com.yunect.devflow</groupId>
             <artifactId>devflow-security-oidc</artifactId>

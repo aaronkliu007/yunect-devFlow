@@ -2,8 +2,9 @@
 import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import type { ProjectSelection } from '../types'
+import TimeEntryPanel from './TimeEntryPanel.vue'
 
-const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; requirementLinksEnabled?: boolean }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; requirementLinksEnabled?: boolean; timeEnabled?: boolean }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 type Status = 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'
 type ItemType = 'TASK' | 'DEFECT'
@@ -67,6 +68,7 @@ const path = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.t
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value && !reauthenticationRequired.value)
 const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
+const timeItem = ref<Item | null>(null); const timeDirty = ref(false)
 const filteredItems = computed(() => items.value?.filter(item => typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value) ?? [])
 const externalTasksChanged = ref(false)
 let externalTaskGeneration = 0
@@ -76,12 +78,13 @@ function notifyExternalTasks(scope: { tenant: string; project: string }): void {
     externalTasksChanged.value = true
   }
 }
-defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !blockingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value, notifyExternalTasks })
-watch([tenant, project], () => { externalTaskGeneration++; externalTasksChanged.value = false })
+defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !blockingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value && !timeDirty.value, notifyExternalTasks })
+watch([tenant, project], () => { externalTaskGeneration++; externalTasksChanged.value = false; timeItem.value = null })
 watch([tenant, project], () => { items.value = null; itemCursor.value = null; memberChoices.value = null; membersIncomplete.value = false; memberQuery.value = ''; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
   if (!value) return
-  if (requestId.value || title.value.trim() || assigningId.value || linkingId.value || blockingId.value || detailsDirty.value || planDirty.value || commentDirty.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
+  if (requestId.value || title.value.trim() || assigningId.value || linkingId.value || blockingId.value || detailsDirty.value || planDirty.value || commentDirty.value || timeDirty.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
+  timeItem.value = null
   tenant.value = value.tenant; project.value = value.project; notice.value = `已选择项目：${value.name}`
 }, { immediate: true })
 
@@ -437,8 +440,8 @@ async function showPlanHistory(item: Item): Promise<void> {
     <div class="section-heading"><div><p class="panel-kicker">项目协作</p><h3 id="work-items-title">工作项</h3><p>创建和查看当前项目的工作项。</p></div></div>
     <form class="workspace-form" @submit.prevent="create">
       <div class="workspace-row">
-        <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" required /></label>
-        <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty" required /></label>
+        <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty" required /></label>
+        <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty" required /></label>
       </div>
       <label v-if="canCreate">工作项类型<select v-model="itemType" aria-label="工作项类型" :disabled="busy || !!requestId"><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
       <label v-if="canCreate">工作项标题<input v-model="title" aria-label="工作项标题" :disabled="busy || !!requestId" maxlength="255" required /></label>
@@ -451,6 +454,7 @@ async function showPlanHistory(item: Item): Promise<void> {
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
     <p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
     <p v-if="externalTasksChanged && items" class="workspace-notice" role="status">需求分解可能改变了工作项，点击“查看工作项”或重新应用筛选后更新列表；当前草稿会保留。</p>
+    <TimeEntryPanel v-if="timeItem && timeEnabled" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="timeItem.id.value" :title="timeItem.title" :can-log="!selection?.permissions || selection.permissions.includes('LOG_TIME')" @dirty-change="timeDirty = $event" @close="timeItem = null" @session-expired="emit('session-expired')" />
     <div v-if="recoveredDraft" class="workspace-form"><p>访问状态发生变化，未保存内容仅留在当前页面，请及时复制保存。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存草稿" readonly rows="6" /></label><div class="review-actions"><button v-if="!reauthenticationRequired" class="button button-secondary" type="button" @click="recoveredDraft = ''">清除本地草稿</button><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button></div></div>
     <div v-if="items" class="workspace-history" aria-label="工作项列表">
       <p>工作项（按创建时间从新到旧）</p>
@@ -467,6 +471,7 @@ async function showPlanHistory(item: Item): Promise<void> {
       <ul v-else><li v-for="item in filteredItems" :key="item.id.value" class="work-item-row">
         <div class="work-item-main"><strong>{{ item.title }}</strong><span class="count-chip">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><span class="count-chip">{{ statusLabel(item.status) }}</span><span :title="item.assigneeIssuer ?? ''">负责人：{{ item.assigneeSubject ?? '未分派' }}</span><span v-if="planCache[item.id.value]">优先级：{{ priorityText(planCache[item.id.value]!.priority) }} · 计划：{{ planCache[item.id.value]!.startDate ?? '未定' }} 至 {{ planCache[item.id.value]!.dueDate ?? '未定' }}</span></div>
         <div class="work-item-buttons">
+          <button v-if="timeEnabled" class="button button-secondary" type="button" :disabled="timeDirty" :aria-label="`工时 ${item.title}`" @click="timeItem = item">工时</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId" :aria-label="`查看详情 ${item.title}`" @click="openDetails(item)">{{ detailsId === item.id.value ? '收起详情' : '查看详情' }}</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId" :aria-label="`查看计划 ${item.title}`" @click="openPlan(item)">{{ planId === item.id.value ? '收起计划' : '查看计划' }}</button>
           <button class="button button-secondary" type="button" :disabled="busy || (commentDirty && commentsId !== item.id.value)" :aria-label="`查看评论 ${item.title}`" @click="showComments(item)">{{ commentsId === item.id.value ? '收起评论' : '查看评论' }}</button>

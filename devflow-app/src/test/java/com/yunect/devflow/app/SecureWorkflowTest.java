@@ -346,7 +346,7 @@ class SecureWorkflowTest {
                         "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
                         "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER,
                         "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK, "devflow.authorization.mode=database",
-                        "devflow.work-item.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true")
+                        "devflow.work-item.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.time.enabled=true")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api").doesNotContain("ai-workflow");
@@ -365,6 +365,16 @@ class SecureWorkflowTest {
                     String itemId = UUID.randomUUID().toString();
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"id\":\"" + itemId + "\",\"title\":\"无需 AI 的工作项\"}")).andExpect(status().isOk());
+                    String timePath = "/api/v1/tenants/work-only/projects/p/time-entries";
+                    String timeId = UUID.randomUUID().toString();
+                    String timeBody = "{\"id\":\"" + timeId + "\",\"workItemId\":\"" + itemId + "\",\"workDate\":\"2026-11-19\",\"hours\":1.5,\"activity\":\"研发\",\"description\":\"实现接口\"}";
+                    mvc.perform(post(timePath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(timeBody)).andExpect(status().isForbidden());
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "LOG_TIME");
+                    mvc.perform(post(timePath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(timeBody)).andExpect(status().isOk());
+                    mvc.perform(post(timePath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(timeBody)).andExpect(status().isOk());
+                    mvc.perform(post(timePath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(timeBody.replace("1.5", "2.5"))).andExpect(status().isConflict());
+                    mvc.perform(get(timePath).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(0));
+                    mvc.perform(get(timePath).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(1));
                     mvc.perform(put(path + "/" + itemId + "/assignee").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"expectedVersion\":1,\"issuer\":\"" + ISSUER + "\",\"subject\":\"bob\"}"))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value("bob"));
