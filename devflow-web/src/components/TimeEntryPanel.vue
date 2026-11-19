@@ -53,7 +53,7 @@ function fail(cause: unknown) {
     entries.value = null; cursor.value = null; summary.value = null; projectRows.value = null; projectPeople.value = []; projectPerson.value = ''
     history.value = null; historyId.value = ''; managerHistory.value = null; managerHistoryKey.value = ''
     if (cause.status === 403) {
-      if (edit.value) revokedCorrection.value = JSON.stringify({ entryId: edit.value.id, hours: editHours.value, reason: editReason.value, mode: editMode.value }, null, 2)
+      if (edit.value) revokedCorrection.value = JSON.stringify({ entry: { ...edit.value }, hours: editHours.value, reason: editReason.value, mode: editMode.value, owner: editOwner.value }, null, 2)
       edit.value = null; editOwner.value = null
     }
     if (cause.status === 401) emit('session-expired')

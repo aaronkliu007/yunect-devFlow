@@ -145,10 +145,14 @@ it('preserves a correction draft when its save reports an expired session', asyn
   await fireEvent.click(await screen.findByRole('button', { name: '更正工时 entry-1' }))
   await fireEvent.update(screen.getByLabelText('更正后小时'), '3')
   await fireEvent.update(screen.getByLabelText('更正原因'), '补充实际工作')
+  await fireEvent.update(screen.getByLabelText('更正后日期'), '2026-11-18')
+  await fireEvent.update(screen.getByLabelText('更正后类型'), '设计')
+  await fireEvent.update(screen.getByLabelText('更正后内容'), '未保存设计说明')
   await fireEvent.click(screen.getByRole('button', { name: '保存更正' }))
   await waitFor(() => expect(view.emitted('session-expired')).toBeTruthy())
   await view.rerender({ accessToken: '' })
-  expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('补充实际工作')
+  const draft = (await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value
+  for (const value of ['补充实际工作', '2026-11-18', '设计', '未保存设计说明']) expect(draft).toContain(value)
 })
 
 it('retains an uncertain time submission for its original identity across reauthentication', async () => {

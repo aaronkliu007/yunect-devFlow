@@ -120,9 +120,25 @@ it('preserves the user’s correction inputs if permission is revoked during sav
   await fireEvent.click(await screen.findByRole('button', { name: '更正工时 1' }))
   await fireEvent.update(screen.getByLabelText('更正后小时'), '3')
   await fireEvent.update(screen.getByLabelText('更正原因'), '补记实际投入')
+  await fireEvent.update(screen.getByLabelText('更正后日期'), '2026-11-18')
+  await fireEvent.update(screen.getByLabelText('更正后类型'), '设计')
+  await fireEvent.update(screen.getByLabelText('更正后内容'), '补充设计说明')
   await fireEvent.click(screen.getByRole('button', { name: '保存更正' }))
-  expect((await screen.findByLabelText('未保存的工时更正') as HTMLTextAreaElement).value).toContain('补记实际投入')
+  const recovered = (await screen.findByLabelText('未保存的工时更正') as HTMLTextAreaElement).value
+  for (const value of ['补记实际投入', '2026-11-18', '设计', '补充设计说明', 'item-1']) expect(recovered).toContain(value)
   expect(screen.queryByRole('button', { name: '更正工时 1' })).not.toBeInTheDocument()
+})
+it('preserves the member identity when a manager loses correction permission', async () => {
+  const entry = { id: '1', workItemId: { value: 'item-1' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '开发', version: 1, voided: false }
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok({ entryCount: 1, hours: 2, people: [], workItems: [], activities: [] })).mockResolvedValueOnce(ok({ items: [{ entry, actorIssuer: 'issuer', actorSubject: 'bob' }], nextCursor: null })).mockResolvedValueOnce({ ok: false, status: 403 }))
+  render(TimeEntryPanel, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'item-1', title: '接口', canLog: false, canManage: true, canManageRecords: true } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看项目汇总' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '代为更正 bob 1' }))
+  await fireEvent.update(screen.getByLabelText('更正原因'), '经成员确认')
+  await fireEvent.click(screen.getByRole('button', { name: '保存更正' }))
+  const recovered = (await screen.findByLabelText('未保存的工时更正') as HTMLTextAreaElement).value
+  expect(recovered).toContain('bob'); expect(recovered).toContain('issuer'); expect(recovered).toContain('经成员确认')
 })
 it('shows a permission-gated project summary and loads more project entries', async () => {
   const entry = (id: string) => ({ entry: { id, workItemId: { value: 'item-1' }, workDate: '2026-11-19', hours: 2, activity: '研发', description: '开发', version: 1, voided: false }, actorIssuer: 'issuer', actorSubject: 'alice' })
