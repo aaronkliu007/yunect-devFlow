@@ -193,6 +193,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .workspace-result-heading p { margin: 0.35rem 0 0; color: var(--ink-500); font-size: 0.8rem; }
 .model-draft { padding: 1rem; border: 1px solid #dce7f1; border-radius: 8px; background: #f7fbff; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .review-actions { display: flex; gap: 0.65rem; flex-wrap: wrap; }
+.member-choice { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 
 .workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: calc(100vh - 186px); }
 .side-navigation { display: flex; flex-direction: column; padding: 26px 16px 20px; border-right: 1px solid var(--line); background: #fff; }

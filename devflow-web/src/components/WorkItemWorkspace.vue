@@ -29,8 +29,11 @@ const title = ref('')
 const itemType = ref<ItemType>('TASK'); const typeFilter = ref<'ALL' | ItemType>('ALL')
 const appliedFilter = ref<'ALL' | ItemType>('ALL')
 type ItemFilters = { type: 'ALL' | ItemType; status: 'ALL' | Status; issuer: string; subject: string; keyword: string }
+type ProjectMember = { issuer: string; subject: string }
 const statusFilter = ref<'ALL' | Status>('ALL'); const issuerFilter = ref(''); const subjectFilter = ref(''); const keywordFilter = ref('')
 const appliedCriteria = ref<ItemFilters>({ type: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '' })
+const memberQuery = ref(''); const memberChoices = ref<ProjectMember[] | null>(null); const membersIncomplete = ref(false)
+const assignmentMemberQuery = ref(''); const assignmentMemberChoices = ref<ProjectMember[] | null>(null); const assignmentMembersIncomplete = ref(false)
 const filtersPending = computed(() => statusFilter.value !== appliedCriteria.value.status || issuerFilter.value.trim() !== appliedCriteria.value.issuer || subjectFilter.value.trim() !== appliedCriteria.value.subject || keywordFilter.value.trim() !== appliedCriteria.value.keyword || typeFilter.value !== appliedCriteria.value.type)
 const requestId = ref<string | null>(null)
 const items = ref<Item[] | null>(null)
@@ -65,7 +68,7 @@ const canCreate = computed(() => !props.selection?.permissions || props.selectio
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
 const filteredItems = computed(() => items.value?.filter(item => typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value) ?? [])
 defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value })
-watch([tenant, project], () => { items.value = null; itemCursor.value = null; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
+watch([tenant, project], () => { items.value = null; itemCursor.value = null; memberChoices.value = null; membersIncomplete.value = false; memberQuery.value = ''; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
   if (!value) return
   if (requestId.value || title.value.trim() || assigningId.value || linkingId.value || detailsDirty.value || planDirty.value || commentDirty.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
@@ -85,7 +88,7 @@ function failed(cause: unknown): void {
     if (cause.status === 401 && !recoveredDraft.value) { emit('session-expired'); return }
     if (cause.status === 401) reauthenticationRequired.value = true
   }
-  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; historyId.value = null; events.value = []; assigningId.value = null; assignmentHistoryId.value = null; assignmentEvents.value = []; linkingId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; planCache.value = {}; editPlan.value = null; originalPlan.value = null }
+  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; memberChoices.value = null; historyId.value = null; events.value = []; assigningId.value = null; assignmentHistoryId.value = null; assignmentEvents.value = []; linkingId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; planCache.value = {}; editPlan.value = null; originalPlan.value = null }
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
 async function refresh(): Promise<void> {
@@ -98,7 +101,32 @@ async function refresh(): Promise<void> {
 function clearFilters(): void {
   if (!canQuery.value || requestId.value || assigningId.value || linkingId.value || detailsDirty.value || planDirty.value || commentDirty.value) return
   typeFilter.value = 'ALL'; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''
+  memberQuery.value = ''; memberChoices.value = null; membersIncomplete.value = false
   void refresh()
+}
+async function searchMembers(): Promise<void> {
+  if (!canQuery.value) return
+  busy.value = true; error.value = ''
+  try {
+    const base = `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}`
+    const result = await workflowRequest<{ members: ProjectMember[]; incomplete: boolean }>(props.accessToken, `${base}/members/choices?query=${encodeURIComponent(memberQuery.value.trim())}`)
+    memberChoices.value = result.members; membersIncomplete.value = result.incomplete
+  } catch (cause) { memberChoices.value = null; failed(cause) } finally { busy.value = false }
+}
+async function searchAssignmentMembers(): Promise<void> {
+  if (!canQuery.value || !canUpdate.value || !assigningId.value) return
+  busy.value = true; error.value = ''
+  try {
+    const base = `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}`
+    const result = await workflowRequest<{ members: ProjectMember[]; incomplete: boolean }>(props.accessToken, `${base}/members/choices?query=${encodeURIComponent(assignmentMemberQuery.value.trim())}`)
+    assignmentMemberChoices.value = result.members; assignmentMembersIncomplete.value = result.incomplete
+  } catch (cause) { assignmentMemberChoices.value = null; failed(cause) } finally { busy.value = false }
+}
+function chooseAssignee(member: ProjectMember): void {
+  assigneeIssuer.value = member.issuer; assigneeSubject.value = member.subject; assignmentMemberChoices.value = null
+}
+function chooseFilterMember(member: ProjectMember): void {
+  issuerFilter.value = member.issuer; subjectFilter.value = member.subject; memberChoices.value = null
 }
 async function loadFirstItems(): Promise<void> {
   const criteria: ItemFilters = { type: typeFilter.value, status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), keyword: keywordFilter.value.trim() }
@@ -206,7 +234,7 @@ async function showHistory(item: Item): Promise<void> {
 function editAssignee(item: Item): void {
   if (linkingId.value) { error.value = '请先保存或取消当前关联。'; return }
   if (assigningId.value && assigningId.value !== item.id.value) { error.value = '请先保存或取消当前分派。'; return }
-  assigningId.value = item.id.value; assigneeIssuer.value = item.assigneeIssuer ?? ''; assigneeSubject.value = item.assigneeSubject ?? ''; error.value = ''
+  assigningId.value = item.id.value; assigneeIssuer.value = item.assigneeIssuer ?? ''; assigneeSubject.value = item.assigneeSubject ?? ''; assignmentMemberQuery.value = ''; assignmentMemberChoices.value = null; assignmentMembersIncomplete.value = false; error.value = ''
 }
 async function saveAssignee(item: Item, clear = false): Promise<void> {
   if (!canQuery.value || !canUpdate.value || assigningId.value !== item.id.value) return
@@ -404,6 +432,8 @@ async function showPlanHistory(item: Item): Promise<void> {
       <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @change="refresh"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
       <div class="workspace-row"><label>状态<select v-model="statusFilter" aria-label="工作项状态筛选" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty"><option value="ALL">全部状态</option><option value="TODO">待处理</option><option value="IN_PROGRESS">进行中</option><option value="DONE">已完成</option></select></label><label>关键字<input v-model="keywordFilter" aria-label="工作项关键字" maxlength="120" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" /></label></div>
       <div class="workspace-row"><label>筛选：身份签发方<input v-model="issuerFilter" aria-label="负责人身份签发方筛选" maxlength="255" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" /></label><label>筛选：负责人账号<input v-model="subjectFilter" aria-label="负责人账号筛选" maxlength="255" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" /></label></div>
+      <div class="workspace-row"><label>搜索负责人<input v-model="memberQuery" aria-label="搜索负责人" maxlength="120" :disabled="busy || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" /></label><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @click="searchMembers">搜索项目成员</button></div>
+      <div v-if="memberChoices" class="workspace-history"><p v-if="!memberChoices.length && !membersIncomplete">没有找到可选成员。</p><p v-if="membersIncomplete">结果较多，请输入更完整的账号或身份来源缩小范围。</p><div class="review-actions"><button v-for="member in memberChoices" :key="JSON.stringify([member.issuer, member.subject])" class="button button-secondary member-choice" type="button" :aria-label="`选择成员 ${member.subject}（${member.issuer}）`" :title="member.issuer" @click="chooseFilterMember(member)">{{ member.subject }} · {{ member.issuer }}</button></div></div>
       <div class="review-actions"><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @click="refresh">应用筛选</button><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty || commentDirty" @click="clearFilters">清除筛选</button></div>
       <p v-if="filtersPending" class="workspace-meta">筛选条件已修改，当前列表仍显示上次应用的结果。</p>
       </div>
@@ -444,6 +474,8 @@ async function showPlanHistory(item: Item): Promise<void> {
         <div v-if="linkHistoryId === item.id.value" class="work-item-events"><p v-if="!linkEvents.length">暂无关联记录。</p><p v-for="event in linkEvents" :key="event.version">{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · {{ event.oldRequirementId ?? '未关联' }} → {{ event.newRequirementId ?? '未关联' }}</p></div>
         <div v-if="assigningId === item.id.value" class="workspace-form">
           <p>只可分派给当前有权查看此项目的成员；跨中心成员需先接受邀请。</p>
+          <div class="workspace-row"><label>搜索可分派成员<input v-model="assignmentMemberQuery" aria-label="搜索可分派成员" maxlength="120" :disabled="busy" /></label><button class="button button-secondary" type="button" :disabled="!canQuery" @click="searchAssignmentMembers">搜索可分派成员</button></div>
+          <div v-if="assignmentMemberChoices" class="workspace-history"><p v-if="!assignmentMemberChoices.length && !assignmentMembersIncomplete">没有找到可分派成员。</p><p v-if="assignmentMembersIncomplete">结果较多，请输入更完整的账号或身份来源缩小范围。</p><div class="review-actions"><button v-for="member in assignmentMemberChoices" :key="JSON.stringify([member.issuer, member.subject])" class="button button-secondary member-choice" type="button" :aria-label="`分派给 ${member.subject}（${member.issuer}）`" :title="member.issuer" @click="chooseAssignee(member)">{{ member.subject }} · {{ member.issuer }}</button></div></div>
           <div class="workspace-row"><label>身份签发方<input v-model="assigneeIssuer" aria-label="负责人身份签发方" :disabled="busy" /></label><label>账号标识<input v-model="assigneeSubject" aria-label="负责人账号标识" :disabled="busy" /></label></div>
           <div class="review-actions"><button class="button button-primary" type="button" :disabled="busy" @click="saveAssignee(item)">保存负责人</button><button v-if="item.assigneeSubject" class="button button-secondary" type="button" :disabled="busy" @click="saveAssignee(item, true)">清空负责人</button><button class="button button-secondary" type="button" :disabled="busy" @click="assigningId = null">取消</button></div>
         </div>

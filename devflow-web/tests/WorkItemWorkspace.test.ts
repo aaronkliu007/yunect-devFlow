@@ -4,6 +4,41 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('selects an authorized project member for the assignee filter', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(respond([])).mockResolvedValueOnce(respond({ members: [{ issuer: 'issuer-a', subject: 'alex' }], incomplete: false }))
+    .mockResolvedValueOnce(respond({ items: [], nextCursor: null }))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.update(await screen.findByLabelText('搜索负责人'), 'ale')
+  await fireEvent.click(screen.getByRole('button', { name: '搜索项目成员' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '选择成员 alex（issuer-a）' }))
+  expect(screen.getByLabelText('负责人账号筛选')).toHaveValue('alex')
+  expect(screen.getByLabelText('负责人身份签发方筛选')).toHaveValue('issuer-a')
+  await fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(3))
+  const url = new URL(mock.mock.calls[2]?.[0] as string, 'http://localhost')
+  expect(url.searchParams.get('assigneeIssuer')).toBe('issuer-a')
+  expect(url.searchParams.get('assigneeSubject')).toBe('alex')
+})
+
+it('selects an eligible project member when assigning a work item', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '任务', status: 'TODO', type: 'TASK', version: 1 }
+  const mock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ members: [{ issuer: 'issuer-a', subject: 'alex' }], incomplete: false }))
+    .mockResolvedValueOnce(respond({ ...item, version: 2, assigneeIssuer: 'issuer-a', assigneeSubject: 'alex' }))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '分派负责人 任务' }))
+  await fireEvent.update(screen.getByLabelText('搜索可分派成员'), 'ale')
+  await fireEvent.click(screen.getByRole('button', { name: '搜索可分派成员' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '分派给 alex（issuer-a）' }))
+  await fireEvent.click(screen.getByRole('button', { name: '保存负责人' }))
+  await waitFor(() => expect(JSON.parse(mock.mock.calls[2]?.[1].body as string)).toMatchObject({ issuer: 'issuer-a', subject: 'alex', expectedVersion: 1 }))
+})
+
 it('applies status, exact assignee identity and literal keyword on the server', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const mock = vi.fn().mockResolvedValueOnce(respond([])).mockResolvedValueOnce(respond({ items: [{ id: { value: 'd1' }, title: '修复 100%', status: 'TODO', type: 'DEFECT', version: 1 }], nextCursor: null }))

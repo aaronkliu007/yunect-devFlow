@@ -31,7 +31,7 @@ class JdbcProjectDirectoryTest {
         TenantMembershipPort members = (who, id) -> allowed.get() && (!who.equals(bob) || bobActive.get());
         TenantAdministrationPort admins = (who, id) -> { if (!allowed.get() || !who.subject().equals(alice)) throw new TenantAccessDeniedException("not admin"); };
         var access = new JdbcProjectAccessService(ds, new TenantBoundaryGuard(), registry, members);
-        var directory = new JdbcProjectDirectory(ds, access, registry, members, admins, new TenantBoundaryGuard());
+        var directory = new JdbcProjectDirectory(ds, access, registry, members, admins, new TenantBoundaryGuard(), access);
         var project = new ProjectRef(tenant, "delivery-1");
         assertThrows(TenantAccessDeniedException.class, () -> directory.create(ctx, project, "交付项目"));
         allowed.set(true);
@@ -40,10 +40,19 @@ class JdbcProjectDirectoryTest {
         assertThrows(ProjectConflictException.class, () -> directory.create(ctx, project, "不同名称"));
         assertEquals(1, directory.list(ctx, tenant).size());
         assertTrue(directory.list(bobContext, tenant).isEmpty());
+        assertThrows(ProjectAccessDeniedException.class, () -> directory.searchMembers(bobContext, project, ""));
         assertThrows(ProjectAccessDeniedException.class, () -> directory.memberPermissions(bobContext, project, alice));
         assertEquals(0, directory.memberPermissions(ctx, project, bob).revision());
         assertThrows(ProjectAccessDeniedException.class, () -> directory.replacePermissions(bobContext, project, alice, Set.of(ProjectAction.VIEW), 0));
         directory.replacePermissions(ctx, project, bob, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM), 0);
+        assertEquals(java.util.Set.of("alice", "bob"), directory.searchMembers(ctx, project, "").members().stream().map(ProjectMemberChoice::subject).collect(java.util.stream.Collectors.toSet()));
+        assertEquals("bob", directory.searchMembers(bobContext, project, "bob").members().getFirst().subject());
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
+        for (int i = 0; i < 21; i++) jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), project.localId(), "issuer", "candidate-" + i, "VIEW");
+        jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), project.localId(), "issuer", "literal_%", "VIEW");
+        var many = directory.searchMembers(ctx, project, "candidate-");
+        assertEquals(20, many.members().size()); assertTrue(many.incomplete());
+        assertEquals("literal_%", directory.searchMembers(ctx, project, "_%").members().getFirst().subject());
         assertThrows(ProjectPermissionsConflictException.class, () -> directory.replacePermissions(ctx, project, bob, Set.of(ProjectAction.VIEW), 0));
         directory.replacePermissions(ctx, project, bob, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM), 1);
         assertEquals(1, directory.list(bobContext, tenant).size());
@@ -51,6 +60,7 @@ class JdbcProjectDirectoryTest {
         assertEquals(Set.of(), directory.history(ctx, project).getFirst().previousPermissions());
         assertEquals(Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM), directory.history(ctx, project).getFirst().permissions());
         bobActive.set(false);
+        assertTrue(directory.searchMembers(ctx, project, "bob").members().isEmpty());
         assertThrows(TenantAccessDeniedException.class, () -> directory.list(bobContext, tenant));
         assertThrows(IllegalArgumentException.class, () -> directory.replacePermissions(ctx, project, bob, Set.of(ProjectAction.VIEW), 1));
         directory.replacePermissions(ctx, project, bob, Set.of(), 1);

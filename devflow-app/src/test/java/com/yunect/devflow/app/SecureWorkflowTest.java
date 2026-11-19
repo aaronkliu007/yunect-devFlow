@@ -89,6 +89,10 @@ class SecureWorkflowTest {
             mvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"需求\",\"description\":\"内容\"}"))
                     .andExpect(status().isUnauthorized());
             String token = signedToken();
+            String memberChoices = "/api/v1/tenants/tenant-a/projects/p1/members/choices?query=alice";
+            mvc.perform(get(memberChoices).header("Authorization", "Bearer " + token)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.members[0].subject").value("alice"));
+            mvc.perform(get(memberChoices).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
             String itemUrl = "/api/v1/tenants/tenant-a/projects/p1/work-items";
             String itemId = UUID.randomUUID().toString();
             String itemBody = "{\"id\":\"" + itemId + "\",\"title\":\"实现验收\"}";

@@ -15,16 +15,18 @@ public final class JdbcProjectDirectory implements ProjectDirectoryPort {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final ProjectAccessPort access;
+    private final ProjectSubjectEligibilityPort eligibility;
     private final TenantRegistryPort registry;
     private final TenantMembershipPort memberships;
     private final TenantAdministrationPort admins;
     private final TenantBoundaryGuard guard;
     public JdbcProjectDirectory(DataSource dataSource, ProjectAccessPort access, TenantRegistryPort registry,
-            TenantMembershipPort memberships, TenantAdministrationPort admins, TenantBoundaryGuard guard) {
+            TenantMembershipPort memberships, TenantAdministrationPort admins, TenantBoundaryGuard guard, ProjectSubjectEligibilityPort eligibility) {
         this.jdbc = new JdbcTemplate(Objects.requireNonNull(dataSource));
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.access = Objects.requireNonNull(access); this.registry = Objects.requireNonNull(registry);
         this.memberships = Objects.requireNonNull(memberships); this.admins = Objects.requireNonNull(admins); this.guard = Objects.requireNonNull(guard);
+        this.eligibility = Objects.requireNonNull(eligibility);
     }
     @Override public ProjectSummary create(TrustedRequestContext context, ProjectRef project, String name) {
         Objects.requireNonNull(project); admins.requireAdministrator(context, project.tenantId());
@@ -65,6 +67,20 @@ public final class JdbcProjectDirectory implements ProjectDirectoryPort {
             access.requireAccess(context, project, ProjectAction.MANAGE_PROJECT);
             return readPermissions(project, target);
         });
+    }
+    @Override public ProjectMemberChoices searchMembers(TrustedRequestContext context, ProjectRef project, String query) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        String text = query == null ? "" : query.strip();
+        if (text.length() > 120) throw new IllegalArgumentException("query too long");
+        String pattern = "%" + text.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        String sql = "SELECT issuer,subject_id FROM (" +
+                "SELECT issuer COLLATE utf8mb4_0900_bin AS issuer,subject_id COLLATE utf8mb4_0900_bin AS subject_id FROM project_grants WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND action='VIEW' " +
+                "UNION SELECT target_issuer COLLATE utf8mb4_0900_bin,target_subject COLLATE utf8mb4_0900_bin FROM project_invitations WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND status='ACCEPTED' AND expires_at>UTC_TIMESTAMP(6)" +
+                ") candidates WHERE subject_id LIKE ? ESCAPE '!' OR issuer LIKE ? ESCAPE '!' ORDER BY subject_id,issuer LIMIT 101";
+        var candidates = jdbc.query(sql, (rs,n) -> new ProjectMemberChoice(rs.getString(1), rs.getString(2)), project.tenantId().value(), project.localId(), project.tenantId().value(), project.localId(), pattern, pattern);
+        var choices = candidates.stream().limit(100).filter(value -> eligibility.canView(new SubjectRef(value.issuer(), value.subject(), true), project)).toList();
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return new ProjectMemberChoices(choices.stream().limit(20).toList(), candidates.size() > 100 || choices.size() > 20);
     }
     @Override public ProjectMemberPermissions replacePermissions(TrustedRequestContext context, ProjectRef project, SubjectRef target, Set<ProjectAction> permissions, long expectedRevision) {
         Objects.requireNonNull(target); var requested = Set.copyOf(Objects.requireNonNull(permissions));

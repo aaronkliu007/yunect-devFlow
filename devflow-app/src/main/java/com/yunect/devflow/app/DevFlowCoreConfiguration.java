@@ -107,7 +107,7 @@ public class DevFlowCoreConfiguration {
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
         JdbcProjectDirectory projectDirectory(DataSource dataSource, JdbcProjectAccessService access, JdbcTenantRegistryRepository registry,
                 JdbcTenantMembershipRepository memberships, JdbcTenantAdministrator admins, TenantBoundaryGuard guard) {
-            return new JdbcProjectDirectory(dataSource, access, registry, memberships, admins, guard);
+            return new JdbcProjectDirectory(dataSource, access, registry, memberships, admins, guard, access);
         }
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
