@@ -584,3 +584,5 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 
 .deadline-hint { display:inline-block; margin-left:6px; color:#9a6500; font-size:.76rem; white-space:nowrap; }
 .deadline-hint.overdue { color:#bc4b3d; }
+
+.historical-criteria { display: block; margin-top: .5rem; }

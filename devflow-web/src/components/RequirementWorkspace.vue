@@ -46,6 +46,7 @@ watch([items,()=>props.lifecycleEnabled,()=>props.accessToken],()=>{void loadLif
 watch(items,()=>{treeNeedsRefresh.value=true})
 const keyword = ref(''); const appliedKeyword = ref(''); const statusFilter=ref('ALL');const appliedStatus=ref('ALL')
 const historyId = ref<string | null>(null); const historyBefore = ref<number | null>(null)
+const historicalCriteria=ref<{version:number;criteria:string}|null>(null)
 const busy = ref(false); const error = ref(''); const notice = ref('')
 const conflict = ref(false); const latest = ref<Requirement | null>(null)
 const previewing = ref(false)
@@ -89,7 +90,7 @@ const canDecompose = computed(() => !!props.manualDecompositionEnabled && (!prop
 const dirty = computed(() => !!requestId.value || !!editing.value || !!decomposing.value || !!title.value.trim() || !!description.value.trim())
 const changed = computed(() => !!editing.value && (conclusionMode.value ? !!conclusion.value.trim() : (title.value !== editing.value.title || description.value !== editing.value.description)))
 defineExpose({ openReferenced: (item: {id:string;version:number;title:string}) => showDetail({...item,description:''}, document.activeElement as HTMLElement), canSwitchProject: () => !busy.value && !dirty.value && !recoveredDraft.value && (designView.value?.canClose() ?? true) && (attachmentView.value?.canClose() ?? true) && (targetVersionView.value?.canClose() ?? true) && (lifecycleView.value?.canClose() ?? true) && (criteriaView.value?.canClose() ?? true) && (hierarchyView.value?.canClose() ?? true) })
-function clearHistory(): void { conclusionRecords.value = null; conclusionHistoryId.value = null; conclusionBefore.value = null; versions.value = null; historyId.value = null; historyBefore.value = null; latest.value = null; linkedItems.value = null; linkedCursor.value = null }
+function clearHistory(): void { conclusionRecords.value = null; conclusionHistoryId.value = null; conclusionBefore.value = null; versions.value = null; historyId.value = null; historyBefore.value = null; historicalCriteria.value=null; latest.value = null; linkedItems.value = null; linkedCursor.value = null }
 watch([tenant, project], () => { items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; statusFilter.value='ALL';appliedStatus.value='ALL'; clearHistory(); detail.value = null; detailOpener = null })
 watch([title, description, conclusion, conclusionSource], () => { previewing.value = false })
 watch(() => props.selection, value => {
@@ -232,8 +233,14 @@ async function showVersions(item: Requirement): Promise<void> {
   try {
     const result = await workflowRequest<Requirement[]>(token, `${requestPath}/${encodeURIComponent(item.id)}/versions`)
     if (props.accessToken !== token || path.value !== requestPath) return
-    versions.value = result; historyId.value = item.id; historyBefore.value = result.length === 100 ? result[result.length - 1]!.version : null
+    versions.value = result; historicalCriteria.value=null; historyId.value = item.id; historyBefore.value = result.length === 100 ? result[result.length - 1]!.version : null
   } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) } finally { busy.value = false }
+}
+async function showHistoricalCriteria(version:number):Promise<void>{
+ if(!canQuery.value || !historyId.value || dirty.value)return
+ const token=props.accessToken,base=path.value,id=historyId.value;busy.value=true;error.value=''
+ try{const result=await workflowRequest<{version:number;criteria:string}>(token,`${base}/${encodeURIComponent(id)}/acceptance-criteria/${version}`);if(token===props.accessToken && base===path.value && historyId.value===id)historicalCriteria.value=result}
+ catch(cause){if(token===props.accessToken && base===path.value && historyId.value===id)failed(cause)}finally{busy.value=false}
 }
 async function loadOlderVersions(): Promise<void> {
   if (!canQuery.value || !historyId.value || !historyBefore.value || dirty.value) return
@@ -361,7 +368,7 @@ function trapDetailFocus(event: KeyboardEvent): void {
         </section>
       </div>
       <div v-if="conclusionRecords" class="workspace-history" aria-label="业务结论记录"><p>业务结论记录</p><p v-if="!conclusionRecords.length">暂无独立结论记录。</p><ul><li v-for="entry in conclusionRecords" :key="entry.version"><div><p class="requirement-detail-description">{{ entry.body }}</p><p>第 {{ entry.version }} 版 · {{ entry.actorSubject }}（{{ entry.actorIssuer }}） · {{ entry.occurredAt }} UTC</p><p v-if="entry.source">来源（录入者提供）：{{ entry.source }}</p></div></li></ul><button v-if="conclusionBefore && conclusionHistoryId" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="showConclusions({ id: conclusionHistoryId, version: 0, title: '', description: '' }, true)">加载更早结论</button></div>
-      <div v-if="versions" class="workspace-history"><p>需求版本</p><ul><li v-for="version in versions" :key="version.version"><span><strong>第 {{ version.version }} 版 · {{ version.title }}</strong><br />{{ version.description }}</span></li></ul><button v-if="historyBefore" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="loadOlderVersions">加载更早版本</button></div>
+      <div v-if="versions" class="workspace-history"><p>需求版本</p><ul><li v-for="version in versions" :key="version.version"><span><strong>第 {{ version.version }} 版 · {{ version.title }}</strong><br />{{ version.description }}<br v-if="criteriaEnabled" /><button v-if="criteriaEnabled" class="button button-secondary" type="button" :disabled="busy || dirty" :aria-label="`查看第 ${version.version} 版验收条件`" @click="showHistoricalCriteria(version.version)">验收条件</button><span v-if="historicalCriteria?.version===version.version" class="requirement-detail-description historical-criteria">{{ historicalCriteria.criteria || '未设置' }}</span></span></li></ul><button v-if="historyBefore" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="loadOlderVersions">加载更早版本</button></div>
     </div>
     <div v-if="recoveredDraft" class="workspace-form"><p>访问状态发生变化，未保存内容仅留在当前页面，请先复制保存。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存需求草稿" readonly rows="6" /></label><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('login-requested')">重新登录</button><button v-else class="button button-secondary" type="button" @click="recoveredDraft = ''">清除草稿</button></div>
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
