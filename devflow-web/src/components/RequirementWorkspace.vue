@@ -6,13 +6,15 @@ import ManualDecomposition from './ManualDecomposition.vue'
 import DesignArtifacts from './DesignArtifacts.vue'
 import RequirementAttachments from './RequirementAttachments.vue'
 import RequirementTargetVersion from './RequirementTargetVersion.vue'
+import RequirementHierarchy from './RequirementHierarchy.vue'
 
-const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean; designEnabled?: boolean; attachmentsEnabled?: boolean; targetVersionEnabled?: boolean; compact?: boolean; active?: boolean }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean; designEnabled?: boolean; attachmentsEnabled?: boolean; targetVersionEnabled?: boolean; hierarchyEnabled?: boolean; compact?: boolean; active?: boolean }>()
 const createOpen = ref(false)
 const detail = ref<Requirement | null>(null)
 const designView=ref<InstanceType<typeof DesignArtifacts>|null>(null); const detailNotice=ref(''); const designRecovery=ref(false)
 const attachmentView=ref<InstanceType<typeof RequirementAttachments>|null>(null)
 const targetVersionView=ref<InstanceType<typeof RequirementTargetVersion>|null>(null)
+const hierarchyView=ref<InstanceType<typeof RequirementHierarchy>|null>(null)
 let detailOpener: HTMLElement | null = null
 const emit = defineEmits<{ 'session-expired': []; 'login-requested': []; 'tasks-may-have-changed': [scope: { tenant: string; project: string }]; 'open-work-item': [id: string] }>()
 type Requirement = { id: string; version: number; title: string; description: string }
@@ -68,7 +70,7 @@ const canEdit = computed(() => !props.selection?.permissions || props.selection.
 const canDecompose = computed(() => !!props.manualDecompositionEnabled && (!props.selection?.permissions || (props.selection.permissions.includes('CREATE_WORK_ITEM') && props.selection.permissions.includes('UPDATE_WORK_ITEM'))))
 const dirty = computed(() => !!requestId.value || !!editing.value || !!decomposing.value || !!title.value.trim() || !!description.value.trim())
 const changed = computed(() => !!editing.value && (conclusionMode.value ? !!conclusion.value.trim() : (title.value !== editing.value.title || description.value !== editing.value.description)))
-defineExpose({ canSwitchProject: () => !busy.value && !dirty.value && !recoveredDraft.value && (designView.value?.canClose() ?? true) && (attachmentView.value?.canClose() ?? true) && (targetVersionView.value?.canClose() ?? true) })
+defineExpose({ canSwitchProject: () => !busy.value && !dirty.value && !recoveredDraft.value && (designView.value?.canClose() ?? true) && (attachmentView.value?.canClose() ?? true) && (targetVersionView.value?.canClose() ?? true) && (hierarchyView.value?.canClose() ?? true) })
 function clearHistory(): void { conclusionRecords.value = null; conclusionHistoryId.value = null; conclusionBefore.value = null; versions.value = null; historyId.value = null; historyBefore.value = null; latest.value = null; linkedItems.value = null; linkedCursor.value = null }
 watch([tenant, project], () => { items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; clearHistory(); detail.value = null; detailOpener = null })
 watch([title, description, conclusion, conclusionSource], () => { previewing.value = false })
@@ -112,7 +114,7 @@ async function loadMore(): Promise<void> {
   finally { busy.value = false }
 }
 let automaticAttempt = ''
-watch(() => props.accessToken, (token, previous) => { const designCopy=previous && !token ? designView.value?.draftSnapshot() : ''; if(designCopy){recoveredDraft.value=designCopy;reauthenticationRequired.value=true;designRecovery.value=true} if(token && token!==previous && designRecovery.value){recoveredDraft.value='';reauthenticationRequired.value=false;designRecovery.value=false} if (token && token !== previous && recoveredConclusion.value) { recoveredDraft.value = ''; recoveredConclusion.value = false; reauthenticationRequired.value = false } if (conclusionMode.value) { if (previous && !token && conclusion.value.trim()) { recoveredConclusion.value = true; recoveredDraft.value = JSON.stringify({ conclusion: conclusion.value, source: conclusionSource.value, requestId: conclusionRequestId.value }, null, 2) } else if (token) recoveredDraft.value = ''; clear() } items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; clearHistory(); detail.value = null; detailOpener = null; automaticAttempt = '' })
+watch(() => props.accessToken, (token, previous) => { const designCopy=previous && !token ? (hierarchyView.value?.draftSnapshot() || designView.value?.draftSnapshot()) : ''; if(designCopy){recoveredDraft.value=designCopy;reauthenticationRequired.value=true;designRecovery.value=true} if(token && token!==previous && designRecovery.value){recoveredDraft.value='';reauthenticationRequired.value=false;designRecovery.value=false} if (token && token !== previous && recoveredConclusion.value) { recoveredDraft.value = ''; recoveredConclusion.value = false; reauthenticationRequired.value = false } if (conclusionMode.value) { if (previous && !token && conclusion.value.trim()) { recoveredConclusion.value = true; recoveredDraft.value = JSON.stringify({ conclusion: conclusion.value, source: conclusionSource.value, requestId: conclusionRequestId.value }, null, 2) } else if (token) recoveredDraft.value = ''; clear() } items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; clearHistory(); detail.value = null; detailOpener = null; automaticAttempt = '' })
 async function loadOnEntry(): Promise<void> {
   if (!props.active || !props.selection || !canQuery.value || items.value || dirty.value) return
   const requestPath = path.value; const token = props.accessToken
@@ -230,7 +232,7 @@ async function showConclusions(item: Requirement, more = false): Promise<void> {
   } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) } finally { busy.value = false }
 }
 async function showDetail(item: Requirement, opener: HTMLElement): Promise<void> {
-  if (!canQuery.value || dirty.value) return
+  if (!canQuery.value || dirty.value || !(hierarchyView.value?.canClose() ?? true) || !(designView.value?.canClose() ?? true) || !(attachmentView.value?.canClose() ?? true) || !(targetVersionView.value?.canClose() ?? true)) return
   const token = props.accessToken; const requestPath = path.value
   busy.value = true; error.value = ''
   try {
@@ -260,7 +262,9 @@ function designDenied(status:number,copy:string):void {
   else if(status===401){emit('session-expired');return}
   error.value=status===401 ? '登录已失效，请重新登录。' : '当前账号无权访问该项目或资料。'
 }
+function openRelated(item: {id:string;version:number;title:string}):void { void showDetail({...item,description:''}, document.activeElement as HTMLElement) }
 function closeDetail(): void {
+  if (!(hierarchyView.value?.canClose() ?? true)) { detailNotice.value='请先处理尚未完成的需求关系操作。'; return }
   if (!(designView.value?.canClose() ?? true)) { detailNotice.value='请先保存或取消设计成果的修改。'; return }
   if (!(attachmentView.value?.canClose() ?? true)) { detailNotice.value='请先处理尚未完成的附件操作。'; return }
   if (!(targetVersionView.value?.canClose() ?? true)) { detailNotice.value='请先处理尚未完成的目标版本操作。'; return }
@@ -304,7 +308,8 @@ function trapDetailFocus(event: KeyboardEvent): void {
         <section class="workspace-form detail-panel requirement-detail" role="dialog" aria-modal="true" :aria-label="detail.title">
           <div class="detail-panel-header"><div><span class="workspace-meta">需求 · 第 {{ detail.version }} 版</span><h2>{{ detail.title }}</h2></div><button class="detail-close" type="button" aria-label="关闭需求详情" @click="closeDetail">×</button></div>
           <div><strong>需求描述</strong><p class="requirement-detail-description">{{ detail.description || '暂无描述' }}</p></div>
-          <p v-if="detailNotice && (!(designView?.canClose() ?? true) || !(attachmentView?.canClose() ?? true) || !(targetVersionView?.canClose() ?? true))" class="workspace-alert" role="alert">{{ detailNotice }}</p>
+          <p v-if="detailNotice && (!(designView?.canClose() ?? true) || !(attachmentView?.canClose() ?? true) || !(targetVersionView?.canClose() ?? true) || !(hierarchyView?.canClose() ?? true))" class="workspace-alert" role="alert">{{ detailNotice }}</p>
+          <RequirementHierarchy v-if="hierarchyEnabled && selection" ref="hierarchyView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" @open="openRelated" />
           <RequirementTargetVersion v-if="targetVersionEnabled && selection" ref="targetVersionView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" />
           <DesignArtifacts v-if="designEnabled && selection" ref="designView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" />
           <RequirementAttachments v-if="attachmentsEnabled && selection" ref="attachmentView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" />

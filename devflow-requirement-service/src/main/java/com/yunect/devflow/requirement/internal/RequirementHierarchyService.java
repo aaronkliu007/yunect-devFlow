@@ -17,6 +17,7 @@ public final class RequirementHierarchyService {
  private UUID uuid(String value){return value==null?null:UUID.fromString(value);}
  private RequirementParent head(UUID id,boolean lock){return jdbc.query("SELECT revision,parent_id FROM requirement_tree_heads WHERE requirement_id=?"+(lock ? " FOR UPDATE" : ""),(rs,n)->new RequirementParent(rs.getLong(1),uuid(rs.getString(2))),id.toString()).stream().findFirst().orElse(new RequirementParent(0,null));}
  public RequirementParent get(TrustedRequestContext actor,ProjectRef project,UUID id){authorize(actor,project,false);requirements.getCurrent(actor,project,id);return head(id,false);}
+ public RequirementVersion parentDetail(TrustedRequestContext actor,ProjectRef project,UUID id){var parent=get(actor,project,id);return parent.parentId()==null?null:requirements.getCurrent(actor,project,parent.parentId());}
  public RequirementParent change(TrustedRequestContext actor,ProjectRef project,UUID id,long expectedRequirement,long expectedLink,UUID request,UUID parent){
   authorize(actor,project,true);if(id==null || expectedRequirement<1 || expectedLink<0 || expectedLink==Long.MAX_VALUE || request==null)throw new IllegalArgumentException("invalid relation");
   try{return tx.execute(status->{

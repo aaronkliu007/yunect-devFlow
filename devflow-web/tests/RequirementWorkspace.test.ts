@@ -4,6 +4,14 @@ import RequirementWorkspace from '../src/components/RequirementWorkspace.vue'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); sessionStorage.clear() })
 
+it('opens a child requirement and protects an unfinished parent selection',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ const parent={id:'r1',version:1,title:'主需求',description:'主描述'},child={id:'r2',version:1,title:'子需求',description:'子描述'}
+ const mock=vi.fn().mockResolvedValueOnce(ok([parent])).mockResolvedValueOnce(ok(parent)).mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[child],nextCursor:null})).mockResolvedValueOnce(ok({items:[child],nextCursor:null})).mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[child],nextCursor:null})).mockResolvedValueOnce(ok(child)).mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null}))
+ vi.stubGlobal('fetch',mock);render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},compact:true,active:true,hierarchyEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 主需求'}));await waitFor(()=>expect(screen.getByRole('button',{name:'设置上级需求'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'设置上级需求'}));await screen.findByRole('button',{name:'选择上级需求 子需求'});await fireEvent.click(screen.getByRole('button',{name:'关闭需求详情'}));expect(await screen.findByText(/请先处理尚未完成的需求关系操作/)).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'取消'}));await waitFor(()=>expect(screen.getByRole('button',{name:'子需求'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'子需求'}));expect(await screen.findByRole('dialog',{name:'子需求'})).toBeVisible()
+})
+
 it('shows linked work items with their pinned requirement version and opens a selected item', async () => {
   const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const requirement = { id: 'r1', version: 3, title: '身份核验', description: '验收条件' }

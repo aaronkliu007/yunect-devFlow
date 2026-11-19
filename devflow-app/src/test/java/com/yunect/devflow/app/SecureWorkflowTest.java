@@ -791,6 +791,15 @@ class SecureWorkflowTest {
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(4));
                     mvc.perform(get(link + "/history").header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
+                    String hierarchyChildId=UUID.randomUUID().toString();
+                    mvc.perform(post(requirements).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+hierarchyChildId+"\",\"title\":\"子需求\",\"description\":\"\"}")).andExpect(status().isOk());
+                    String hierarchy=requirements+"/"+hierarchyChildId+"/parent", hierarchyBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRequirementRevision\":1,\"expectedLinkRevision\":0,\"parentId\":\""+requirementId+"\"}";
+                    mvc.perform(put(hierarchy).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(hierarchyBody)).andExpect(status().isForbidden());
+                    mvc.perform(put(hierarchy).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(hierarchyBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.parentId").value(requirementId));
+                    mvc.perform(put(hierarchy).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(hierarchyBody)).andExpect(status().isOk());
+                    mvc.perform(get(hierarchy+"/detail").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(requirementId));
+                    mvc.perform(get(requirements+"/"+requirementId+"/children").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(hierarchyChildId));
+                    mvc.perform(get(hierarchy+"/history").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
                 });
     }
     private static String signedToken(String subject) throws Exception {
