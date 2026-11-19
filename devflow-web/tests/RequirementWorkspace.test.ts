@@ -43,3 +43,37 @@ it('allows viewing but does not show editing controls to a read-only guest', asy
   expect(screen.queryByRole('button', { name: '创建需求' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '编辑 只读需求' })).not.toBeInTheDocument()
 })
+
+it('compares a conflicted edit and rebases unchanged fields onto the latest version', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const old = { id: 'r1', version: 1, title: '原始标题', description: '原始内容' }
+  const latest = { ...old, version: 2, title: '同事的新标题' }
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok([old])).mockResolvedValueOnce({ ok: false, status: 409 })
+    .mockResolvedValueOnce(ok([old, latest])).mockResolvedValueOnce(ok({ ...latest, version: 3, description: '我的修改' })).mockResolvedValueOnce(ok([]))
+  vi.stubGlobal('fetch', fetchMock)
+  render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看需求' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '编辑 原始标题' }))
+  await fireEvent.update(screen.getByLabelText('需求管理内容'), '我的修改')
+  await fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '查看最新需求' }))
+  expect(await screen.findByText('同事的新标题')).toBeVisible()
+  await fireEvent.click(screen.getByRole('button', { name: '基于最新版本继续编辑' }))
+  expect(screen.getByLabelText('需求管理标题')).toHaveValue('同事的新标题')
+  expect(screen.getByLabelText('需求管理内容')).toHaveValue('我的修改')
+  await fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
+  await waitFor(() => expect(JSON.parse(fetchMock.mock.calls[3]?.[1].body as string)).toMatchObject({ expectedVersion: 2, title: '同事的新标题', description: '我的修改' }))
+})
+
+it('keeps a copyable creation draft and its request id when the session expires', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401 }))
+  const view = render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.update(screen.getByLabelText('需求管理标题'), '尚未保存的需求')
+  await fireEvent.update(screen.getByLabelText('需求管理内容'), '草稿正文')
+  await fireEvent.click(screen.getByRole('button', { name: '创建需求' }))
+  expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('草稿正文')
+  expect((screen.getByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('requestId')
+  expect(view.emitted()['session-expired']).toBeUndefined()
+  await fireEvent.click(screen.getByRole('button', { name: '重新登录' }))
+  expect(view.emitted()['session-expired']).toHaveLength(1)
+})
