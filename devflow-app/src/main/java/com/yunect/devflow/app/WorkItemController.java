@@ -31,6 +31,7 @@ public final class WorkItemController {
     public record AssignmentInput(long expectedVersion, String issuer, String subject) {}
     public record DetailInput(long expectedVersion, String description, String reproduction, String expected, String actual) {}
     public record PlanInput(long expectedVersion, String title, WorkItemPriority priority, java.time.LocalDate startDate, java.time.LocalDate dueDate) {}
+    public record EstimateInput(long expectedVersion, java.math.BigDecimal hours, Boolean clear) {}
     public record CommentInput(UUID id, String body) {}
     @PostMapping("/{id}/comments") public ApiResponse<WorkItemComment> addComment(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID id, @RequestBody CommentInput input) {
@@ -122,6 +123,22 @@ public final class WorkItemController {
             @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(plans.plan(contexts.forProject(auth, project), project, new WorkItemId(id)));
+    }
+    @GetMapping("/{id}/estimate") public ApiResponse<WorkItemEstimateView> estimate(JwtAuthenticationToken auth,
+            @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(plans.estimate(contexts.forProject(auth, project), project, new WorkItemId(id)));
+    }
+    @PutMapping("/{id}/estimate") public ApiResponse<WorkItemView> updateEstimate(JwtAuthenticationToken auth,
+            @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestBody EstimateInput input) {
+        if ((input.hours() == null) != Boolean.TRUE.equals(input.clear())) throw new IllegalArgumentException("provide hours or explicitly clear");
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(plans.updateEstimate(contexts.forProject(auth, project), project, new WorkItemId(id), input.expectedVersion(), input.hours()));
+    }
+    @GetMapping("/{id}/estimate/history") public ApiResponse<List<WorkItemEstimateHistoryEntry>> estimateHistory(JwtAuthenticationToken auth,
+            @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(plans.estimateHistory(contexts.forProject(auth, project), project, new WorkItemId(id)));
     }
     @PutMapping("/{id}/plan") public ApiResponse<WorkItemView> updatePlan(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID id, @RequestBody PlanInput input) {

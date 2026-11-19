@@ -224,6 +224,35 @@ class JdbcWorkItemServiceTest {
         assertThrows(ProjectAccessDeniedException.class, () -> service.comments(context, project, item.id()));
     }
 
+    @Test void estimatesAreOptionalAuthorizedVersionedAndAudited() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "estimator", true); var tenant = new TenantId("estimates");
+        var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "request");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access); var item = service.create(context, new CreateWorkItemCommand(project, "任务"));
+        assertNull(service.estimate(context, project, item.id()).hours());
+        var next = service.updateEstimate(context, project, item.id(), 1, new java.math.BigDecimal("12.50"));
+        assertEquals(2, next.version());
+        assertEquals(0, new java.math.BigDecimal("12.50").compareTo(service.estimate(context, project, item.id()).hours()));
+        assertThrows(WorkItemConflictException.class, () -> service.updateEstimate(context, project, item.id(), 1, java.math.BigDecimal.ONE));
+        assertThrows(IllegalArgumentException.class, () -> service.updateEstimate(context, project, item.id(), 2, new java.math.BigDecimal("-1")));
+        assertThrows(IllegalArgumentException.class, () -> service.updateEstimate(context, project, item.id(), 2, new java.math.BigDecimal("1.001")));
+        assertThrows(IllegalArgumentException.class, () -> service.updateEstimate(context, project, item.id(), 2, new java.math.BigDecimal("1000000")));
+        assertEquals(3, service.updateEstimate(context, project, item.id(), 2, null).version());
+        assertNull(service.estimate(context, project, item.id()).hours());
+        var history = service.estimateHistory(context, project, item.id());
+        assertEquals(2, history.size()); assertNull(history.getFirst().previousHours());
+        assertEquals(0, new java.math.BigDecimal("12.50").compareTo(history.getFirst().currentHours()));
+        assertNull(history.getLast().currentHours()); assertEquals("estimator", history.getLast().actorSubject());
+        var reader = new SubjectRef("issuer", "reader", true); var readerContext = new TrustedRequestContext(reader, tenant, "reader");
+        access.grant(reader, project, Set.of(ProjectAction.VIEW));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.updateEstimate(readerContext, project, item.id(), 3, java.math.BigDecimal.ONE));
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.estimate(context, project, item.id()));
+    }
+
     @Test void planUpdatesAreAuthorizedVersionedAndAudited() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);

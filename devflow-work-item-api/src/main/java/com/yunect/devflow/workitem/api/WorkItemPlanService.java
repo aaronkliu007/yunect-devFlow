@@ -6,4 +6,7 @@ public interface WorkItemPlanService {
     WorkItemPlanView plan(TrustedRequestContext actor, ProjectRef project, WorkItemId id);
     WorkItemView updatePlan(TrustedRequestContext actor, ProjectRef project, WorkItemId id, long expectedVersion, WorkItemPlan plan);
     List<WorkItemPlanHistoryEntry> planHistory(TrustedRequestContext actor, ProjectRef project, WorkItemId id);
+    WorkItemEstimateView estimate(TrustedRequestContext actor, ProjectRef project, WorkItemId id);
+    WorkItemView updateEstimate(TrustedRequestContext actor, ProjectRef project, WorkItemId id, long expectedVersion, java.math.BigDecimal hours);
+    List<WorkItemEstimateHistoryEntry> estimateHistory(TrustedRequestContext actor, ProjectRef project, WorkItemId id);
 }

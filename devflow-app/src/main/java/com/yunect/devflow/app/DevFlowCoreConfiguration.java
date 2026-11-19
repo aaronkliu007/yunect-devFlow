@@ -72,7 +72,7 @@ public class DevFlowCoreConfiguration {
     AssemblyStatus assemblyStatus(AssemblyPlan plan, Environment environment) {
         var capabilities = new java.util.ArrayList<String>();
         if (environment.getProperty("devflow.api.enabled", Boolean.class, false)) capabilities.add("ai-workflow");
-        if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("work-item-api");
+        if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("work-item-api"); capabilities.add("work-item-estimate"); }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("project-directory");
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("personal-portfolio"); capabilities.add("personal-portfolio-server"); }
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) capabilities.add("requirement-api");

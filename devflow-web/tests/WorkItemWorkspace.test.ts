@@ -5,6 +5,42 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps the estimate draft in the work item detail and synchronizes its saved version', async () => {
+  const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } }))
+    .mockResolvedValueOnce(respond({ version: 1, hours: null })).mockResolvedValueOnce(respond({ ...item, version: 2 }))
+    .mockResolvedValueOnce(respond({ ...item, version: 3 }))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目' }, compact: true, active: true, estimateEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 接口任务' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '预计工时' }))
+  await fireEvent.update(await screen.findByLabelText('预计工时（小时）'), '4')
+  expect(screen.getByRole('button', { name: '关闭详情' })).toBeDisabled()
+  expect(screen.getByLabelText('工作说明')).toBeDisabled()
+  await fireEvent.click(screen.getByRole('button', { name: '保存估算' }))
+  await screen.findByText('预计工时已保存。')
+  await fireEvent.update(screen.getByLabelText('工作说明'), '实际工作')
+  await fireEvent.click(screen.getByRole('button', { name: '保存详情' }))
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(5))
+  expect(JSON.parse(mock.mock.calls[4]![1].body as string).expectedVersion).toBe(2)
+})
+
+it('preserves an estimate draft for copying when the session expires', async () => {
+  const item = { id: { value: 'i1' }, title: '任务', status: 'TODO', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond({ version: 1, hours: null })).mockResolvedValueOnce({ ok: false, status: 401 }))
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目' }, compact: true, active: true, estimateEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 任务' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '预计工时' }))
+  await fireEvent.update(await screen.findByLabelText('预计工时（小时）'), '8')
+  await fireEvent.click(screen.getByRole('button', { name: '保存估算' }))
+  await waitFor(() => expect(view.emitted('session-expired')).toBeTruthy())
+  await view.rerender({ accessToken: '' })
+  const draft = (await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value
+  expect(draft).toContain('预计小时'); expect(draft).toContain('8')
+})
+
 it('loads the selected project list on entry and ignores responses from a previous identity', async () => {
   let finish!: (value: unknown) => void
   const delayed = new Promise(resolve => { finish = resolve })

@@ -269,6 +269,39 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         return jdbc.query("SELECT version,old_description,old_reproduction,old_expected,old_actual,new_description,new_reproduction,new_expected,new_actual,actor_issuer,actor_subject,occurred_at FROM work_item_detail_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",
                 (rs,n) -> new WorkItemDetailHistoryEntry(rs.getLong(1), new WorkItemDetails(rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5)), new WorkItemDetails(rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9)), rs.getString(10), rs.getString(11), rs.getTimestamp(12, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), id.value().toString());
     }
+    @Override public WorkItemEstimateView estimate(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        var rows = jdbc.query("SELECT w.version,e.hours FROM work_items w LEFT JOIN work_item_estimates e ON e.tenant_id=w.tenant_id AND e.project_id=w.project_id AND e.item_id=w.id WHERE BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ? AND w.id=?",
+                (rs,n) -> new WorkItemEstimateView(rs.getLong(1), rs.getBigDecimal(2)), project.tenantId().value(), project.localId(), id.value().toString());
+        return rows.stream().findFirst().orElseThrow(() -> new IllegalArgumentException("work item not found"));
+    }
+    @Override public WorkItemView updateEstimate(TrustedRequestContext context, ProjectRef project, WorkItemId id, long expectedVersion, java.math.BigDecimal hours) {
+        Objects.requireNonNull(project); Objects.requireNonNull(id);
+        if (expectedVersion < 1 || (hours != null && (hours.signum() <= 0 || hours.compareTo(new java.math.BigDecimal("999999.99")) > 0 || hours.stripTrailingZeros().scale() > 2))) throw new IllegalArgumentException("invalid estimate");
+        access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
+        return transactions.execute(tx -> {
+            var rows = jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=? FOR UPDATE",
+                    (rs,n) -> new WorkItemView(id, project, rs.getString(1), WorkItemStatus.valueOf(rs.getString(2)), rs.getLong(3), rs.getString(4), rs.getString(5), WorkItemType.valueOf(rs.getString(6))), project.tenantId().value(), project.localId(), id.value().toString());
+            if (rows.isEmpty()) throw new IllegalArgumentException("work item not found");
+            var item = rows.getFirst();
+            if (item.version() != expectedVersion) throw new WorkItemConflictException();
+            access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
+            var existing = jdbc.query("SELECT hours FROM work_item_estimates WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=?", (rs,n) -> rs.getBigDecimal(1), project.tenantId().value(), project.localId(), id.value().toString());
+            var previous = existing.isEmpty() ? null : existing.getFirst();
+            if ((previous == null && hours == null) || (previous != null && hours != null && previous.compareTo(hours) == 0)) return item;
+            long version = Math.addExact(expectedVersion, 1);
+            jdbc.update("UPDATE work_items SET version=? WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?", version, project.tenantId().value(), project.localId(), id.value().toString());
+            jdbc.update("DELETE FROM work_item_estimates WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=?", project.tenantId().value(), project.localId(), id.value().toString());
+            if (hours != null) jdbc.update("INSERT INTO work_item_estimates VALUES (?,?,?,?)", project.tenantId().value(), project.localId(), id.value().toString(), hours);
+            jdbc.update("INSERT INTO work_item_estimate_history VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", project.tenantId().value(), project.localId(), id.value().toString(), version, previous, hours, context.subject().issuer(), context.subject().subject());
+            return new WorkItemView(id, project, item.title(), item.status(), version, item.assigneeIssuer(), item.assigneeSubject(), item.type());
+        });
+    }
+    @Override public List<WorkItemEstimateHistoryEntry> estimateHistory(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
+        estimate(context, project, id);
+        return jdbc.query("SELECT version,previous_hours,current_hours,actor_issuer,actor_subject,occurred_at FROM work_item_estimate_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",
+                (rs,n) -> new WorkItemEstimateHistoryEntry(rs.getLong(1), rs.getBigDecimal(2), rs.getBigDecimal(3), rs.getString(4), rs.getString(5), rs.getTimestamp(6, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), id.value().toString());
+    }
     @Override public WorkItemPlanView plan(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         var rows = jdbc.query("SELECT w.version,w.title,p.priority,p.start_date,p.due_date FROM work_items w LEFT JOIN work_item_plans p ON p.tenant_id=w.tenant_id AND p.project_id=w.project_id AND p.item_id=w.id WHERE BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ? AND w.id=?",

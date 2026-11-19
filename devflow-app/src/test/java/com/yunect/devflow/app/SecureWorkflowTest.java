@@ -406,6 +406,18 @@ class SecureWorkflowTest {
                     String itemId = UUID.randomUUID().toString();
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"id\":\"" + itemId + "\",\"title\":\"无需 AI 的工作项\"}")).andExpect(status().isOk());
+                    String estimateItem = UUID.randomUUID().toString();
+                    mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"id\":\"" + estimateItem + "\",\"title\":\"估算任务\"}")).andExpect(status().isOk());
+                    String estimatePath = path + "/" + estimateItem + "/estimate";
+                    mvc.perform(get(estimatePath)).andExpect(status().isUnauthorized());
+                    mvc.perform(get(estimatePath).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.hours").doesNotExist());
+                    mvc.perform(put(estimatePath).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"hours\":5}")) .andExpect(status().isForbidden());
+                    mvc.perform(put(estimatePath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1}")) .andExpect(status().isBadRequest());
+                    mvc.perform(put(estimatePath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"hours\":5.5}")) .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+                    mvc.perform(put(estimatePath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"clear\":true}")) .andExpect(status().isConflict());
+                    mvc.perform(put(estimatePath).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"clear\":true}")) .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(3));
+                    mvc.perform(get(estimatePath + "/history").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
                     String timePath = "/api/v1/tenants/work-only/projects/p/time-entries";
                     String timeId = UUID.randomUUID().toString();
                     String timeBody = "{\"id\":\"" + timeId + "\",\"workItemId\":\"" + itemId + "\",\"workDate\":\"2026-11-19\",\"hours\":1.5,\"activity\":\"研发\",\"description\":\"实现接口\"}";

@@ -9,6 +9,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 @Testcontainers
 class WorkItemTypeMigrationTest {
@@ -23,5 +24,6 @@ class WorkItemTypeMigrationTest {
         WorkItemSchemaMigrator.migrate(source);
         assertEquals("TASK", jdbc.queryForObject("SELECT item_type FROM work_items WHERE id=?", String.class, id));
         assertEquals("旧任务", jdbc.queryForObject("SELECT original_title FROM work_items WHERE id=?", String.class, id));
+        assertNull(jdbc.queryForObject("SELECT e.hours FROM work_items w LEFT JOIN work_item_estimates e ON e.tenant_id=w.tenant_id AND e.project_id=w.project_id AND e.item_id=w.id WHERE w.id=?", java.math.BigDecimal.class, id));
     }
 }
