@@ -633,6 +633,11 @@ class SecureWorkflowTest {
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
                     mvc.perform(get(lifecycle).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.acceptanceOutdated").value(true));
                     mvc.perform(get(requirements+"/lifecycle/batch").param("ids",requirementId,UUID.randomUUID().toString()).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result."+requirementId+".lifecycle.acceptanceOutdated").value(true));
+                    mvc.perform(get(requirements+"/lifecycle/page").param("status","STALE").param("keyword","修改").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(requirementId));
+                    mvc.perform(get(requirements+"/lifecycle/page").param("status","ACCEPTED").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    mvc.perform(get(requirements+"/lifecycle/page").param("status","INVALID").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isBadRequest());
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/lifecycle/page").param("status","STALE").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/lifecycle/batch").param("ids",requirementId).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
 
                     mvc.perform(put(requirements + "/" + requirementId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
