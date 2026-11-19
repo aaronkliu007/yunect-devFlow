@@ -38,3 +38,11 @@ it('filters test assignments by due date using the local calendar',async()=>{
  await fireEvent.update(screen.getByLabelText('测试完成日期筛选'),'overdue');expect(screen.getByText('逾期用例')).toBeVisible();expect(screen.queryByText('今日用例')).not.toBeInTheDocument();expect(screen.queryByText('异常日期')).not.toBeInTheDocument()
  await fireEvent.update(screen.getByLabelText('测试完成日期筛选'),'unscheduled');expect(screen.getByText('未排期用例')).toBeVisible();expect(screen.queryByText('异常日期')).not.toBeInTheDocument()
 })
+it('filters by project identity and case title without mixing same-named projects',async()=>{
+ const rows=['a','b'].map((tenant,index)=>({project:{project:{tenantId:{value:tenant},localId:'p'},name:'同名项目'},assignment:{id:`a${index}`,caseId:`c${index}`,caseVersion:1,title:index?'接口测试':'登录测试',dueDate:null,status:'PENDING'}}))
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:rows,incomplete:false}})}))
+ render(PersonalTestAssignments,{props:{accessToken:'token',active:true}});await screen.findByText('登录测试')
+ await fireEvent.update(screen.getByLabelText('测试项目筛选'),JSON.stringify(['b','p']));expect(screen.queryByText('登录测试')).not.toBeInTheDocument();expect(screen.getByText('接口测试')).toBeVisible()
+ await fireEvent.update(screen.getByLabelText('搜索测试用例'),'登录');expect(screen.getByText('没有符合条件的测试待办。')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'清除测试筛选'}));expect(screen.getByText('登录测试')).toBeVisible();expect(screen.getByText('接口测试')).toBeVisible()
+})
