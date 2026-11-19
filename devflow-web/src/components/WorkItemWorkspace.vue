@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import type { ProjectSelection } from '../types'
 import TimeEntryPanel from './TimeEntryPanel.vue'
@@ -7,6 +7,8 @@ import TimeEntryPanel from './TimeEntryPanel.vue'
 const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; requirementLinksEnabled?: boolean; timeEnabled?: boolean; compact?: boolean; active?: boolean }>()
 const createOpen = ref(false)
 const expandedActionsId = ref<string | null>(null)
+let detailOpener: HTMLElement | null = null
+function focusDetailClose(): void { document.querySelector<HTMLButtonElement>('.detail-panel .detail-close')?.focus() }
 const emit = defineEmits<{ 'session-expired': [] }>()
 type Status = 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'
 type ItemType = 'TASK' | 'DEFECT'
@@ -377,16 +379,35 @@ async function showLinkHistory(item: Item): Promise<void> {
   try { linkEvents.value = await workflowRequest<LinkEvent[]>(props.accessToken, `${linkPath(item)}/history`); linkHistoryId.value = item.id.value }
   catch (cause) { failed(cause) } finally { busy.value = false }
 }
-async function openDetails(item: Item): Promise<void> {
+async function openDetails(item: Item, opener?: HTMLElement): Promise<void> {
   if (!canQuery.value || requestId.value || assigningId.value || linkingId.value) return
   if (detailsDirty.value || planDirty.value) { error.value = '请先保存或放弃当前修改。'; return }
-  if (detailsId.value === item.id.value) { detailsId.value = null; editDetails.value = null; originalDetails.value = null; return }
+  if (detailsId.value === item.id.value) { closeDetails(); return }
+  detailOpener = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  const token = props.accessToken; const requestPath = path.value
   busy.value = true; error.value = ''; notice.value = ''
   try {
-    const result = await workflowRequest<DetailView>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/details`)
+    const result = await workflowRequest<DetailView>(token, `${requestPath}/${encodeURIComponent(item.id.value)}/details`)
+    if (props.accessToken !== token || path.value !== requestPath) return
     detailsId.value = item.id.value; detailVersion.value = result.version; originalDetails.value = { ...result.details }; editDetails.value = { ...result.details }; detailHistoryId.value = null; detailConflict.value = false; latestDetails.value = null
-  } catch (cause) { failed(cause) } finally { busy.value = false }
+    if (props.compact && props.active) { busy.value = false; await nextTick(); focusDetailClose() }
+  } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) } finally { busy.value = false }
 }
+function closeDetails(): void {
+  if (busy.value || detailsDirty.value || planDirty.value) return
+  detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null
+  const opener = detailOpener; detailOpener = null
+  if (opener?.isConnected) void nextTick(() => opener.focus())
+}
+function trapDetailFocus(event: KeyboardEvent): void {
+  const panel = (event.currentTarget as HTMLElement).querySelector<HTMLElement>('.detail-panel')
+  const controls = panel?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')
+  if (!controls?.length) { event.preventDefault(); return }
+  const first = controls[0]!; const last = controls[controls.length - 1]!
+  if (event.shiftKey && (document.activeElement === first || !panel?.contains(document.activeElement))) { event.preventDefault(); last.focus() }
+  else if (!event.shiftKey && (document.activeElement === last || !panel?.contains(document.activeElement))) { event.preventDefault(); first.focus() }
+}
+watch(() => props.active, active => { if (active && props.compact && detailsId.value) void nextTick(focusDetailClose) })
 async function saveDetails(item: Item): Promise<void> {
   if (!canQuery.value || !canUpdate.value || detailsId.value !== item.id.value || !editDetails.value || detailConflict.value || planDirty.value) return
   busy.value = true; error.value = ''; notice.value = ''
@@ -518,7 +539,7 @@ async function showPlanHistory(item: Item): Promise<void> {
       </div>
       <p v-if="!items.length">当前筛选条件下暂无工作项。</p><p v-else-if="!filteredItems.length">当前筛选条件下暂无工作项。</p>
       <div v-else :class="{ 'record-list': compact }" :role="compact ? 'table' : undefined" :aria-label="compact ? '项目工作项' : undefined"><div v-if="compact" class="record-head record-work" role="row"><span role="columnheader">工作项</span><span role="columnheader">状态</span><span role="columnheader">负责人</span><span role="columnheader">操作</span></div><ul :role="compact ? 'rowgroup' : undefined"><li v-for="item in filteredItems" :key="item.id.value" class="work-item-row" :role="compact ? 'row' : undefined">
-        <div :class="{ 'record-summary record-work': compact }"><div class="work-item-main"><span :role="compact ? 'cell' : undefined" class="record-title"><span class="count-chip">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span> <button v-if="compact" class="record-title-button" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId" :aria-label="`查看详情 ${item.title}`" :title="item.title" @click="openDetails(item)">{{ item.title }}</button><strong v-else>{{ item.title }}</strong><small v-if="planCache[item.id.value]">优先级：{{ priorityText(planCache[item.id.value]!.priority) }} · 计划：{{ planCache[item.id.value]!.startDate ?? '未定' }} 至 {{ planCache[item.id.value]!.dueDate ?? '未定' }}</small></span><span :role="compact ? 'cell' : undefined"><span class="count-chip">{{ statusLabel(item.status) }}</span></span><span :role="compact ? 'cell' : undefined" :title="item.assigneeIssuer ?? ''">{{ compact ? (item.assigneeSubject ?? '未分派') : `负责人：${item.assigneeSubject ?? '未分派'}` }}</span></div>
+        <div :class="{ 'record-summary record-work': compact }"><div class="work-item-main"><span :role="compact ? 'cell' : undefined" class="record-title"><span class="count-chip">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span> <button v-if="compact" class="record-title-button" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId" :aria-label="`查看详情 ${item.title}`" :title="item.title" @click="openDetails(item, $event.currentTarget as HTMLElement)">{{ item.title }}</button><strong v-else>{{ item.title }}</strong><small v-if="planCache[item.id.value]">优先级：{{ priorityText(planCache[item.id.value]!.priority) }} · 计划：{{ planCache[item.id.value]!.startDate ?? '未定' }} 至 {{ planCache[item.id.value]!.dueDate ?? '未定' }}</small></span><span :role="compact ? 'cell' : undefined"><span class="count-chip">{{ statusLabel(item.status) }}</span></span><span :role="compact ? 'cell' : undefined" :title="item.assigneeIssuer ?? ''">{{ compact ? (item.assigneeSubject ?? '未分派') : `负责人：${item.assigneeSubject ?? '未分派'}` }}</span></div>
         <div class="work-item-buttons" :role="compact ? 'cell' : undefined">
           <button v-if="!compact" class="button button-secondary" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId" :aria-label="`查看详情 ${item.title}`" @click="openDetails(item)">{{ detailsId === item.id.value ? '收起详情' : '查看详情' }}</button>
           <button v-if="compact" class="button button-secondary" type="button" :aria-label="`更多操作 ${item.title}`" :aria-expanded="expandedActionsId === item.id.value" @click="expandedActionsId = expandedActionsId === item.id.value ? null : item.id.value">更多操作</button>
@@ -547,13 +568,17 @@ async function showPlanHistory(item: Item): Promise<void> {
         </div>
         <div v-if="commentsId === item.id.value" class="workspace-form"><p>评论</p><template v-if="canUpdate"><label>评论内容<textarea v-model="commentBody" aria-label="评论内容" :disabled="busy || !!commentRequestId" rows="3" /></label><button class="button button-primary" type="button" :disabled="!canQuery || !commentBody.trim()" @click="addComment(item)">{{ commentRequestId ? '重试发表评论' : '发表评论' }}</button><p v-if="commentRequestId">提交结果尚未确认，请重试以避免重复发表。</p></template><p v-if="!comments.length">暂无评论。</p><div v-for="comment in comments" :key="comment.id" class="work-item-events"><p>{{ comment.actorSubject }} · {{ new Date(comment.createdAt).toLocaleString() }}</p><p>{{ comment.body }}</p></div><button v-if="commentCursor" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadOlderComments(item)">加载更早评论</button></div>
         <div v-if="planHistoryId === item.id.value" class="work-item-events"><p v-if="!planEvents.length">暂无计划修改记录。</p><div v-for="event in planEvents" :key="event.version"><p>{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · 第 {{ event.version }} 版</p><p>标题：{{ event.previous.title }} → {{ event.current.title }}</p><p>优先级：{{ priorityText(event.previous.priority) }} → {{ priorityText(event.current.priority) }}</p><p>开始：{{ event.previous.startDate ?? '未定' }} → {{ event.current.startDate ?? '未定' }}；结束：{{ event.previous.dueDate ?? '未定' }} → {{ event.current.dueDate ?? '未定' }}</p></div></div>
-        <div v-if="detailsId === item.id.value && editDetails" class="workspace-form">
+        <div v-if="detailsId === item.id.value && editDetails" :class="{ 'detail-overlay': compact }" @keydown.esc.stop.prevent="compact && closeDetails()" @keydown.tab="compact && trapDetailFocus($event)">
+          <section class="workspace-form" :class="{ 'detail-panel': compact }" :role="compact ? 'dialog' : undefined" :aria-modal="compact ? 'true' : undefined" :aria-label="compact ? item.title : undefined">
+          <div v-if="compact" class="detail-panel-header"><div><span class="workspace-meta">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><h2>{{ item.title }}</h2></div><button class="detail-close" type="button" aria-label="关闭详情" :disabled="busy || detailsDirty || planDirty" @click="closeDetails">×</button></div>
+          <p v-if="compact && detailsDirty" class="workspace-meta">保存或放弃修改后可关闭。</p><p v-if="compact && error" class="workspace-alert" role="alert">{{ error }}</p>
           <label>工作说明<textarea v-model="editDetails.description" aria-label="工作说明" :disabled="busy || !canUpdate || planDirty" rows="3" /></label>
           <template v-if="item.type === 'DEFECT'"><label>复现步骤<textarea v-model="editDetails.reproduction" aria-label="复现步骤" :disabled="busy || !canUpdate || planDirty" rows="3" /></label><label>期望结果<textarea v-model="editDetails.expected" aria-label="期望结果" :disabled="busy || !canUpdate || planDirty" rows="2" /></label><label>实际结果<textarea v-model="editDetails.actual" aria-label="实际结果" :disabled="busy || !canUpdate || planDirty" rows="2" /></label></template>
           <div class="review-actions"><button v-if="canUpdate" class="button button-primary" type="button" :disabled="busy || !detailsDirty || planDirty || detailConflict" @click="saveDetails(item)">保存详情</button><button v-if="detailsDirty" class="button button-secondary" type="button" :disabled="busy" @click="editDetails = originalDetails ? { ...originalDetails } : null">放弃详情修改</button><button class="button button-secondary" type="button" :disabled="busy || detailsDirty" @click="showDetailHistory(item)">查看详情记录</button><button v-if="detailConflict" class="button button-secondary" type="button" :disabled="busy" @click="loadLatestDetails(item)">查看最新详情</button></div>
           <div v-if="latestDetails" class="workspace-history"><p>最新详情（第 {{ latestDetails.version }} 版）</p><p>工作说明：{{ latestDetails.details.description || '无' }}</p><template v-if="item.type === 'DEFECT'"><p>复现步骤：{{ latestDetails.details.reproduction || '无' }}</p><p>期望结果：{{ latestDetails.details.expected || '无' }}</p><p>实际结果：{{ latestDetails.details.actual || '无' }}</p></template><p>你未修改的字段会采用最新值；双方都修改的字段保留你的草稿，保存时会覆盖最新值，请先核对。</p><button class="button button-secondary" type="button" :disabled="busy" @click="rebaseDetails">基于最新详情继续编辑</button></div>
+          <div v-if="detailHistoryId === item.id.value" class="work-item-events"><p v-if="!detailEvents.length">暂无详情修改记录。</p><div v-for="event in detailEvents" :key="event.version"><p>{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · 第 {{ event.version }} 版</p><p>工作说明：{{ event.previous.description || '无' }} → {{ event.current.description || '无' }}</p><template v-if="item.type === 'DEFECT'"><p>复现步骤：{{ event.previous.reproduction || '无' }} → {{ event.current.reproduction || '无' }}</p><p>期望结果：{{ event.previous.expected || '无' }} → {{ event.current.expected || '无' }}</p><p>实际结果：{{ event.previous.actual || '无' }} → {{ event.current.actual || '无' }}</p></template></div></div>
+          </section>
         </div>
-        <div v-if="detailHistoryId === item.id.value" class="work-item-events"><p v-if="!detailEvents.length">暂无详情修改记录。</p><div v-for="event in detailEvents" :key="event.version"><p>{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · 第 {{ event.version }} 版</p><p>工作说明：{{ event.previous.description || '无' }} → {{ event.current.description || '无' }}</p><template v-if="item.type === 'DEFECT'"><p>复现步骤：{{ event.previous.reproduction || '无' }} → {{ event.current.reproduction || '无' }}</p><p>期望结果：{{ event.previous.expected || '无' }} → {{ event.current.expected || '无' }}</p><p>实际结果：{{ event.previous.actual || '无' }} → {{ event.current.actual || '无' }}</p></template></div></div>
         <p v-if="item.id.value in links" :title="links[item.id.value]?.requirementId">{{ links[item.id.value] ? `关联需求：${links[item.id.value]?.title ?? links[item.id.value]?.requirementId} · 第 ${links[item.id.value]?.requirementVersion} 版` : '尚未关联需求。' }}</p>
         <div v-if="linkingId === item.id.value" class="workspace-form"><label>选择需求版本<select v-model="chosenRequirement" aria-label="选择需求版本" :disabled="busy"><option value="">请选择需求</option><option v-for="choice in requirementChoices" :key="`${choice.id}:${choice.version}`" :value="`${choice.id}:${choice.version}`">{{ choice.title }} · 第 {{ choice.version }} 版</option></select></label>
           <p v-if="!requirementChoices.length">当前项目暂无可关联的需求。</p><div class="review-actions"><button class="button button-primary" type="button" :disabled="busy || !chosenRequirement" @click="saveLink(item)">保存关联</button><button class="button button-secondary" type="button" :disabled="busy" @click="saveLink(item, true)">解除关联</button><button class="button button-secondary" type="button" :disabled="busy" @click="linkingId = null">取消关联操作</button></div></div>

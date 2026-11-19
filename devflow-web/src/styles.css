@@ -428,6 +428,12 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .record-list .work-item-more .button { justify-content: flex-start; border-color: transparent; }
 .record-list .work-item-more .button:hover { background: #edf4ff; }
 .record-list .work-item-row > .workspace-form, .record-list .work-item-row > .work-item-events { margin: .5rem .65rem; }
+.detail-overlay { position: fixed; inset: 0; z-index: 30; display: flex; justify-content: flex-end; background: rgba(24,42,68,.5); }
+.detail-overlay .detail-panel { width: min(720px, 100%); max-height: 100vh; overflow-y: auto; align-content: start; margin: 0; padding: 20px 24px; background: #fff; box-shadow: -10px 0 30px #142b4620; }
+.detail-panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding-bottom: 16px; border-bottom: 1px solid #edf0f4; }
+.detail-panel-header h2 { margin: .4rem 0 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.detail-close { border: 0; background: transparent; color: #718096; font-size: 1.6rem; cursor: pointer; }
+.detail-close:disabled { opacity: .4; cursor: not-allowed; }
 @media (max-width: 760px) { .record-list { overflow-x: auto; } .record-head, .record-summary { min-width: 650px; } }
 .personal-table-wrap { overflow-x: auto; }
 .personal-table { width: 100%; border-collapse: collapse; table-layout: fixed; min-width: 460px; }

@@ -32,6 +32,42 @@ it('keeps secondary work-item actions behind a disclosure in the project view', 
   expect(screen.getByRole('button', { name: '开始处理 接口任务' })).toBeVisible()
 })
 
+it('opens a project item in a detail panel and protects unsaved edits', async () => {
+  const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 1, details: { description: '原说明', reproduction: '', expected: '', actual: '' } })))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目' }, compact: true, active: true } })
+  const opener = await screen.findByRole('button', { name: '查看详情 接口任务' })
+  await fireEvent.click(opener)
+  const panel = await screen.findByRole('dialog', { name: '接口任务' })
+  const close = screen.getByRole('button', { name: '关闭详情' })
+  expect(close).toHaveFocus()
+  await fireEvent.update(screen.getByLabelText('工作说明'), '未保存的修改')
+  expect(close).toBeDisabled()
+  await fireEvent.keyDown(panel, { key: 'Escape' })
+  expect(screen.getByLabelText('工作说明')).toHaveValue('未保存的修改')
+  await fireEvent.click(screen.getByRole('button', { name: '放弃详情修改' }))
+  await fireEvent.click(close)
+  expect(screen.queryByRole('dialog', { name: '接口任务' })).not.toBeInTheDocument()
+  expect(opener).toHaveFocus()
+})
+
+it('does not show a delayed work-item detail from a previous identity', async () => {
+  const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  let finish!: (value: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve })
+  const mock = vi.fn().mockResolvedValueOnce(respond([item])).mockReturnValueOnce(delayed).mockResolvedValueOnce(respond([item]))
+  vi.stubGlobal('fetch', mock)
+  const view = render(WorkItemWorkspace, { props: { accessToken: 'old-token', selection: { tenant: 't', project: 'p', name: '项目' }, compact: true, active: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 接口任务' }))
+  await view.rerender({ accessToken: 'new-token' })
+  finish(respond({ version: 1, details: { description: '旧身份数据', reproduction: '', expected: '', actual: '' } }))
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(3))
+  expect(screen.queryByText('旧身份数据')).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
 it('opens a specific work item from personal work without discarding an existing draft', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const item = { id: { value: 'i1' }, title: '接口开发', status: 'TODO', version: 1, type: 'TASK' }
