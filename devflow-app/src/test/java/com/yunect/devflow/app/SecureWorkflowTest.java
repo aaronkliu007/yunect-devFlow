@@ -415,6 +415,12 @@ class SecureWorkflowTest {
                     String itemId = UUID.randomUUID().toString();
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"id\":\"" + itemId + "\",\"title\":\"无需 AI 的工作项\"}")).andExpect(status().isOk());
+                    String itemTarget=path+"/"+itemId+"/target-version",itemTargetBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedItemRevision\":1,\"expectedLinkRevision\":0,\"targetId\":\""+versionId+"\",\"targetRevision\":2}";
+                    mvc.perform(put(itemTarget).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(itemTargetBody)).andExpect(status().isForbidden());
+                    mvc.perform(put(itemTarget).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(itemTargetBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.targetId").value(versionId));
+                    mvc.perform(put(itemTarget).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(itemTargetBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(1));
+                    mvc.perform(get(itemTarget).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.targetName").value("V1.0"));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/"+itemId+"/target-version").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     String estimateItem = UUID.randomUUID().toString();
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"id\":\"" + estimateItem + "\",\"title\":\"估算任务\"}")).andExpect(status().isOk());
