@@ -33,9 +33,9 @@ public final class RequirementController {
         return ApiResponse.success(requirements.list(contexts.forProject(auth, project), project));
     }
     @GetMapping("/page") public ApiResponse<RequirementPage> page(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
-            @RequestParam(required = false) String after, @RequestParam(defaultValue = "100") int limit) {
+            @RequestParam(required = false) String after, @RequestParam(defaultValue = "100") int limit, @RequestParam(defaultValue = "") String keyword) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
-        return ApiResponse.success(requirements.listPage(contexts.forProject(auth, project), project, after, limit));
+        return ApiResponse.success(requirements.searchPage(contexts.forProject(auth, project), project, after, limit, keyword));
     }
     @PutMapping("/{id}") public ApiResponse<RequirementVersion> revise(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID id, @RequestBody RevisionInput input) {

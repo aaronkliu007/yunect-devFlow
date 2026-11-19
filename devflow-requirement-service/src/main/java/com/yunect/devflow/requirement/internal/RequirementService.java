@@ -43,10 +43,15 @@ public final class RequirementService implements RequirementReadPort {
         return store.list(project);
     }
     public RequirementPage listPage(TrustedRequestContext context, ProjectRef project, String after, int limit) {
+        return searchPage(context, project, after, limit, "");
+    }
+    public RequirementPage searchPage(TrustedRequestContext context, ProjectRef project, String after, int limit, String keyword) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("limit must be between 1 and 100");
+        var query = keyword == null ? "" : keyword.trim();
+        if (query.length() > 120) throw new IllegalArgumentException("keyword is too long");
         var cursor = after == null ? null : UUID.fromString(after);
-        var rows = store.listPage(project, cursor, limit + 1);
+        var rows = store.listPage(project, cursor, limit + 1, query);
         var items = rows.subList(0, Math.min(limit, rows.size()));
         return new RequirementPage(items, rows.size() > limit ? items.getLast().id().toString() : null);
     }

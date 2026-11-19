@@ -797,6 +797,44 @@ it('can link a requirement beyond the first page while keeping the current selec
   expect(JSON.parse(fetchMock.mock.calls[3]?.[1].body as string)).toEqual({ expectedVersion: 1, requirementId: 'r100', requirementVersion: 2 })
 })
 
+it('searches all project requirements and keeps the applied keyword on later pages', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '实施事项', status: 'TODO', version: 1 }
+  const fetchMock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond([{ id: 'r1', version: 1, title: '其他需求' }]))
+    .mockResolvedValueOnce(respond({ items: [{ id: 'r2', version: 2, title: '授权需求' }], nextCursor: 'r2' }))
+    .mockResolvedValueOnce(respond({ items: [{ id: 'r3', version: 1, title: '授权核验' }], nextCursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', requirementLinksEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '关联需求 实施事项' }))
+  await screen.findByRole('option', { name: '其他需求 · 第 1 版' })
+  await fireEvent.update(screen.getByLabelText('搜索需求标题'), '授权')
+  await fireEvent.click(screen.getByRole('button', { name: '搜索需求' }))
+  expect(await screen.findByRole('option', { name: '授权需求 · 第 2 版' })).toBeInTheDocument()
+  await fireEvent.update(screen.getByLabelText('搜索需求标题'), '尚未应用')
+  await fireEvent.click(screen.getByRole('button', { name: '加载更多需求' }))
+  expect(await screen.findByRole('option', { name: '授权核验 · 第 1 版' })).toBeInTheDocument()
+  const query = new URL(String(fetchMock.mock.calls[3]?.[0]), 'http://localhost').searchParams
+  expect(query.get('keyword')).toBe('授权')
+  expect(query.get('after')).toBe('r2')
+})
+
+it('keeps the selected requirement if a search fails', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '实施事项', status: 'TODO', version: 1 }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond([{ id: 'r1', version: 1, title: '原需求' }])).mockResolvedValueOnce({ ok: false, status: 500 }))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', requirementLinksEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '关联需求 实施事项' }))
+  await screen.findByRole('option', { name: '原需求 · 第 1 版' })
+  await fireEvent.update(screen.getByLabelText('选择需求版本'), 'r1:1')
+  await fireEvent.update(screen.getByLabelText('搜索需求标题'), '新条件')
+  await fireEvent.click(screen.getByRole('button', { name: '搜索需求' }))
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.getByLabelText('选择需求版本')).toHaveValue('r1:1')
+  expect(screen.getByText('搜索条件已修改，当前列表仍是上次搜索结果。')).toBeVisible()
+})
+
 it('clears loaded requirement choices when access is revoked during pagination', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const item = { id: { value: 'i1' }, title: '实施事项', status: 'TODO', version: 1 }

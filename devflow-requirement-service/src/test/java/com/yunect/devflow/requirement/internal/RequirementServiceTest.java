@@ -17,6 +17,33 @@ import static org.junit.jupiter.api.Assertions.*;
 class RequirementServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("requirements_test").withUsername("requirements_test").withPassword("test_password");
 
+    @Test void searchesCurrentRequirementTitlesLiterallyWithinAuthorizedProject() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        RequirementSchemaMigrator.migrate(ds);
+        var subject = new SubjectRef("issuer", "search", true);
+        var tenant = new TenantId("search");
+        var project = new ProjectRef(tenant, "p");
+        var other = new ProjectRef(tenant, "other");
+        var context = new TrustedRequestContext(subject, tenant, "request");
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        access.grant(subject, project, Set.of(ProjectAction.VIEW, ProjectAction.EDIT_REQUIREMENT));
+        access.grant(subject, other, Set.of(ProjectAction.VIEW, ProjectAction.EDIT_REQUIREMENT));
+        var service = new RequirementService(access, new JdbcRequirementStore(ds));
+        service.create(context, new UUID(1, 1), project, "客户100%授权", "描述");
+        service.create(context, new UUID(1, 2), project, "客户100X授权", "描述");
+        service.create(context, new UUID(1, 3), project, "客户100%核验", "描述");
+        service.create(context, new UUID(1, 4), other, "客户100%其他项目", "描述");
+        var first = service.searchPage(context, project, null, 1, "100%");
+        assertEquals(1, first.items().size());
+        assertEquals("客户100%授权", first.items().getFirst().title());
+        var second = service.searchPage(context, project, first.nextCursor(), 1, "100%");
+        assertEquals("客户100%核验", second.items().getFirst().title());
+        assertNull(second.nextCursor());
+        assertThrows(IllegalArgumentException.class, () -> service.searchPage(context, project, null, 1, "x".repeat(121)));
+        access.revoke(subject, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.searchPage(context, project, first.nextCursor(), 1, "100%"));
+    }
+
     @Test void pagesVersionHistoryInDescendingOrderAndRechecksAccess() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         RequirementSchemaMigrator.migrate(ds);
