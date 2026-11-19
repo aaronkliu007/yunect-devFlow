@@ -597,6 +597,19 @@ it('searches the full project by type and loads older work items', async () => {
   expect(fetchMock.mock.calls[2]?.[0]).toContain('before=d1')
 })
 
+it('applies the pending keyword filter with Enter like the requirement list', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const mock = vi.fn().mockResolvedValueOnce(respond([{ id: { value: 't1' }, title: '原任务', status: 'TODO', type: 'TASK', version: 1 }])).mockResolvedValueOnce(respond({ items: [], nextCursor: null }))
+  vi.stubGlobal('fetch', mock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  await screen.findByRole('button', { name: '查看详情 原任务' })
+  const field = screen.getByLabelText('工作项关键字')
+  await fireEvent.update(field, '登录')
+  await fireEvent.keyDown(field, { key: 'Enter' })
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(2))
+  expect(mock.mock.calls[1]?.[0]).toContain('keyword=')
+})
+
 it('keeps loaded pages when an older item has a concurrent status update', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const recent = Array.from({ length: 100 }, (_, i) => ({ id: { value: `r${i}` }, title: `新任务${i}`, status: 'TODO', type: 'TASK', version: 1 }))
