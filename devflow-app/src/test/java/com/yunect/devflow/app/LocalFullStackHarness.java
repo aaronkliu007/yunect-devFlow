@@ -15,6 +15,7 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Profile;
@@ -48,10 +49,12 @@ class LocalFullStackHarness {
                     .andRespond(withSuccess(jwks, MediaType.APPLICATION_JSON));
             return transport;
         }
-        @Bean TextModel localOnlyModel() { return (system, input) -> new ModelResult("本地模拟建议：补充验收条件与异常处理。"); }
+        @Bean @ConditionalOnProperty(name = "devflow.local.mock-model.enabled", havingValue = "true")
+        TextModel localOnlyModel() { return (system, input) -> new ModelResult("本地模拟建议：补充验收条件与异常处理。"); }
     }
 
     @Test void serveLocalBrowserTest() throws Exception {
+        boolean aiEnabled = !"1".equals(System.getenv("DEVFLOW_LOCAL_NO_AI"));
         var response = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(ISSUER + "/jwks")).GET().build(), HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200) throw new IllegalStateException("start local mock identity service first");
         jwks = response.body();
@@ -63,8 +66,9 @@ class LocalFullStackHarness {
                     Map.entry("spring.datasource.username", mysql.getUsername()), Map.entry("spring.datasource.password", mysql.getPassword()),
                     Map.entry("yun.oidc.mode", "resource-server"), Map.entry("yun.oidc.issuer", ISSUER),
                     Map.entry("yun.oidc.audience", "devflow"), Map.entry("yun.oidc.jwk-set-uri", MOCK_JWKS),
-                    Map.entry("devflow.authorization.mode", "database"), Map.entry("devflow.api.enabled", "true"), Map.entry("devflow.work-item.api.enabled", "true"), Map.entry("devflow.project.api.enabled", "true"), Map.entry("devflow.requirement.api.enabled", "true"),
-                    Map.entry("devflow.modules.requirement.enabled", "true"), Map.entry("devflow.modules.ai-runtime.enabled", "true"))).run()) {
+                    Map.entry("devflow.authorization.mode", "database"), Map.entry("devflow.api.enabled", Boolean.toString(aiEnabled)), Map.entry("devflow.work-item.api.enabled", "true"), Map.entry("devflow.project.api.enabled", "true"), Map.entry("devflow.requirement.api.enabled", "true"),
+                    Map.entry("devflow.local.mock-model.enabled", Boolean.toString(aiEnabled)),
+                    Map.entry("devflow.modules.requirement.enabled", "true"), Map.entry("devflow.modules.ai-runtime.enabled", Boolean.toString(aiEnabled)))).run()) {
                 var tenant = new TenantId("local-demo");
                 app.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "本地演示"));
                 var guestHome = new TenantId("local-guest-home");

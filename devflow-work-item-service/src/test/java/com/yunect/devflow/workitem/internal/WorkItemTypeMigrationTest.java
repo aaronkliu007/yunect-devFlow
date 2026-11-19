@@ -22,5 +22,6 @@ class WorkItemTypeMigrationTest {
         jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,creator_issuer,creator_subject,created_at) VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6))", id, "a", "p", "旧任务", "issuer", "creator");
         WorkItemSchemaMigrator.migrate(source);
         assertEquals("TASK", jdbc.queryForObject("SELECT item_type FROM work_items WHERE id=?", String.class, id));
+        assertEquals("旧任务", jdbc.queryForObject("SELECT original_title FROM work_items WHERE id=?", String.class, id));
     }
 }

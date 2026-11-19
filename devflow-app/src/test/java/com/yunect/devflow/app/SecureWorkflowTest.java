@@ -283,6 +283,17 @@ class SecureWorkflowTest {
                     mvc.perform(get(details + "/history").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
                             .andExpect(jsonPath("$.result.length()").value(1));
                     mvc.perform(get(details).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+                    String plan = path + "/" + defectId + "/plan";
+                    mvc.perform(put(plan).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedVersion\":2,\"title\":\"保存失败待修复\",\"priority\":\"HIGH\",\"startDate\":\"2026-11-20\",\"dueDate\":\"2026-11-25\"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(3));
+                    mvc.perform(get(plan).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.plan.priority").value("HIGH")).andExpect(jsonPath("$.result.plan.dueDate").value("2026-11-25"));
+                    mvc.perform(get(plan + "/history").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.length()").value(1));
+                    mvc.perform(put(plan).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedVersion\":3,\"title\":\"日期校验\",\"priority\":\"NORMAL\",\"startDate\":\"0999-12-31\"}"))
+                            .andExpect(status().isBadRequest());
                     mvc.perform(get(path + "/" + id + "/requirement-link").header("Authorization", "Bearer " + signedToken())).andExpect(status().isNotFound());
                 });
     }

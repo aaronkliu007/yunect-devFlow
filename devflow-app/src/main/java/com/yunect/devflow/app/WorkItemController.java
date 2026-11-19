@@ -21,13 +21,15 @@ public final class WorkItemController {
     private final WorkItemStatusService statuses;
     private final WorkItemAssignmentService assignments;
     private final WorkItemDetailsService details;
-    public WorkItemController(ProjectContextFactory contexts, IdempotentWorkItemCommandService commands, WorkItemQueryService queries, WorkItemStatusService statuses, WorkItemAssignmentService assignments, WorkItemDetailsService details) {
-        this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses; this.assignments = assignments; this.details = details;
+    private final WorkItemPlanService plans;
+    public WorkItemController(ProjectContextFactory contexts, IdempotentWorkItemCommandService commands, WorkItemQueryService queries, WorkItemStatusService statuses, WorkItemAssignmentService assignments, WorkItemDetailsService details, WorkItemPlanService plans) {
+        this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses; this.assignments = assignments; this.details = details; this.plans = plans;
     }
     public record CreateInput(UUID id, String title, WorkItemType type) {}
     public record TransitionInput(long expectedVersion, WorkItemStatus status) {}
     public record AssignmentInput(long expectedVersion, String issuer, String subject) {}
     public record DetailInput(long expectedVersion, String description, String reproduction, String expected, String actual) {}
+    public record PlanInput(long expectedVersion, String title, WorkItemPriority priority, java.time.LocalDate startDate, java.time.LocalDate dueDate) {}
     @PostMapping public ApiResponse<WorkItemView> create(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @RequestBody CreateInput input) {
         if (input.id() == null || input.title() == null) throw new IllegalArgumentException("id and title required");
@@ -78,5 +80,22 @@ public final class WorkItemController {
             @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(details.detailHistory(contexts.forProject(auth, project), project, new WorkItemId(id)));
+    }
+    @GetMapping("/{id}/plan") public ApiResponse<WorkItemPlanView> plan(JwtAuthenticationToken auth,
+            @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(plans.plan(contexts.forProject(auth, project), project, new WorkItemId(id)));
+    }
+    @PutMapping("/{id}/plan") public ApiResponse<WorkItemView> updatePlan(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id, @RequestBody PlanInput input) {
+        if (input.priority() == null) throw new IllegalArgumentException("priority required");
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(plans.updatePlan(contexts.forProject(auth, project), project, new WorkItemId(id), input.expectedVersion(),
+                new WorkItemPlan(input.title(), input.priority(), input.startDate(), input.dueDate())));
+    }
+    @GetMapping("/{id}/plan/history") public ApiResponse<List<WorkItemPlanHistoryEntry>> planHistory(JwtAuthenticationToken auth,
+            @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(plans.planHistory(contexts.forProject(auth, project), project, new WorkItemId(id)));
     }
 }

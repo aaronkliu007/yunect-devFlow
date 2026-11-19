@@ -17,6 +17,42 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void planUpdatesAreAuthorizedVersionedAndAudited() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "planner", true); var tenant = new TenantId("planning");
+        var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "request");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access); var item = service.create(context, new CreateWorkItemCommand(project, "原任务"));
+        var original = service.plan(context, project, item.id());
+        assertEquals(WorkItemPriority.NORMAL, original.plan().priority());
+        assertNull(original.plan().startDate());
+        var plan = new WorkItemPlan("新任务", WorkItemPriority.HIGH, java.time.LocalDate.parse("2026-11-20"), java.time.LocalDate.parse("2026-11-25"));
+        var updated = service.updatePlan(context, project, item.id(), 1, plan);
+        assertEquals(2, updated.version()); assertEquals("新任务", updated.title());
+        assertEquals(updated, service.create(context, item.id(), new CreateWorkItemCommand(project, "原任务")));
+        assertThrows(WorkItemConflictException.class, () -> service.create(context, item.id(), new CreateWorkItemCommand(project, "新任务")));
+        assertEquals(plan, service.plan(context, project, item.id()).plan());
+        assertThrows(WorkItemConflictException.class, () -> service.updatePlan(context, project, item.id(), 1, plan));
+        assertThrows(IllegalArgumentException.class, () -> new WorkItemPlan("任务", WorkItemPriority.NORMAL, java.time.LocalDate.parse("2026-11-25"), java.time.LocalDate.parse("2026-11-20")));
+        assertThrows(IllegalArgumentException.class, () -> new WorkItemPlan("任务", WorkItemPriority.NORMAL, java.time.LocalDate.of(999, 12, 31), null));
+        assertThrows(IllegalArgumentException.class, () -> new WorkItemPlan("任务", WorkItemPriority.NORMAL, null, java.time.LocalDate.of(10000, 1, 1)));
+        var history = service.planHistory(context, project, item.id());
+        assertEquals(1, history.size()); assertEquals(original.plan(), history.getFirst().previous()); assertEquals(plan, history.getFirst().current());
+        var boundaryItem = service.create(context, new CreateWorkItemCommand(project, "日期边界"));
+        var boundaryPlan = new WorkItemPlan("日期边界", WorkItemPriority.NORMAL, java.time.LocalDate.of(1000, 1, 1), java.time.LocalDate.of(9999, 12, 31));
+        service.updatePlan(context, project, boundaryItem.id(), 1, boundaryPlan);
+        assertEquals(boundaryPlan, service.plan(context, project, boundaryItem.id()).plan());
+        var reader = new SubjectRef("issuer", "reader", true); var readerContext = new TrustedRequestContext(reader, tenant, "reader");
+        access.grant(reader, project, Set.of(ProjectAction.VIEW));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.updatePlan(readerContext, project, item.id(), 2, plan));
+        var other = new ProjectRef(tenant, "other");
+        assertThrows(ProjectAccessDeniedException.class, () -> service.updatePlan(context, other, item.id(), 2, plan));
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.plan(context, project, item.id()));
+    }
+
     @Test void defectDetailsAreEditableVersionedAndAudited() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);

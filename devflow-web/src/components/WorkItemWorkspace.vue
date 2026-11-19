@@ -16,6 +16,10 @@ type LinkEvent = { version: number; oldRequirementId: string | null; oldRequirem
 type Details = { description: string; reproduction: string; expected: string; actual: string }
 type DetailView = { version: number; details: Details }
 type DetailEvent = { version: number; previous: Details; current: Details; actorSubject: string; occurredAt: string }
+type Priority = 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'
+type PlanForm = { title: string; priority: Priority; startDate: string; dueDate: string }
+type PlanView = { version: number; plan: { title: string; priority: Priority; startDate: string | null; dueDate: string | null } }
+type PlanEvent = { version: number; previous: PlanView['plan']; current: PlanView['plan']; actorSubject: string; occurredAt: string }
 const tenant = ref('')
 const project = ref('')
 const title = ref('')
@@ -33,37 +37,53 @@ const linkingId = ref<string | null>(null); const requirementChoices = ref<Requi
 const links = ref<Record<string, RequirementLink | null>>({}); const linkHistoryId = ref<string | null>(null); const linkEvents = ref<LinkEvent[]>([])
 const detailsId = ref<string | null>(null); const detailVersion = ref(0); const originalDetails = ref<Details | null>(null); const editDetails = ref<Details | null>(null)
 const detailHistoryId = ref<string | null>(null); const detailEvents = ref<DetailEvent[]>([])
+const detailConflict = ref(false); const latestDetails = ref<DetailView | null>(null)
 const detailsDirty = computed(() => !!editDetails.value && !!originalDetails.value && JSON.stringify(editDetails.value) !== JSON.stringify(originalDetails.value))
+const planId = ref<string | null>(null); const planVersion = ref(0); const originalPlan = ref<PlanForm | null>(null); const editPlan = ref<PlanForm | null>(null)
+const planHistoryId = ref<string | null>(null); const planEvents = ref<PlanEvent[]>([]); const planCache = ref<Record<string, PlanView['plan']>>({})
+const planDirty = computed(() => !!editPlan.value && !!originalPlan.value && JSON.stringify(editPlan.value) !== JSON.stringify(originalPlan.value))
+const planConflict = ref(false); const latestPlan = ref<PlanView | null>(null); const recoveredDraft = ref(''); const reauthenticationRequired = ref(false)
+const priorityText = (value: Priority): string => ({ LOW: '低', NORMAL: '普通', HIGH: '高', URGENT: '紧急' }[value])
 const statusLabel = (status: Status): string => ({ TODO: '待处理', IN_PROGRESS: '进行中', DONE: '已完成' }[status] ?? '未知')
 const actionLabel = (status: Status): string => ({ TODO: '开始处理', IN_PROGRESS: '完成', DONE: '重新打开' }[status] ?? '状态不可用')
 const nextStatus = (status: Status): Status => status === 'IN_PROGRESS' ? 'DONE' : 'IN_PROGRESS'
 const path = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}/work-items`)
-const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value)
+const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value && !reauthenticationRequired.value)
 const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
 const filteredItems = computed(() => items.value?.filter(item => typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value) ?? [])
-defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !detailsDirty.value })
-watch([tenant, project], () => { items.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null })
+defineExpose({ canSwitchProject: () => !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !detailsDirty.value && !planDirty.value })
+watch([tenant, project], () => { items.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
   if (!value) return
-  if (requestId.value || title.value.trim() || assigningId.value || linkingId.value || detailsDirty.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
+  if (requestId.value || title.value.trim() || assigningId.value || linkingId.value || detailsDirty.value || planDirty.value) { notice.value = '当前工作项尚未保存，项目未切换。'; return }
   tenant.value = value.tenant; project.value = value.project; notice.value = `已选择项目：${value.name}`
 }, { immediate: true })
 
 function failed(cause: unknown): void {
-  if (cause instanceof WorkflowError && cause.status === 401) { emit('session-expired'); return }
-  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; historyId.value = null; events.value = []; assigningId.value = null; assignmentHistoryId.value = null; assignmentEvents.value = []; linkingId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null }
+  if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) {
+    const draft: Record<string, unknown> = {}
+    if (planDirty.value && editPlan.value) draft.plan = { ...editPlan.value }
+    if (detailsDirty.value && editDetails.value) draft.details = { ...editDetails.value }
+    if (title.value.trim()) draft.newWorkItem = { title: title.value, type: itemType.value, requestId: requestId.value }
+    if (assigningId.value) draft.assignment = { itemId: assigningId.value, issuer: assigneeIssuer.value, subject: assigneeSubject.value }
+    if (linkingId.value) draft.requirementLink = { itemId: linkingId.value, selection: chosenRequirement.value }
+    if (Object.keys(draft).length) recoveredDraft.value = JSON.stringify(draft, null, 2)
+    if (cause.status === 401 && !recoveredDraft.value) { emit('session-expired'); return }
+    if (cause.status === 401) reauthenticationRequired.value = true
+  }
+  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; historyId.value = null; events.value = []; assigningId.value = null; assignmentHistoryId.value = null; assignmentEvents.value = []; linkingId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; planCache.value = {}; editPlan.value = null; originalPlan.value = null }
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
 async function refresh(): Promise<void> {
   if (!canQuery.value) return
   busy.value = true; error.value = ''; notice.value = ''
-  try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value); links.value = {}; linkHistoryId.value = null }
+  try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value); links.value = {}; linkHistoryId.value = null; planCache.value = {}; planId.value = null; editPlan.value = null; originalPlan.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null }
   catch (cause) { failed(cause) }
   finally { busy.value = false }
 }
 async function create(): Promise<void> {
-  if (!canQuery.value || !canCreate.value || !title.value.trim() || assigningId.value || linkingId.value || detailsDirty.value) return
+  if (!canQuery.value || !canCreate.value || !title.value.trim() || assigningId.value || linkingId.value || detailsDirty.value || planDirty.value) return
   busy.value = true; error.value = ''; notice.value = ''
   requestId.value ??= crypto.randomUUID()
   try {
@@ -72,7 +92,7 @@ async function create(): Promise<void> {
     try { items.value = await workflowRequest<Item[]>(props.accessToken, path.value) }
     catch (cause) { failed(cause) }
   } catch (cause) {
-    if (cause instanceof WorkflowError && [400, 401, 403, 409].includes(cause.status)) requestId.value = null
+    if (cause instanceof WorkflowError && [400, 403, 409].includes(cause.status)) requestId.value = null
     failed(cause)
   }
   finally { busy.value = false }
@@ -178,30 +198,101 @@ async function showLinkHistory(item: Item): Promise<void> {
 }
 async function openDetails(item: Item): Promise<void> {
   if (!canQuery.value || requestId.value || assigningId.value || linkingId.value) return
-  if (detailsDirty.value) { error.value = '请先保存或放弃当前详情修改。'; return }
+  if (detailsDirty.value || planDirty.value) { error.value = '请先保存或放弃当前修改。'; return }
   if (detailsId.value === item.id.value) { detailsId.value = null; editDetails.value = null; originalDetails.value = null; return }
   busy.value = true; error.value = ''; notice.value = ''
   try {
     const result = await workflowRequest<DetailView>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/details`)
-    detailsId.value = item.id.value; detailVersion.value = result.version; originalDetails.value = { ...result.details }; editDetails.value = { ...result.details }; detailHistoryId.value = null
+    detailsId.value = item.id.value; detailVersion.value = result.version; originalDetails.value = { ...result.details }; editDetails.value = { ...result.details }; detailHistoryId.value = null; detailConflict.value = false; latestDetails.value = null
   } catch (cause) { failed(cause) } finally { busy.value = false }
 }
 async function saveDetails(item: Item): Promise<void> {
-  if (!canQuery.value || !canUpdate.value || detailsId.value !== item.id.value || !editDetails.value) return
+  if (!canQuery.value || !canUpdate.value || detailsId.value !== item.id.value || !editDetails.value || detailConflict.value || planDirty.value) return
   busy.value = true; error.value = ''; notice.value = ''
   try {
     const updated = await workflowRequest<Item>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/details`, 'PUT', { expectedVersion: detailVersion.value, ...editDetails.value })
     items.value = items.value?.map(value => value.id.value === updated.id.value ? updated : value) ?? []
-    detailVersion.value = updated.version; originalDetails.value = { ...editDetails.value }; detailHistoryId.value = null; notice.value = '详情已保存'
+    detailVersion.value = updated.version; if (planId.value === item.id.value && !planDirty.value) planVersion.value = updated.version
+    originalDetails.value = { ...editDetails.value }; detailHistoryId.value = null; detailConflict.value = false; latestDetails.value = null; notice.value = '详情已保存'
   } catch (cause) {
-    if (cause instanceof WorkflowError && cause.status === 409) error.value = '工作项已被修改，请保留当前内容并核对最新版本。'
+    if (cause instanceof WorkflowError && cause.status === 409) { detailConflict.value = true; latestDetails.value = null; error.value = '工作项已被修改，请保留当前内容并核对最新版本。' }
     else failed(cause)
   } finally { busy.value = false }
+}
+async function loadLatestDetails(item: Item): Promise<void> {
+  if (!canQuery.value || detailsId.value !== item.id.value || !detailConflict.value) return
+  busy.value = true; error.value = ''
+  try { latestDetails.value = await workflowRequest<DetailView>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/details`) }
+  catch (cause) { failed(cause) } finally { busy.value = false }
+}
+function rebaseDetails(): void {
+  if (!latestDetails.value || !editDetails.value || !originalDetails.value) return
+  const previous = originalDetails.value; const current = latestDetails.value.details; const draft = editDetails.value
+  editDetails.value = { description: draft.description === previous.description ? current.description : draft.description,
+    reproduction: draft.reproduction === previous.reproduction ? current.reproduction : draft.reproduction,
+    expected: draft.expected === previous.expected ? current.expected : draft.expected, actual: draft.actual === previous.actual ? current.actual : draft.actual }
+  originalDetails.value = { ...current }; detailVersion.value = latestDetails.value.version
+  detailConflict.value = false; latestDetails.value = null; error.value = ''; notice.value = '已采用最新版本作为保存依据，请核对草稿后保存。'
 }
 async function showDetailHistory(item: Item): Promise<void> {
   if (!canQuery.value || requestId.value || detailsDirty.value) return
   busy.value = true; error.value = ''; notice.value = ''
   try { detailEvents.value = await workflowRequest<DetailEvent[]>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/details/history`); detailHistoryId.value = item.id.value }
+  catch (cause) { failed(cause) } finally { busy.value = false }
+}
+async function openPlan(item: Item): Promise<void> {
+  if (!canQuery.value || requestId.value || assigningId.value || linkingId.value) return
+  if (detailsDirty.value || planDirty.value) { error.value = '请先保存或放弃当前修改。'; return }
+  if (planId.value === item.id.value) { planId.value = null; editPlan.value = null; originalPlan.value = null; return }
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const result = await workflowRequest<PlanView>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/plan`)
+    planId.value = item.id.value; planVersion.value = result.version; planCache.value = { ...planCache.value, [item.id.value]: result.plan }
+    originalPlan.value = { title: result.plan.title, priority: result.plan.priority, startDate: result.plan.startDate ?? '', dueDate: result.plan.dueDate ?? '' }
+    editPlan.value = { ...originalPlan.value }; planHistoryId.value = null; planConflict.value = false; latestPlan.value = null
+  } catch (cause) { failed(cause) } finally { busy.value = false }
+}
+async function savePlan(item: Item): Promise<void> {
+  if (!canQuery.value || !canUpdate.value || planId.value !== item.id.value || !editPlan.value || planConflict.value || detailsDirty.value) return
+  if (!editPlan.value.title.trim() || (editPlan.value.startDate && editPlan.value.dueDate && editPlan.value.dueDate < editPlan.value.startDate)) { error.value = '请填写标题，且结束日期不能早于开始日期。'; return }
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const updated = await workflowRequest<Item>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/plan`, 'PUT', {
+      expectedVersion: planVersion.value, title: editPlan.value.title, priority: editPlan.value.priority, startDate: editPlan.value.startDate || null, dueDate: editPlan.value.dueDate || null,
+    })
+    items.value = items.value?.map(value => value.id.value === updated.id.value ? updated : value) ?? []
+    planVersion.value = updated.version; if (detailsId.value === item.id.value && !detailsDirty.value) detailVersion.value = updated.version
+    editPlan.value.title = updated.title; originalPlan.value = { ...editPlan.value }; planConflict.value = false; latestPlan.value = null
+    planCache.value = { ...planCache.value, [item.id.value]: { title: updated.title, priority: editPlan.value.priority, startDate: editPlan.value.startDate || null, dueDate: editPlan.value.dueDate || null } }
+    planHistoryId.value = null; notice.value = '计划已保存'
+  } catch (cause) {
+    if (cause instanceof WorkflowError && cause.status === 409) { planConflict.value = true; latestPlan.value = null; error.value = '工作项已被修改，请保留当前内容并核对最新版本。' }
+    else if (cause instanceof WorkflowError && cause.status === 400) error.value = '计划信息无效，请检查标题和日期。'
+    else failed(cause)
+  } finally { busy.value = false }
+}
+async function loadLatestPlan(item: Item): Promise<void> {
+  if (!canQuery.value || planId.value !== item.id.value || !planConflict.value) return
+  busy.value = true; error.value = ''
+  try { latestPlan.value = await workflowRequest<PlanView>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/plan`) }
+  catch (cause) { failed(cause) } finally { busy.value = false }
+}
+function rebasePlan(): void {
+  if (!latestPlan.value || !editPlan.value || !originalPlan.value) return
+  const value = latestPlan.value
+  const previous = originalPlan.value; const draft = editPlan.value
+  const current: PlanForm = { title: value.plan.title, priority: value.plan.priority, startDate: value.plan.startDate ?? '', dueDate: value.plan.dueDate ?? '' }
+  editPlan.value = { title: draft.title === previous.title ? current.title : draft.title,
+    priority: draft.priority === previous.priority ? current.priority : draft.priority,
+    startDate: draft.startDate === previous.startDate ? current.startDate : draft.startDate,
+    dueDate: draft.dueDate === previous.dueDate ? current.dueDate : draft.dueDate }
+  originalPlan.value = current
+  planVersion.value = value.version; planConflict.value = false; latestPlan.value = null; error.value = ''; notice.value = '已采用最新版本作为保存依据，请核对草稿后保存。'
+}
+async function showPlanHistory(item: Item): Promise<void> {
+  if (!canQuery.value || requestId.value || planDirty.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try { planEvents.value = await workflowRequest<PlanEvent[]>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/plan/history`); planHistoryId.value = item.id.value }
   catch (cause) { failed(cause) } finally { busy.value = false }
 }
 </script>
@@ -211,39 +302,50 @@ async function showDetailHistory(item: Item): Promise<void> {
     <div class="section-heading"><div><p class="panel-kicker">项目协作</p><h3 id="work-items-title">工作项</h3><p>创建和查看当前项目的工作项。</p></div></div>
     <form class="workspace-form" @submit.prevent="create">
       <div class="workspace-row">
-        <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || detailsDirty" required /></label>
-        <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || detailsDirty" required /></label>
+        <label>租户标识<input v-model="tenant" aria-label="工作项租户标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || detailsDirty || planDirty" required /></label>
+        <label>项目标识<input v-model="project" aria-label="工作项项目标识" :disabled="busy || !!requestId || !!selection || !!assigningId || !!linkingId || detailsDirty || planDirty" required /></label>
       </div>
       <label v-if="canCreate">工作项类型<select v-model="itemType" aria-label="工作项类型" :disabled="busy || !!requestId"><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
       <label v-if="canCreate">工作项标题<input v-model="title" aria-label="工作项标题" :disabled="busy || !!requestId" maxlength="255" required /></label>
       <div class="review-actions">
-        <button v-if="canCreate" class="button button-primary" type="submit" :disabled="!canQuery || !title.trim() || !!assigningId || !!linkingId || detailsDirty">{{ busy ? '处理中…' : requestId ? '重试创建' : '创建工作项' }}</button>
-        <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty" @click="refresh">查看工作项</button>
+        <button v-if="canCreate" class="button button-primary" type="submit" :disabled="!canQuery || !title.trim() || !!assigningId || !!linkingId || detailsDirty || planDirty">{{ busy ? '处理中…' : requestId ? '重试创建' : '创建工作项' }}</button>
+        <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || detailsDirty || planDirty" @click="refresh">查看工作项</button>
       </div>
       <p v-if="requestId && error" class="workspace-meta">请求结果尚未确认，请重试以核对，避免重复创建。</p>
     </form>
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
     <p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
+    <div v-if="recoveredDraft" class="workspace-form"><p>访问状态发生变化，未保存内容仅留在当前页面，请及时复制保存。</p><label>未保存草稿<textarea :value="recoveredDraft" aria-label="未保存草稿" readonly rows="6" /></label><div class="review-actions"><button v-if="!reauthenticationRequired" class="button button-secondary" type="button" @click="recoveredDraft = ''">清除本地草稿</button><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button></div></div>
     <div v-if="items" class="workspace-history" aria-label="工作项列表">
       <p>最近 100 条工作项</p>
-      <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!assigningId || !!linkingId || detailsDirty"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
+      <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!assigningId || !!linkingId || detailsDirty || planDirty"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
       <p v-if="!items.length">当前项目暂无工作项。</p><p v-else-if="!filteredItems.length">已加载的工作项中没有匹配类型。</p>
       <ul v-else><li v-for="item in filteredItems" :key="item.id.value" class="work-item-row">
-        <div class="work-item-main"><strong>{{ item.title }}</strong><span class="count-chip">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><span class="count-chip">{{ statusLabel(item.status) }}</span><span :title="item.assigneeIssuer ?? ''">负责人：{{ item.assigneeSubject ?? '未分派' }}</span></div>
+        <div class="work-item-main"><strong>{{ item.title }}</strong><span class="count-chip">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><span class="count-chip">{{ statusLabel(item.status) }}</span><span :title="item.assigneeIssuer ?? ''">负责人：{{ item.assigneeSubject ?? '未分派' }}</span><span v-if="planCache[item.id.value]">优先级：{{ priorityText(planCache[item.id.value]!.priority) }} · 计划：{{ planCache[item.id.value]!.startDate ?? '未定' }} 至 {{ planCache[item.id.value]!.dueDate ?? '未定' }}</span></div>
         <div class="work-item-buttons">
           <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId" :aria-label="`查看详情 ${item.title}`" @click="openDetails(item)">{{ detailsId === item.id.value ? '收起详情' : '查看详情' }}</button>
-          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken || detailsDirty" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
-          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || detailsDirty" :aria-label="`分派负责人 ${item.title}`" @click="editAssignee(item)">分派负责人</button>
-          <button v-if="requirementLinksEnabled && canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || detailsDirty" :aria-label="`关联需求 ${item.title}`" @click="editLink(item)">关联需求</button>
+          <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !!assigningId || !!linkingId" :aria-label="`查看计划 ${item.title}`" @click="openPlan(item)">{{ planId === item.id.value ? '收起计划' : '查看计划' }}</button>
+          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken || detailsDirty || planDirty" :aria-label="`${actionLabel(item.status)} ${item.title}`" @click="changeStatus(item)">{{ actionLabel(item.status) }}</button>
+          <button v-if="canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || detailsDirty || planDirty" :aria-label="`分派负责人 ${item.title}`" @click="editAssignee(item)">分派负责人</button>
+          <button v-if="requirementLinksEnabled && canUpdate" class="button button-secondary" type="button" :disabled="busy || !!requestId || detailsDirty || planDirty" :aria-label="`关联需求 ${item.title}`" @click="editLink(item)">关联需求</button>
           <button v-if="requirementLinksEnabled" class="button button-secondary" type="button" :disabled="busy || !!linkingId || !!assigningId" :aria-label="`查看关联 ${item.title}`" @click="showLink(item)">查看关联</button>
           <button v-if="requirementLinksEnabled" class="button button-secondary" type="button" :disabled="busy || !!linkingId || !!assigningId" :aria-label="`查看关联记录 ${item.title}`" @click="showLinkHistory(item)">关联记录</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!requestId || !accessToken" :aria-label="`查看记录 ${item.title}`" @click="showHistory(item)">{{ historyId === item.id.value ? '收起记录' : '查看记录' }}</button>
           <button class="button button-secondary" type="button" :disabled="busy || !!assigningId" :aria-label="`查看分派记录 ${item.title}`" @click="showAssignmentHistory(item)">{{ assignmentHistoryId === item.id.value ? '收起分派记录' : '分派记录' }}</button>
         </div>
+        <div v-if="planId === item.id.value && editPlan" class="workspace-form">
+          <label>标题<input v-model="editPlan.title" aria-label="计划标题" :disabled="busy || !canUpdate || detailsDirty" maxlength="255" /></label>
+          <label>优先级<select v-model="editPlan.priority" aria-label="优先级" :disabled="busy || !canUpdate || detailsDirty"><option value="LOW">低</option><option value="NORMAL">普通</option><option value="HIGH">高</option><option value="URGENT">紧急</option></select></label>
+          <div class="workspace-row"><label>计划开始日期<input v-model="editPlan.startDate" aria-label="计划开始日期" type="date" :disabled="busy || !canUpdate || detailsDirty" /></label><label>计划结束日期<input v-model="editPlan.dueDate" aria-label="计划结束日期" type="date" :disabled="busy || !canUpdate || detailsDirty" /></label></div>
+          <div class="review-actions"><button v-if="canUpdate" class="button button-primary" type="button" :disabled="busy || !planDirty || planConflict || detailsDirty" @click="savePlan(item)">保存计划</button><button v-if="planDirty" class="button button-secondary" type="button" :disabled="busy" @click="editPlan = originalPlan ? { ...originalPlan } : null">放弃计划修改</button><button class="button button-secondary" type="button" :disabled="busy || planDirty" @click="showPlanHistory(item)">查看计划记录</button><button v-if="planConflict" class="button button-secondary" type="button" :disabled="busy" @click="loadLatestPlan(item)">查看最新计划</button></div>
+          <div v-if="latestPlan" class="workspace-history"><p>最新计划（第 {{ latestPlan.version }} 版）</p><p>{{ latestPlan.plan.title }} · {{ priorityText(latestPlan.plan.priority) }} · {{ latestPlan.plan.startDate ?? '未定' }} 至 {{ latestPlan.plan.dueDate ?? '未定' }}</p><p>你未修改的字段会采用最新值；双方都修改的字段保留你的草稿，保存时会覆盖最新值，请先核对。</p><button class="button button-secondary" type="button" :disabled="busy" @click="rebasePlan">基于最新版本继续编辑</button></div>
+        </div>
+        <div v-if="planHistoryId === item.id.value" class="work-item-events"><p v-if="!planEvents.length">暂无计划修改记录。</p><div v-for="event in planEvents" :key="event.version"><p>{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · 第 {{ event.version }} 版</p><p>标题：{{ event.previous.title }} → {{ event.current.title }}</p><p>优先级：{{ priorityText(event.previous.priority) }} → {{ priorityText(event.current.priority) }}</p><p>开始：{{ event.previous.startDate ?? '未定' }} → {{ event.current.startDate ?? '未定' }}；结束：{{ event.previous.dueDate ?? '未定' }} → {{ event.current.dueDate ?? '未定' }}</p></div></div>
         <div v-if="detailsId === item.id.value && editDetails" class="workspace-form">
-          <label>工作说明<textarea v-model="editDetails.description" aria-label="工作说明" :disabled="busy || !canUpdate" rows="3" /></label>
-          <template v-if="item.type === 'DEFECT'"><label>复现步骤<textarea v-model="editDetails.reproduction" aria-label="复现步骤" :disabled="busy || !canUpdate" rows="3" /></label><label>期望结果<textarea v-model="editDetails.expected" aria-label="期望结果" :disabled="busy || !canUpdate" rows="2" /></label><label>实际结果<textarea v-model="editDetails.actual" aria-label="实际结果" :disabled="busy || !canUpdate" rows="2" /></label></template>
-          <div class="review-actions"><button v-if="canUpdate" class="button button-primary" type="button" :disabled="busy || !detailsDirty" @click="saveDetails(item)">保存详情</button><button v-if="detailsDirty" class="button button-secondary" type="button" :disabled="busy" @click="editDetails = originalDetails ? { ...originalDetails } : null">放弃详情修改</button><button class="button button-secondary" type="button" :disabled="busy || detailsDirty" @click="showDetailHistory(item)">查看详情记录</button></div>
+          <label>工作说明<textarea v-model="editDetails.description" aria-label="工作说明" :disabled="busy || !canUpdate || planDirty" rows="3" /></label>
+          <template v-if="item.type === 'DEFECT'"><label>复现步骤<textarea v-model="editDetails.reproduction" aria-label="复现步骤" :disabled="busy || !canUpdate || planDirty" rows="3" /></label><label>期望结果<textarea v-model="editDetails.expected" aria-label="期望结果" :disabled="busy || !canUpdate || planDirty" rows="2" /></label><label>实际结果<textarea v-model="editDetails.actual" aria-label="实际结果" :disabled="busy || !canUpdate || planDirty" rows="2" /></label></template>
+          <div class="review-actions"><button v-if="canUpdate" class="button button-primary" type="button" :disabled="busy || !detailsDirty || planDirty || detailConflict" @click="saveDetails(item)">保存详情</button><button v-if="detailsDirty" class="button button-secondary" type="button" :disabled="busy" @click="editDetails = originalDetails ? { ...originalDetails } : null">放弃详情修改</button><button class="button button-secondary" type="button" :disabled="busy || detailsDirty" @click="showDetailHistory(item)">查看详情记录</button><button v-if="detailConflict" class="button button-secondary" type="button" :disabled="busy" @click="loadLatestDetails(item)">查看最新详情</button></div>
+          <div v-if="latestDetails" class="workspace-history"><p>最新详情（第 {{ latestDetails.version }} 版）</p><p>工作说明：{{ latestDetails.details.description || '无' }}</p><template v-if="item.type === 'DEFECT'"><p>复现步骤：{{ latestDetails.details.reproduction || '无' }}</p><p>期望结果：{{ latestDetails.details.expected || '无' }}</p><p>实际结果：{{ latestDetails.details.actual || '无' }}</p></template><p>你未修改的字段会采用最新值；双方都修改的字段保留你的草稿，保存时会覆盖最新值，请先核对。</p><button class="button button-secondary" type="button" :disabled="busy" @click="rebaseDetails">基于最新详情继续编辑</button></div>
         </div>
         <div v-if="detailHistoryId === item.id.value" class="work-item-events"><p v-if="!detailEvents.length">暂无详情修改记录。</p><div v-for="event in detailEvents" :key="event.version"><p>{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · 第 {{ event.version }} 版</p><p>工作说明：{{ event.previous.description || '无' }} → {{ event.current.description || '无' }}</p><template v-if="item.type === 'DEFECT'"><p>复现步骤：{{ event.previous.reproduction || '无' }} → {{ event.current.reproduction || '无' }}</p><p>期望结果：{{ event.previous.expected || '无' }} → {{ event.current.expected || '无' }}</p><p>实际结果：{{ event.previous.actual || '无' }} → {{ event.current.actual || '无' }}</p></template></div></div>
         <p v-if="item.id.value in links" :title="links[item.id.value]?.requirementId">{{ links[item.id.value] ? `关联需求：${links[item.id.value]?.title ?? links[item.id.value]?.requirementId} · 第 ${links[item.id.value]?.requirementVersion} 版` : '尚未关联需求。' }}</p>
