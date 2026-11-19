@@ -4,6 +4,21 @@ import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('assigns a work item with the current version and displays the responsible person', async () => {
+  const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i1' }, title: '交付事项', status: 'TODO', version: 1, assigneeIssuer: null, assigneeSubject: null }
+  const fetchMock = vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ ...item, version: 2, assigneeIssuer: 'issuer', assigneeSubject: 'bob' }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看工作项' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '分派负责人 交付事项' }))
+  await fireEvent.update(screen.getByLabelText('负责人身份签发方'), 'issuer')
+  await fireEvent.update(screen.getByLabelText('负责人账号标识'), 'bob')
+  await fireEvent.click(screen.getByRole('button', { name: '保存负责人' }))
+  expect(await screen.findByText('负责人：bob')).toBeVisible()
+  expect(JSON.parse(fetchMock.mock.calls[1]?.[1].body as string)).toEqual({ expectedVersion: 1, issuer: 'issuer', subject: 'bob' })
+})
+
 it('hides operations not included in a guest invitation and clears stale data after access is revoked', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([{ id: { value: 'x' }, title: '受邀事项', status: 'TODO', version: 1 }])).mockResolvedValueOnce({ ok: false, status: 403 }))

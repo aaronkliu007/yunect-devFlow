@@ -5,6 +5,7 @@ import com.yunect.devflow.requirement.api.*;
 import com.yunect.devflow.security.api.TrustedRequestContext;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.List;
 import org.springframework.dao.DuplicateKeyException;
 
 public final class RequirementService implements RequirementReadPort {
@@ -32,5 +33,13 @@ public final class RequirementService implements RequirementReadPort {
     public RequirementVersion getVersion(TrustedRequestContext context, ProjectRef project, UUID id, long version) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         return store.get(project, id, version);
+    }
+    public List<RequirementVersion> list(TrustedRequestContext context, ProjectRef project) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return store.list(project);
+    }
+    public List<RequirementVersion> history(TrustedRequestContext context, ProjectRef project, UUID id) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return store.history(project, id);
     }
 }

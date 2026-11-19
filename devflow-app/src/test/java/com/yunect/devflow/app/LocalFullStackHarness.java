@@ -63,7 +63,7 @@ class LocalFullStackHarness {
                     Map.entry("spring.datasource.username", mysql.getUsername()), Map.entry("spring.datasource.password", mysql.getPassword()),
                     Map.entry("yun.oidc.mode", "resource-server"), Map.entry("yun.oidc.issuer", ISSUER),
                     Map.entry("yun.oidc.audience", "devflow"), Map.entry("yun.oidc.jwk-set-uri", MOCK_JWKS),
-                    Map.entry("devflow.authorization.mode", "database"), Map.entry("devflow.api.enabled", "true"), Map.entry("devflow.work-item.api.enabled", "true"), Map.entry("devflow.project.api.enabled", "true"),
+                    Map.entry("devflow.authorization.mode", "database"), Map.entry("devflow.api.enabled", "true"), Map.entry("devflow.work-item.api.enabled", "true"), Map.entry("devflow.project.api.enabled", "true"), Map.entry("devflow.requirement.api.enabled", "true"),
                     Map.entry("devflow.modules.requirement.enabled", "true"), Map.entry("devflow.modules.ai-runtime.enabled", "true"))).run()) {
                 var tenant = new TenantId("local-demo");
                 app.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "本地演示"));

@@ -1,0 +1,81 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { WorkflowError, workflowRequest } from '../api/workflow'
+import type { ProjectSelection } from '../types'
+
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null }>()
+const emit = defineEmits<{ 'session-expired': [] }>()
+type Requirement = { id: string; version: number; title: string; description: string }
+const tenant = ref(''); const project = ref(''); const title = ref(''); const description = ref('')
+const editing = ref<Requirement | null>(null); const requestId = ref<string | null>(null)
+const items = ref<Requirement[] | null>(null); const versions = ref<Requirement[] | null>(null)
+const busy = ref(false); const error = ref(''); const notice = ref('')
+const path = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}/requirements`)
+const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value)
+const canEdit = computed(() => !props.selection?.permissions || props.selection.permissions.includes('EDIT_REQUIREMENT'))
+const dirty = computed(() => !!requestId.value || !!editing.value || !!title.value.trim() || !!description.value.trim())
+defineExpose({ canSwitchProject: () => !busy.value && !dirty.value })
+watch([tenant, project], () => { items.value = null; versions.value = null })
+watch(() => props.selection, value => {
+  if (!value) return
+  if (dirty.value) { notice.value = '当前需求尚未保存，项目未切换。'; return }
+  tenant.value = value.tenant; project.value = value.project; notice.value = `已选择项目：${value.name}`
+}, { immediate: true })
+function failed(cause: unknown): void {
+  if (cause instanceof WorkflowError && cause.status === 401) { emit('session-expired'); return }
+  if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; versions.value = null }
+  error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
+}
+async function load(): Promise<void> {
+  if (!canQuery.value || requestId.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try { items.value = await workflowRequest<Requirement[]>(props.accessToken, path.value) } catch (cause) { failed(cause) } finally { busy.value = false }
+}
+function edit(item: Requirement): void {
+  if (dirty.value) { error.value = '请先保存或清空当前需求内容。'; return }
+  editing.value = item; title.value = item.title; description.value = item.description; versions.value = null; error.value = ''
+}
+function clear(): void { if (requestId.value) return; editing.value = null; title.value = ''; description.value = ''; error.value = '' }
+async function save(): Promise<void> {
+  if (!canQuery.value || !canEdit.value || !title.value.trim()) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    if (editing.value) {
+      await workflowRequest<Requirement>(props.accessToken, `${path.value}/${encodeURIComponent(editing.value.id)}`, 'PUT', { expectedVersion: editing.value.version, title: title.value, description: description.value })
+    } else {
+      requestId.value ??= crypto.randomUUID()
+      await workflowRequest<Requirement>(props.accessToken, path.value, 'POST', { id: requestId.value, title: title.value, description: description.value })
+    }
+    requestId.value = null; editing.value = null; title.value = ''; description.value = ''; notice.value = '需求已保存'
+    try { items.value = await workflowRequest<Requirement[]>(props.accessToken, path.value) } catch (cause) { failed(cause) }
+  } catch (cause) {
+    if (cause instanceof WorkflowError && [400, 401, 403, 409].includes(cause.status)) requestId.value = null
+    if (cause instanceof WorkflowError && cause.status === 409) error.value = '需求已发生变化，请保留当前内容并重新查看最新版本。'
+    else failed(cause)
+  } finally { busy.value = false }
+}
+async function showVersions(item: Requirement): Promise<void> {
+  if (!canQuery.value || requestId.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try { versions.value = await workflowRequest<Requirement[]>(props.accessToken, `${path.value}/${encodeURIComponent(item.id)}/versions`) } catch (cause) { failed(cause) } finally { busy.value = false }
+}
+</script>
+
+<template>
+  <section id="requirement-workspace" class="content-panel ai-workspace" aria-labelledby="requirements-title">
+    <div class="section-heading"><div><p class="panel-kicker">项目协作</p><h3 id="requirements-title">需求</h3><p>记录和维护项目需求，历史版本可查。</p></div></div>
+    <div class="workspace-form">
+      <div class="workspace-row"><label>租户标识<input v-model="tenant" aria-label="需求管理租户标识" :disabled="busy || dirty || !!selection" /></label><label>项目标识<input v-model="project" aria-label="需求管理项目标识" :disabled="busy || dirty || !!selection" /></label></div>
+      <button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId" @click="load">查看需求</button>
+      <div v-if="canEdit" class="workspace-form">
+        <label>需求标题<input v-model="title" aria-label="需求管理标题" :disabled="busy || !!requestId" maxlength="255" /></label>
+        <label>需求内容<textarea v-model="description" aria-label="需求管理内容" :disabled="busy || !!requestId" rows="4" /></label>
+        <div class="review-actions"><button class="button button-primary" type="button" :disabled="!canQuery || !title.trim()" @click="save">{{ requestId ? '重试创建' : editing ? '保存修改' : '创建需求' }}</button><button v-if="dirty && !requestId" class="button button-secondary" type="button" :disabled="busy" @click="clear">清空内容</button></div>
+        <p v-if="requestId" class="workspace-meta">创建结果尚未确认，请重试核对。</p>
+      </div>
+      <div v-if="items" class="workspace-history"><p>项目需求（最多 100 条）</p><p v-if="!items.length">当前项目暂无需求。</p><ul v-else><li v-for="item in items" :key="item.id"><span><strong>{{ item.title }}</strong> · 第 {{ item.version }} 版</span><button v-if="canEdit" class="button button-secondary" type="button" :disabled="busy" :aria-label="`编辑 ${item.title}`" @click="edit(item)">编辑</button><button class="button button-secondary" type="button" :disabled="busy || !!requestId" :aria-label="`查看版本 ${item.title}`" @click="showVersions(item)">查看版本</button></li></ul></div>
+      <div v-if="versions" class="workspace-history"><p>需求版本</p><ul><li v-for="version in versions" :key="version.version"><span><strong>第 {{ version.version }} 版 · {{ version.title }}</strong><br />{{ version.description }}</span></li></ul></div>
+    </div>
+    <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
+  </section>
+</template>

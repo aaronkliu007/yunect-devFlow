@@ -5,8 +5,6 @@ import com.yunect.devflow.ai.internal.*;
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.project.api.ProjectAccessPort;
 import com.yunect.devflow.project.api.ProjectAction;
-import com.yunect.devflow.requirement.api.RequirementVersion;
-import com.yunect.devflow.requirement.internal.RequirementService;
 import com.yunect.devflow.security.api.*;
 import java.util.List;
 import java.util.UUID;
@@ -24,39 +22,19 @@ import org.yunect.foundation.web.ApiResponse;
 @ConditionalOnProperty(prefix = "devflow.api", name = "enabled", havingValue = "true")
 public final class AiWorkflowController {
     private final ProjectContextFactory contexts;
-    private final RequirementService requirements;
     private final AiRunService runs;
     private final JdbcAiRunStore store;
     private final SourceContentPort sources;
     private final ObjectProvider<TextModel> models;
     private final ProjectAccessPort projectAccess;
 
-    public AiWorkflowController(ProjectContextFactory contexts, RequirementService requirements, AiRunService runs,
+    public AiWorkflowController(ProjectContextFactory contexts, AiRunService runs,
             JdbcAiRunStore store, SourceContentPort sources, ObjectProvider<TextModel> models, ProjectAccessPort projectAccess) {
-        this.contexts = contexts; this.requirements = requirements; this.runs = runs;
+        this.contexts = contexts; this.runs = runs;
         this.store = store; this.sources = sources; this.models = models; this.projectAccess = projectAccess;
-    }
-    public record RequirementInput(UUID id, String title, String description) {
-        public RequirementInput {
-            if (title == null || title.isBlank() || description == null) throw new IllegalArgumentException("title and description are required");
-        }
     }
     public record RunInput(UUID id, UUID requirementId, long version, String skillId) {}
     public record ReviewInput(long expectedRevision, String content, ReviewDecision decision) {}
-
-    @PostMapping("/requirements")
-    public ApiResponse<RequirementVersion> createRequirement(JwtAuthenticationToken auth, @PathVariable String tenantId,
-            @PathVariable String projectId, @RequestBody RequirementInput input) {
-        var project = project(tenantId, projectId);
-        return ApiResponse.success(requirements.create(context(auth, project), input.id() == null ? UUID.randomUUID() : input.id(), project, input.title(), input.description()));
-    }
-
-    @GetMapping("/requirements/{id}/versions/{version}")
-    public ApiResponse<RequirementVersion> requirementVersion(JwtAuthenticationToken auth, @PathVariable String tenantId,
-            @PathVariable String projectId, @PathVariable UUID id, @PathVariable long version) {
-        var project = project(tenantId, projectId);
-        return ApiResponse.success(requirements.getVersion(context(auth, project), project, id, version));
-    }
 
     @PostMapping("/ai-runs")
     public ApiResponse<AiRun> createRun(JwtAuthenticationToken auth, @PathVariable String tenantId,

@@ -70,6 +70,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.api.enabled", Boolean.class, false)) capabilities.add("ai-workflow");
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("work-item-api");
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("project-directory");
+        if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) capabilities.add("requirement-api");
         return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), capabilities);
     }
 
@@ -124,9 +125,9 @@ public class DevFlowCoreConfiguration {
         }
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
-        JdbcWorkItemService persistentWorkItemService(DataSource dataSource, ProjectAccessPort projectAccessService, JdbcTenantRegistryRepository tenantRegistry) {
+        JdbcWorkItemService persistentWorkItemService(DataSource dataSource, JdbcProjectAccessService projectAccessService, JdbcTenantRegistryRepository tenantRegistry) {
             WorkItemSchemaMigrator.migrate(dataSource);
-            return new JdbcWorkItemService(dataSource, projectAccessService);
+            return new JdbcWorkItemService(dataSource, projectAccessService, projectAccessService);
         }
     }
 
@@ -148,20 +149,21 @@ public class DevFlowCoreConfiguration {
     }
 
     @Bean
-    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true'")
     OidcContextFactory oidcContextFactory(Environment environment, JdbcTenantRegistryRepository tenants,
             JdbcTenantMembershipRepository memberships, AssemblyPlan plan) {
         if (!"resource-server".equals(environment.getProperty("yun.oidc.mode"))
                 || !"database".equals(environment.getProperty("devflow.authorization.mode"))
                 || (environment.getProperty("devflow.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement", "ai-runtime")))
                 || (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "work-item")))
+                || (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement")))
                 || (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && !plan.startupOrder().contains("project"))) {
             throw new IllegalStateException("API requires OIDC resource-server, database authorization and required modules");
         }
         return new OidcContextFactory(tenants, memberships);
     }
     @Bean
-    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true'")
     ProjectContextFactory projectContextFactory(OidcContextFactory identities, JdbcProjectGuestEligibility guests) {
         return new ProjectContextFactory(identities, guests);
     }

@@ -2,6 +2,7 @@ package com.yunect.devflow.app;
 
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.security.api.TenantId;
+import com.yunect.devflow.security.api.SubjectRef;
 import com.yunect.devflow.workitem.api.*;
 import java.util.List;
 import java.util.UUID;
@@ -18,11 +19,13 @@ public final class WorkItemController {
     private final IdempotentWorkItemCommandService commands;
     private final WorkItemQueryService queries;
     private final WorkItemStatusService statuses;
-    public WorkItemController(ProjectContextFactory contexts, IdempotentWorkItemCommandService commands, WorkItemQueryService queries, WorkItemStatusService statuses) {
-        this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses;
+    private final WorkItemAssignmentService assignments;
+    public WorkItemController(ProjectContextFactory contexts, IdempotentWorkItemCommandService commands, WorkItemQueryService queries, WorkItemStatusService statuses, WorkItemAssignmentService assignments) {
+        this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses; this.assignments = assignments;
     }
     public record CreateInput(UUID id, String title) {}
     public record TransitionInput(long expectedVersion, WorkItemStatus status) {}
+    public record AssignmentInput(long expectedVersion, String issuer, String subject) {}
     @PostMapping public ApiResponse<WorkItemView> create(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @RequestBody CreateInput input) {
         if (input.id() == null || input.title() == null) throw new IllegalArgumentException("id and title required");
@@ -45,5 +48,17 @@ public final class WorkItemController {
             @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(statuses.history(contexts.forProject(auth, project), project, new WorkItemId(id)));
+    }
+    @PutMapping("/{id}/assignee") public ApiResponse<WorkItemView> assign(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id, @RequestBody AssignmentInput input) {
+        if ((input.issuer() == null) != (input.subject() == null)) throw new IllegalArgumentException("issuer and subject must both be present or absent");
+        var target = input.issuer() == null ? null : new SubjectRef(input.issuer(), input.subject(), true);
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(assignments.assign(contexts.forProject(auth, project), project, new WorkItemId(id), input.expectedVersion(), target));
+    }
+    @GetMapping("/{id}/assignment-history") public ApiResponse<List<WorkItemAssignmentEntry>> assignmentHistory(JwtAuthenticationToken auth,
+            @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(assignments.assignmentHistory(contexts.forProject(auth, project), project, new WorkItemId(id)));
     }
 }

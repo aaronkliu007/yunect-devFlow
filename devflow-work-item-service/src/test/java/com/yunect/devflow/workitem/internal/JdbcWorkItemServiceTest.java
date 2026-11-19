@@ -17,6 +17,31 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void assignmentRequiresProjectAccessAndKeepsVersionedAudit() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var actor = new SubjectRef("issuer", "manager", true);
+        var target = new SubjectRef("issuer", "developer", true);
+        var tenant = new TenantId("assignment-tenant");
+        var project = new ProjectRef(tenant, "project");
+        var context = new TrustedRequestContext(actor, tenant, "request");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access, (person, scope) -> person.equals(target) && scope.equals(project));
+        var item = service.create(context, new CreateWorkItemCommand(project, "分派测试"));
+        assertThrows(IllegalArgumentException.class, () -> service.assign(context, project, item.id(), 1, new SubjectRef("issuer", "outsider", true)));
+        var assigned = service.assign(context, project, item.id(), 1, target);
+        assertEquals(2, assigned.version());
+        assertEquals("developer", assigned.assigneeSubject());
+        assertEquals("developer", service.list(context, project).getFirst().assigneeSubject());
+        assertThrows(WorkItemConflictException.class, () -> service.assign(context, project, item.id(), 1, null));
+        var cleared = service.assign(context, project, item.id(), 2, null);
+        assertNull(cleared.assigneeSubject());
+        assertEquals(2, service.assignmentHistory(context, project, item.id()).size());
+        access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.assign(context, project, item.id(), 3, target));
+    }
+
     @Test void persistsIdempotentlyAndChecksCurrentProjectPermission() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);

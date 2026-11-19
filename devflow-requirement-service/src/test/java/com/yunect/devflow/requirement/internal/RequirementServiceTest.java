@@ -17,6 +17,27 @@ import static org.junit.jupiter.api.Assertions.*;
 class RequirementServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("requirements_test").withUsername("requirements_test").withPassword("test_password");
 
+    @Test void listsCurrentProjectRequirementsAndHistoryWithoutAi() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        RequirementSchemaMigrator.migrate(ds);
+        var person = new SubjectRef("issuer", "editor", true);
+        var tenant = new TenantId("independent");
+        var project = new ProjectRef(tenant, "p1");
+        var otherProject = new ProjectRef(tenant, "p2");
+        var context = new TrustedRequestContext(person, tenant, "request");
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        access.grant(person, project, Set.of(ProjectAction.VIEW, ProjectAction.EDIT_REQUIREMENT));
+        var service = new RequirementService(access, new JdbcRequirementStore(ds));
+        var id = UUID.randomUUID();
+        service.create(context, id, project, "原需求", "第一版");
+        service.revise(context, id, project, 1, "更新需求", "第二版");
+        assertEquals("更新需求", service.list(context, project).getFirst().title());
+        assertEquals(2, service.history(context, project, id).size());
+        assertThrows(ProjectAccessDeniedException.class, () -> service.list(context, otherProject));
+        access.revoke(person, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.history(context, project, id));
+    }
+
     @Test void storesImmutableVersionsAndChecksAccessOnEveryRead() {
         var dataSource = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         RequirementSchemaMigrator.migrate(dataSource);

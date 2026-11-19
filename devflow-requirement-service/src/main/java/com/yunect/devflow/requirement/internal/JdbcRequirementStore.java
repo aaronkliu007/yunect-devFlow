@@ -3,6 +3,7 @@ package com.yunect.devflow.requirement.internal;
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.requirement.api.RequirementVersion;
 import java.util.UUID;
+import java.util.List;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -25,7 +26,7 @@ public final class JdbcRequirementStore {
     public RequirementVersion revise(RequirementVersion value, long previousVersion) {
         return transactions.execute(status -> {
             int changed = jdbc.update("UPDATE requirement_heads SET current_version=? WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND current_version=?", value.version(), value.id().toString(), value.project().tenantId().value(), value.project().localId(), previousVersion);
-            if (changed != 1) throw new IllegalStateException("requirement missing or version conflict");
+            if (changed != 1) throw new RequirementConflictException();
             insertVersion(value);
             return value;
         });
@@ -36,5 +37,13 @@ public final class JdbcRequirementStore {
     public RequirementVersion get(ProjectRef project, UUID id, long version) {
         var values = jdbc.query("SELECT v.title, v.description FROM requirement_versions v JOIN requirement_heads h ON h.id=v.requirement_id WHERE h.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND v.version=?", (rs, n) -> new RequirementVersion(id, project, version, rs.getString(1), rs.getString(2)), id.toString(), project.tenantId().value(), project.localId(), version);
         return values.stream().findFirst().orElseThrow(() -> new IllegalArgumentException("requirement version not found"));
+    }
+    public List<RequirementVersion> list(ProjectRef project) {
+        return jdbc.query("SELECT h.id,h.current_version,v.title,v.description FROM requirement_heads h JOIN requirement_versions v ON v.requirement_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY h.id LIMIT 100",
+                (rs,n) -> new RequirementVersion(UUID.fromString(rs.getString(1)), project, rs.getLong(2), rs.getString(3), rs.getString(4)), project.tenantId().value(), project.localId());
+    }
+    public List<RequirementVersion> history(ProjectRef project, UUID id) {
+        return jdbc.query("SELECT v.version,v.title,v.description FROM requirement_versions v JOIN requirement_heads h ON h.id=v.requirement_id WHERE h.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY v.version DESC LIMIT 100",
+                (rs,n) -> new RequirementVersion(id, project, rs.getLong(1), rs.getString(2), rs.getString(3)), id.toString(), project.tenantId().value(), project.localId());
     }
 }

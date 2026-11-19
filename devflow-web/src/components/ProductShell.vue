@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import AiWorkspace from './AiWorkspace.vue'
 import WorkItemWorkspace from './WorkItemWorkspace.vue'
 import ProjectWorkspace from './ProjectWorkspace.vue'
+import RequirementWorkspace from './RequirementWorkspace.vue'
 import type { ProjectSelection } from '../types'
 
 interface Props {
@@ -27,10 +28,12 @@ const emit = defineEmits<{ 'session-expired': [] }>()
 const moduleSet = computed(() => new Set(props.modules))
 const hasProject = computed(() => moduleSet.value.has('project'))
 const hasProjectApi = computed(() => hasProject.value && (props.capabilities ?? []).includes('project-directory'))
+const hasRequirementApi = computed(() => moduleSet.value.has('requirement') && (props.capabilities ?? []).includes('requirement-api'))
 const selectedProject = ref<ProjectSelection | null>(null)
 const aiWorkspace = ref<InstanceType<typeof AiWorkspace> | null>(null)
 const workItemWorkspace = ref<InstanceType<typeof WorkItemWorkspace> | null>(null)
-const canSwitchProject = (): boolean => (aiWorkspace.value?.canSwitchProject() ?? true) && (workItemWorkspace.value?.canSwitchProject() ?? true)
+const requirementWorkspace = ref<InstanceType<typeof RequirementWorkspace> | null>(null)
+const canSwitchProject = (): boolean => (aiWorkspace.value?.canSwitchProject() ?? true) && (workItemWorkspace.value?.canSwitchProject() ?? true) && (requirementWorkspace.value?.canSwitchProject() ?? true)
 const hasWorkItem = computed(() => moduleSet.value.has('work-item'))
 const hasWorkItemApi = computed(() => hasWorkItem.value && (props.capabilities ?? []).includes('work-item-api'))
 const hasAiCopilot = computed(() => moduleSet.value.has('ai-copilot') || (moduleSet.value.has('ai-runtime') && (props.capabilities ?? []).includes('ai-workflow')))
@@ -43,9 +46,10 @@ const navigationItems = computed<NavigationItem[]>(() => {
   const items: NavigationItem[] = [
     { id: 'overview', label: '总览', marker: '览', active: true },
   ]
-  if (hasAiCopilot.value) items.push({ id: 'ai-copilot', label: 'AI 协作', marker: 'AI' })
   if (hasProjectApi.value) items.push({ id: 'project', label: '项目', marker: '项' })
+  if (hasRequirementApi.value) items.push({ id: 'requirement', label: '需求', marker: '需' })
   if (hasWorkItemApi.value) items.push({ id: 'work-item', label: '工作项', marker: '工' })
+  if (hasAiCopilot.value) items.push({ id: 'ai-copilot', label: 'AI 协作', marker: 'AI' })
   items.push({ id: 'capacity', label: '装配状态', marker: '配' })
   return items
 })
@@ -58,6 +62,7 @@ const moduleDescriptions: Record<string, string> = {
   'work-item': '通过项目公开端口创建和管理工作项',
   'ai-copilot': '提供有来源、可预览、需确认的研发协作建议',
   'ai-runtime': '需求检查、验收标准和任务拆分建议',
+    requirement: '项目需求的创建、维护及版本记录',
 }
 
 function moduleName(id: string): string {
@@ -69,6 +74,7 @@ function moduleName(id: string): string {
     'work-item': '工作项',
     'ai-copilot': 'AI 协作',
     'ai-runtime': 'AI 协作',
+    requirement: '需求管理',
   }[id] ?? id
 }
 </script>
@@ -126,7 +132,7 @@ function moduleName(id: string): string {
             v-for="item in navigationItems"
             :key="item.id"
             :class="{ active: item.active }"
-            :href="item.id === 'ai-copilot' ? '#ai-workspace' : item.id === 'work-item' ? '#work-item-workspace' : item.id === 'project' ? '#project-workspace' : '#'"
+            :href="item.id === 'ai-copilot' ? '#ai-workspace' : item.id === 'work-item' ? '#work-item-workspace' : item.id === 'project' ? '#project-workspace' : item.id === 'requirement' ? '#requirement-workspace' : '#'"
           >
             <span class="nav-marker" aria-hidden="true">{{ item.marker }}</span>
             <span>{{ item.label }}</span>
@@ -202,15 +208,16 @@ function moduleName(id: string): string {
           <div>
             <span class="panel-kicker">当前边界</span>
             <h3>{{ hasWorkItem ? '工作项能力已装配' : '当前装配未启用工作项模块' }}</h3>
-            <p v-if="hasWorkItemApi">工作项支持项目权限校验、持久化和基本状态流转；人员分派尚未接入。</p>
+            <p v-if="hasWorkItemApi">工作项支持项目权限校验、持久化、基本状态流转和负责人分派。</p>
             <p v-else-if="hasWorkItem">工作项模块已装配，业务接口尚未启用。</p>
             <p v-else>因此页面不会显示“新建工作项”入口，避免给用户造成能力已经可用的误解。</p>
           </div>
           <a href="#assembly-modules">查看模块证据 <span aria-hidden="true">→</span></a>
         </section>
         <ProjectWorkspace v-if="hasProjectApi" :access-token="accessToken ?? ''" :allow-selection="canSwitchProject" @select="selectedProject = $event" @session-expired="emit('session-expired')" />
-        <AiWorkspace v-if="hasAiCopilot" ref="aiWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" @session-expired="emit('session-expired')" />
+        <RequirementWorkspace v-if="hasRequirementApi" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" @session-expired="emit('session-expired')" />
         <WorkItemWorkspace v-if="hasWorkItemApi" ref="workItemWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" @session-expired="emit('session-expired')" />
+        <AiWorkspace v-if="hasAiCopilot" ref="aiWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" @session-expired="emit('session-expired')" />
       </main>
     </div>
 
@@ -219,7 +226,7 @@ function moduleName(id: string): string {
         v-for="item in navigationItems.slice(0, 4)"
         :key="item.id"
         :class="{ active: item.active }"
-        :href="item.id === 'ai-copilot' ? '#ai-workspace' : item.id === 'work-item' ? '#work-item-workspace' : item.id === 'project' ? '#project-workspace' : '#'"
+        :href="item.id === 'ai-copilot' ? '#ai-workspace' : item.id === 'work-item' ? '#work-item-workspace' : item.id === 'project' ? '#project-workspace' : item.id === 'requirement' ? '#requirement-workspace' : '#'"
       >
         <span aria-hidden="true">{{ item.marker }}</span>
         <small>{{ item.label }}</small>

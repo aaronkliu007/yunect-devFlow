@@ -1,0 +1,49 @@
+package com.yunect.devflow.app;
+
+import com.yunect.devflow.project.api.ProjectRef;
+import com.yunect.devflow.requirement.api.RequirementVersion;
+import com.yunect.devflow.requirement.internal.RequirementService;
+import com.yunect.devflow.security.api.TenantId;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.bind.annotation.*;
+import org.yunect.foundation.web.ApiResponse;
+
+@RestController
+@RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/requirements")
+@ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
+public final class RequirementController {
+    private final ProjectContextFactory contexts;
+    private final RequirementService requirements;
+    public RequirementController(ProjectContextFactory contexts, RequirementService requirements) { this.contexts = contexts; this.requirements = requirements; }
+    public record Input(UUID id, String title, String description) {}
+    public record RevisionInput(long expectedVersion, String title, String description) {}
+    @PostMapping public ApiResponse<RequirementVersion> create(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @RequestBody Input input) {
+        if (input.title() == null || input.description() == null) throw new IllegalArgumentException("title and description required");
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(requirements.create(contexts.forProject(auth, project), input.id() == null ? UUID.randomUUID() : input.id(), project, input.title(), input.description()));
+    }
+    @GetMapping public ApiResponse<List<RequirementVersion>> list(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(requirements.list(contexts.forProject(auth, project), project));
+    }
+    @PutMapping("/{id}") public ApiResponse<RequirementVersion> revise(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id, @RequestBody RevisionInput input) {
+        if (input.expectedVersion() < 1 || input.title() == null || input.description() == null) throw new IllegalArgumentException("invalid version or content");
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(requirements.revise(contexts.forProject(auth, project), id, project, input.expectedVersion(), input.title(), input.description()));
+    }
+    @GetMapping("/{id}/versions") public ApiResponse<List<RequirementVersion>> history(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(requirements.history(contexts.forProject(auth, project), project, id));
+    }
+    @GetMapping("/{id}/versions/{version}") public ApiResponse<RequirementVersion> version(JwtAuthenticationToken auth, @PathVariable String tenantId,
+            @PathVariable String projectId, @PathVariable UUID id, @PathVariable long version) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(requirements.getVersion(contexts.forProject(auth, project), project, id, version));
+    }
+}

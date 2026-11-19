@@ -7,7 +7,7 @@ import java.util.Objects;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-public final class JdbcProjectAccessService implements ProjectAccessPort {
+public final class JdbcProjectAccessService implements ProjectAccessPort, ProjectSubjectEligibilityPort {
     private final JdbcTemplate jdbc;
     private final TenantBoundaryGuard tenantGuard;
     private final TenantRegistryPort tenants;
@@ -27,14 +27,20 @@ public final class JdbcProjectAccessService implements ProjectAccessPort {
     public void requireAccess(TrustedRequestContext context, ProjectRef project, ProjectAction action) {
         Objects.requireNonNull(project); Objects.requireNonNull(action);
         tenantGuard.requireTenant(context, project.tenantId());
+        if (!allows(context.subject(), project, action)) throw new ProjectAccessDeniedException("project access denied");
+    }
+    @Override public boolean canView(SubjectRef subject, ProjectRef project) {
+        return subject != null && subject.active() && project != null && allows(subject, project, ProjectAction.VIEW);
+    }
+    private boolean allows(SubjectRef subject, ProjectRef project, ProjectAction action) {
         var tenant = tenants.findById(project.tenantId()).orElseThrow(() -> new ProjectAccessDeniedException("tenant unavailable"));
         if (!tenant.id().equals(project.tenantId()) || tenant.status() != TenantStatus.ACTIVE)
-            throw new ProjectAccessDeniedException("tenant membership unavailable");
-        if (memberships.isAllowed(context.subject(), project.tenantId())) {
+            return false;
+        if (memberships.isAllowed(subject, project.tenantId())) {
             var count = jdbc.queryForObject("SELECT COUNT(*) FROM project_grants WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY issuer=BINARY ? AND BINARY subject_id=BINARY ? AND BINARY action=BINARY ?", Integer.class,
-                    project.tenantId().value(), project.localId(), context.subject().issuer(), context.subject().subject(), action.name());
-            if (count != null && count == 1) return;
+                    project.tenantId().value(), project.localId(), subject.issuer(), subject.subject(), action.name());
+            if (count != null && count == 1) return true;
         }
-        if (!guests.allows(context.subject(), project, action)) throw new ProjectAccessDeniedException("project access denied");
+        return guests.allows(subject, project, action);
     }
 }

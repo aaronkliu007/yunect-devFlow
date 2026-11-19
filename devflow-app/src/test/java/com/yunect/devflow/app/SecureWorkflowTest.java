@@ -168,8 +168,16 @@ class SecureWorkflowTest {
             mvc.perform(post(accept).header("Authorization", "Bearer " + guestToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("ACCEPTED"));
             mvc.perform(get(projectUrl).header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get(itemUrl).header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
+            String guestItem = UUID.randomUUID().toString();
             mvc.perform(post(invitedProject + "/work-items").header("Authorization", "Bearer " + guestToken).contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"id\":\"" + UUID.randomUUID() + "\",\"title\":\"跨中心协作\"}")).andExpect(status().isOk());
+                    .content("{\"id\":\"" + guestItem + "\",\"title\":\"跨中心协作\"}")).andExpect(status().isOk());
+            String assignment = invitedProject + "/work-items/" + guestItem + "/assignee";
+            String assignCarol = "{\"expectedVersion\":1,\"issuer\":\"" + ISSUER + "\",\"subject\":\"carol\"}";
+            mvc.perform(put(assignment).header("Authorization", "Bearer " + guestToken).contentType(MediaType.APPLICATION_JSON).content(assignCarol)).andExpect(status().isForbidden());
+            mvc.perform(put(assignment).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(assignCarol))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value("carol"));
+            mvc.perform(get(invitedProject + "/work-items/" + guestItem + "/assignment-history").header("Authorization", "Bearer " + guestToken))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].newSubject").value("carol"));
             mvc.perform(post(invitedProject + "/requirements").header("Authorization", "Bearer " + guestToken).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"id\":\"" + UUID.randomUUID() + "\",\"title\":\"协作需求\",\"description\":\"内容\"}")).andExpect(status().isOk());
             mvc.perform(get(invitedProject + "/permission-history").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
@@ -179,6 +187,8 @@ class SecureWorkflowTest {
             mvc.perform(get(invitedProject + "/work-items").header("Authorization", "Bearer " + guestToken)).andExpect(status().isOk());
             mvc.perform(post(invitations + "/" + invitationId + "/revoke").header("Authorization", "Bearer " + token)).andExpect(status().isOk());
             mvc.perform(get(invitedProject + "/work-items").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
+            mvc.perform(put(assignment).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                    .content(assignCarol.replace("\"expectedVersion\":1", "\"expectedVersion\":2"))).andExpect(status().isBadRequest());
             mvc.perform(get(invitations + "/" + invitationId + "/history").header("Authorization", "Bearer " + token))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(3));
             mvc.perform(post(projectUrl + "/delivery-1/work-items").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
@@ -242,18 +252,51 @@ class SecureWorkflowTest {
                         "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
                         "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER,
                         "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK, "devflow.authorization.mode=database",
-                        "devflow.work-item.api.enabled=true")
+                        "devflow.work-item.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api").doesNotContain("ai-workflow");
+                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api").doesNotContain("ai-workflow");
                     var tenant = new TenantId("work-only");
                     context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "测试中心"));
                     var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
                     jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", tenant.value(), ISSUER, "alice", "ACTIVE");
+                    jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", tenant.value(), ISSUER, "bob", "ACTIVE");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "VIEW");
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "CREATE_WORK_ITEM");
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "UPDATE_WORK_ITEM");
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "EDIT_REQUIREMENT");
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "VIEW");
                     var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
-                    mvc.perform(get("/api/v1/tenants/work-only/projects/p/work-items").header("Authorization", "Bearer " + signedToken()))
+                    String path = "/api/v1/tenants/work-only/projects/p/work-items";
+                    String itemId = UUID.randomUUID().toString();
+                    mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"id\":\"" + itemId + "\",\"title\":\"无需 AI 的工作项\"}")).andExpect(status().isOk());
+                    mvc.perform(put(path + "/" + itemId + "/assignee").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedVersion\":1,\"issuer\":\"" + ISSUER + "\",\"subject\":\"bob\"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value("bob"));
+                    mvc.perform(get(path).header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk());
+                    String requirements = "/api/v1/tenants/work-only/projects/p/requirements";
+                    String requirementId = UUID.randomUUID().toString();
+                    String initial = "{\"id\":\"" + requirementId + "\",\"title\":\"人工需求\",\"description\":\"无 AI 也可使用\"}";
+                    mvc.perform(post(requirements).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(initial))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(1));
+                    mvc.perform(post(requirements).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(initial))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(requirementId));
+                    mvc.perform(post(requirements).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(initial))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(get(requirements).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result[0].title").value("人工需求"));
+                    mvc.perform(put(requirements + "/" + requirementId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedVersion\":1,\"title\":\"人工修改\",\"description\":\"第二版\"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+                    mvc.perform(put(requirements + "/" + requirementId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedVersion\":1,\"title\":\"覆盖\",\"description\":\"旧版本\"}"))
+                            .andExpect(status().isConflict());
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements").header("Authorization", "Bearer " + signedToken()))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(get(requirements + "/" + requirementId + "/versions").header("Authorization", "Bearer " + signedToken()))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
                 });
     }
     private static String signedToken(String subject) throws Exception {
