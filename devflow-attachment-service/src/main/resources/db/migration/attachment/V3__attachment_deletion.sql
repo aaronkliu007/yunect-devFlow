@@ -1,0 +1,1 @@
+ALTER TABLE attachment_reservations ADD COLUMN delete_request_id CHAR(36) NULL, ADD COLUMN deleted_by_issuer VARCHAR(255) NULL, ADD COLUMN deleted_by_subject VARCHAR(255) NULL, ADD COLUMN deleted_at DATETIME(6) NULL, ADD UNIQUE INDEX ux_attachment_delete_request(delete_request_id);

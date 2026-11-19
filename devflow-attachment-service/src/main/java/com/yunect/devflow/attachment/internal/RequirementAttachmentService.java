@@ -31,6 +31,11 @@ public final class RequirementAttachmentService {
  }
  public Download open(TrustedRequestContext actor,ProjectRef project,UUID id){authorize(actor,project,false);return reservations.withLock(project,id,row->{authorize(actor,project,false);requirements.validate(actor,project,row.requirement(),row.requirementVersion());var ref=reservations.readyReference(project,id);return new Download(ref.originalFilename(),ref.contentType(),ref.length(),files.open(project,id,ref));});}
  public AttachmentPage list(TrustedRequestContext actor,ProjectRef project,UUID requirement,long version,UUID after,int limit){authorize(actor,project,false);requirements.validate(actor,project,requirement,version);return reservations.list(project,requirement,after,limit);}
+ public void delete(TrustedRequestContext actor,ProjectRef project,UUID id,UUID request){
+  authorize(actor,project,true);if(id==null || request==null)throw new IllegalArgumentException("delete request required");
+  reservations.withLock(project,id,row->{authorize(actor,project,true);requirements.validate(actor,project,row.requirement(),row.requirementVersion());reservations.markDeleting(project,id,request,actor.subject().issuer(),actor.subject().subject());return null;});
+  reservations.withLock(project,id,row->{authorize(actor,project,true);requirements.validate(actor,project,row.requirement(),row.requirementVersion());reservations.markDeleting(project,id,request,actor.subject().issuer(),actor.subject().subject());if(row.status().equals("DELETED"))return null;var ref=reservations.deletingReference(project,id);files.delete(project,id,ref);reservations.markDeleted(project,id);return null;});
+ }
  private String hash(InputStream stream,long expected){
   try{var digest=MessageDigest.getInstance("SHA-256");byte[] bytes=new byte[8192];long total=0;int count;while((count=stream.read(bytes))!=-1){total+=count;if(total>maxBytes)throw new IllegalArgumentException("file too large");digest.update(bytes,0,count);}if(total!=expected)throw new IllegalArgumentException("file length mismatch");return HexFormat.of().formatHex(digest.digest());}
   catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}catch(IOException e){throw new IllegalStateException("cannot hash file",e);}
