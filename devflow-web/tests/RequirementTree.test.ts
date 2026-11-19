@@ -21,3 +21,5 @@ it('shows lifecycle status for roots and expanded child requirements',async()=>{
 it('removes tree content when lifecycle lookup reports revoked access',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/lifecycle/batch')?{ok:false,status:403}:ok({items:[{id:'r1',version:1,title:'受限需求'}],nextCursor:null})));const view=render(RequirementTree,{props:{...props,lifecycleEnabled:true}});await waitFor(()=>expect(view.emitted()['access-denied']).toBeTruthy());expect(screen.queryByText('受限需求')).not.toBeInTheDocument()
 })
+
+it('shows the acceptance owner in the requirement tree',async()=>{const root={id:'r1',version:1,title:'主需求'};vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/lifecycle/batch')?ok({r1:{requirementVersion:1,lifecycle:{status:'READY_FOR_ACCEPTANCE',acceptanceOutdated:false},ownerIssuer:'iss',ownerSubject:'product'}}):ok({items:[root],nextCursor:null})));render(RequirementTree,{props:{...props,lifecycleEnabled:true,acceptanceOwnerEnabled:true}});expect(await screen.findByText('product')).toBeVisible();expect(screen.getByRole('columnheader',{name:'验收负责人'})).toBeVisible()})

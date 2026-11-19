@@ -443,6 +443,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .record-requirement.has-acceptance-owner { grid-template-columns: minmax(0,1fr) 110px 130px 70px 340px; }
 .requirement-owner { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .requirement-tree-row.lifecycle-tree-row { grid-template-columns: minmax(0,1fr) 140px 90px; }
+.requirement-tree-row.owner-tree-row { grid-template-columns: minmax(0,1fr) 140px 150px 90px; }
 .workspace-history li.record-summary.record-requirement { display: grid; }
 @media (max-width: 700px) { .record-requirement { grid-template-columns: minmax(0, 1fr) 65px 220px; } }
 .record-head { padding: .7rem .65rem; background: #fafbfc; color: #788a9e; font-size: .8rem; }
