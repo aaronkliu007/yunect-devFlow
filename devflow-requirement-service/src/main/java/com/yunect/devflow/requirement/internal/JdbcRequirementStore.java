@@ -38,6 +38,11 @@ public final class JdbcRequirementStore {
         var values = jdbc.query("SELECT v.title, v.description FROM requirement_versions v JOIN requirement_heads h ON h.id=v.requirement_id WHERE h.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND v.version=?", (rs, n) -> new RequirementVersion(id, project, version, rs.getString(1), rs.getString(2)), id.toString(), project.tenantId().value(), project.localId(), version);
         return values.stream().findFirst().orElseThrow(() -> new IllegalArgumentException("requirement version not found"));
     }
+    public RequirementVersion current(ProjectRef project, UUID id) {
+        var values = jdbc.query("SELECT h.current_version,v.title,v.description FROM requirement_heads h JOIN requirement_versions v ON v.requirement_id=h.id AND v.version=h.current_version WHERE h.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?",
+                (rs, n) -> new RequirementVersion(id, project, rs.getLong(1), rs.getString(2), rs.getString(3)), id.toString(), project.tenantId().value(), project.localId());
+        return values.stream().findFirst().orElseThrow(() -> new IllegalArgumentException("requirement not found"));
+    }
     public List<RequirementVersion> list(ProjectRef project) {
         return jdbc.query("SELECT h.id,h.current_version,v.title,v.description FROM requirement_heads h JOIN requirement_versions v ON v.requirement_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY h.id LIMIT 100",
                 (rs,n) -> new RequirementVersion(UUID.fromString(rs.getString(1)), project, rs.getLong(2), rs.getString(3), rs.getString(4)), project.tenantId().value(), project.localId());

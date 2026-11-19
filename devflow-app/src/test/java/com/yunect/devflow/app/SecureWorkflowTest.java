@@ -391,6 +391,20 @@ class SecureWorkflowTest {
                             .andExpect(status().isForbidden());
                     mvc.perform(get(requirements + "/" + requirementId + "/versions").header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
+                    String childId = UUID.randomUUID().toString();
+                    String batch = "{\"requirementVersion\":2,\"tasks\":[{\"id\":\"" + childId + "\",\"title\":\"人工拆分任务\"}]}";
+                    String decomposition = requirements + "/" + requirementId + "/manual-tasks";
+                    mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(batch))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(batch))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
+                    mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(batch))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
+                    mvc.perform(get(path + "/" + childId + "/requirement-link").header("Authorization", "Bearer " + signedToken()))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.link.requirementVersion").value(2));
+                    mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
+                            .content(batch.replace("\"requirementVersion\":2", "\"requirementVersion\":1")))
+                            .andExpect(status().isConflict());
                     String link = path + "/" + itemId + "/requirement-link";
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "other", ISSUER, "alice", "VIEW");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "other", ISSUER, "alice", "EDIT_REQUIREMENT");

@@ -1,0 +1,49 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { WorkflowError, workflowRequest } from '../api/workflow'
+
+const props = defineProps<{ accessToken: string; tenant: string; project: string; requirement: { id: string; version: number; title: string } }>()
+const emit = defineEmits<{ close: []; 'session-expired': [] }>()
+type Task = { id: string; title: string }
+type Result = { id: string; outcome: 'LINKED' | 'LINK_PENDING' | 'LINK_CONFLICT' | 'CREATE_FAILED' }
+const text = ref(''); const candidates = ref<Task[]>([]); const results = ref<Result[] | null>(null)
+const frozen = ref(false); const busy = ref(false); const error = ref(''); const expired = ref(false); const stale = ref(false)
+const canSwitch = computed(() => !busy.value && !frozen.value && !text.value.trim())
+defineExpose({ canSwitch: () => canSwitch.value })
+const outcomeLabel = (outcome: Result['outcome']): string => ({ LINKED: '已创建并关联', LINK_PENDING: '已创建，关联待重试', LINK_CONFLICT: '关联冲突，请检查现有工作项', CREATE_FAILED: '创建未确认，请检查后重试' })[outcome]
+function preview(): void {
+  if (busy.value || frozen.value) return
+  const lines = text.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean)
+  if (!lines.length || lines.length > 50 || lines.some(value => value.length > 255)) { error.value = '请输入 1 至 50 项任务，每项不超过 255 字。'; return }
+  candidates.value = lines.map(title => ({ id: crypto.randomUUID(), title })); error.value = ''
+}
+async function submit(): Promise<void> {
+  if (busy.value || expired.value || stale.value || !candidates.value.length) return
+  frozen.value = true; busy.value = true; error.value = ''
+  const path = `/api/v1/tenants/${encodeURIComponent(props.tenant)}/projects/${encodeURIComponent(props.project)}/requirements/${encodeURIComponent(props.requirement.id)}/manual-tasks`
+  try {
+    const received = await workflowRequest<Result[]>(props.accessToken, path, 'POST', { requirementVersion: props.requirement.version, tasks: candidates.value })
+    const allowed = new Set(['LINKED', 'LINK_PENDING', 'LINK_CONFLICT', 'CREATE_FAILED'])
+    if (!Array.isArray(received) || received.length !== candidates.value.length || new Set(received.map(value => value.id)).size !== candidates.value.length || received.some(value => !candidates.value.some(item => item.id === value.id) || !allowed.has(value.outcome))) throw new WorkflowError(0)
+    results.value = received
+  } catch (cause) {
+    if (cause instanceof WorkflowError && cause.status === 401) expired.value = true
+    if (cause instanceof WorkflowError && cause.status === 409) stale.value = true
+    error.value = stale.value ? '需求版本已变化，请复制草稿，重新查看最新需求后再分解。' : cause instanceof WorkflowError && cause.status === 403 ? '当前账号无权继续处理。请保留草稿并联系项目管理员。' : '结果暂未确认；请保留草稿，使用相同任务编号重试核对。'
+  } finally { busy.value = false }
+}
+</script>
+
+<template>
+  <div class="workspace-form" aria-label="需求任务分解">
+    <p>为「{{ requirement.title }}」第 {{ requirement.version }} 版手工分解任务，每行一项。提交前请核对需求版本。</p>
+    <label>候选任务<textarea v-model="text" aria-label="候选任务" rows="4" :disabled="busy || frozen" @input="candidates = []" /></label>
+    <div class="review-actions"><button v-if="!frozen" class="button button-secondary" type="button" :disabled="busy || !text.trim()" @click="preview">预览候选任务</button><button v-if="!frozen" class="button button-secondary" type="button" :disabled="busy" @click="emit('close')">取消分解</button></div>
+    <div v-if="candidates.length" class="workspace-history"><p>候选任务 · {{ candidates.length }} 项</p><ul><li v-for="item in candidates" :key="item.id"><span>{{ item.title }}</span><span v-if="results">{{ outcomeLabel(results.find(result => result.id === item.id)?.outcome ?? 'CREATE_FAILED') }}</span></li></ul>
+      <p v-if="frozen" class="workspace-meta">结果以逐项状态为准；重试会沿用相同任务编号，不会覆盖不同的需求关联。</p>
+      <div class="review-actions"><button class="button button-primary" type="button" :disabled="busy || expired || stale || !!results?.every(result => result.outcome === 'LINKED')" @click="submit">{{ frozen ? '重试核对结果' : '确认创建任务' }}</button><button v-if="results" class="button button-secondary" type="button" :disabled="busy" @click="emit('close')">结束并关闭</button></div>
+    </div>
+    <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
+    <div v-if="frozen && (error || results?.some(result => result.outcome !== 'LINKED'))" class="workspace-form"><p>部分任务可能已经创建，请先复制编号和结果，核对后再结束。</p><textarea :value="JSON.stringify({ tenant, project, requirement: requirement.id, version: requirement.version, tasks: candidates, results }, null, 2)" aria-label="分解草稿备份" readonly rows="6" /><button v-if="expired" class="button button-primary" type="button" @click="emit('session-expired')">重新登录</button><button v-else-if="!results" class="button button-secondary" type="button" :disabled="busy" @click="emit('close')">放弃重试并关闭</button></div>
+  </div>
+</template>

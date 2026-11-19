@@ -45,6 +45,17 @@ it('does not offer a new version when no requirement fields have changed', async
   expect(screen.getByRole('button', { name: '预览修改' })).toBeEnabled()
 })
 
+it('opens manual decomposition only with task permissions and protects the unfinished draft', async () => {
+  const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok([{ id: 'r1', version: 2, title: '身份核验', description: '范围' }])))
+  const view = render(RequirementWorkspace, { props: { accessToken: 'token', manualDecompositionEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'CREATE_WORK_ITEM', 'UPDATE_WORK_ITEM'] } } })
+  await fireEvent.click(screen.getByRole('button', { name: '查看需求' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '分解任务 身份核验' }))
+  await fireEvent.update(screen.getByLabelText('候选任务'), '接口开发')
+  expect((view.container.textContent ?? '')).toContain('第 2 版')
+  expect(view.getByRole('button', { name: '查看需求' })).toBeDisabled()
+})
+
 it('creates and edits requirements without an AI service', async () => {
   const response = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const original = { id: 'r1', version: 1, title: '需求一', description: '初始内容' }

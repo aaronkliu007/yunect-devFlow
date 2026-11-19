@@ -8,12 +8,12 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-@RestControllerAdvice(assignableTypes = {WorkItemController.class, WorkItemRequirementLinkController.class})
+@RestControllerAdvice(assignableTypes = {WorkItemController.class, WorkItemRequirementLinkController.class, ManualDecompositionController.class})
 public final class WorkItemExceptionHandler {
     @ExceptionHandler({ProjectAccessDeniedException.class, TenantAccessDeniedException.class, SecurityException.class})
     ResponseEntity<Void> denied() { return ResponseEntity.status(HttpStatus.FORBIDDEN).build(); }
     @ExceptionHandler(IllegalArgumentException.class)
     ResponseEntity<Void> invalid() { return ResponseEntity.badRequest().build(); }
-    @ExceptionHandler(WorkItemConflictException.class)
+    @ExceptionHandler({WorkItemConflictException.class, RequirementVersionChangedException.class})
     ResponseEntity<Void> conflict() { return ResponseEntity.status(HttpStatus.CONFLICT).build(); }
 }

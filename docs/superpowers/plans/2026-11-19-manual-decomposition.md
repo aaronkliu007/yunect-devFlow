@@ -1,0 +1,9 @@
+# Manual Requirement Decomposition — Implementation Plan
+
+**Goal:** Let an authorized project member confirm hand-written tasks for a specific requirement version without AI, with per-task recovery and no duplicate creation after retries.
+
+**Architecture:** The composition layer calls only the published requirement and work-item ports. Each task has a client-generated stable UUID. Create and link are separate module operations, so the response must distinguish fully linked from created-but-not-linked; retries inspect the existing link before any write and must not overwrite a different link. Do not claim cross-module atomicity.
+
+**Scope and checks:** Verify project access and referenced requirement version. Require task creation and update permissions through existing ports. Never trust a client-provided actor; bound batch size, reject duplicate IDs, and do not silently expose foreign project/actor data. Check behavior for response loss, link success followed by retry, differing links, missing requirement, stale task version, permission revocation and partial failure. UI keeps request IDs, candidate text and incomplete outcomes when the network or authorization fails, supports explicit review, and never calls AI. Check the current requirement version through its public port before the batch. The check and subsequent writes cross module boundaries, so a change during execution remains possible and must be disclosed rather than presented as atomic.
+
+**Test sequence:** Write focused failing unit and integration tests first; implement bounded orchestration and endpoint; test real MySQL and authentication/authorization; add UI tests for preview, retry and preserved drafts; run relevant complete checks and visual inspection when the browser is available. Do not claim the complete business flow until all pieces pass.

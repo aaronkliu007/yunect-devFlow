@@ -34,6 +34,10 @@ public final class RequirementService implements RequirementReadPort {
         access.requireAccess(context, project, ProjectAction.VIEW);
         return store.get(project, id, version);
     }
+    @Override public RequirementVersion getCurrent(TrustedRequestContext context, ProjectRef project, UUID id) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return store.current(project, id);
+    }
     public List<RequirementVersion> list(TrustedRequestContext context, ProjectRef project) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         return store.list(project);

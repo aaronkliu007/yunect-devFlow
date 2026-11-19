@@ -1,0 +1,69 @@
+package com.yunect.devflow.app;
+
+import com.yunect.devflow.project.api.ProjectRef;
+import com.yunect.devflow.requirement.api.RequirementReadPort;
+import com.yunect.devflow.requirement.api.RequirementVersion;
+import com.yunect.devflow.security.api.*;
+import com.yunect.devflow.workitem.api.*;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class ManualDecompositionTest {
+    @Test void rejectsAnOutdatedRequirementBeforeCreatingAnyTask() {
+        var commands = mock(IdempotentWorkItemCommandService.class); var links = mock(WorkItemRequirementLinkService.class);
+        var requirements = mock(RequirementReadPort.class); var project = new ProjectRef(new TenantId("tenant"), "project");
+        var actor = new TrustedRequestContext(new SubjectRef("issuer", "user", true), project.tenantId(), "request");
+        var id = UUID.randomUUID();
+        when(requirements.getCurrent(actor, project, id)).thenReturn(new RequirementVersion(id, project, 2, "需求", "最新内容"));
+        var service = new ManualDecomposition(requirements, commands, links);
+        assertThrows(RequirementVersionChangedException.class, () -> service.create(actor, project, id, 1, List.of(new ManualDecomposition.Candidate(UUID.randomUUID(), "任务"))));
+        verifyNoInteractions(commands, links);
+    }
+    @Test void reportsUnlinkedTaskAndRetriesWithoutLosingEarlierResults() {
+        var commands = mock(IdempotentWorkItemCommandService.class); var links = mock(WorkItemRequirementLinkService.class);
+        var requirements = mock(RequirementReadPort.class); var project = new ProjectRef(new TenantId("tenant"), "project");
+        var actor = new TrustedRequestContext(new SubjectRef("issuer", "user", true), project.tenantId(), "request");
+        var requirement = UUID.randomUUID(); var id = new WorkItemId(UUID.randomUUID());
+        when(requirements.getCurrent(actor, project, requirement)).thenReturn(new RequirementVersion(requirement, project, 1, "需求", "内容"));
+        when(commands.create(eq(actor), eq(id), any())).thenReturn(new WorkItemView(id, project, "处理接口"));
+        when(links.linkRequirement(actor, project, id, 1, requirement, 1)).thenThrow(new IllegalStateException("temporary failure"))
+                .thenReturn(new WorkItemView(id, project, "处理接口", WorkItemStatus.TODO, 2));
+        var service = new ManualDecomposition(requirements, commands, links); var candidates = List.of(new ManualDecomposition.Candidate(id.value(), "处理接口"));
+        assertEquals(ManualDecomposition.Outcome.LINK_PENDING, service.create(actor, project, requirement, 1, candidates).getFirst().outcome());
+        assertEquals(ManualDecomposition.Outcome.LINKED, service.create(actor, project, requirement, 1, candidates).getFirst().outcome());
+        verify(commands, times(2)).create(eq(actor), eq(id), any());
+    }
+
+    @Test void rejectsDuplicateIdsBeforeAnyWrite() {
+        var commands = mock(IdempotentWorkItemCommandService.class); var links = mock(WorkItemRequirementLinkService.class);
+        var requirements = mock(RequirementReadPort.class); var project = new ProjectRef(new TenantId("tenant"), "project");
+        var actor = new TrustedRequestContext(new SubjectRef("issuer", "user", true), project.tenantId(), "request");
+        var id = UUID.randomUUID(); var service = new ManualDecomposition(requirements, commands, links);
+        assertThrows(IllegalArgumentException.class, () -> service.create(actor, project, UUID.randomUUID(), 1,
+                List.of(new ManualDecomposition.Candidate(id, "一"), new ManualDecomposition.Candidate(id, "二"))));
+        verifyNoInteractions(requirements, commands, links);
+    }
+    @Test void retryDoesNotRelinkACompletedTaskOrOverwriteAnotherRequirement() {
+        var commands = mock(IdempotentWorkItemCommandService.class);
+        var links = mock(WorkItemRequirementLinkService.class);
+        var requirements = mock(RequirementReadPort.class);
+        var project = new ProjectRef(new TenantId("tenant"), "project");
+        var actor = new TrustedRequestContext(new SubjectRef("issuer", "user", true), project.tenantId(), "request");
+        var requirement = UUID.randomUUID(); var taskId = new WorkItemId(UUID.randomUUID());
+        when(requirements.getCurrent(actor, project, requirement)).thenReturn(new RequirementVersion(requirement, project, 1, "需求", "内容"));
+        when(commands.create(eq(actor), eq(taskId), any())).thenReturn(new WorkItemView(taskId, project, "处理接口", WorkItemStatus.TODO, 2));
+        when(links.requirementLink(actor, project, taskId)).thenReturn(new WorkItemRequirementLink(requirement, 1));
+        var service = new ManualDecomposition(requirements, commands, links);
+        var result = service.create(actor, project, requirement, 1, List.of(new ManualDecomposition.Candidate(taskId.value(), "处理接口")));
+        assertEquals(ManualDecomposition.Outcome.LINKED, result.getFirst().outcome());
+        verify(links, never()).linkRequirement(any(), any(), any(), anyLong(), any(), anyLong());
+        when(links.requirementLink(actor, project, taskId)).thenReturn(new WorkItemRequirementLink(UUID.randomUUID(), 1));
+        result = service.create(actor, project, requirement, 1, List.of(new ManualDecomposition.Candidate(taskId.value(), "处理接口")));
+        assertEquals(ManualDecomposition.Outcome.LINK_CONFLICT, result.getFirst().outcome());
+        verify(links, never()).linkRequirement(any(), any(), any(), anyLong(), any(), anyLong());
+    }
+}
