@@ -99,6 +99,22 @@ it('opens a specific work item from personal work without discarding an existing
   expect(mock.mock.calls[0]![0]).toContain('/work-items/i1')
 })
 
+it('ignores a late personal work-item response from a previous account', async () => {
+  let finish!: (response: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve })
+  const fetchMock = vi.fn().mockReturnValueOnce(delayed)
+  vi.stubGlobal('fetch', fetchMock)
+  let child: { openAssigned: (id: string) => Promise<boolean> } | null = null
+  const Harness = defineComponent({ props: { token: { type: String, required: true } }, setup: props => () => h(WorkItemWorkspace, { accessToken: props.token, selection: { tenant: 't', project: 'p', name: '项目' }, compact: true, ref: (value: unknown) => { child = value as typeof child } }) })
+  const view = render(Harness, { props: { token: 'old' } })
+  const opening = child!.openAssigned('i1')
+  await view.rerender({ token: 'new' })
+  finish({ ok: true, json: async () => ({ success: true, result: { id: { value: 'i1' }, title: '旧身份资料', status: 'TODO', type: 'TASK', version: 1 } }) })
+  expect(await opening).toBe(false)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('旧身份资料')).not.toBeInTheDocument()
+})
+
 it('opens time entry for a work item and protects an unfinished draft from project switching', async () => {
   const item = { id: { value: 'i1' }, title: '开发接口', status: 'TODO', type: 'TASK', version: 1 }
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ success: true, result: [item] }) }))

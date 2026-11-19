@@ -74,6 +74,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.api.enabled", Boolean.class, false)) capabilities.add("ai-workflow");
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("work-item-api");
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("project-directory");
+        if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("personal-portfolio");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) capabilities.add("requirement-api");
         if (environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("time-entry-api");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("requirement-work-item-link");

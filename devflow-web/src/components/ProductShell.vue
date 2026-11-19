@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import AiWorkspace from './AiWorkspace.vue'
 import WorkItemWorkspace from './WorkItemWorkspace.vue'
 import ProjectWorkspace from './ProjectWorkspace.vue'
 import RequirementWorkspace from './RequirementWorkspace.vue'
 import PersonalWork from './PersonalWork.vue'
+import PersonalPortfolio from './PersonalPortfolio.vue'
+import { WorkflowError, workflowRequest } from '../api/workflow'
+import type { PortfolioItem } from '../api/personalPortfolio'
 import type { ProjectSelection } from '../types'
 interface Props { productVersion: string; modules: string[]; projectName: string; projectIdentifier: string; accessToken?: string; capabilities?: string[] }
 type Route = 'my-work' | 'projects' | 'requirements' | 'work-items' | 'ai'
@@ -15,10 +18,12 @@ const scopeEpoch = ref(0); const scopeError = ref('')
 const aiWorkspace = ref<InstanceType<typeof AiWorkspace> | null>(null)
 const workItemWorkspace = ref<InstanceType<typeof WorkItemWorkspace> | null>(null)
 const requirementWorkspace = ref<InstanceType<typeof RequirementWorkspace> | null>(null)
+const personalPortfolio = ref<InstanceType<typeof PersonalPortfolio> | null>(null)
 const canSwitchProject = (): boolean => (aiWorkspace.value?.canSwitchProject() ?? true) && (workItemWorkspace.value?.canSwitchProject() ?? true) && (requirementWorkspace.value?.canSwitchProject() ?? true)
 const moduleSet = computed(() => new Set(props.modules)); const capabilities = computed(() => new Set(props.capabilities ?? []))
 const hasProjectApi = computed(() => moduleSet.value.has('project') && capabilities.value.has('project-directory'))
 const hasWorkItemApi = computed(() => moduleSet.value.has('work-item') && capabilities.value.has('work-item-api'))
+const hasPortfolio = computed(() => hasProjectApi.value && hasWorkItemApi.value && capabilities.value.has('personal-portfolio'))
 const hasRequirementApi = computed(() => moduleSet.value.has('requirement') && capabilities.value.has('requirement-api'))
 const hasAi = computed(() => (moduleSet.value.has('ai-copilot') || moduleSet.value.has('ai-runtime')) && capabilities.value.has('ai-workflow'))
 const routes: Route[] = ['my-work','projects','requirements','work-items','ai']
@@ -36,6 +41,34 @@ async function openAssigned(id: string): Promise<void> {
   const opened = await workItemWorkspace.value?.openAssigned(id)
   navigate('work-items')
   if (!opened) return
+}
+const portfolioOpening = ref(false)
+async function openPortfolioItem(item: PortfolioItem): Promise<void> {
+  if (portfolioOpening.value) return
+  if (!canSwitchProject()) { scopeError.value = '当前内容尚未保存，请先处理后再切换项目。'; return }
+  const token = props.accessToken ?? ''; const previousProject = selectedProject.value
+  portfolioOpening.value = true; scopeError.value = ''
+  try {
+    const path = `/api/v1/tenants/${encodeURIComponent(item.project.tenant)}/projects/${encodeURIComponent(item.project.project)}/my-permissions`
+    const permissions = await workflowRequest<string[]>(token, path)
+    if (props.accessToken !== token || selectedProject.value !== previousProject) return
+    if (!permissions.includes('VIEW')) throw new WorkflowError(403)
+    if (!canSwitchProject()) { scopeError.value = '当前内容尚未保存，请先处理后再切换项目。'; return }
+    selectedProject.value = { ...item.project, permissions }
+    await nextTick()
+    const opened = await workItemWorkspace.value?.openAssigned(item.id.value)
+    if (props.accessToken !== token) return
+    if (opened) navigate('work-items')
+    else if (workItemWorkspace.value?.wasOpenDenied()) {
+      personalPortfolio.value?.invalidateProject(item.project.tenant, item.project.project)
+      selectedProject.value = null; scopeEpoch.value++
+      scopeError.value = '项目访问权限已变化，请刷新工作台。'
+    } else scopeError.value = '工作项未能打开，请刷新工作台后重试。'
+  } catch (cause) {
+    if (props.accessToken !== token) return
+    if (cause instanceof WorkflowError && cause.status === 401) emit('session-expired')
+    else { if (cause instanceof WorkflowError && cause.status === 403) personalPortfolio.value?.invalidateProject(item.project.tenant, item.project.project); scopeError.value = cause instanceof Error ? cause.message : '工作项暂时无法打开。' }
+  } finally { portfolioOpening.value = false }
 }
 </script>
 <template>
@@ -65,7 +98,8 @@ async function openAssigned(id: string): Promise<void> {
       </aside>
       <main id="main-content" class="main-content" tabindex="-1">
         <p v-if="scopeError" class="workspace-alert" role="alert">{{ scopeError }}</p>
-        <PersonalWork v-show="route === 'my-work'" :enabled="hasWorkItemApi" :can-choose-project="hasProjectApi" :access-token="accessToken ?? ''" :selection="selectedProject" @choose-project="navigate('projects')" @open="openAssigned" @session-expired="emit('session-expired')" @scope-denied="clearRevokedProject" />
+        <PersonalPortfolio v-if="hasPortfolio" v-show="route === 'my-work'" ref="personalPortfolio" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
+        <PersonalWork v-else v-show="route === 'my-work'" :enabled="hasWorkItemApi" :can-choose-project="hasProjectApi" :access-token="accessToken ?? ''" :selection="selectedProject" @choose-project="navigate('projects')" @open="openAssigned" @session-expired="emit('session-expired')" @scope-denied="clearRevokedProject" />
         <ProjectWorkspace v-if="hasProjectApi" v-show="route === 'projects'" :key="scopeEpoch" :access-token="accessToken ?? ''" :allow-selection="canSwitchProject" :active="route === 'projects'" discover-tenants @select="selectProject" @session-expired="emit('session-expired')" />
         <RequirementWorkspace v-if="hasRequirementApi" v-show="route === 'requirements' && !!selectedProject" :key="scopeEpoch" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :manual-decomposition-enabled="hasWorkItemApi && capabilities.has('requirement-work-item-link')" :active="route === 'requirements' && !!selectedProject" compact @session-expired="emit('session-expired')" @tasks-may-have-changed="workItemWorkspace?.notifyExternalTasks($event)" />
         <WorkItemWorkspace v-if="hasWorkItemApi" v-show="route === 'work-items' && !!selectedProject" :key="scopeEpoch" ref="workItemWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :requirement-links-enabled="capabilities.has('requirement-work-item-link')" :time-enabled="capabilities.has('time-entry-api')" :active="route === 'work-items' && !!selectedProject" compact @session-expired="emit('session-expired')" />

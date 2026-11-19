@@ -1,0 +1,83 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { afterEach, expect, it, vi } from 'vitest'
+import ProductShell from '../src/components/ProductShell.vue'
+afterEach(() => { vi.unstubAllGlobals(); history.replaceState(null, '', location.pathname) })
+it('opens a cross-project item only after checking current project permissions', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const item = { id: { value: 'i' }, title: '跨项目任务', status: 'TODO', type: 'TASK', version: 1 }
+  const fetchMock = vi.fn(async (path: string) => {
+    if (path === '/api/v1/my/tenants') return ok({ items: [{ id: { value: 't' } }], incomplete: false })
+    if (path.includes('/projects/page')) return ok({ items: [{ project: { localId: 'p' }, name: '交付项目' }], nextCursor: null })
+    if (path.includes('/invitations/page')) return ok({ items: [], nextCursor: null })
+    if (path.endsWith('/work-items/mine')) return ok({ items: [item], nextCursor: null })
+    if (path.endsWith('/my-permissions')) return ok(['VIEW', 'UPDATE_WORK_ITEM'])
+    if (path.endsWith('/work-items/i')) return ok(item)
+    if (path.endsWith('/work-items/i/details')) return ok({ version: 1, details: { description: '工作内容', reproduction: '', expected: '', actual: '' } })
+    throw new Error(`unexpected ${path}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  render(ProductShell, { props: { productVersion: 'test', modules: ['project', 'work-item'], capabilities: ['project-directory', 'work-item-api', 'personal-portfolio'], projectName: '', projectIdentifier: '', accessToken: 'token' } })
+  await fireEvent.click(await screen.findByRole('button', { name: '处理 跨项目任务' }))
+  await waitFor(() => expect(location.hash).toBe('#/work-items'))
+  expect(await screen.findByDisplayValue('工作内容')).toBeVisible()
+  expect(fetchMock.mock.calls.some(call => call[0].endsWith('/my-permissions'))).toBe(true)
+})
+
+it('removes project work from the portfolio when access is revoked before opening', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/api/v1/my/tenants') return ok({ items: [{ id: { value: 't' } }], incomplete: false })
+    if (path.includes('/projects/page')) return ok({ items: [{ project: { localId: 'p' }, name: '项目' }], nextCursor: null })
+    if (path.includes('/invitations/page')) return ok({ items: [], nextCursor: null })
+    if (path.endsWith('/work-items/mine')) return ok({ items: [{ id: { value: 'i' }, title: '已撤权任务', status: 'TODO' }], nextCursor: null })
+    return { ok: false, status: 403 }
+  }))
+  render(ProductShell, { props: { productVersion: 'test', modules: ['project', 'work-item'], capabilities: ['project-directory', 'work-item-api', 'personal-portfolio'], projectName: '', projectIdentifier: '', accessToken: 'token' } })
+  await fireEvent.click(await screen.findByRole('button', { name: '处理 已撤权任务' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('无权')
+  expect(screen.queryByText('已撤权任务')).not.toBeInTheDocument()
+  expect(location.hash).not.toBe('#/work-items')
+})
+
+it('removes project work if access is revoked after the permissions check', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/api/v1/my/tenants') return ok({ items: [{ id: { value: 't' } }], incomplete: false })
+    if (path.includes('/projects/page')) return ok({ items: [{ project: { localId: 'p' }, name: '项目' }], nextCursor: null })
+    if (path.includes('/invitations/page')) return ok({ items: [], nextCursor: null })
+    if (path.endsWith('/work-items/mine')) return ok({ items: [{ id: { value: 'i' }, title: '刚撤权的任务', status: 'TODO' }], nextCursor: null })
+    if (path.endsWith('/my-permissions')) return ok(['VIEW'])
+    return { ok: false, status: 403 }
+  }))
+  render(ProductShell, { props: { productVersion: 'test', modules: ['project', 'work-item'], capabilities: ['project-directory', 'work-item-api', 'personal-portfolio'], projectName: '', projectIdentifier: '', accessToken: 'token' } })
+  await fireEvent.click(await screen.findByRole('button', { name: '处理 刚撤权的任务' }))
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.queryByText('刚撤权的任务')).not.toBeInTheDocument()
+})
+
+it('keeps an unfinished work-item draft when opening work in a different project', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const first = { id: { value: 'i1' }, title: '任务一', status: 'TODO', type: 'TASK', version: 1 }
+  const second = { id: { value: 'i2' }, title: '任务二', status: 'TODO', type: 'TASK', version: 1 }
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/api/v1/my/tenants') return ok({ items: [{ id: { value: 't' } }], incomplete: false })
+    if (path.includes('/projects/page')) return ok({ items: [{ project: { localId: 'p1' }, name: '项目一' }, { project: { localId: 'p2' }, name: '项目二' }], nextCursor: null })
+    if (path.includes('/invitations/page')) return ok({ items: [], nextCursor: null })
+    if (path.endsWith('/p1/work-items/mine')) return ok({ items: [first], nextCursor: null })
+    if (path.endsWith('/p2/work-items/mine')) return ok({ items: [second], nextCursor: null })
+    if (path.endsWith('/my-permissions')) return ok(['VIEW', 'CREATE_WORK_ITEM', 'UPDATE_WORK_ITEM'])
+    if (path.endsWith('/work-items/i1')) return ok(first)
+    if (path.endsWith('/work-items/i1/details')) return ok({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } })
+    throw new Error(`unexpected ${path}`)
+  }))
+  render(ProductShell, { props: { productVersion: 'test', modules: ['project', 'work-item'], capabilities: ['project-directory', 'work-item-api', 'personal-portfolio'], projectName: '', projectIdentifier: '', accessToken: 'token' } })
+  await fireEvent.click(await screen.findByRole('button', { name: '处理 任务一' }))
+  const details = await screen.findByRole('dialog', { name: '任务一' })
+  await fireEvent.update(screen.getByLabelText('工作说明'), '尚未保存')
+  await fireEvent.click(screen.getByRole('link', { name: '我的工作' }))
+  await fireEvent.click(await screen.findByRole('button', { name: '处理 任务二' }))
+  expect(screen.getByRole('alert')).toHaveTextContent('尚未保存')
+  await fireEvent.click(screen.getByRole('link', { name: '工作项' }))
+  expect(details).toBeVisible()
+  expect(screen.getByLabelText('工作说明')).toHaveValue('尚未保存')
+})

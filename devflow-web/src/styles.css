@@ -443,5 +443,9 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .personal-table th:first-child { width: 65%; }
 .personal-table th:nth-child(2) { width: 20%; }
 .personal-table th:last-child { width: 15%; }
+.portfolio-table th:first-child { width: 50%; }
+.portfolio-table th:nth-child(2) { width: 26%; }
+.portfolio-table th:nth-child(3) { width: 12%; }
+.portfolio-table th:last-child { width: 12%; }
 .personal-table strong { font-weight: 500; }
 @media (max-width: 760px) { .product-shell .global-header { padding: 0 16px; gap: 1rem; } .product-shell .main-content { padding: 20px 16px 30px; } .project-navigation { padding: 0 16px; gap: 14px; } .project-navigation-context { max-width: 190px; } }

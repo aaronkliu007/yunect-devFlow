@@ -75,6 +75,7 @@ const canUpdate = computed(() => !props.selection?.permissions || props.selectio
 const timeItem = ref<Item | null>(null); const projectTimeOpen = ref(false); const timeDirty = ref(false)
 const filteredItems = computed(() => items.value?.filter(item => typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value) ?? [])
 const externalTasksChanged = ref(false)
+let lastOpenDenied = false
 let externalTaskGeneration = 0
 function notifyExternalTasks(scope: { tenant: string; project: string }): void {
   if (scope.tenant === tenant.value.trim() && scope.project === project.value.trim()) {
@@ -84,20 +85,23 @@ function notifyExternalTasks(scope: { tenant: string; project: string }): void {
 }
 function canSwitchProject(): boolean { return !busy.value && !requestId.value && !title.value.trim() && !assigningId.value && !linkingId.value && !blockingId.value && !detailsDirty.value && !planDirty.value && !commentDirty.value && !timeDirty.value }
 async function openAssigned(id: string): Promise<boolean> {
+  lastOpenDenied = false
   if (!canSwitchProject()) { error.value = '当前内容尚未保存，请先处理后再打开工作项。'; return false }
   if (!canQuery.value || !id) return false
+  const token = props.accessToken; const requestPath = path.value
   busy.value = true; error.value = ''
   try {
-    const item = await workflowRequest<Item>(props.accessToken, `${path.value}/${encodeURIComponent(id)}`)
+    const item = await workflowRequest<Item>(token, `${requestPath}/${encodeURIComponent(id)}`)
+    if (props.accessToken !== token || path.value !== requestPath) return false
     typeFilter.value = 'ALL'; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''
     appliedFilter.value = 'ALL'; appliedCriteria.value = { type: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '' }
     items.value = [item]; itemCursor.value = null; detailsId.value = null
     busy.value = false; await openDetails(item)
     if (detailsId.value === id) { notice.value = `正在查看这条工作项；选择“${props.compact ? '刷新列表' : '查看工作项'}”可返回项目列表。`; return true }
     return false
-  } catch (cause) { failed(cause); return false } finally { busy.value = false }
+  } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause); return false } finally { busy.value = false }
 }
-defineExpose({ canSwitchProject, notifyExternalTasks, openAssigned })
+defineExpose({ canSwitchProject, notifyExternalTasks, openAssigned, wasOpenDenied: () => lastOpenDenied })
 watch([tenant, project], () => { externalTaskGeneration++; externalTasksChanged.value = false; timeItem.value = null; projectTimeOpen.value = false })
 watch([tenant, project], () => { items.value = null; itemCursor.value = null; memberChoices.value = null; membersIncomplete.value = false; memberQuery.value = ''; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
@@ -108,6 +112,7 @@ watch(() => props.selection, value => {
 }, { immediate: true })
 
 function failed(cause: unknown): void {
+  if (cause instanceof WorkflowError && cause.status === 403) lastOpenDenied = true
   if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) {
     const draft: Record<string, unknown> = {}
     if (planDirty.value && editPlan.value) draft.plan = { ...editPlan.value }

@@ -1,0 +1,79 @@
+import { WorkflowError, workflowRequest } from './workflow'
+import type { ProjectSelection } from '../types'
+
+export type PortfolioItem = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'; type?: 'TASK' | 'DEFECT'; project: ProjectSelection }
+type Page<T, C> = { items: T[]; nextCursor: C | null }
+type TenantChoices = { items: { id: { value: string } }[]; incomplete: boolean }
+type ProjectSummary = { project: { localId: string }; name: string }
+type Invitation = { status: string; project: { tenantId: { value: string }; localId: string } }
+type InvitationCursor = { ownerTenant: string; projectId: string; id: string }
+type WorkItem = Omit<PortfolioItem, 'project'>
+const maxPages = 20
+const maxProjects = 200
+
+/** Discovers sources through their public APIs; incomplete sources are never reported as a complete portfolio. */
+export async function loadPersonalPortfolio(token: string, current: () => boolean): Promise<{ items: PortfolioItem[]; incomplete: boolean }> {
+  let incomplete = false
+  const projects = new Map<string, ProjectSelection>()
+  const items: PortfolioItem[] = []
+  const request = async <T>(path: string): Promise<T> => {
+    if (!current()) throw new DOMException('Cancelled', 'AbortError')
+    const result = await workflowRequest<T>(token, path)
+    if (!current()) throw new DOMException('Cancelled', 'AbortError')
+    return result
+  }
+  const markFailure = (cause: unknown): void => {
+    if ((cause instanceof WorkflowError && cause.status === 401) || (cause instanceof DOMException && cause.name === 'AbortError')) throw cause
+    incomplete = true
+  }
+  const addProject = (project: ProjectSelection): void => {
+    const key = JSON.stringify([project.tenant, project.project])
+    if (!projects.has(key) && projects.size >= maxProjects) { incomplete = true; return }
+    if (!projects.has(key)) projects.set(key, project)
+  }
+  const tenants = await request<TenantChoices>('/api/v1/my/tenants')
+  incomplete ||= tenants.incomplete
+  for (const tenant of tenants.items) {
+    const home = tenant.id.value
+    const base = `/api/v1/tenants/${encodeURIComponent(home)}`
+    try {
+      let cursor: string | null = null
+      for (let pageNumber = 0; pageNumber < maxPages; pageNumber++) {
+        const query = new URLSearchParams({ limit: '100' }); if (cursor) query.set('after', cursor)
+        const page: Page<ProjectSummary, string> = await request(`${base}/projects/page?${query}`)
+        for (const project of page.items) addProject({ tenant: home, project: project.project.localId, name: project.name })
+        if (!page.nextCursor) break
+        if (page.nextCursor === cursor || pageNumber === maxPages - 1) { incomplete = true; break }
+        cursor = page.nextCursor
+      }
+    } catch (cause) { markFailure(cause) }
+    try {
+      let cursor: InvitationCursor | null = null
+      for (let pageNumber = 0; pageNumber < maxPages; pageNumber++) {
+        const query = new URLSearchParams({ limit: '100' })
+        if (cursor) { query.set('afterTenant', cursor.ownerTenant); query.set('afterProject', cursor.projectId); query.set('afterId', cursor.id) }
+        const page: Page<Invitation, InvitationCursor> = await request(`${base}/invitations/page?${query}`)
+        for (const invitation of page.items) if (invitation.status === 'ACCEPTED') addProject({ tenant: invitation.project.tenantId.value, project: invitation.project.localId, name: invitation.project.localId })
+        if (!page.nextCursor) break
+        if (JSON.stringify(page.nextCursor) === JSON.stringify(cursor) || pageNumber === maxPages - 1) { incomplete = true; break }
+        cursor = page.nextCursor
+      }
+    } catch (cause) { markFailure(cause) }
+  }
+  for (const project of projects.values()) {
+    const firstItem = items.length
+    try {
+      let cursor: string | null = null
+      const seen = new Set<string>()
+      const base = `/api/v1/tenants/${encodeURIComponent(project.tenant)}/projects/${encodeURIComponent(project.project)}/work-items/mine`
+      for (let pageNumber = 0; pageNumber < maxPages; pageNumber++) {
+        const page: Page<WorkItem, string> = await request(base + (cursor ? `?before=${encodeURIComponent(cursor)}` : ''))
+        for (const item of page.items) if (!seen.has(item.id.value)) { seen.add(item.id.value); items.push({ ...item, project }) }
+        if (!page.nextCursor) break
+        if (page.nextCursor === cursor || pageNumber === maxPages - 1) { incomplete = true; break }
+        cursor = page.nextCursor
+      }
+    } catch (cause) { items.splice(firstItem); markFailure(cause) }
+  }
+  return { items, incomplete }
+}

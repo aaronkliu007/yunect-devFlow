@@ -1,0 +1,42 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+import { loadPersonalPortfolio, type PortfolioItem } from '../api/personalPortfolio'
+import { WorkflowError } from '../api/workflow'
+const props = defineProps<{ accessToken: string; active: boolean; opening?: boolean }>()
+const emit = defineEmits<{ 'session-expired': []; open: [item: PortfolioItem] }>()
+const items = ref<PortfolioItem[] | null>(null); const loading = ref(false); const incomplete = ref(false); const error = ref('')
+let generation = 0
+const labels: Record<PortfolioItem['status'], string> = { TODO: '待处理', IN_PROGRESS: '进行中', BLOCKED: '已阻塞', DONE: '已完成' }
+async function load(): Promise<void> {
+  if (!props.active || !props.accessToken) return
+  const current = ++generation
+  items.value = null; loading.value = true; error.value = ''; incomplete.value = false
+  try {
+    const result = await loadPersonalPortfolio(props.accessToken, () => generation === current)
+    if (generation === current) { items.value = result.items; incomplete.value = result.incomplete }
+  } catch (cause) {
+    if (generation !== current) return
+    if (cause instanceof WorkflowError && cause.status === 401) emit('session-expired')
+    else error.value = cause instanceof Error ? cause.message : '加载失败，请重试。'
+  } finally { if (generation === current) loading.value = false }
+}
+function invalidateProject(tenant: string, project: string): void {
+  items.value = items.value?.filter(item => item.project.tenant !== tenant || item.project.project !== project) ?? null
+  incomplete.value = true
+}
+defineExpose({ invalidateProject })
+watch(() => [props.active, props.accessToken], () => { generation++; items.value = null; error.value = ''; loading.value = false; if (props.active && props.accessToken) void load() }, { immediate: true })
+</script>
+<template>
+  <section class="personal-work" aria-labelledby="portfolio-heading">
+    <div class="personal-heading"><h1 id="portfolio-heading">工作台</h1></div>
+    <section class="content-panel personal-list" aria-label="分配给我的工作项">
+      <div class="section-heading"><h2>分配给我的工作项</h2><button class="button button-secondary" type="button" :disabled="loading" @click="load">刷新</button></div>
+      <p v-if="loading" role="status">正在汇总各项目工作项…</p>
+      <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
+      <p v-if="incomplete" class="workspace-alert" role="status">部分项目或工作项未能汇总，当前结果可能不完整。</p>
+      <p v-if="items && !items.length && !incomplete">暂无分配给你的工作项。</p>
+      <div v-if="items?.length" class="personal-table-wrap"><table class="personal-table portfolio-table" aria-label="分配给我的工作项"><thead><tr><th scope="col">工作项</th><th scope="col">所属项目</th><th scope="col">状态</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="item in items" :key="JSON.stringify([item.project.tenant, item.project.project, item.id.value])"><td><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span> <strong :title="item.title">{{ item.title }}</strong></td><td :title="item.project.name">{{ item.project.name }}</td><td><span class="personal-status">{{ labels[item.status] }}</span></td><td><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`处理 ${item.title}`" @click="emit('open', item)">处理</button></td></tr></tbody></table></div>
+    </section>
+  </section>
+</template>

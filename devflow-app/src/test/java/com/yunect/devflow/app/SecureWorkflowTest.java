@@ -280,7 +280,7 @@ class SecureWorkflowTest {
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api")
-                            .doesNotContain("requirement-api", "requirement-work-item-link", "ai-workflow");
+                            .doesNotContain("personal-portfolio", "requirement-api", "requirement-work-item-link", "ai-workflow");
                     var tenant = new TenantId("work-without-requirement");
                     context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "独立测试"));
                     var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
@@ -370,7 +370,7 @@ class SecureWorkflowTest {
                         "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.time.enabled=true")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api").doesNotContain("ai-workflow");
+                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "personal-portfolio").doesNotContain("ai-workflow");
                     var tenant = new TenantId("work-only");
                     context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "测试中心"));
                     var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
