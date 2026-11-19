@@ -15,6 +15,17 @@ import static org.junit.jupiter.api.Assertions.*;
 @Testcontainers
 class TestManagementServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("tests_test").withUsername("tests_test").withPassword("test_password");
+    @Test void executionDefectUnlinkIsAuditedIdempotentAndCanBeRelinked() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);
+        var subject=new SubjectRef("issuer","unlink-tester",true);var tenant=new TenantId("unlink-test");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(subject,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(subject,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES,ProjectAction.EXECUTE_TESTS));
+        var tests=new TestManagementService(ds,access,(a,p,id,v)->{});var caseId=UUID.randomUUID();var run=UUID.randomUUID();tests.create(actor,project,caseId,"测试","步骤","预期",null,null);tests.execute(actor,project,caseId,run,1,"FAIL","问题");
+        var links=new TestExecutionDefectLinks(ds,access,(a,p,id)->{});var defect=UUID.randomUUID();var link=UUID.randomUUID();links.link(actor,project,caseId,run,link,defect);
+        var removal=UUID.randomUUID();var revoked=links.unlink(actor,project,caseId,run,link,removal,"误关联");assertEquals(revoked,links.unlink(actor,project,caseId,run,link,removal,"误关联"));assertEquals("误关联",revoked.reason());assertTrue(links.page(actor,project,caseId,run,null,50).items().isEmpty());
+        assertThrows(TestManagementConflictException.class,()->links.link(actor,project,caseId,run,link,defect));
+        assertThrows(TestManagementConflictException.class,()->links.unlink(actor,project,caseId,run,link,removal,"其他原因"));assertThrows(TestManagementConflictException.class,()->links.unlink(actor,project,caseId,run,link,UUID.randomUUID(),"误关联"));
+        links.link(actor,project,caseId,run,UUID.randomUUID(),defect);assertEquals(1,links.page(actor,project,caseId,run,null,50).items().size());assertEquals(2,links.history(actor,project,caseId,run,null,50).items().size());
+        access.revoke(subject,project);assertThrows(ProjectAccessDeniedException.class,()->links.unlink(actor,project,caseId,run,link,removal,"误关联"));
+    }
     @Test void executionDefectLinksCheckScopePermissionsAndIdempotency() {
         var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);
         var subject=new SubjectRef("issuer","link-tester",true);var tenant=new TenantId("link-test");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(subject,tenant,"r");
