@@ -10,6 +10,7 @@ import PersonalTime from './PersonalTime.vue'
 import TestManagement from './TestManagement.vue'
 import PersonalTestAssignments from './PersonalTestAssignments.vue'
 import PersonalTestReviews from './PersonalTestReviews.vue'
+import PersonalDesignReviews from './PersonalDesignReviews.vue'
 import type { PersonalTestReviewOpen } from '../testReviews'
 import type { PersonalTestOpen } from '../testAssignments'
 import { WorkflowError, workflowRequest } from '../api/workflow'
@@ -28,8 +29,9 @@ const personalPortfolio = ref<InstanceType<typeof PersonalPortfolio> | null>(nul
 const personalTime = ref<InstanceType<typeof PersonalTime> | null>(null)
 const personalTests = ref<InstanceType<typeof PersonalTestAssignments> | null>(null)
 const personalReviews = ref<InstanceType<typeof PersonalTestReviews> | null>(null)
+const personalDesignReviews = ref<InstanceType<typeof PersonalDesignReviews> | null>(null)
 const testManagement = ref<InstanceType<typeof TestManagement> | null>(null)
-const canSwitchProject = (): boolean => (aiWorkspace.value?.canSwitchProject() ?? true) && (workItemWorkspace.value?.canSwitchProject() ?? true) && (requirementWorkspace.value?.canSwitchProject() ?? true) && (testManagement.value?.canSwitchProject() ?? true)
+const canSwitchProject = (): boolean => (aiWorkspace.value?.canSwitchProject() ?? true) && (workItemWorkspace.value?.canSwitchProject() ?? true) && (requirementWorkspace.value?.canSwitchProject() ?? true) && (testManagement.value?.canSwitchProject() ?? true) && (personalDesignReviews.value?.canSwitchProject() ?? true)
 const moduleSet = computed(() => new Set(props.modules)); const capabilities = computed(() => new Set(props.capabilities ?? []))
 const hasProjectApi = computed(() => moduleSet.value.has('project') && capabilities.value.has('project-directory'))
 const hasWorkItemApi = computed(() => moduleSet.value.has('work-item') && capabilities.value.has('work-item-api'))
@@ -162,6 +164,7 @@ async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
         <PersonalWork v-else v-show="route === 'my-work'" :enabled="hasWorkItemApi" :can-choose-project="hasProjectApi" :access-token="accessToken ?? ''" :selection="selectedProject" @choose-project="navigate('projects')" @open="openAssigned" @session-expired="emit('session-expired')" @scope-denied="clearRevokedProject" />
         <PersonalTestAssignments v-if="hasTests && capabilities.has('personal-test-assignments')" v-show="route === 'my-work'" ref="personalTests" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalTest" @session-expired="emit('session-expired')" />
         <PersonalTestReviews v-if="hasTests && capabilities.has('personal-test-reviews')" v-show="route === 'my-work'" ref="personalReviews" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalReview" @session-expired="emit('session-expired')" />
+        <PersonalDesignReviews v-if="moduleSet.has('design-artifact') && capabilities.has('personal-design-reviews')" v-show="route === 'my-work'" ref="personalDesignReviews" :access-token="accessToken ?? ''" :active="route === 'my-work'" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" />
         <PersonalTime v-if="hasPersonalTime" v-show="route === 'my-time'" ref="personalTime" :access-token="accessToken ?? ''" :active="route === 'my-time'" :opening="portfolioOpening" :can-open="hasWorkItemApi" :can-edit="capabilities.has('time-entry-api')" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
         <ProjectWorkspace v-if="hasProjectApi" v-show="route === 'projects'" :key="scopeEpoch" :access-token="accessToken ?? ''" :allow-selection="canSwitchProject" :active="route === 'projects'" discover-tenants @select="selectProject" @session-expired="emit('session-expired')" />
         <RequirementWorkspace v-if="hasRequirementApi" v-show="route === 'requirements' && !!selectedProject" :key="scopeEpoch" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :manual-decomposition-enabled="hasWorkItemApi && capabilities.has('requirement-work-item-link')" :design-enabled="capabilities.has('design-artifact-api')" :active="route === 'requirements' && !!selectedProject" compact @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @tasks-may-have-changed="workItemWorkspace?.notifyExternalTasks($event)" @open-work-item="openRequirementWorkItem" />

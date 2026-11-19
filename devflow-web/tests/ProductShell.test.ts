@@ -271,3 +271,10 @@ it('opens a personal test review after checking access and its fixed version', a
  await fireEvent.click(await screen.findByRole('button',{name:'处理评审 登录评审'}))
  expect(await screen.findByText(/评审旧版步骤/)).toBeVisible();expect(location.hash).toBe('#/test-cases')
 })
+
+it('lets a personal design reviewer conclude work directly from the workbench',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const review={id:'r1',artifactId:'d1',artifactVersion:1,title:'登录原型',requirementId:'req',requirementVersion:1,status:'PENDING'};const artifact={id:'d1',version:1,title:'登录原型',url:'https://example.com/v1',notes:'评审稿'}
+ const mock=vi.fn(async(path:string)=>{if(path==='/api/v1/my/design-reviews')return ok({items:[{project:{project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review}],incomplete:false});if(path.endsWith('/design-artifacts/reviews/mine/r1'))return ok(review);if(path.endsWith('/design-artifacts/d1/versions/1'))return ok(artifact);if(path.endsWith('/work-items/mine'))return ok({items:[],nextCursor:null});throw new Error(`unexpected ${path}`)})
+ vi.stubGlobal('fetch',mock);render(ProductShell,{props:{...base,modules:[...base.modules,'design-artifact'],capabilities:[...base.capabilities,'design-artifact-api','personal-design-reviews']}})
+ await fireEvent.click(await screen.findByRole('button',{name:'处理成果评审 登录原型'}));expect(await screen.findByLabelText('成果评审结论')).toBeVisible();expect(['', '#/my-work']).toContain(location.hash)
+})

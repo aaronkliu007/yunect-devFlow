@@ -536,6 +536,17 @@ class SecureWorkflowTest {
                     mvc.perform(put(designs+"/"+designId).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(designUpdate)).andExpect(status().isConflict());
                     mvc.perform(get(designs+"/"+designId+"/versions").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(2));
                     mvc.perform(get(designs+"/"+designId+"/versions/1").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.url").value("https://design.example.com/v1"));
+                    String designReviewId=UUID.randomUUID().toString();String designReviewBody="{\"id\":\""+designReviewId+"\",\"artifactVersion\":1,\"reviewerIssuer\":\""+ISSUER+"\",\"reviewerSubject\":\"bob\"}";
+                    mvc.perform(post(designs+"/"+designId+"/reviews").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(designReviewBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(designs+"/"+designId+"/reviews").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(designReviewBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.artifactVersion").value(1));
+                    mvc.perform(get("/api/v1/my/design-reviews").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].review.id").value(designReviewId));
+                    mvc.perform(get(designs+"/reviews/mine/"+designReviewId).header("Authorization", "Bearer " + signedToken())).andExpect(status().isForbidden());
+                    String designConclusion="{\"requestId\":\""+UUID.randomUUID()+"\",\"decision\":\"CHANGES_REQUESTED\",\"notes\":\"调整授权流程\"}";
+                    mvc.perform(post(designs+"/reviews/"+designReviewId+"/conclusion").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(designConclusion)).andExpect(status().isOk());
+                    mvc.perform(post(designs+"/reviews/"+designReviewId+"/conclusion").header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(designConclusion)).andExpect(status().isOk());
+                    mvc.perform(get(designs+"/"+designId+"/reviews").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].notes").value("调整授权流程"));
+                    mvc.perform(get(designs+"/"+designId+"/reviews").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+
                     mvc.perform(post(designs).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(designBody.replace(designId,UUID.randomUUID().toString()).replace("\"requirementVersion\":1","\"requirementVersion\":999"))).andExpect(status().isBadRequest());
 
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/design-artifacts").param("requirementId",requirementId).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());

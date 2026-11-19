@@ -31,4 +31,18 @@ import static org.junit.jupiter.api.Assertions.*;
   assertThrows(ProjectAccessDeniedException.class,()->service.forRequirement(context,new ProjectRef(tenant,"other"),requirement,null,10));
   access.revoke(subject,project);assertThrows(ProjectAccessDeniedException.class,()->service.get(context,project,id,1));
  }
+ @Test void designReviewPinsArtifactVersionAndOnlyTheReviewerCanConclude() {
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());DesignArtifactSchemaMigrator.migrate(ds);
+  var manager=new SubjectRef("issuer","design-manager",true);var reviewer=new SubjectRef("issuer","design-reviewer",true);var other=new SubjectRef("issuer","other",true);
+  var tenant=new TenantId("review");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(manager,tenant,"m");var reviewerContext=new TrustedRequestContext(reviewer,tenant,"r");
+  var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(manager,project,Set.of(ProjectAction.VIEW,ProjectAction.EDIT_REQUIREMENT));access.grant(reviewer,project,Set.of(ProjectAction.VIEW));access.grant(other,project,Set.of(ProjectAction.VIEW));
+  var service=new DesignArtifactService(ds,access,(a,p,id,v)->{},(s,p)->s.equals(reviewer));var req=UUID.randomUUID();var artifact=UUID.randomUUID();service.create(actor,project,artifact,req,1,"原型","https://example.com/v1","");
+  var reviewId=UUID.randomUUID();var review=service.requestReview(actor,project,artifact,reviewId,1,reviewer);assertEquals("PENDING",review.status());assertEquals(review,service.requestReview(actor,project,artifact,reviewId,1,reviewer));
+  service.revise(actor,project,artifact,1,req,1,"原型","https://example.com/v2","");assertEquals(1,service.myReviews(reviewerContext,project,null,10).items().getFirst().artifactVersion());
+  assertThrows(ProjectAccessDeniedException.class,()->service.submitReview(new TrustedRequestContext(other,tenant,"o"),project,reviewId,UUID.randomUUID(),"APPROVED",""));
+  assertThrows(IllegalArgumentException.class,()->service.submitReview(reviewerContext,project,reviewId,UUID.randomUUID(),"CHANGES_REQUESTED",""));
+  var request=UUID.randomUUID();var completed=service.submitReview(reviewerContext,project,reviewId,request,"CHANGES_REQUESTED","请调整流程");assertEquals("COMPLETED",completed.status());assertEquals(completed,service.submitReview(reviewerContext,project,reviewId,request,"CHANGES_REQUESTED","请调整流程"));
+  assertThrows(DesignArtifactConflictException.class,()->service.submitReview(reviewerContext,project,reviewId,request,"APPROVED",""));assertTrue(service.myReviews(reviewerContext,project,null,10).items().isEmpty());assertEquals("请调整流程",service.reviewHistory(actor,project,artifact,null,10).items().getFirst().notes());
+  access.revoke(reviewer,project);assertThrows(ProjectAccessDeniedException.class,()->service.myReviews(reviewerContext,project,null,10));
+ }
 }

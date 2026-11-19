@@ -2,6 +2,7 @@ package com.yunect.devflow.design.internal;
 import com.yunect.devflow.design.api.*;
 import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.security.api.TrustedRequestContext;
+import com.yunect.devflow.security.api.SubjectRef;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -10,10 +11,11 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-public final class DesignArtifactService {
+public final class DesignArtifactService implements DesignReviewQueryPort {
  @FunctionalInterface public interface RequirementValidator {void validate(TrustedRequestContext actor,ProjectRef project,UUID id,long version);}
- private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;private final RequirementValidator requirements;
- public DesignArtifactService(DataSource ds,ProjectAccessPort access,RequirementValidator requirements){this.jdbc=new JdbcTemplate(ds);this.tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);this.requirements=Objects.requireNonNull(requirements);}
+ private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;private final RequirementValidator requirements;private final ProjectSubjectEligibilityPort eligibility;
+ public DesignArtifactService(DataSource ds,ProjectAccessPort access,RequirementValidator requirements){this(ds,access,requirements,(s,p)->false);}
+ public DesignArtifactService(DataSource ds,ProjectAccessPort access,RequirementValidator requirements,ProjectSubjectEligibilityPort eligibility){this.jdbc=new JdbcTemplate(ds);this.tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);this.requirements=Objects.requireNonNull(requirements);this.eligibility=Objects.requireNonNull(eligibility);}
  private void authorize(TrustedRequestContext actor,ProjectRef project,boolean edit){access.requireAccess(actor,project,ProjectAction.VIEW);if(edit)access.requireAccess(actor,project,ProjectAction.EDIT_REQUIREMENT);}
  private void validate(TrustedRequestContext actor,ProjectRef project,UUID requirement,long requirementVersion,String title,String url,String notes){
   if(requirement==null || requirementVersion<1 || title==null || title.isBlank() || title.length()>255 || url==null || url.length()>2048 || notes==null || notes.getBytes(StandardCharsets.UTF_8).length>65536)throw new IllegalArgumentException("invalid artifact");
@@ -43,5 +45,30 @@ public final class DesignArtifactService {
   authorize(actor,project,false);if(id==null || (before!=null && before<1) || limit<1 || limit>100)throw new IllegalArgumentException("invalid query");
   var rows=jdbc.query("SELECT v.version,h.requirement_id,v.requirement_version,v.title,v.url,v.notes,v.actor_issuer,v.actor_subject,v.created_at FROM design_artifact_versions v JOIN design_artifact_heads h ON h.id=v.artifact_id WHERE h.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR v.version<?) ORDER BY v.version DESC LIMIT ?",(rs,n)->new DesignArtifactVersion(id,rs.getLong(1),UUID.fromString(rs.getString(2)),rs.getLong(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getTimestamp(9).toLocalDateTime()),id.toString(),project.tenantId().value(),project.localId(),before,before,limit+1);
   boolean more=rows.size()>limit;var selected=more?rows.subList(0,limit):rows;return new DesignArtifactHistoryPage(selected,more?selected.getLast().version():null);
+ }
+ private DesignReview reviewUnchecked(ProjectRef project,UUID id,boolean lock){
+  return jdbc.query("SELECT r.artifact_id,r.artifact_version,v.title,h.requirement_id,v.requirement_version,r.reviewer_issuer,r.reviewer_subject,r.status,r.decision,r.notes,r.created_at,r.completed_at FROM design_artifact_reviews r JOIN design_artifact_heads h ON h.id=r.artifact_id JOIN design_artifact_versions v ON v.artifact_id=r.artifact_id AND v.version=r.artifact_version WHERE r.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?"+(lock?" FOR UPDATE":""),(rs,n)->new DesignReview(id,UUID.fromString(rs.getString(1)),rs.getLong(2),rs.getString(3),UUID.fromString(rs.getString(4)),rs.getLong(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getString(9),rs.getString(10),rs.getTimestamp(11).toLocalDateTime(),rs.getTimestamp(12)==null?null:rs.getTimestamp(12).toLocalDateTime()),id.toString(),project.tenantId().value(),project.localId()).stream().findFirst().orElseThrow(DesignArtifactConflictException::new);
+ }
+ public DesignReview requestReview(TrustedRequestContext actor,ProjectRef project,UUID artifactId,UUID id,long version,SubjectRef reviewer){
+  authorize(actor,project,true);if(id==null || artifactId==null || version<1 || reviewer==null || !reviewer.active() || !eligibility.canView(reviewer,project))throw new IllegalArgumentException("invalid reviewer");getUnchecked(project,artifactId,version);
+  try{return tx.execute(status->{authorize(actor,project,true);if(!eligibility.canView(reviewer,project))throw new IllegalArgumentException("invalid reviewer");jdbc.update("INSERT INTO design_artifact_reviews VALUES (?,?,?,?,?,?,?,'PENDING',NULL,NULL,NULL,UTC_TIMESTAMP(6),NULL)",id.toString(),artifactId.toString(),version,reviewer.issuer(),reviewer.subject(),actor.subject().issuer(),actor.subject().subject());return reviewUnchecked(project,id,false);});}
+  catch(DuplicateKeyException duplicate){authorize(actor,project,true);if(!eligibility.canView(reviewer,project))throw new IllegalArgumentException("invalid reviewer");var owner=jdbc.query("SELECT requester_issuer,requester_subject FROM design_artifact_reviews WHERE id=?",(rs,n)->actor.subject().issuer().equals(rs.getString(1)) && actor.subject().subject().equals(rs.getString(2)),id.toString());var existing=reviewUnchecked(project,id,false);if(owner.size()!=1 || !owner.getFirst() || !existing.artifactId().equals(artifactId) || existing.artifactVersion()!=version || !existing.reviewerIssuer().equals(reviewer.issuer()) || !existing.reviewerSubject().equals(reviewer.subject()))throw new DesignArtifactConflictException();return existing;}
+ }
+ private DesignReviewPage reviews(TrustedRequestContext actor,ProjectRef project,UUID artifactId,UUID after,int limit,boolean mine){
+  authorize(actor,project,!mine);if(limit<1 || limit>100 || (!mine && artifactId==null))throw new IllegalArgumentException("invalid query");
+  String filter=mine?" AND BINARY r.reviewer_issuer=BINARY ? AND BINARY r.reviewer_subject=BINARY ? AND r.status='PENDING'":" AND r.artifact_id=?";
+  String sql="SELECT r.id,r.artifact_id,r.artifact_version,v.title,h.requirement_id,v.requirement_version,r.reviewer_issuer,r.reviewer_subject,r.status,r.decision,r.notes,r.created_at,r.completed_at FROM design_artifact_reviews r JOIN design_artifact_heads h ON h.id=r.artifact_id JOIN design_artifact_versions v ON v.artifact_id=r.artifact_id AND v.version=r.artifact_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?"+filter+" AND (? IS NULL OR r.id>?) ORDER BY r.id LIMIT ?";
+  var args=new ArrayList<Object>();args.add(project.tenantId().value());args.add(project.localId());if(mine){args.add(actor.subject().issuer());args.add(actor.subject().subject());}else args.add(artifactId.toString());args.add(after==null?null:after.toString());args.add(after==null?null:after.toString());args.add(limit+1);
+  var rows=jdbc.query(sql,(rs,n)->new DesignReview(UUID.fromString(rs.getString(1)),UUID.fromString(rs.getString(2)),rs.getLong(3),rs.getString(4),UUID.fromString(rs.getString(5)),rs.getLong(6),rs.getString(7),rs.getString(8),rs.getString(9),rs.getString(10),rs.getString(11),rs.getTimestamp(12).toLocalDateTime(),rs.getTimestamp(13)==null?null:rs.getTimestamp(13).toLocalDateTime()),args.toArray());boolean more=rows.size()>limit;var selected=more?rows.subList(0,limit):rows;return new DesignReviewPage(selected,more?selected.getLast().id():null);
+ }
+ @Override public DesignReviewPage myReviews(TrustedRequestContext actor,ProjectRef project,UUID after,int limit){return reviews(actor,project,null,after,limit,true);}
+ public DesignReviewPage reviewHistory(TrustedRequestContext actor,ProjectRef project,UUID artifactId,UUID after,int limit){return reviews(actor,project,artifactId,after,limit,false);}
+ public DesignReview myReview(TrustedRequestContext actor,ProjectRef project,UUID id){authorize(actor,project,false);var value=reviewUnchecked(project,id,false);if(!value.reviewerIssuer().equals(actor.subject().issuer()) || !value.reviewerSubject().equals(actor.subject().subject()) || !value.status().equals("PENDING"))throw new ProjectAccessDeniedException("review unavailable");return value;}
+ public DesignReview submitReview(TrustedRequestContext actor,ProjectRef project,UUID id,UUID requestId,String decision,String notes){
+  authorize(actor,project,false);if(id==null || requestId==null || decision==null || !Set.of("APPROVED","CHANGES_REQUESTED").contains(decision) || notes==null || notes.getBytes(StandardCharsets.UTF_8).length>65535 || (decision.equals("CHANGES_REQUESTED") && notes.isBlank()))throw new IllegalArgumentException("invalid conclusion");
+  try{return tx.execute(status->{authorize(actor,project,false);var current=reviewUnchecked(project,id,true);if(!current.reviewerIssuer().equals(actor.subject().issuer()) || !current.reviewerSubject().equals(actor.subject().subject()))throw new ProjectAccessDeniedException("not reviewer");
+   if(current.status().equals("COMPLETED")){var result=jdbc.queryForObject("SELECT result_request_id FROM design_artifact_reviews WHERE id=?",String.class,id.toString());if(!Objects.equals(result,requestId.toString()) || !Objects.equals(current.decision(),decision) || !Objects.equals(current.notes(),notes))throw new DesignArtifactConflictException();return current;}
+   if(!current.status().equals("PENDING"))throw new DesignArtifactConflictException();jdbc.update("UPDATE design_artifact_reviews SET status='COMPLETED',decision=?,notes=?,result_request_id=?,completed_at=UTC_TIMESTAMP(6) WHERE id=?",decision,notes,requestId.toString(),id.toString());return reviewUnchecked(project,id,false);
+  });}catch(DuplicateKeyException duplicate){throw new DesignArtifactConflictException();}
  }
 }
