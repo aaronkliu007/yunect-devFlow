@@ -16,6 +16,11 @@ public final class RequirementHierarchyService {
  private void authorize(TrustedRequestContext actor,ProjectRef project,boolean edit){access.requireAccess(actor,project,ProjectAction.VIEW);if(edit)access.requireAccess(actor,project,ProjectAction.EDIT_REQUIREMENT);}
  private UUID uuid(String value){return value==null?null:UUID.fromString(value);}
  private RequirementParent head(UUID id,boolean lock){return jdbc.query("SELECT revision,parent_id FROM requirement_tree_heads WHERE requirement_id=?"+(lock ? " FOR UPDATE" : ""),(rs,n)->new RequirementParent(rs.getLong(1),uuid(rs.getString(2))),id.toString()).stream().findFirst().orElse(new RequirementParent(0,null));}
+ public RequirementChildPage roots(TrustedRequestContext actor,ProjectRef project,UUID after,int limit){
+  authorize(actor,project,false);if(limit<1 || limit>100)throw new IllegalArgumentException("invalid page");
+  var rows=jdbc.query("SELECT h.id,h.current_version,v.title FROM requirement_heads h JOIN requirement_versions v ON v.requirement_id=h.id AND v.version=h.current_version LEFT JOIN requirement_tree_heads t ON t.requirement_id=h.id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND t.parent_id IS NULL AND (? IS NULL OR h.id>?) ORDER BY h.id LIMIT ?",(rs,n)->new RequirementChildPage.Child(UUID.fromString(rs.getString(1)),rs.getLong(2),rs.getString(3)),project.tenantId().value(),project.localId(),after==null?null:after.toString(),after==null?null:after.toString(),limit+1);
+  boolean more=rows.size()>limit;var selected=more?rows.subList(0,limit):rows;return new RequirementChildPage(selected,more?selected.getLast().id():null);
+ }
  public RequirementParent get(TrustedRequestContext actor,ProjectRef project,UUID id){authorize(actor,project,false);requirements.getCurrent(actor,project,id);return head(id,false);}
  public RequirementVersion parentDetail(TrustedRequestContext actor,ProjectRef project,UUID id){var parent=get(actor,project,id);return parent.parentId()==null?null:requirements.getCurrent(actor,project,parent.parentId());}
  public RequirementVersion createChild(TrustedRequestContext actor,ProjectRef project,UUID parent,long expectedParent,UUID child,UUID request,String title,String description){
