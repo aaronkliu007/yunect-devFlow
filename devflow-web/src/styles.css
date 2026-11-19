@@ -488,7 +488,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .portfolio-filters button.active { background: #eaf2ff; color: #1769e8; }
 .portfolio-filters button:focus-visible { outline: 2px solid #1769e8; outline-offset: 2px; }
 .portfolio-criteria { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin-bottom: .8rem; }
-.portfolio-criteria label { display: flex; flex-direction: column; gap: .3rem; flex: 0 1 200px; min-width: 0; }
+.portfolio-criteria label { display: flex; flex-direction: column; gap: .3rem; flex: 0 1 165px; min-width: 0; }
 .portfolio-criteria input, .portfolio-criteria select { width: 100%; min-width: 0; }
 .personal-table strong { font-weight: 500; }
 @media (max-width: 760px) { .product-shell .global-header { padding: 0 16px; gap: 1rem; } .product-shell .main-content { padding: 20px 16px 30px; } .project-navigation { padding: 0 16px; gap: 14px; } .project-navigation-context { max-width: 190px; } }
@@ -578,3 +578,6 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .requirement-tree-row.work-tree-row { grid-template-columns:minmax(0,1fr) 100px 120px 100px; }
 
 .requirement-tree-row.work-tree-row > [role="cell"] { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+.deadline-hint { display:inline-block; margin-left:6px; color:#9a6500; font-size:.76rem; white-space:nowrap; }
+.deadline-hint.overdue { color:#bc4b3d; }
