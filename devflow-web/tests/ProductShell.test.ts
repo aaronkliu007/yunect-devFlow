@@ -253,3 +253,21 @@ it('opens a personal test assignment after rechecking project access and pinned 
   expect(location.hash).toBe('#/test-cases')
   expect(mock.mock.calls.some(call=>String(call[0]).endsWith('/my-permissions'))).toBe(true)
 })
+
+it('opens a personal test review after checking access and its fixed version', async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const review={id:'r1',caseId:'c1',caseVersion:1,title:'登录评审',status:'PENDING',reviewerIssuer:'iss',reviewerSubject:'bob'}
+ const testCase={id:'c1',version:1,title:'登录评审',steps:'评审旧版步骤',expected:'正确提示',requirementId:null,requirementVersion:null}
+ const mock=vi.fn(async(path:string)=>{
+  if(path==='/api/v1/my/test-reviews')return ok({items:[{project:{project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review}],incomplete:false})
+  if(path.endsWith('/my-permissions'))return ok(['VIEW'])
+  if(path.endsWith('/test-cases/reviews/mine/r1'))return ok(review)
+  if(path.endsWith('/test-cases/c1/versions/1'))return ok(testCase)
+  if(path.endsWith('/test-cases'))return ok([testCase])
+  if(path.endsWith('/work-items/mine'))return ok({items:[],nextCursor:null})
+  throw new Error(`unexpected ${path}`)
+ })
+ vi.stubGlobal('fetch',mock);render(ProductShell,{props:{...base,modules:[...base.modules,'test-management'],capabilities:[...base.capabilities,'test-management-api','personal-test-reviews']}})
+ await fireEvent.click(await screen.findByRole('button',{name:'处理评审 登录评审'}))
+ expect(await screen.findByText(/评审旧版步骤/)).toBeVisible();expect(location.hash).toBe('#/test-cases')
+})

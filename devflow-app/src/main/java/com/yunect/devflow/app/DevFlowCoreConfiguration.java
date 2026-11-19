@@ -79,7 +79,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("personal-portfolio"); capabilities.add("personal-portfolio-server"); }
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) capabilities.add("requirement-api");
         if (environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("time-entry-api");
-        if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) { capabilities.add("test-management-api"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-test-assignments"); }
+        if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) { capabilities.add("test-management-api"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) { capabilities.add("personal-test-assignments"); capabilities.add("personal-test-reviews"); } }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("personal-time-portfolio");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("requirement-work-item-link");
         return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), capabilities);

@@ -295,3 +295,29 @@ it('opens test plans within project testing without leaving the product workflow
  await waitFor(()=>expect(screen.getByRole('button',{name:'测试计划'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'测试计划'}))
  expect(await screen.findByRole('button',{name:'新建测试计划'})).toBeVisible();expect(String(mock.mock.calls[1]![0])).toContain('/test-cases/plans/page')
 })
+
+it('requests a review of a specific test case version', async()=>{
+ const mock=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce(ok({members:[{issuer:'iss',subject:'reviewer'}],incomplete:false})).mockResolvedValueOnce(ok({id:'review',status:'PENDING'})).mockResolvedValueOnce(ok({items:[{id:'review',caseId:'r1',caseVersion:2,title:'登录校验',reviewerIssuer:'iss',reviewerSubject:'reviewer',status:'PENDING'}],nextCursor:null}))
+ vi.stubGlobal('fetch',mock);render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'评审 登录校验'}));await fireEvent.click(await screen.findByRole('button',{name:'发起评审'}));await fireEvent.update(screen.getByLabelText('搜索评审人'),'reviewer');await fireEvent.click(screen.getByRole('button',{name:'搜索评审人'}));await fireEvent.click(await screen.findByRole('button',{name:'选择评审人 reviewer（iss）'}));await fireEvent.click(screen.getByRole('button',{name:'确认发起评审'}))
+ expect(await screen.findByText(/评审已发起/)).toBeVisible();expect(JSON.parse(mock.mock.calls[3]![1].body as string)).toMatchObject({caseVersion:2,reviewerSubject:'reviewer'})
+})
+it('opens a personal review against its pinned version and records a conclusion', async()=>{
+ const review={id:'review1',caseId:'r1',caseVersion:1,title:'登录校验',status:'PENDING',reviewerIssuer:'iss',reviewerSubject:'reviewer'}
+ const old={...item,version:1,steps:'旧版步骤'}
+ const mock=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok(review)).mockResolvedValueOnce(ok(old)).mockResolvedValueOnce(ok({...review,status:'COMPLETED'}))
+ vi.stubGlobal('fetch',mock);let component:{openReview:(id:string)=>Promise<boolean>}|null=null
+ const wrapper=defineComponent({setup(){return ()=>h(TestManagement,{ref:(v:unknown)=>{component=v as typeof component},accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},active:true})}});render(wrapper)
+ await waitFor(()=>expect(screen.getByRole('button',{name:'刷新列表'})).toBeEnabled());expect(await component!.openReview('review1')).toBe(true)
+ expect(await screen.findByText(/旧版步骤/)).toBeVisible();await fireEvent.update(screen.getByLabelText('评审结论'),'CHANGES_REQUESTED');await fireEvent.update(screen.getByLabelText('评审说明'),'补充异常场景');await fireEvent.click(screen.getByRole('button',{name:'提交评审结论'}))
+ expect(await screen.findByText(/评审结论已提交/)).toBeVisible();expect(JSON.parse(mock.mock.calls[3]![1].body as string)).toMatchObject({decision:'CHANGES_REQUESTED',notes:'补充异常场景'})
+})
+
+it('keeps review notes but clears project content after permission is revoked', async()=>{
+ const review={id:'review1',caseId:'r1',caseVersion:1,title:'登录校验',status:'PENDING',reviewerIssuer:'iss',reviewerSubject:'reviewer'}
+ const mock=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok(review)).mockResolvedValueOnce(ok({...item,version:1})).mockResolvedValueOnce({ok:false,status:403})
+ vi.stubGlobal('fetch',mock);let component:{openReview:(id:string)=>Promise<boolean>}|null=null
+ const wrapper=defineComponent({setup(){return ()=>h(TestManagement,{ref:(v:unknown)=>{component=v as typeof component},accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},active:true})}});render(wrapper)
+ await waitFor(()=>expect(screen.getByRole('button',{name:'刷新列表'})).toBeEnabled());await component!.openReview('review1');await fireEvent.update(screen.getByLabelText('评审结论'),'CHANGES_REQUESTED');await fireEvent.update(screen.getByLabelText('评审说明'),'我的评审说明');await fireEvent.click(screen.getByRole('button',{name:'提交评审结论'}))
+ expect((await screen.findByLabelText('未保存测试草稿') as HTMLTextAreaElement).value).toContain('我的评审说明');expect(screen.queryByText('登录校验')).not.toBeInTheDocument()
+})

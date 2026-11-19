@@ -9,6 +9,8 @@ import PersonalPortfolio from './PersonalPortfolio.vue'
 import PersonalTime from './PersonalTime.vue'
 import TestManagement from './TestManagement.vue'
 import PersonalTestAssignments from './PersonalTestAssignments.vue'
+import PersonalTestReviews from './PersonalTestReviews.vue'
+import type { PersonalTestReviewOpen } from '../testReviews'
 import type { PersonalTestOpen } from '../testAssignments'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import type { PortfolioItem } from '../api/personalPortfolio'
@@ -25,6 +27,7 @@ const requirementWorkspace = ref<InstanceType<typeof RequirementWorkspace> | nul
 const personalPortfolio = ref<InstanceType<typeof PersonalPortfolio> | null>(null)
 const personalTime = ref<InstanceType<typeof PersonalTime> | null>(null)
 const personalTests = ref<InstanceType<typeof PersonalTestAssignments> | null>(null)
+const personalReviews = ref<InstanceType<typeof PersonalTestReviews> | null>(null)
 const testManagement = ref<InstanceType<typeof TestManagement> | null>(null)
 const canSwitchProject = (): boolean => (aiWorkspace.value?.canSwitchProject() ?? true) && (workItemWorkspace.value?.canSwitchProject() ?? true) && (requirementWorkspace.value?.canSwitchProject() ?? true) && (testManagement.value?.canSwitchProject() ?? true)
 const moduleSet = computed(() => new Set(props.modules)); const capabilities = computed(() => new Set(props.capabilities ?? []))
@@ -112,6 +115,19 @@ async function openPersonalTest(entry: PersonalTestOpen): Promise<void> {
     else { if (cause instanceof WorkflowError && cause.status===403) personalTests.value?.invalidateProject(entry.project.tenant,entry.project.project); scopeError.value=cause instanceof Error ? cause.message : '测试待办暂时无法打开。' }
   } finally { portfolioOpening.value=false }
 }
+async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
+  if(portfolioOpening.value)return
+  if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再切换项目。';return}
+  const token=props.accessToken ?? '';const previous=selectedProject.value;portfolioOpening.value=true;scopeError.value=''
+  try{const url=`/api/v1/tenants/${encodeURIComponent(entry.project.tenant)}/projects/${encodeURIComponent(entry.project.project)}/my-permissions`;const permissions=await workflowRequest<string[]>(token,url)
+    if(props.accessToken!==token || selectedProject.value!==previous)return
+    if(!permissions.includes('VIEW'))throw new WorkflowError(403)
+    if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再切换项目。';return}
+    selectedProject.value={...entry.project,permissions};await nextTick()
+    const opened=await testManagement.value?.openReview(entry.review.id);if(props.accessToken!==token)return
+    if(opened)navigate('test-cases');else{personalReviews.value?.invalidateProject(entry.project.tenant,entry.project.project);selectedProject.value=null;scopeEpoch.value++;scopeError.value='评审待办不可用或权限已变化，请刷新工作台。'}
+  }catch(cause){if(props.accessToken!==token)return;if(cause instanceof WorkflowError && cause.status===401)emit('session-expired');else{if(cause instanceof WorkflowError && cause.status===403)personalReviews.value?.invalidateProject(entry.project.tenant,entry.project.project);scopeError.value=cause instanceof Error ? cause.message : '评审暂时无法打开。'}}finally{portfolioOpening.value=false}
+}
 </script>
 <template>
   <div class="product-shell">
@@ -145,11 +161,12 @@ async function openPersonalTest(entry: PersonalTestOpen): Promise<void> {
         <PersonalPortfolio v-if="hasPortfolio" v-show="route === 'my-work'" ref="personalPortfolio" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" :server-aggregation="capabilities.has('personal-portfolio-server')" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
         <PersonalWork v-else v-show="route === 'my-work'" :enabled="hasWorkItemApi" :can-choose-project="hasProjectApi" :access-token="accessToken ?? ''" :selection="selectedProject" @choose-project="navigate('projects')" @open="openAssigned" @session-expired="emit('session-expired')" @scope-denied="clearRevokedProject" />
         <PersonalTestAssignments v-if="hasTests && capabilities.has('personal-test-assignments')" v-show="route === 'my-work'" ref="personalTests" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalTest" @session-expired="emit('session-expired')" />
+        <PersonalTestReviews v-if="hasTests && capabilities.has('personal-test-reviews')" v-show="route === 'my-work'" ref="personalReviews" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalReview" @session-expired="emit('session-expired')" />
         <PersonalTime v-if="hasPersonalTime" v-show="route === 'my-time'" ref="personalTime" :access-token="accessToken ?? ''" :active="route === 'my-time'" :opening="portfolioOpening" :can-open="hasWorkItemApi" :can-edit="capabilities.has('time-entry-api')" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
         <ProjectWorkspace v-if="hasProjectApi" v-show="route === 'projects'" :key="scopeEpoch" :access-token="accessToken ?? ''" :allow-selection="canSwitchProject" :active="route === 'projects'" discover-tenants @select="selectProject" @session-expired="emit('session-expired')" />
         <RequirementWorkspace v-if="hasRequirementApi" v-show="route === 'requirements' && !!selectedProject" :key="scopeEpoch" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :manual-decomposition-enabled="hasWorkItemApi && capabilities.has('requirement-work-item-link')" :active="route === 'requirements' && !!selectedProject" compact @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @tasks-may-have-changed="workItemWorkspace?.notifyExternalTasks($event)" @open-work-item="openRequirementWorkItem" />
         <WorkItemWorkspace v-if="hasWorkItemApi" v-show="route === 'work-items' && !!selectedProject" :key="scopeEpoch" ref="workItemWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :requirement-links-enabled="capabilities.has('requirement-work-item-link')" :time-enabled="capabilities.has('time-entry-api')" :estimate-enabled="capabilities.has('work-item-estimate')" :defect-verification-enabled="capabilities.has('defect-verification')" :active="route === 'work-items' && !!selectedProject" compact @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" />
-        <TestManagement v-if="hasTests" v-show="route === 'test-cases' && !!selectedProject" :key="scopeEpoch" ref="testManagement" :access-token="accessToken ?? ''" :selection="selectedProject" :active="route === 'test-cases' && !!selectedProject" :requirement-enabled="hasRequirementApi" @assignments-changed="personalTests?.load()" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" />
+        <TestManagement v-if="hasTests" v-show="route === 'test-cases' && !!selectedProject" :key="scopeEpoch" ref="testManagement" :access-token="accessToken ?? ''" :selection="selectedProject" :active="route === 'test-cases' && !!selectedProject" :requirement-enabled="hasRequirementApi" @assignments-changed="personalTests?.load()" @reviews-changed="personalReviews?.load()" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" />
         <AiWorkspace v-if="hasAi" v-show="route === 'ai' && !!selectedProject" :key="scopeEpoch" ref="aiWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" @session-expired="emit('session-expired')" />
         <section v-if="!selectedProject && ((route === 'requirements' && hasRequirementApi) || (route === 'work-items' && hasWorkItemApi) || (route === 'test-cases' && hasTests) || (route === 'ai' && hasAi))" class="content-panel personal-empty"><div><h2>先选择一个项目</h2><p>选择项目后，可以查看对应的工作内容。</p></div><button v-if="hasProjectApi" class="button button-primary" type="button" @click="navigate('projects')">选择项目</button></section>
         <section v-if="(route === 'my-time' && !hasPersonalTime) || (route === 'projects' && !hasProjectApi) || (route === 'requirements' && !hasRequirementApi) || (route === 'work-items' && !hasWorkItemApi) || (route === 'test-cases' && !hasTests) || (route === 'ai' && !hasAi)" class="content-panel"><h2>当前页面不可用</h2><p>请返回工作台或联系管理员。</p><a href="#/my-work" class="button button-secondary">返回工作台</a></section>

@@ -15,7 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-public final class TestManagementService implements TestAssignmentQueryPort {
+public final class TestManagementService implements TestAssignmentQueryPort, TestReviewQueryPort {
     @FunctionalInterface public interface RequirementValidator { void validate(TrustedRequestContext actor, ProjectRef project, UUID id, long version); }
     private final JdbcTemplate jdbc; private final TransactionTemplate tx; private final ProjectAccessPort access; private final RequirementValidator requirements; private final ProjectSubjectEligibilityPort eligibility;
     public TestManagementService(DataSource ds, ProjectAccessPort access, RequirementValidator requirements) {
@@ -219,6 +219,40 @@ public final class TestManagementService implements TestAssignmentQueryPort {
             jdbc.update("INSERT INTO test_plan_dispatches VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",requestId.toString(),id.toString(),expectedVersion,target.issuer(),target.subject(),dueDate,actor.subject().issuer(),actor.subject().subject());
             jdbc.update("UPDATE test_plans SET status='ACTIVE',version=version+1 WHERE id=?",id.toString()); return planUnchecked(project,id,false);
         }); } catch(DuplicateKeyException duplicate) { throw new TestManagementConflictException(); }
+    }
+    private TestReview reviewUnchecked(ProjectRef project, UUID id, boolean lock) {
+        return jdbc.query("SELECT r.case_id,r.case_version,v.title,r.reviewer_issuer,r.reviewer_subject,r.status,r.decision,r.notes,r.created_at,r.completed_at FROM test_case_reviews r JOIN test_case_heads h ON h.id=r.case_id JOIN test_case_versions v ON v.case_id=r.case_id AND v.version=r.case_version WHERE r.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?"+(lock ? " FOR UPDATE" : ""),(rs,n)->new TestReview(id,UUID.fromString(rs.getString(1)),rs.getLong(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getTimestamp(9).toLocalDateTime(),rs.getTimestamp(10)==null ? null : rs.getTimestamp(10).toLocalDateTime()),id.toString(),project.tenantId().value(),project.localId()).stream().findFirst().orElseThrow(TestManagementConflictException::new);
+    }
+    public TestReview requestReview(TrustedRequestContext actor, ProjectRef project, UUID caseId, UUID id, long version, SubjectRef reviewer) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES);
+        if(id==null || caseId==null || version<1 || reviewer==null || !reviewer.active() || !eligibility.canView(reviewer,project)) throw new IllegalArgumentException("invalid reviewer");
+        getUnchecked(project,caseId,version);
+        try { return tx.execute(status->{ authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); if(!eligibility.canView(reviewer,project)) throw new IllegalArgumentException("invalid reviewer");
+            jdbc.update("INSERT INTO test_case_reviews VALUES (?,?,?,?,?,?,?,'PENDING',NULL,NULL,NULL,UTC_TIMESTAMP(6),NULL)",id.toString(),caseId.toString(),version,reviewer.issuer(),reviewer.subject(),actor.subject().issuer(),actor.subject().subject());return reviewUnchecked(project,id,false);
+        }); } catch(DuplicateKeyException duplicate) {
+            authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); if(!eligibility.canView(reviewer,project)) throw new IllegalArgumentException("invalid reviewer");
+            var owner=jdbc.query("SELECT requester_issuer,requester_subject FROM test_case_reviews WHERE id=?",(rs,n)->actor.subject().issuer().equals(rs.getString(1)) && actor.subject().subject().equals(rs.getString(2)),id.toString());
+            var existing=reviewUnchecked(project,id,false);
+            if(owner.size()!=1 || !owner.getFirst() || !existing.caseId().equals(caseId) || existing.caseVersion()!=version || !existing.reviewerIssuer().equals(reviewer.issuer()) || !existing.reviewerSubject().equals(reviewer.subject())) throw new TestManagementConflictException();return existing;
+        }
+    }
+    public TestReviewPage reviewHistory(TrustedRequestContext actor, ProjectRef project, UUID caseId, UUID after, int limit) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES);if(limit<1 || limit>100)throw new IllegalArgumentException("invalid page size");
+        var rows=jdbc.query("SELECT r.id,r.case_version,v.title,r.reviewer_issuer,r.reviewer_subject,r.status,r.decision,r.notes,r.created_at,r.completed_at FROM test_case_reviews r JOIN test_case_heads h ON h.id=r.case_id JOIN test_case_versions v ON v.case_id=r.case_id AND v.version=r.case_version WHERE r.case_id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR r.id>?) ORDER BY r.id LIMIT ?",(rs,n)->new TestReview(UUID.fromString(rs.getString(1)),caseId,rs.getLong(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getTimestamp(9).toLocalDateTime(),rs.getTimestamp(10)==null ? null : rs.getTimestamp(10).toLocalDateTime()),caseId.toString(),project.tenantId().value(),project.localId(),after==null?null:after.toString(),after==null?null:after.toString(),limit+1);
+        boolean more=rows.size()>limit;var selected=more ? rows.subList(0,limit) : rows;return new TestReviewPage(selected,more ? selected.getLast().id() : null);
+    }
+    @Override public TestReviewPage myReviews(TrustedRequestContext actor, ProjectRef project, UUID after, int limit) {
+        authorize(actor,project,ProjectAction.VIEW);if(limit<1 || limit>100)throw new IllegalArgumentException("invalid page size");
+        var rows=jdbc.query("SELECT r.id,r.case_id,r.case_version,v.title,r.reviewer_issuer,r.reviewer_subject,r.status,r.decision,r.notes,r.created_at,r.completed_at FROM test_case_reviews r JOIN test_case_heads h ON h.id=r.case_id JOIN test_case_versions v ON v.case_id=r.case_id AND v.version=r.case_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND BINARY r.reviewer_issuer=BINARY ? AND BINARY r.reviewer_subject=BINARY ? AND r.status='PENDING' AND (? IS NULL OR r.id>?) ORDER BY r.id LIMIT ?",(rs,n)->new TestReview(UUID.fromString(rs.getString(1)),UUID.fromString(rs.getString(2)),rs.getLong(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getString(9),rs.getTimestamp(10).toLocalDateTime(),rs.getTimestamp(11)==null ? null : rs.getTimestamp(11).toLocalDateTime()),project.tenantId().value(),project.localId(),actor.subject().issuer(),actor.subject().subject(),after==null?null:after.toString(),after==null?null:after.toString(),limit+1);
+        boolean more=rows.size()>limit;var selected=more ? rows.subList(0,limit) : rows;return new TestReviewPage(selected,more ? selected.getLast().id() : null);
+    }
+    public TestReview myReview(TrustedRequestContext actor, ProjectRef project, UUID id) { authorize(actor,project,ProjectAction.VIEW);var review=reviewUnchecked(project,id,false);if(!review.reviewerIssuer().equals(actor.subject().issuer()) || !review.reviewerSubject().equals(actor.subject().subject()) || !review.status().equals("PENDING"))throw new ProjectAccessDeniedException("review unavailable");return review; }
+    public TestReview submitReview(TrustedRequestContext actor, ProjectRef project, UUID id, UUID resultId, String decision, String notes) {
+        authorize(actor,project,ProjectAction.VIEW); if(id==null || resultId==null || decision==null || !Set.of("APPROVED","CHANGES_REQUESTED").contains(decision) || notes==null || notes.getBytes(StandardCharsets.UTF_8).length>65535 || (decision.equals("CHANGES_REQUESTED") && notes.isBlank())) throw new IllegalArgumentException("invalid review conclusion");
+        try { return tx.execute(status->{ authorize(actor,project,ProjectAction.VIEW); var current=reviewUnchecked(project,id,true);if(!current.reviewerIssuer().equals(actor.subject().issuer()) || !current.reviewerSubject().equals(actor.subject().subject()))throw new ProjectAccessDeniedException("not reviewer");
+            if(current.status().equals("COMPLETED")) {var result=jdbc.queryForObject("SELECT result_request_id FROM test_case_reviews WHERE id=?",String.class,id.toString());if(!Objects.equals(result,resultId.toString()) || !Objects.equals(current.decision(),decision) || !Objects.equals(current.notes(),notes))throw new TestManagementConflictException();return current;}
+            if(!current.status().equals("PENDING"))throw new TestManagementConflictException();jdbc.update("UPDATE test_case_reviews SET status='COMPLETED',decision=?,notes=?,result_request_id=?,completed_at=UTC_TIMESTAMP(6) WHERE id=?",decision,notes,resultId.toString(),id.toString());return reviewUnchecked(project,id,false);
+        }); } catch(DuplicateKeyException duplicate) {throw new TestManagementConflictException();}
     }
     public List<TestPlanClosure> planClosure(TrustedRequestContext actor, ProjectRef project, UUID id) {
         authorize(actor,project,ProjectAction.VIEW); planUnchecked(project,id,false);
