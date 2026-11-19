@@ -18,6 +18,19 @@ public final class RequirementHierarchyService {
  private RequirementParent head(UUID id,boolean lock){return jdbc.query("SELECT revision,parent_id FROM requirement_tree_heads WHERE requirement_id=?"+(lock ? " FOR UPDATE" : ""),(rs,n)->new RequirementParent(rs.getLong(1),uuid(rs.getString(2))),id.toString()).stream().findFirst().orElse(new RequirementParent(0,null));}
  public RequirementParent get(TrustedRequestContext actor,ProjectRef project,UUID id){authorize(actor,project,false);requirements.getCurrent(actor,project,id);return head(id,false);}
  public RequirementVersion parentDetail(TrustedRequestContext actor,ProjectRef project,UUID id){var parent=get(actor,project,id);return parent.parentId()==null?null:requirements.getCurrent(actor,project,parent.parentId());}
+ public RequirementVersion createChild(TrustedRequestContext actor,ProjectRef project,UUID parent,long expectedParent,UUID child,UUID request,String title,String description){
+  authorize(actor,project,true);if(parent==null || child==null || request==null || expectedParent<1 || parent.equals(child))throw new IllegalArgumentException("invalid child");var value=new RequirementVersion(child,project,1,title,description);
+  try{return tx.execute(status->{
+   authorize(actor,project,true);requirements.getCurrent(actor,project,parent);
+   jdbc.update("INSERT INTO requirement_tree_locks (tenant_id,project_id) VALUES (?,?) ON DUPLICATE KEY UPDATE tenant_id=tenant_id",project.tenantId().value(),project.localId());
+   var prior=jdbc.query("SELECT c.parent_id,c.parent_version,c.child_id,c.actor_issuer,c.actor_subject,v.title,v.description FROM requirement_child_creations c JOIN requirement_versions v ON v.requirement_id=c.child_id AND v.version=1 WHERE c.request_id=? FOR UPDATE",(rs,n)->{if(!parent.toString().equals(rs.getString(1)) || expectedParent!=rs.getLong(2) || !child.toString().equals(rs.getString(3)) || !actor.subject().issuer().equals(rs.getString(4)) || !actor.subject().subject().equals(rs.getString(5)) || !title.equals(rs.getString(6)) || !description.equals(rs.getString(7)))throw new RequirementConflictException();return value;},request.toString());
+   if(!prior.isEmpty())return prior.getFirst();
+   var rows=jdbc.query("SELECT current_version FROM requirement_heads WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? FOR UPDATE",(rs,n)->rs.getLong(1),parent.toString(),project.tenantId().value(),project.localId());if(rows.size()!=1 || rows.getFirst()!=expectedParent)throw new RequirementConflictException();
+   jdbc.update("INSERT INTO requirement_heads VALUES (?,?,?,1)",child.toString(),project.tenantId().value(),project.localId());jdbc.update("INSERT INTO requirement_versions VALUES (?,1,?,?)",child.toString(),title,description);
+   jdbc.update("INSERT INTO requirement_tree_heads VALUES (?,?,1)",child.toString(),parent.toString());jdbc.update("INSERT INTO requirement_tree_events VALUES (?,?,1,1,NULL,?,?,?,UTC_TIMESTAMP(6))",request.toString(),child.toString(),parent.toString(),actor.subject().issuer(),actor.subject().subject());
+   jdbc.update("INSERT INTO requirement_child_creations VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6))",request.toString(),parent.toString(),expectedParent,child.toString(),actor.subject().issuer(),actor.subject().subject());return value;
+  });}catch(DuplicateKeyException duplicate){throw new RequirementConflictException();}
+ }
  public RequirementParent change(TrustedRequestContext actor,ProjectRef project,UUID id,long expectedRequirement,long expectedLink,UUID request,UUID parent){
   authorize(actor,project,true);if(id==null || expectedRequirement<1 || expectedLink<0 || expectedLink==Long.MAX_VALUE || request==null)throw new IllegalArgumentException("invalid relation");
   try{return tx.execute(status->{

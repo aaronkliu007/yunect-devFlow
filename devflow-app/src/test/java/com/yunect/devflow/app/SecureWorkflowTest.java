@@ -800,6 +800,11 @@ class SecureWorkflowTest {
                     mvc.perform(get(hierarchy+"/detail").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(requirementId));
                     mvc.perform(get(requirements+"/"+requirementId+"/children").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(hierarchyChildId));
                     mvc.perform(get(hierarchy+"/history").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
+                    String nestedId=UUID.randomUUID().toString();String createChildBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"childId\":\""+nestedId+"\",\"expectedParentRevision\":1,\"title\":\"细分需求\",\"description\":\"手工录入\"}";String childrenPath=requirements+"/"+hierarchyChildId+"/children";
+                    mvc.perform(post(childrenPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(createChildBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(childrenPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(createChildBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(nestedId));
+                    mvc.perform(post(childrenPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(createChildBody)).andExpect(status().isOk());
+                    mvc.perform(get(childrenPath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(nestedId));
                 });
     }
     private static String signedToken(String subject) throws Exception {
