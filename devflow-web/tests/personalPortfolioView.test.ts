@@ -53,3 +53,18 @@ it('shows unfinished work first and lets the user inspect completed work', async
   await fireEvent.click(screen.getByRole('button', { name: '全部' }))
   expect(screen.getByText('进行中的任务')).toBeVisible()
 })
+it('renders a bounded number of rows and lets the user show more', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const rows = Array.from({ length: 51 }, (_, index) => ({ id: { value: String(index) }, title: `任务 ${index}`, status: 'TODO' }))
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/api/v1/my/tenants') return ok({ items: [{ id: { value: 't' } }], incomplete: false })
+    if (path.includes('/projects/page')) return ok({ items: [{ project: { localId: 'p' }, name: '项目' }], nextCursor: null })
+    if (path.includes('/invitations/page')) return ok({ items: [], nextCursor: null })
+    return ok({ items: rows, nextCursor: null })
+  }))
+  render(PersonalPortfolio, { props: { accessToken: 'token', active: true } })
+  expect(await screen.findByText('任务 0')).toBeVisible()
+  expect(screen.queryByText('任务 50')).not.toBeInTheDocument()
+  await fireEvent.click(screen.getByRole('button', { name: '显示更多' }))
+  expect(screen.getByText('任务 50')).toBeVisible()
+})

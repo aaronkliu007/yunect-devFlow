@@ -51,6 +51,14 @@ public final class JdbcProjectDirectory implements ProjectDirectoryPort {
             return new ProjectSummary(project, title);
         }
     }
+    @Override public ProjectSummary get(TrustedRequestContext context, ProjectRef project) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        var rows = jdbc.query("SELECT name FROM project_catalog WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?",
+                (rs, n) -> new ProjectSummary(project, rs.getString(1)), project.tenantId().value(), project.localId());
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        if (rows.size() != 1) throw new ProjectAccessDeniedException("project unavailable");
+        return rows.getFirst();
+    }
     @Override public List<ProjectSummary> list(TrustedRequestContext context, TenantId tenant) {
         requireTenant(context, tenant);
         var projects = jdbc.query("SELECT p.project_id,p.name FROM project_catalog p WHERE BINARY p.tenant_id=BINARY ? AND EXISTS (SELECT 1 FROM project_grants g WHERE BINARY g.tenant_id=BINARY p.tenant_id AND BINARY g.project_id=BINARY p.project_id AND BINARY g.issuer=BINARY ? AND BINARY g.subject_id=BINARY ? AND g.action='VIEW') ORDER BY p.name,p.project_id LIMIT 100",

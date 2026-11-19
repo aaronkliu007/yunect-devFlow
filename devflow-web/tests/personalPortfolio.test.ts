@@ -12,11 +12,13 @@ it('collects paged work from authorized and accepted guest projects', async () =
     '/api/v1/tenants/home/projects/one/work-items/mine': { items: [{ id: { value: 'i1' }, title: '任务一', status: 'TODO' }], nextCursor: 'c1' },
     '/api/v1/tenants/home/projects/one/work-items/mine?before=c1': { items: [{ id: { value: 'i2' }, title: '任务二', status: 'DONE' }], nextCursor: null },
     '/api/v1/tenants/home/projects/two/work-items/mine': { items: [], nextCursor: null },
+    '/api/v1/tenants/other/projects/guest/summary': { project: { tenantId: { value: 'other' }, localId: 'guest' }, name: '受邀交付项目' },
     '/api/v1/tenants/other/projects/guest/work-items/mine': { items: [{ id: { value: 'i1' }, title: '受邀任务', status: 'IN_PROGRESS' }], nextCursor: null },
   }
   vi.stubGlobal('fetch', vi.fn(async (path: string) => { if (!(path in responses)) throw new Error(`unexpected ${path}`); return ok(responses[path]) }))
   const result = await loadPersonalPortfolio('token', () => true)
   expect(result.items.map(item => [item.project.tenant, item.title])).toEqual([['home', '任务一'], ['home', '任务二'], ['other', '受邀任务']])
+  expect(result.items[2]?.project.name).toBe('受邀交付项目')
   expect(result.incomplete).toBe(false)
 })
 it('removes earlier pages when access to a project is revoked', async () => {

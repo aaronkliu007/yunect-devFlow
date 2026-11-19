@@ -7,12 +7,15 @@ const emit = defineEmits<{ 'session-expired': []; open: [item: PortfolioItem] }>
 const items = ref<PortfolioItem[] | null>(null); const loading = ref(false); const incomplete = ref(false); const error = ref('')
 const statusFilter = ref<'unfinished' | 'all' | 'done'>('unfinished')
 const visibleItems = computed(() => (items.value ?? []).filter(item => statusFilter.value === 'all' || (statusFilter.value === 'done' ? item.status === 'DONE' : item.status !== 'DONE')))
+const visibleLimit = ref(50)
+const shownItems = computed(() => visibleItems.value.slice(0, visibleLimit.value))
+watch(statusFilter, () => { visibleLimit.value = 50 })
 let generation = 0
 const labels: Record<PortfolioItem['status'], string> = { TODO: '待处理', IN_PROGRESS: '进行中', BLOCKED: '已阻塞', DONE: '已完成' }
 async function load(): Promise<void> {
   if (!props.active || !props.accessToken) return
   const current = ++generation
-  items.value = null; loading.value = true; error.value = ''; incomplete.value = false
+  items.value = null; visibleLimit.value = 50; loading.value = true; error.value = ''; incomplete.value = false
   try {
     const result = await loadPersonalPortfolio(props.accessToken, () => generation === current)
     if (generation === current) { items.value = result.items; incomplete.value = result.incomplete }
@@ -40,7 +43,8 @@ watch(() => [props.active, props.accessToken], () => { generation++; items.value
       <p v-if="incomplete" class="workspace-alert" role="status">部分项目或工作项未能汇总，当前结果可能不完整。</p>
       <p v-if="items && !items.length && !incomplete">暂无分配给你的工作项。</p>
       <p v-else-if="items?.length && !visibleItems.length && !incomplete">当前筛选条件下没有工作项。</p>
-      <div v-if="visibleItems.length" class="personal-table-wrap"><table class="personal-table portfolio-table" aria-label="分配给我的工作项"><thead><tr><th scope="col">工作项</th><th scope="col">所属项目</th><th scope="col">状态</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="item in visibleItems" :key="JSON.stringify([item.project.tenant, item.project.project, item.id.value])"><td><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span> <strong :title="item.title">{{ item.title }}</strong></td><td :title="item.project.name">{{ item.project.name }}</td><td><span class="personal-status">{{ labels[item.status] }}</span></td><td><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`处理 ${item.title}`" @click="emit('open', item)">处理</button></td></tr></tbody></table></div>
+      <div v-if="shownItems.length" class="personal-table-wrap"><table class="personal-table portfolio-table" aria-label="分配给我的工作项"><thead><tr><th scope="col">工作项</th><th scope="col">所属项目</th><th scope="col">状态</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="item in shownItems" :key="JSON.stringify([item.project.tenant, item.project.project, item.id.value])"><td><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span> <strong :title="item.title">{{ item.title }}</strong></td><td :title="item.project.name">{{ item.project.name }}</td><td><span class="personal-status">{{ labels[item.status] }}</span></td><td><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`处理 ${item.title}`" @click="emit('open', item)">处理</button></td></tr></tbody></table></div>
+      <button v-if="shownItems.length < visibleItems.length" class="button button-secondary" type="button" @click="visibleLimit += 50">显示更多</button>
     </section>
   </section>
 </template>

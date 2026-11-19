@@ -64,6 +64,7 @@ class JdbcCrossCenterInvitationTest {
         assertEquals(InvitationStatus.ACCEPTED, invitations.accept(recipient, project, id).status());
         var guestContext = new TrustedRequestContext(bob, owner, "guest");
         assertDoesNotThrow(() -> access.requireAccess(guestContext, project, ProjectAction.VIEW));
+        assertEquals("交付项目", directory.get(guestContext, project).name());
         assertEquals("alice", directory.searchMembers(guestContext, project, "alice").members().getFirst().subject());
         assertDoesNotThrow(() -> access.requireAccess(guestContext, project, ProjectAction.CREATE_WORK_ITEM));
         assertThrows(ProjectAccessDeniedException.class, () -> access.requireAccess(guestContext, project, ProjectAction.MANAGE_PROJECT));
@@ -80,6 +81,7 @@ class JdbcCrossCenterInvitationTest {
         homeEnabled.set(true);
         invitations.revoke(manager, project, id);
         invitations.revoke(manager, project, id);
+        assertThrows(ProjectAccessDeniedException.class, () -> directory.get(guestContext, project));
         assertThrows(ProjectAccessDeniedException.class, () -> directory.searchMembers(guestContext, project, "alice"));
         assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM project_invitation_history WHERE tenant_id=? AND project_id=? AND invitation_id=?", Integer.class, owner.value(), project.localId(), id.toString()));
         assertEquals(3, invitations.history(manager, project, id).size());

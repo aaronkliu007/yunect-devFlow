@@ -184,6 +184,8 @@ class SecureWorkflowTest {
             String accept = "/api/v1/tenants/guest-home/invitations/tenant-a/delivery-1/" + invitationId + "/accept";
             mvc.perform(post(accept).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
             mvc.perform(post(accept).header("Authorization", "Bearer " + guestToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("ACCEPTED"));
+            mvc.perform(get(invitedProject + "/summary").header("Authorization", "Bearer " + guestToken))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.name").value("交付项目"));
             mvc.perform(get(invitedProject + "/my-permissions").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result", org.hamcrest.Matchers.hasItem("VIEW")))
                     .andExpect(jsonPath("$.result", org.hamcrest.Matchers.hasItem("CREATE_WORK_ITEM")))
@@ -210,6 +212,7 @@ class SecureWorkflowTest {
             jdbc.update("UPDATE tenant_memberships SET status='ACTIVE' WHERE tenant_id=?", home.value());
             mvc.perform(get(invitedProject + "/work-items").header("Authorization", "Bearer " + guestToken)).andExpect(status().isOk());
             mvc.perform(post(invitations + "/" + invitationId + "/revoke").header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+            mvc.perform(get(invitedProject + "/summary").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get(invitedProject + "/work-items/mine").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get(invitedProject + "/my-permissions").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get("/api/v1/tenants/guest-home/invitations/page").header("Authorization", "Bearer " + guestToken))

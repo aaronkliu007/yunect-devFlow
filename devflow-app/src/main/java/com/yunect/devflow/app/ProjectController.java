@@ -38,6 +38,10 @@ public final class ProjectController {
         access.requireAccess(context, project, ProjectAction.VIEW);
         return ApiResponse.success(result);
     }
+    @GetMapping("/{projectId}/summary") public ApiResponse<ProjectSummary> summary(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(projects.get(projectContexts.forProject(auth, project), project));
+    }
     @GetMapping public ApiResponse<List<ProjectSummary>> list(JwtAuthenticationToken auth, @PathVariable String tenantId) {
         var tenant = new TenantId(tenantId);
         return ApiResponse.success(projects.list(contexts.create(auth, tenant, UUID.randomUUID().toString()), tenant));
