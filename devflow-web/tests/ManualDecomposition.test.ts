@@ -2,7 +2,38 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import ManualDecomposition from '../src/components/ManualDecomposition.vue'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); sessionStorage.clear() })
+
+it('restores the same task IDs after a refresh and safely retries', async () => {
+  const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`
+  const fetchMock=vi.fn().mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(async (_url, options)=>({ok:true,status:200,json:async()=>({success:true,result:JSON.parse(options.body).tasks.map((item:{id:string})=>({id:item.id,outcome:'LINKED'}))})}))
+  vi.stubGlobal('fetch',fetchMock)
+  const props={accessToken:token,tenant:'t',project:'p',requirement:{id:'r1',version:2,title:'需求'}}
+  const view=render(ManualDecomposition,{props});await fireEvent.update(screen.getByLabelText('候选任务'),'实现接口');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));await screen.findByRole('alert');const original=fetchMock.mock.calls[0]![1].body;view.unmount()
+  render(ManualDecomposition,{props});expect(await screen.findByText('实现接口')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'重试核对结果'}));await screen.findByText('已创建并关联');expect(fetchMock.mock.calls[1]![1].body).toEqual(original)
+})
+
+it('does not restore another identity or retry against a newer requirement', async () => {
+  const alice=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`,bob=`x.${btoa(JSON.stringify({iss:'issuer',sub:'bob'}))}.x`
+  vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new Error('offline')))
+  const props={accessToken:alice,tenant:'t',project:'p',requirement:{id:'r1',version:2,title:'需求'}}
+  const view=render(ManualDecomposition,{props});await fireEvent.update(screen.getByLabelText('候选任务'),'保密草稿');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));await screen.findByRole('alert');view.unmount()
+  const other=render(ManualDecomposition,{props:{...props,accessToken:bob}});expect(screen.queryByText('保密草稿')).not.toBeInTheDocument();other.unmount()
+  const otherProject=render(ManualDecomposition,{props:{...props,project:'other'}});expect(screen.queryByText('保密草稿')).not.toBeInTheDocument();otherProject.unmount()
+  render(ManualDecomposition,{props:{...props,requirement:{...props.requirement,version:3}}});expect(await screen.findByText('保密草稿')).toBeVisible();expect(screen.getByRole('button',{name:'重试核对结果'})).toBeDisabled();expect(screen.getByRole('alert')).toHaveTextContent('需求版本已变化')
+})
+
+it('ignores a late result after switching identity',async()=>{
+  const alice=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`,bob=`x.${btoa(JSON.stringify({iss:'issuer',sub:'bob'}))}.x`;let finish!:(value:unknown)=>void
+  vi.stubGlobal('fetch',vi.fn().mockImplementation(()=>new Promise(resolve=>{finish=resolve})))
+  const props={accessToken:alice,tenant:'t',project:'p',requirement:{id:'r1',version:2,title:'需求'}};const view=render(ManualDecomposition,{props})
+  await fireEvent.update(screen.getByLabelText('候选任务'),'甲的任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));await view.rerender({accessToken:bob});finish({ok:true,status:200,json:async()=>({success:true,result:[]})});await waitFor(()=>expect(screen.getByLabelText('候选任务')).toHaveValue(''));expect(screen.queryByText('甲的任务')).not.toBeInTheDocument();expect(view.emitted()['tasks-may-have-changed']).toBeFalsy()
+})
+
+it('warns when session storage is unavailable',async()=>{
+  const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`;vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw new Error('denied')});vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new Error('offline')))
+  render(ManualDecomposition,{props:{accessToken:token,tenant:'t',project:'p',requirement:{id:'r1',version:2,title:'需求'}}});await fireEvent.update(screen.getByLabelText('候选任务'),'任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));expect(await screen.findByText('当前会话无法保存重试信息，请在刷新前复制草稿并核对结果。')).toBeVisible();vi.restoreAllMocks()
+})
 
 it('previews manual candidates and retries an uncertain request with the same task identifiers', async () => {
   const fetchMock = vi.fn().mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(async (_url, options) => {
