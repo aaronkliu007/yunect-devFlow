@@ -17,6 +17,24 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void recentStatusChangesAreProjectScopedAndRecheckAccess() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard()); var user = new SubjectRef("issuer", "activity", true); var tenant = new TenantId("activity");
+        var project = new ProjectRef(tenant, "p"); var other = new ProjectRef(tenant, "other"); var context = new TrustedRequestContext(user, tenant, "r");
+        access.grant(user, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        access.grant(user, other, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access);
+        var task = service.create(context, new CreateWorkItemCommand(project, "当前项目任务", WorkItemType.TASK));
+        service.transition(context, project, task.id(), 1, WorkItemStatus.IN_PROGRESS);
+        var outsider = service.create(context, new CreateWorkItemCommand(other, "其他项目任务", WorkItemType.TASK));
+        service.transition(context, other, outsider.id(), 1, WorkItemStatus.IN_PROGRESS);
+        var result = service.recentStatusChanges(context, project, 10);
+        assertEquals(1, result.size()); assertEquals(task.id(), result.getFirst().itemId()); assertEquals("当前项目任务", result.getFirst().title());
+        assertEquals(WorkItemStatus.TODO, result.getFirst().from()); assertEquals(WorkItemStatus.IN_PROGRESS, result.getFirst().to());
+        assertThrows(IllegalArgumentException.class, () -> service.recentStatusChanges(context, project, 101));
+        access.revoke(user, project); assertThrows(ProjectAccessDeniedException.class, () -> service.recentStatusChanges(context, project, 10));
+    }
+
     @Test void initialPlanningReplayCannotOverwriteLaterChanges() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
         var access = new InMemoryProjectAccessService(new TenantBoundaryGuard()); var actor = new SubjectRef("issuer", "planner", true); var assignee = new SubjectRef("issuer", "developer", true);

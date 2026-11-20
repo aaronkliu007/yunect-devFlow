@@ -427,11 +427,16 @@ class SecureWorkflowTest {
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"id\":\"" + itemId + "\",\"title\":\"无需 AI 的工作项\"}")).andExpect(status().isOk());
                     String summary=path+"/summary/status";
+                    String activity=path+"/activity/status";
+                    mvc.perform(get(activity)).andExpect(status().isUnauthorized());
+                    mvc.perform(get(activity).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk());
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/activity/status").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(get(summary)).andExpect(status().isUnauthorized());
                     mvc.perform(get(summary).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].type").value("TASK")).andExpect(jsonPath("$.result[0].status").value("TODO")).andExpect(jsonPath("$.result[0].count").value(1));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/summary/status").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?",tenant.value(),"p",ISSUER,"bob","VIEW");
                     mvc.perform(get(summary).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(get(activity).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)",tenant.value(),"p",ISSUER,"bob","VIEW");
                     String codePath=path+"/"+itemId+"/code-references", codeId=UUID.randomUUID().toString();
                     String codeBody="{\"id\":\""+codeId+"\",\"repository\":\"https://git.example.com/team/repo\",\"revision\":\"0123456789012345678901234567890123456789\",\"commitUrl\":\"https://git.example.com/team/repo/commit/0123456789012345678901234567890123456789\"}";

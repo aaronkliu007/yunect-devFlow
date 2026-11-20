@@ -666,6 +666,15 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .overview-status-card:hover { border-color: #8cb3ff; }
 .overview-status-card:focus-visible { outline: 2px solid #246bfe; outline-offset: 2px; }
 .overview-error { display: flex; align-items: center; gap: 12px; }
+.product-shell .project-mode .overview-activity { margin-top: 32px; }
+.overview-activity .section-heading { align-items: center; }
+.overview-activity .section-heading h2 { margin: 0; font-size: 1rem; }
+.overview-activity-list { list-style: none; margin: 0; padding: 0; }
+.overview-activity-list li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 4px; border-bottom: 1px solid #edf0f4; }
+.overview-activity-list li > div { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; gap: 8px; }
+.overview-activity-title { text-align: left; overflow-wrap: anywhere; }
+.overview-activity-change, .overview-activity-list small { color: var(--ink-500); }
+.overview-activity-list small { flex: 0 1 35%; min-width: 0; overflow-wrap: anywhere; text-align: right; }
 @media (max-width: 800px) { .overview-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .personal-table.requirement-metrics-table thead th { width: 12.5%; }
 .personal-table.test-execution-metrics-table thead th { width: 16.666%; }

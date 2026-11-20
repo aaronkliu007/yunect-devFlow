@@ -480,6 +480,12 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         var selected = rows.subList(0, Math.min(limit, rows.size()));
         return new WorkItemCommentPage(selected, rows.size() > limit ? selected.getLast().id() : null);
     }
+    @Override public List<WorkItemStatusActivity> recentStatusChanges(TrustedRequestContext context, ProjectRef project, int limit) {
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid limit");
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return jdbc.query("SELECT h.item_id,w.title,w.item_type,h.version,h.old_status,h.new_status,h.actor_subject,h.occurred_at FROM work_item_history h JOIN work_items w ON w.tenant_id=h.tenant_id AND w.project_id=h.project_id AND w.id=h.item_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY h.occurred_at DESC,h.item_id DESC,h.version DESC LIMIT ?",
+            (rs,n) -> new WorkItemStatusActivity(new WorkItemId(UUID.fromString(rs.getString(1))), rs.getString(2), WorkItemType.valueOf(rs.getString(3)), rs.getLong(4), WorkItemStatus.valueOf(rs.getString(5)), WorkItemStatus.valueOf(rs.getString(6)), rs.getString(7), rs.getTimestamp(8, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), limit);
+    }
     @Override public List<WorkItemHistoryEntry> history(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         return jdbc.query("SELECT version,old_status,new_status,actor_issuer,actor_subject,occurred_at,reason FROM work_item_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",
