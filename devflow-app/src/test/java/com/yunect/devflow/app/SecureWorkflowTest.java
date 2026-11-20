@@ -888,6 +888,14 @@ class SecureWorkflowTest {
                     mvc.perform(get(importPath+"/"+batchId).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(post(importPath+"/"+batchId+"/confirm").header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(confirmBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.state").value("COMMITTED"));
                     mvc.perform(post(importPath+"/"+batchId+"/confirm").header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(confirmBody)).andExpect(status().isOk());
+                    mvc.perform(post(importPath+"/"+batchId+"/cancel").header("Authorization","Bearer "+signedToken())).andExpect(status().isConflict());
+                    var cancelResponse=mvc.perform(multipart(importPath).file(excelFile).header("Authorization","Bearer "+signedToken())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                    String cancelBatch=com.jayway.jsonpath.JsonPath.read(cancelResponse,"$.result.id");
+                    mvc.perform(post(importPath+"/"+cancelBatch+"/cancel").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(post(importPath+"/"+cancelBatch+"/cancel").header("Authorization","Bearer "+signedToken())).andExpect(status().isOk());
+                    mvc.perform(post(importPath+"/"+cancelBatch+"/cancel").header("Authorization","Bearer "+signedToken())).andExpect(status().isOk());
+                    mvc.perform(get(importPath+"/"+cancelBatch).header("Authorization","Bearer "+signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.state").value("CANCELLED")).andExpect(jsonPath("$.result.items.length()").value(0));
+                    mvc.perform(post(importPath+"/"+cancelBatch+"/confirm").header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(confirmBody)).andExpect(status().isConflict());
                     String hierarchyChildId=UUID.randomUUID().toString();
                     mvc.perform(post(requirements).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+hierarchyChildId+"\",\"title\":\"子需求\",\"description\":\"\"}")).andExpect(status().isOk());
                     String hierarchy=requirements+"/"+hierarchyChildId+"/parent", hierarchyBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRequirementRevision\":1,\"expectedLinkRevision\":0,\"parentId\":\""+requirementId+"\"}";
