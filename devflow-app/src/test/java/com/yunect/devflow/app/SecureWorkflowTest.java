@@ -381,7 +381,7 @@ class SecureWorkflowTest {
                         "spring.datasource.password=" + MYSQL.getPassword(), "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
                         "spring.profiles.active=local-oidc-test", "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER,
                         "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK, "devflow.authorization.mode=database",
-                        "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.personal-workbench.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true", "devflow.modules.design-artifact.enabled=true", "devflow.modules.attachments.enabled=true", "devflow.attachments.local-root="+attachmentRoot.toString())
+                        "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.personal-workbench.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true", "devflow.modules.design-artifact.enabled=true", "devflow.modules.code-reference.enabled=true", "devflow.modules.attachments.enabled=true", "devflow.attachments.local-root="+attachmentRoot.toString())
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "personal-portfolio", "test-management-api", "design-artifact-api").doesNotContain("ai-workflow");
@@ -424,6 +424,18 @@ class SecureWorkflowTest {
                     String itemId = UUID.randomUUID().toString();
                     mvc.perform(post(path).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"id\":\"" + itemId + "\",\"title\":\"无需 AI 的工作项\"}")).andExpect(status().isOk());
+                    String codePath=path+"/"+itemId+"/code-references", codeId=UUID.randomUUID().toString();
+                    String codeBody="{\"id\":\""+codeId+"\",\"repository\":\"https://git.example.com/team/repo\",\"revision\":\"0123456789012345678901234567890123456789\",\"commitUrl\":\"https://git.example.com/team/repo/commit/0123456789012345678901234567890123456789\"}";
+                    mvc.perform(get(codePath)).andExpect(status().isUnauthorized());
+                    mvc.perform(post(codePath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(codeBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(codePath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(codeBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(codeId));
+                    mvc.perform(post(codePath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(codeBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(codeId));
+                    mvc.perform(get(codePath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
+                    String revokeBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"reason\":\"关联错误\"}";
+                    mvc.perform(post(codePath+"/"+codeId+"/revoke").header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(revokeBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(codePath+"/"+codeId+"/revoke").header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(revokeBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.revokeReason").value("关联错误"));
+                    mvc.perform(post(codePath+"/"+codeId+"/revoke").header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(revokeBody)).andExpect(status().isOk());
+                    mvc.perform(get(codePath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].revokeReason").value("关联错误"));
                     String itemTarget=path+"/"+itemId+"/target-version",itemTargetBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedItemRevision\":1,\"expectedLinkRevision\":0,\"targetId\":\""+versionId+"\",\"targetRevision\":2}";
                     mvc.perform(put(itemTarget).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(itemTargetBody)).andExpect(status().isForbidden());
                     mvc.perform(put(itemTarget).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(itemTargetBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.targetId").value(versionId));

@@ -1231,3 +1231,13 @@ it('keeps the applied list visible while a type filter request is pending', asyn
   resolveFilter(respond({ items: [], nextCursor: null }))
   await waitFor(() => expect(screen.queryByRole('button', { name: '查看详情 原列表任务' })).not.toBeInTheDocument())
 })
+
+it('protects and recovers a code reference draft when access is revoked',async()=>{
+ const item={id:{value:'i1'},title:'接口任务',status:'TODO',version:1,type:'TASK'};const respond=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({version:1,details:{description:'项目机密',reproduction:'',expected:'',actual:''}})).mockResolvedValueOnce(respond({items:[],nextCursor:null})).mockResolvedValueOnce({ok:false,status:403}));
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},compact:true,active:true,codeReferenceEnabled:true}});
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 接口任务'}));await fireEvent.click(await screen.findByRole('button',{name:'关联代码提交'}));
+ await fireEvent.update(screen.getByLabelText('仓库地址'),'https://git.example.com/team/repo');await fireEvent.update(screen.getByLabelText('提交哈希'),'0123456789012345678901234567890123456789');await fireEvent.update(screen.getByLabelText('提交页面地址'),'https://git.example.com/team/repo/commit/0123456789012345678901234567890123456789');
+ expect(screen.getByRole('button',{name:'关闭详情'})).toBeDisabled();expect(screen.getByLabelText('工作说明')).toBeDisabled();await fireEvent.click(screen.getByRole('button',{name:'保存关联'}));
+ expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('git.example.com');expect(screen.queryByText('接口任务')).not.toBeInTheDocument();expect(screen.queryByDisplayValue('项目机密')).not.toBeInTheDocument();
+})

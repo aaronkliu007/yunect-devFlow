@@ -1,0 +1,20 @@
+CREATE TABLE code_references (
+ id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+ tenant_id VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL,
+ project_id VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL,
+ work_item_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ repository VARCHAR(2048) NOT NULL,
+ revision VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ commit_url VARCHAR(2048) NOT NULL,
+ active_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+ creator_issuer VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL,
+ creator_subject VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL,
+ created_at DATETIME(6) NOT NULL,
+ revoke_request CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+ revoke_issuer VARCHAR(255) COLLATE utf8mb4_0900_bin NULL,
+ revoke_subject VARCHAR(255) COLLATE utf8mb4_0900_bin NULL,
+ revoke_reason VARCHAR(1000) NULL,
+ revoked_at DATETIME(6) NULL,
+ UNIQUE KEY ux_code_active(active_key), UNIQUE KEY ux_code_revoke_request(revoke_request),
+ INDEX ix_code_scope(tenant_id(80),project_id(80),work_item_id,id)
+) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4;

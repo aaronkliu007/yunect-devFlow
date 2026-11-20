@@ -30,6 +30,8 @@
         <module>devflow-security-oidc</module>
         <module>devflow-ai-api</module>
         <module>devflow-ai-service</module>
+        <module>devflow-code-api</module>
+        <module>devflow-code-service</module>
         <module>devflow-test-api</module>
         <module>devflow-test-service</module>
         <module>devflow-design-api</module>

@@ -85,6 +85,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false)) { capabilities.add("design-artifact-api"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-design-reviews"); }
         if (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false)) capabilities.add("requirement-attachments");
         if (environment.getProperty("devflow.modules.personal-workbench.enabled", Boolean.class, false)) { capabilities.add("personal-workbench-settings"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) { capabilities.add("personal-recent-projects"); if(environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)){capabilities.add("personal-deferred-work");capabilities.add("personal-work-order");capabilities.add("personal-saved-views");} } }
+        if (environment.getProperty("devflow.modules.code-reference.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("code-reference-api");
         if (environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("time-entry-api");
         if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) { capabilities.add("test-management-api"); if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("test-execution-defect-links"); if (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false)) capabilities.add("test-execution-evidence"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) { capabilities.add("personal-test-assignments"); capabilities.add("personal-test-reviews"); } }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("personal-time-portfolio");
@@ -281,6 +282,7 @@ public class DevFlowCoreConfiguration {
                 || (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "work-item")))
                 || (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement")))
                 || (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && !plan.startupOrder().contains("project"))
+                || (environment.getProperty("devflow.modules.code-reference.enabled", Boolean.class, false) && (!environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) || !plan.startupOrder().containsAll(List.of("project", "work-item", "code-reference"))))
                 || (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "test-management")))
                 || (environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement", "design-artifact")))
                 || (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement", "attachments")))) {
@@ -293,6 +295,10 @@ public class DevFlowCoreConfiguration {
     ProjectContextFactory projectContextFactory(OidcContextFactory identities, JdbcProjectGuestEligibility guests) {
         return new ProjectContextFactory(identities, guests);
     }
+
+    @Bean
+    @ConditionalOnProperty(prefix="devflow.modules.code-reference",name="enabled",havingValue="true")
+    com.yunect.devflow.code.internal.CodeReferenceService codeReferences(DataSource dataSource,ProjectAccessPort access,WorkItemQueryService workItems){com.yunect.devflow.code.internal.CodeReferenceSchemaMigrator.migrate(dataSource);return new com.yunect.devflow.code.internal.CodeReferenceService(dataSource,access,(actor,project,id)->workItems.get(actor,project,new com.yunect.devflow.workitem.api.WorkItemId(id)));}
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.requirement", name = "enabled", havingValue = "true")
@@ -360,6 +366,7 @@ public class DevFlowCoreConfiguration {
                 module("work-item", requires("project")),
                 ModuleRole.BUSINESS,
                 enabled(environment, "work-item"));
+        var codeReference = selection(module("code-reference", requires("project"), requires("work-item")), ModuleRole.BUSINESS, environment.getProperty("devflow.modules.code-reference.enabled", Boolean.class, false));
         var personalWorkbench = selection(module("personal-workbench", requires("security"), requires("tenant")), ModuleRole.BUSINESS,
                 environment.getProperty("devflow.modules.personal-workbench.enabled", Boolean.class, false));
         var time = selection(module("time", requires("project"), requires("work-item")), ModuleRole.BUSINESS,
@@ -371,7 +378,7 @@ public class DevFlowCoreConfiguration {
         var testManagement = selection(module("test-management", requires("project")), ModuleRole.BUSINESS, environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false));
         var designArtifact = selection(module("design-artifact", requires("project"), requires("requirement")), ModuleRole.BUSINESS, environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false));
         var attachments = selection(module("attachments", requires("project"), requires("requirement")), ModuleRole.BUSINESS, environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false));
-        return List.of(moduleManagement, security, tenant, project, workItem, time, requirement, aiRuntime, testManagement, designArtifact, attachments, personalWorkbench);
+        return List.of(moduleManagement, security, tenant, project, workItem, time, requirement, aiRuntime, testManagement, designArtifact, attachments, personalWorkbench, codeReference);
     }
 
     private static boolean enabled(Environment environment, String moduleId) {
