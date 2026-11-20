@@ -16,4 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
   var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());PersonalSchemaMigrator.migrate(ds);var service=new WorkbenchPreferencesService(ds);var user=new SubjectRef("issuer","concurrent",true);var id=UUID.randomUUID();var latch=new java.util.concurrent.CountDownLatch(1);var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
   try{java.util.concurrent.Callable<com.yunect.devflow.personal.api.WorkbenchPreferences> action=()->{latch.await();return service.save(user,0,id,"developer",List.of("work-items"),Set.of());};var a=pool.submit(action);var b=pool.submit(action);latch.countDown();assertEquals(a.get(10,java.util.concurrent.TimeUnit.SECONDS),b.get(10,java.util.concurrent.TimeUnit.SECONDS));assertEquals(1,service.get(user).revision());}finally{pool.shutdownNow();}
  }
+ @Test void recentProjectsCanBeReorderedAndHidden(){
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());PersonalSchemaMigrator.migrate(ds);var service=new WorkbenchPreferencesService(ds);var user=new SubjectRef("issuer","recent-layout",true);var saved=service.save(user,0,UUID.randomUUID(),"default",List.of("work-items","recent-projects"),Set.of("recent-projects"));assertEquals(List.of("work-items","recent-projects"),saved.order());assertTrue(service.get(user).hidden().contains("recent-projects"));
+ }
 }

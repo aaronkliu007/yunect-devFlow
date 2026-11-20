@@ -83,7 +83,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) { capabilities.add("requirement-api"); capabilities.add("requirement-hierarchy"); capabilities.add("requirement-lifecycle"); capabilities.add("requirement-acceptance-criteria"); capabilities.add("requirement-acceptance-owner"); capabilities.add("requirement-excel-import"); }
         if (environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false)) { capabilities.add("design-artifact-api"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-design-reviews"); }
         if (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false)) capabilities.add("requirement-attachments");
-        if (environment.getProperty("devflow.modules.personal-workbench.enabled", Boolean.class, false)) capabilities.add("personal-workbench-settings");
+        if (environment.getProperty("devflow.modules.personal-workbench.enabled", Boolean.class, false)) { capabilities.add("personal-workbench-settings"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-recent-projects"); }
         if (environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("time-entry-api");
         if (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false)) { capabilities.add("test-management-api"); if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("test-execution-defect-links"); if (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false)) capabilities.add("test-execution-evidence"); if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) { capabilities.add("personal-test-assignments"); capabilities.add("personal-test-reviews"); } }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("personal-time-portfolio");
@@ -161,6 +161,10 @@ public class DevFlowCoreConfiguration {
     @Bean
     @ConditionalOnProperty(prefix="devflow.modules.personal-workbench",name="enabled",havingValue="true")
     com.yunect.devflow.personal.internal.WorkbenchPreferencesService workbenchPreferences(DataSource dataSource){com.yunect.devflow.personal.internal.PersonalSchemaMigrator.migrate(dataSource);return new com.yunect.devflow.personal.internal.WorkbenchPreferencesService(dataSource);}
+
+    @Bean
+    @ConditionalOnProperty(prefix="devflow.modules.personal-workbench",name="enabled",havingValue="true")
+    com.yunect.devflow.personal.internal.RecentProjectsService recentProjects(DataSource dataSource){com.yunect.devflow.personal.internal.PersonalSchemaMigrator.migrate(dataSource);return new com.yunect.devflow.personal.internal.RecentProjectsService(dataSource);}
 
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnProperty(prefix = "devflow.modules.time", name = "enabled", havingValue = "true")

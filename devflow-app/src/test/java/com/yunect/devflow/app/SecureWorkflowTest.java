@@ -400,6 +400,15 @@ class SecureWorkflowTest {
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "VIEW");
                     jdbc.update("INSERT INTO project_catalog VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))", tenant.value(), "p", "测试项目", ISSUER, "alice");
                     var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
+                    String recentPath="/api/v1/my/recent-projects",recentBody="{\"tenant\":\"work-only\",\"project\":\"p\"}";
+                    mvc.perform(post(recentPath).contentType(MediaType.APPLICATION_JSON).content(recentBody)).andExpect(status().isUnauthorized());
+                    mvc.perform(post(recentPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(recentBody)).andExpect(status().isOk());
+                    mvc.perform(get(recentPath).header("Authorization","Bearer "+signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].name").value("测试项目"));
+                    mvc.perform(get(recentPath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?",tenant.value(),"p",ISSUER,"alice","VIEW");
+                    mvc.perform(get(recentPath).header("Authorization","Bearer "+signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    mvc.perform(post(recentPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(recentBody)).andExpect(status().isForbidden());
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)",tenant.value(),"p",ISSUER,"alice","VIEW");
                     mvc.perform(get("/api/v1/my/tenants")).andExpect(status().isUnauthorized());
                     String versionPath="/api/v1/tenants/work-only/projects/p/versions",versionId=UUID.randomUUID().toString(),versionBody="{\"id\":\""+versionId+"\",\"name\":\"V1.0\",\"plannedDate\":\"2026-12-31\"}";
                     mvc.perform(post(versionPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(versionBody)).andExpect(status().isForbidden());

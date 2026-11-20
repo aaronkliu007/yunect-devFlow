@@ -8,7 +8,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import javax.sql.DataSource;
 import java.util.*;
 public final class WorkbenchPreferencesService implements WorkbenchPreferencesPort {
- public static final List<String> WIDGETS=List.of("work-items","requirement-acceptance","test-assignments","test-reviews","design-reviews");
+ public static final List<String> WIDGETS=List.of("work-items","recent-projects","requirement-acceptance","test-assignments","test-reviews","design-reviews");
  private static final Set<String> PRESETS=Set.of("default","project-manager","product","technical-manager","test-manager","developer","tester");
  private final JdbcTemplate jdbc;private final TransactionTemplate tx;
  public WorkbenchPreferencesService(DataSource ds){jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));}

@@ -6,6 +6,7 @@ import ProjectWorkspace from './ProjectWorkspace.vue'
 import RequirementWorkspace from './RequirementWorkspace.vue'
 import PersonalWork from './PersonalWork.vue'
 import PersonalPortfolio from './PersonalPortfolio.vue'
+import RecentProjects from './RecentProjects.vue'
 import PersonalTime from './PersonalTime.vue'
 import PersonalMetrics from './PersonalMetrics.vue'
 import TestManagement from './TestManagement.vue'
@@ -49,9 +50,10 @@ function setPersonalWidgetRef(id:string,value:unknown):void {
 
 const businessCanSwitchProject = (): boolean => (aiWorkspace.value?.canSwitchProject() ?? true) && (workItemWorkspace.value?.canSwitchProject() ?? true) && (requirementWorkspace.value?.canSwitchProject() ?? true) && (testManagement.value?.canSwitchProject() ?? true) && (personalDesignReviews.value?.canSwitchProject() ?? true) && (projectVersions.value?.canSwitchProject() ?? true)
 const canSwitchProject = ():boolean => businessCanSwitchProject() && (workbenchCustomizer.value?.canSwitchProject() ?? true)
-const defaultWidgets=['work-items','requirement-acceptance','test-assignments','test-reviews','design-reviews']
+const defaultWidgets=['work-items','recent-projects','requirement-acceptance','test-assignments','test-reviews','design-reviews']
 const workbenchLayout=ref<{revision:number;preset:string;order:string[];hidden:string[]}>({revision:0,preset:'default',order:[...defaultWidgets],hidden:[]})
 const availableWorkbenchWidgets=computed(()=>[
+ {id:'recent-projects',label:'最近访问项目',available:hasProjectApi.value && capabilities.value.has('personal-recent-projects')},
  {id:'work-items',label:'我的工作项',available:true},
  {id:'requirement-acceptance',label:'我的需求验收',available:hasRequirementApi.value && hasProjectApi.value && capabilities.value.has('personal-requirement-acceptance')},
  {id:'test-assignments',label:'我的测试任务',available:hasTests.value && capabilities.value.has('personal-test-assignments')},
@@ -82,6 +84,15 @@ watch(() => props.accessToken, (token, previous) => {
 })
 function follow(event: MouseEvent, next: Route): void { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(next) } }
 function selectProject(value: ProjectSelection): void { scopeError.value = ''; selectedProject.value = value; navigate('my-work') }
+const recentRefresh=ref(0),recentSaveWarning=ref(false)
+watch(()=>props.accessToken,()=>{recentSaveWarning.value=false})
+watch(selectedProject,async value=>{if(!value || !props.accessToken || !capabilities.value.has('personal-recent-projects'))return;const token=props.accessToken;try{await workflowRequest<boolean>(token,'/api/v1/my/recent-projects','POST',{tenant:value.tenant,project:value.project});if(token===props.accessToken && selectedProject.value===value){recentSaveWarning.value=false;recentRefresh.value++}}catch{if(token===props.accessToken && selectedProject.value===value)recentSaveWarning.value=true}})
+async function openRecentProject(project:ProjectSelection):Promise<void>{
+ if(portfolioOpening.value)return;if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再切换项目。';return}
+ const token=props.accessToken ?? '',previous=selectedProject.value,scope=`/api/v1/tenants/${encodeURIComponent(project.tenant)}/projects/${encodeURIComponent(project.project)}`;portfolioOpening.value=true;scopeError.value=''
+ try{const permissions=await workflowRequest<string[]>(token,`${scope}/my-permissions`);if(props.accessToken!==token || selectedProject.value!==previous)return;if(!permissions.includes('VIEW'))throw new WorkflowError(403);const summary=await workflowRequest<{name:string}>(token,`${scope}/summary`);if(props.accessToken!==token || selectedProject.value!==previous)return;if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再切换项目。';return}selectedProject.value={...project,name:summary.name,permissions};navigate(hasWorkItemApi.value?'work-items':hasRequirementApi.value?'requirements':'projects')}
+ catch(e){if(props.accessToken!==token)return;if(e instanceof WorkflowError && e.status===401)emit('session-expired');else{if(e instanceof WorkflowError && e.status===403)recentRefresh.value++;scopeError.value=e instanceof WorkflowError && e.status===403?'项目访问权限已变化，请刷新工作台。':'项目暂时无法打开，请稍后重试。'}}finally{portfolioOpening.value=false}
+}
 function clearRevokedProject(): void { selectedProject.value = null; scopeEpoch.value++; scopeError.value = '项目访问权限已变化，当前项目的页面内容及未保存草稿已清除，请重新选择有权访问的项目。'; navigate('my-work') }
 function versionAccessDenied(status:number,draft:string):void {scopeDraft.value=draft;selectedProject.value=null;scopeEpoch.value++;scopeError.value=status===401?'登录已失效。':'项目访问权限已变化。';navigate('my-work');if(status===401)emit('session-expired')}
 async function openAssigned(id: string): Promise<void> {
@@ -217,7 +228,8 @@ async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
         <WorkbenchCustomizer v-if="capabilities.has('personal-workbench-settings')" v-show="route === 'my-work'" ref="workbenchCustomizer" :access-token="accessToken ?? ''" :active="route === 'my-work'" :available="availableWorkbenchWidgets" :allow-save="businessCanSwitchProject" @change="workbenchLayout=$event" @edit-change="customizerEditing=$event" @session-expired="emit('session-expired')" />
         <div v-show="route === 'my-work'" :inert="customizerEditing || undefined" class="personal-widgets">
           <template v-for="widget in renderedWidgets" :key="widget">
-            <PersonalPortfolio v-if="widget === 'work-items' && hasPortfolio" :ref="el=>setPersonalWidgetRef('work-items',el)" hide-heading :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" :server-aggregation="capabilities.has('personal-portfolio-server')" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
+            <RecentProjects v-if="widget === 'recent-projects'" :access-token="accessToken ?? ''" :active="route === 'my-work'" :refresh="recentRefresh" :opening="portfolioOpening" :save-warning="recentSaveWarning" @open="openRecentProject" @session-expired="emit('session-expired')" />
+            <PersonalPortfolio v-else-if="widget === 'work-items' && hasPortfolio" :ref="el=>setPersonalWidgetRef('work-items',el)" hide-heading :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" :server-aggregation="capabilities.has('personal-portfolio-server')" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
             <PersonalWork v-else-if="widget === 'work-items'" hide-heading :enabled="hasWorkItemApi" :can-choose-project="hasProjectApi" :access-token="accessToken ?? ''" :selection="selectedProject" @choose-project="navigate('projects')" @open="openAssigned" @session-expired="emit('session-expired')" @scope-denied="clearRevokedProject" />
             <PersonalRequirementAcceptance v-else-if="widget === 'requirement-acceptance'" :ref="el=>setPersonalWidgetRef('requirement-acceptance',el)" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalAcceptance" @session-expired="emit('session-expired')" />
             <PersonalTestAssignments v-else-if="widget === 'test-assignments'" :ref="el=>setPersonalWidgetRef('test-assignments',el)" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openPersonalTest" @session-expired="emit('session-expired')" />
