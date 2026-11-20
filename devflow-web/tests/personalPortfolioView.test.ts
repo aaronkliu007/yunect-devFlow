@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, within, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
+it('shows the current iteration and distinguishes unavailable from unassigned',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'};const entry=(id:string,title:string,iterationId:string|null,iterationName:string|null,iterationAvailable:boolean)=>({project,item:{id:{value:id},title,status:'TODO',type:'TASK'},iterationId,iterationName,iterationAvailable});vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[entry('1','已有迭代','i1','最新迭代',true),entry('2','无迭代',null,null,true),entry('3','迭代未知','i2',null,false)],incomplete:false}})}));render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,iterationEnabled:true}});await screen.findByText('已有迭代');expect(within(screen.getByText('已有迭代').closest('tr')!).getByText('最新迭代')).toBeVisible();expect(within(screen.getByText('无迭代').closest('tr')!).getByText('未设置')).toBeVisible();expect(within(screen.getByText('迭代未知').closest('tr')!).getByText('暂不可用')).toBeVisible()
+})
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); sessionStorage.clear() })
 
@@ -71,7 +74,7 @@ it('uses server-side portfolio aggregation when the server advertises it', async
   vi.stubGlobal('fetch', fetchMock)
   render(PersonalPortfolio, { props: { accessToken: 'token', active: true, serverAggregation: true } })
   expect(await screen.findByText('服务端待办')).toBeVisible()
-  expect(screen.getByRole('cell', { name: '交付项目' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: /^交付项目/ })).toBeVisible()
   expect(screen.getByRole('cell', { name: '高' })).toBeVisible()
   expect(screen.getByRole('cell', { name: '2026-12-01' })).toBeVisible()
   expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -88,7 +91,7 @@ it('shows work across projects without requiring a current project', async () =>
   }))
   const view = render(PersonalPortfolio, { props: { accessToken: 'token', active: true } })
   expect(await screen.findByText('完成接口')).toBeVisible()
-  expect(screen.getByRole('cell', { name: '交付项目' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: /^交付项目/ })).toBeVisible()
   await fireEvent.click(screen.getByRole('button', { name: '处理 完成接口' }))
   expect(view.emitted('open')).toEqual([[expect.objectContaining({ id: { value: 'i' }, project: expect.objectContaining({ tenant: 't', project: 'p' }) })]])
 })

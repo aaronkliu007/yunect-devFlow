@@ -29,13 +29,14 @@ public final class PersonalPortfolioController {
     private final WorkItemQueryService workItems;
     private final Optional<DeferredWorkPort> deferred;
     private final Optional<PersonalWorkOrderPort> orders;
+    private final ProjectIterationService iterations;
     public PersonalPortfolioController(OidcContextFactory identities, ProjectContextFactory contexts, TenantMembershipDirectoryPort memberships,
-            ProjectDirectoryPort projects, ProjectInvitationPort invitations, WorkItemQueryService workItems, Optional<DeferredWorkPort> deferred, Optional<PersonalWorkOrderPort> orders) {
+            ProjectDirectoryPort projects, ProjectInvitationPort invitations, WorkItemQueryService workItems, Optional<DeferredWorkPort> deferred, Optional<PersonalWorkOrderPort> orders, ProjectIterationService iterations) {
         this.identities = identities; this.contexts = contexts; this.memberships = memberships;
-        this.projects = projects; this.invitations = invitations; this.workItems = workItems; this.deferred=deferred;this.orders=orders;
+        this.projects = projects; this.invitations = invitations; this.workItems = workItems; this.deferred=deferred;this.orders=orders;this.iterations=iterations;
     }
-    public record Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank, String blockReason) {
-        public Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank) { this(project,item,priority,dueDate,deferred,manualRank,null); }
+    public record Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank, String blockReason, UUID iterationId, String iterationName, boolean iterationAvailable) {
+        public Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank){this(project,item,priority,dueDate,deferred,manualRank,null,null,null,false);}
     }
     public record Result(List<Entry> items, boolean incomplete, boolean deferredIncomplete, Long orderRevision, boolean orderIncomplete) { public Result { items = List.copyOf(items); } }
     @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth) { return ApiResponse.success(collect(auth)); }
@@ -59,18 +60,20 @@ public final class PersonalPortfolioController {
                     if (Objects.equals(cursor, page.nextCursor()) || pageNo == MAX_PAGES - 1) { incomplete = true; break; }
                     cursor = page.nextCursor();
                 }
+                var iterationIds=projectRows.stream().map(PersonalWorkPage.Entry::iterationId).filter(Objects::nonNull).distinct().toList();var iterationValues=new HashMap<UUID,ProjectIteration>();
+                try{for(int start=0;start<iterationIds.size();start+=100)iterationValues.putAll(iterations.batch(context,project,iterationIds.subList(start,Math.min(start+100,iterationIds.size()))));}catch(RuntimeException failure){iterationValues.clear();LOG.warn("Personal iteration lookup unavailable: {}",failure.getClass().getSimpleName());}
                 projects.get(contexts.forProject(auth, project), project);
                 Set<UUID> marked = new HashSet<>(); boolean marksAvailable=deferred.isPresent();
                 if(marksAvailable){try{for(int start=0;start<projectRows.size();start+=100){var ids=projectRows.subList(start,Math.min(start+100,projectRows.size())).stream().map(item->item.item().id().value()).toList();marked.addAll(deferred.orElseThrow().find(actor,project.tenantId().value(),project.localId(),ids));}}catch(RuntimeException failure){marksAvailable=false;deferredIncomplete=true;LOG.warn("Personal work marks unavailable: {}",failure.getClass().getSimpleName());}}
                 for (var item : projectRows) {
                     if (result.size() >= MAX_ITEMS) { incomplete = true; break; }
-                    result.add(new Entry(summary, item.item(), item.priority(), item.dueDate(), marksAvailable?marked.contains(item.item().id().value()):null,null,item.blockReason()));
+                    var currentIteration=iterationValues.get(item.iterationId());result.add(new Entry(summary, item.item(), item.priority(), item.dueDate(), marksAvailable?marked.contains(item.item().id().value()):null,null,item.blockReason(),item.iterationId(),currentIteration==null?null:currentIteration.name(),item.iterationId()==null || currentIteration!=null));
                 }
                 if (result.size() >= MAX_ITEMS) { incomplete = true; break; }
             } catch (RuntimeException failure) { LOG.warn("Personal portfolio project read failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
         }
         Long orderRevision=null;boolean orderIncomplete=false;
-        if(orders.isPresent()){try{var order=orders.orElseThrow().get(actor);orderRevision=order.revision();var visible=new HashSet<PersonalWorkOrderPort.WorkKey>();for(var row:result)visible.add(new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value()));var ranks=new HashMap<PersonalWorkOrderPort.WorkKey,Integer>();for(var key:order.items())if(visible.contains(key))ranks.put(key,ranks.size());for(int i=0;i<result.size();i++){var row=result.get(i);var key=new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value());result.set(i,new Entry(row.project(),row.item(),row.priority(),row.dueDate(),row.deferred(),ranks.get(key),row.blockReason()));}}catch(RuntimeException failure){orderIncomplete=true;LOG.warn("Personal work order unavailable: {}",failure.getClass().getSimpleName());}}
+        if(orders.isPresent()){try{var order=orders.orElseThrow().get(actor);orderRevision=order.revision();var visible=new HashSet<PersonalWorkOrderPort.WorkKey>();for(var row:result)visible.add(new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value()));var ranks=new HashMap<PersonalWorkOrderPort.WorkKey,Integer>();for(var key:order.items())if(visible.contains(key))ranks.put(key,ranks.size());for(int i=0;i<result.size();i++){var row=result.get(i);var key=new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value());result.set(i,new Entry(row.project(),row.item(),row.priority(),row.dueDate(),row.deferred(),ranks.get(key),row.blockReason(),row.iterationId(),row.iterationName(),row.iterationAvailable()));}}catch(RuntimeException failure){orderIncomplete=true;LOG.warn("Personal work order unavailable: {}",failure.getClass().getSimpleName());}}
         return new Result(result, incomplete, deferredIncomplete,orderRevision,orderIncomplete);
     }
 }

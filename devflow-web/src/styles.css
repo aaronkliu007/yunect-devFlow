@@ -481,11 +481,12 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .requirement-import .personal-table th:last-child { width: 65%; }
 .requirement-import .review-actions { margin-top: .75rem; flex-wrap: wrap; }
 .portfolio-table { min-width: 780px; }
-.portfolio-table th:first-child { width: 36%; }
-.portfolio-table th:nth-child(2) { width: 22%; }
-.portfolio-table th:nth-child(3), .portfolio-table th:nth-child(4) { width: 10%; }
-.portfolio-table th:nth-child(5) { width: 13%; }
-.portfolio-table th:last-child { width: 9%; }
+.portfolio-table th:first-child { width: 31%; }
+.portfolio-table th:nth-child(2) { width: 21%; }
+.portfolio-table th:nth-child(3) { width: 11%; }
+.portfolio-table th:nth-child(4) { width: 8%; }
+.portfolio-table th:nth-child(5) { width: 14%; }
+.portfolio-table th:last-child { width: 15%; }
 .portfolio-table.has-deferred { min-width: 900px; }
 .portfolio-table.has-deferred th:first-child { width: 30%; }
 .portfolio-table.has-deferred th:nth-child(2) { width: 20%; }
@@ -706,3 +707,6 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 
 .iteration-summary { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 0; color: var(--text-secondary, #68778d); }
 .iteration-summary strong { color: var(--text-primary, #24334d); }
+
+.personal-iteration { display: block; color: #71809a; font-size: 12px; overflow-wrap: anywhere; margin-top: 3px; }
+.portfolio-table td:nth-child(5), .portfolio-table .personal-status, .portfolio-table .personal-time-actions .button { white-space: nowrap; }

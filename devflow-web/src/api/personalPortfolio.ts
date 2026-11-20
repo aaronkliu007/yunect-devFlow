@@ -1,7 +1,7 @@
 import { WorkflowError, workflowRequest } from './workflow'
 import type { ProjectSelection } from '../types'
 
-export type PortfolioItem = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'; type?: 'TASK' | 'DEFECT'; priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'; dueDate?: string | null; deferred?: boolean | null; manualRank?:number|null; blockReason?:string|null; project: ProjectSelection }
+export type PortfolioItem = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'; type?: 'TASK' | 'DEFECT'; priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'; dueDate?: string | null; deferred?: boolean | null; manualRank?:number|null; blockReason?:string|null; iterationId?:string|null; iterationName?:string|null; iterationAvailable?:boolean; project: ProjectSelection }
 type Page<T, C> = { items: T[]; nextCursor: C | null }
 type TenantChoices = { items: { id: { value: string } }[]; incomplete: boolean }
 type ProjectSummary = { project: { localId: string }; name: string }
@@ -15,9 +15,9 @@ const maxProjects = 200
 export async function loadPersonalPortfolio(token: string, current: () => boolean, serverAggregation = false): Promise<{ items: PortfolioItem[]; incomplete: boolean; deferredIncomplete?:boolean; orderRevision?:number|null; orderIncomplete?:boolean }> {
   if (serverAggregation) {
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
-    const result = await workflowRequest<{ items: { project: { project: { tenantId: { value: string }; localId: string }; name: string }; item: WorkItem; priority?: PortfolioItem['priority']; dueDate?: string | null; deferred?:boolean|null;manualRank?:number|null; blockReason?:string|null }[]; incomplete: boolean; deferredIncomplete?:boolean;orderRevision?:number|null;orderIncomplete?:boolean }>(token, '/api/v1/my/work-items')
+    const result = await workflowRequest<{ items: { project: { project: { tenantId: { value: string }; localId: string }; name: string }; item: WorkItem; priority?: PortfolioItem['priority']; dueDate?: string | null; deferred?:boolean|null;manualRank?:number|null; blockReason?:string|null;iterationId?:string|null;iterationName?:string|null;iterationAvailable?:boolean }[]; incomplete: boolean; deferredIncomplete?:boolean;orderRevision?:number|null;orderIncomplete?:boolean }>(token, '/api/v1/my/work-items')
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
-    return { items: result.items.map(entry => ({ ...entry.item, priority: entry.priority, dueDate: entry.dueDate, deferred:entry.deferred,manualRank:entry.manualRank,blockReason:entry.blockReason, project: { tenant: entry.project.project.tenantId.value, project: entry.project.project.localId, name: entry.project.name } })), incomplete: result.incomplete, deferredIncomplete:result.deferredIncomplete,orderRevision:result.orderRevision,orderIncomplete:result.orderIncomplete }
+    return { items: result.items.map(entry => ({ ...entry.item, priority: entry.priority, dueDate: entry.dueDate, deferred:entry.deferred,manualRank:entry.manualRank,blockReason:entry.blockReason,iterationId:entry.iterationId,iterationName:entry.iterationName,iterationAvailable:entry.iterationAvailable, project: { tenant: entry.project.project.tenantId.value, project: entry.project.project.localId, name: entry.project.name } })), incomplete: result.incomplete, deferredIncomplete:result.deferredIncomplete,orderRevision:result.orderRevision,orderIncomplete:result.orderIncomplete }
   }
   let incomplete = false
   let fatal: unknown = null
