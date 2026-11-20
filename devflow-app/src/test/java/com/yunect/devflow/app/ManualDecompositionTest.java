@@ -13,6 +13,14 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class ManualDecompositionTest {
+    @Test void retryDoesNotReattachAnIntentionallyUnlinkedTask() {
+        var commands=mock(IdempotentWorkItemCommandService.class);var links=mock(WorkItemRequirementLinkService.class);var requirements=mock(RequirementReadPort.class);
+        var project=new ProjectRef(new TenantId("tenant"),"project");var actor=new TrustedRequestContext(new SubjectRef("issuer","user",true),project.tenantId(),"request");var requirement=UUID.randomUUID();var id=new WorkItemId(UUID.randomUUID());
+        when(requirements.getCurrent(actor,project,requirement)).thenReturn(new RequirementVersion(requirement,project,1,"需求",""));when(commands.create(eq(actor),eq(id),any())).thenReturn(new WorkItemView(id,project,"任务",WorkItemStatus.TODO,3));
+        when(links.requirementLinkHistory(actor,project,id)).thenReturn(List.of(new WorkItemRequirementLinkEvent(2,null,null,requirement,1L,"issuer","user",java.time.Instant.now()),new WorkItemRequirementLinkEvent(3,requirement,1L,null,null,"issuer","user",java.time.Instant.now())));
+        var result=new ManualDecomposition(requirements,commands,links).create(actor,project,requirement,1,List.of(new ManualDecomposition.Candidate(id.value(),"任务")));
+        assertEquals(ManualDecomposition.Outcome.LINK_CONFLICT,result.getFirst().outcome());verify(links,never()).linkRequirement(any(),any(),any(),anyLong(),any(),anyLong());
+    }
     @Test void plannedCandidateUsesTheInitialCreationPortAndKeepsTheSamePlanOnRetry() {
         var commands=mock(IdempotentWorkItemCommandService.class); var initial=mock(InitialWorkItemCreationService.class); var links=mock(WorkItemRequirementLinkService.class); var requirements=mock(RequirementReadPort.class);
         var actor=new TrustedRequestContext(new SubjectRef("issuer","planner",true),new TenantId("t"),"r"); var project=new ProjectRef(new TenantId("t"),"p"); var requirement=UUID.randomUUID(); var id=new WorkItemId(UUID.randomUUID());

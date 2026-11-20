@@ -66,6 +66,11 @@ final class ManualDecomposition {
                         continue;
                     }
                 } else {
+                    // A prior explicit unlink is a later user decision, not an incomplete first link.
+                    if (!Objects.requireNonNull(links.requirementLinkHistory(actor, project, id)).isEmpty()) {
+                        results.add(new ItemResult(candidate.id(), Outcome.LINK_CONFLICT));
+                        continue;
+                    }
                     links.linkRequirement(actor, project, id, item.version(), requirement, version);
                 }
             } catch (ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied) { throw denied; }
