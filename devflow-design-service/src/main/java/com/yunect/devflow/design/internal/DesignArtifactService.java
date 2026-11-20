@@ -11,7 +11,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-public final class DesignArtifactService implements DesignReviewQueryPort {
+public final class DesignArtifactService implements DesignReviewQueryPort, DesignArtifactSearchPort {
  @FunctionalInterface public interface RequirementValidator {void validate(TrustedRequestContext actor,ProjectRef project,UUID id,long version);}
  private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;private final RequirementValidator requirements;private final ProjectSubjectEligibilityPort eligibility;
  public DesignArtifactService(DataSource ds,ProjectAccessPort access,RequirementValidator requirements){this(ds,access,requirements,(s,p)->false);}
@@ -40,6 +40,11 @@ public final class DesignArtifactService implements DesignReviewQueryPort {
   authorize(actor,project,false);if(requirement==null || limit<1 || limit>100)throw new IllegalArgumentException("invalid query");
   var rows=jdbc.query("SELECT h.id,v.version,v.requirement_version,v.title,v.url,v.notes,v.actor_issuer,v.actor_subject,v.created_at FROM design_artifact_heads h JOIN design_artifact_versions v ON v.artifact_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND h.requirement_id=? AND (? IS NULL OR h.id>?) ORDER BY h.id LIMIT ?",(rs,n)->new DesignArtifactVersion(UUID.fromString(rs.getString(1)),rs.getLong(2),requirement,rs.getLong(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getTimestamp(9).toLocalDateTime()),project.tenantId().value(),project.localId(),requirement.toString(),after==null?null:after.toString(),after==null?null:after.toString(),limit+1);
   boolean more=rows.size()>limit;var selected=more?rows.subList(0,limit):rows;return new DesignArtifactPage(selected,more?selected.getLast().id():null);
+ }
+ @Override public DesignArtifactSearchPort.Page searchArtifacts(TrustedRequestContext actor,ProjectRef project,UUID after,int limit,String keyword){
+  authorize(actor,project,false);if(limit<1 || limit>100 || keyword==null || keyword.isBlank() || keyword.strip().length()>120)throw new IllegalArgumentException("invalid search");var query=keyword.strip();
+  var rows=jdbc.query("SELECT h.id,h.current_version,h.requirement_id,v.requirement_version,v.title FROM design_artifact_heads h JOIN design_artifact_versions v ON v.artifact_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR h.id>?) AND INSTR(v.title,?)>0 ORDER BY h.id LIMIT ?",(rs,n)->new DesignArtifactSearchPort.Hit(UUID.fromString(rs.getString(1)),rs.getLong(2),UUID.fromString(rs.getString(3)),rs.getLong(4),rs.getString(5)),project.tenantId().value(),project.localId(),after==null?null:after.toString(),after==null?null:after.toString(),query,limit+1);
+  boolean more=rows.size()>limit;var selected=more?rows.subList(0,limit):rows;return new DesignArtifactSearchPort.Page(selected,more?selected.getLast().id():null);
  }
  public DesignArtifactHistoryPage history(TrustedRequestContext actor,ProjectRef project,UUID id,Long before,int limit){
   authorize(actor,project,false);if(id==null || (before!=null && before<1) || limit<1 || limit>100)throw new IllegalArgumentException("invalid query");

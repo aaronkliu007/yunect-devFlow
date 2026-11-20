@@ -7,6 +7,7 @@ import RequirementWorkspace from './RequirementWorkspace.vue'
 import PersonalWork from './PersonalWork.vue'
 import PersonalPortfolio from './PersonalPortfolio.vue'
 import PersonalSearch, { type SearchOpen } from './PersonalSearch.vue'
+import DesignArtifactPreview from './DesignArtifactPreview.vue'
 import RecentProjects from './RecentProjects.vue'
 import PersonalTime from './PersonalTime.vue'
 import PersonalMetrics from './PersonalMetrics.vue'
@@ -33,6 +34,7 @@ const workItemWorkspace = ref<InstanceType<typeof WorkItemWorkspace> | null>(nul
 const requirementWorkspace = ref<InstanceType<typeof RequirementWorkspace> | null>(null)
 const personalPortfolio = ref<InstanceType<typeof PersonalPortfolio> | null>(null)
 const personalSearch = ref<InstanceType<typeof PersonalSearch> | null>(null)
+const designPreview=ref<SearchOpen|null>(null)
 const personalTime = ref<InstanceType<typeof PersonalTime> | null>(null)
 const personalTests = ref<InstanceType<typeof PersonalTestAssignments> | null>(null)
 const personalReviews = ref<InstanceType<typeof PersonalTestReviews> | null>(null)
@@ -76,12 +78,14 @@ const routes: Route[] = ['my-work','my-time','my-metrics','projects','requiremen
 function routeFromHash(): Route { const value = window.location.hash.replace(/^#\//,'') as Route; return routes.includes(value) ? value : 'my-work' }
 const route = ref<Route>(routeFromHash())
 const isProjectRoute = computed(() => ['requirements', 'work-items', 'test-cases', 'versions', 'ai'].includes(route.value))
+watch(route,value=>{if(value!=='my-work')designPreview.value=null})
 function onHashChange(): void { route.value = routeFromHash() }
 onMounted(() => window.addEventListener('hashchange', onHashChange))
 onBeforeUnmount(() => window.removeEventListener('hashchange', onHashChange))
 function navigate(next: Route): void { route.value = next; if (window.location.hash !== `#/${next}`) window.location.hash = `/${next}` }
 function openTimeFromMetrics(range:{from:string;to:string}|null):void{if(range)personalTime.value?.setRange(range.from,range.to);navigate('my-time')}
 watch(() => props.accessToken, (token, previous) => {
+  designPreview.value=null
   if (token && token !== previous) { selectedProject.value = null; scopeEpoch.value++; scopeError.value = ''; scopeDraft.value=''; navigate('my-work') }
 })
 function follow(event: MouseEvent, next: Route): void { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(next) } }
@@ -153,12 +157,15 @@ async function openPortfolioItem(item: Pick<PortfolioItem, 'id' | 'project'> & {
   } finally { portfolioOpening.value = false }
 }
 async function openSearchResult(item:SearchOpen):Promise<void>{
+ if(item.type==='DESIGN_ARTIFACT'){designPreview.value=item;return}
  if(item.type==='TASK' || item.type==='DEFECT'){await openPortfolioItem({id:{value:item.id},project:item.project});return}
  if(portfolioOpening.value)return
  if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再切换项目。';return}
  const token=props.accessToken ?? '',previous=selectedProject.value,scope=`/api/v1/tenants/${encodeURIComponent(item.project.tenant)}/projects/${encodeURIComponent(item.project.project)}`;portfolioOpening.value=true;scopeError.value=''
  try{const permissions=await workflowRequest<string[]>(token,`${scope}/my-permissions`);if(props.accessToken!==token || selectedProject.value!==previous)return;if(!permissions.includes('VIEW'))throw new WorkflowError(403);const summary=await workflowRequest<{name:string}>(token,`${scope}/summary`);if(props.accessToken!==token || selectedProject.value!==previous)return;if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再切换项目。';return}selectedProject.value={...item.project,name:summary.name,permissions};await nextTick();const project=selectedProject.value;const opened=item.type==='TEST_CASE' ? await testManagement.value?.openCase(item.id,item.version) : await requirementWorkspace.value?.openReferenced({id:item.id,version:item.version,title:item.title});if(props.accessToken!==token || selectedProject.value!==project)return;if(opened)navigate(item.type==='TEST_CASE'?'test-cases':'requirements');else{if(item.type==='TEST_CASE' && testManagement.value?.wasCaseOpenDenied()){personalSearch.value?.invalidateProject(item.project.tenant,item.project.project);selectedProject.value=null;scopeEpoch.value++}scopeError.value='内容未能打开，请刷新搜索结果后重试。'}}catch(e){if(props.accessToken!==token)return;if(e instanceof WorkflowError && e.status===401)emit('session-expired');else{if(e instanceof WorkflowError && e.status===403)personalSearch.value?.invalidateProject(item.project.tenant,item.project.project);scopeError.value=e instanceof WorkflowError && e.status===403?'项目权限已变化，请重新搜索。':'需求暂时无法打开，请稍后重试。'}}finally{portfolioOpening.value=false}
 }
+function previewAccessDenied(status:number):void{const item=designPreview.value;designPreview.value=null;if(status===403 && item){personalSearch.value?.invalidateProject(item.project.tenant,item.project.project);scopeError.value='项目权限已变化，请重新搜索。'}}
+function previewRequirement(item:{id:string;version:number;title:string;project:SearchOpen['project']}):void{designPreview.value=null;void openSearchResult({...item,type:'REQUIREMENT',status:null})}
 async function openPersonalAcceptance(entry:{project:Pick<ProjectSelection,'tenant'|'project'|'name'>;requirement:{id:string;version:number;title:string}}):Promise<void>{
  if(portfolioOpening.value)return
  if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再切换项目。';return}
@@ -234,6 +241,7 @@ async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
         <p v-if="scopeError" class="workspace-alert" role="alert">{{ scopeError }}</p>
         <div v-if="scopeDraft" class="workspace-form"><label>未保存的版本内容<textarea :value="scopeDraft" aria-label="未保存的版本草稿" readonly rows="4" /></label><button class="button button-secondary" @click="scopeDraft=''">清除草稿</button></div>
         <div v-show="route === 'my-work'" class="personal-heading"><h1>工作台</h1><button v-if="!hasPortfolio && selectedProject && renderedWidgets.includes('work-items')" class="button button-secondary" @click="navigate('projects')">切换项目</button></div>
+        <DesignArtifactPreview v-if="designPreview" :access-token="accessToken ?? ''" :entry="designPreview" @close="designPreview=null" @requirement="previewRequirement" @access-denied="previewAccessDenied" @session-expired="emit('session-expired')" />
         <PersonalSearch ref="personalSearch" v-if="capabilities.has('personal-search')" v-show="route === 'my-work'" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openSearchResult" @session-expired="emit('session-expired')" />
         <WorkbenchCustomizer v-if="capabilities.has('personal-workbench-settings')" v-show="route === 'my-work'" ref="workbenchCustomizer" :access-token="accessToken ?? ''" :active="route === 'my-work'" :available="availableWorkbenchWidgets" :allow-save="businessCanSwitchProject" @change="workbenchLayout=$event" @edit-change="customizerEditing=$event" @session-expired="emit('session-expired')" />
         <div v-show="route === 'my-work'" :inert="customizerEditing || undefined" class="personal-widgets">
