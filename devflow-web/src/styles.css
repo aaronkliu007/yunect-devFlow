@@ -659,3 +659,4 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .project-metric-link:hover { color: #1556d5; text-decoration: underline; }
 .project-metric-link:focus-visible { outline: 2px solid #246bfe; outline-offset: 2px; }
 .personal-table.requirement-metrics-table thead th { width: 12.5%; }
+.personal-table.test-execution-metrics-table thead th { width: 16.666%; }

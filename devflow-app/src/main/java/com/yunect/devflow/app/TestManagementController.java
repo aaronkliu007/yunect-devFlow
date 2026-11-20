@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import com.yunect.devflow.test.api.*;
 import com.yunect.devflow.test.internal.TestManagementService;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -24,6 +25,7 @@ public final class TestManagementController {
     public record ExecutionInput(UUID id, long caseVersion, String result, String notes) {}
     private ProjectRef project(String tenant, String id) { return new ProjectRef(new TenantId(tenant), id); }
     @GetMapping public ApiResponse<List<TestCaseVersion>> list(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) { var p=project(tenantId,projectId); return ApiResponse.success(tests.list(contexts.forProject(auth,p),p)); }
+    @GetMapping("/executions/summary") public ApiResponse<Map<String,Long>> executionSummary(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId) { var p=project(tenantId,projectId); return ApiResponse.success(tests.executionCounts(contexts.forProject(auth,p),p)); }
     @GetMapping("/page") public ApiResponse<TestCasePage> page(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @RequestParam(required=false) UUID after, @RequestParam(defaultValue="100") int limit) { var p=project(tenantId,projectId); return ApiResponse.success(tests.page(contexts.forProject(auth,p),p,after,limit)); }
     @PostMapping public ApiResponse<TestCaseVersion> create(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @RequestBody CaseInput input) { var p=project(tenantId,projectId); if (input.id()==null) throw new IllegalArgumentException("id required"); return ApiResponse.success(tests.create(contexts.forProject(auth,p),p,input.id(),input.title(),input.steps(),input.expected(),input.requirementId(),input.requirementVersion())); }
     @PutMapping("/{id}") public ApiResponse<TestCaseVersion> revise(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id, @RequestBody CaseRevision input) { var p=project(tenantId,projectId); return ApiResponse.success(tests.revise(contexts.forProject(auth,p),p,id,input.expectedVersion(),input.title(),input.steps(),input.expected(),input.requirementId(),input.requirementVersion())); }

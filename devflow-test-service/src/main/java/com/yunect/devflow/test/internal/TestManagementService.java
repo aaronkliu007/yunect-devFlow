@@ -74,6 +74,10 @@ public final class TestManagementService implements TestAssignmentQueryPort, Tes
         var rows=jdbc.query("SELECT h.id,h.current_version,v.title FROM test_case_heads h JOIN test_case_versions v ON v.case_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR h.id>?) AND INSTR(v.title,?)>0 ORDER BY h.id LIMIT ?",(rs,n)->new TestCaseSearchPort.Hit(UUID.fromString(rs.getString(1)),rs.getLong(2),rs.getString(3)),project.tenantId().value(),project.localId(),after==null?null:after.toString(),after==null?null:after.toString(),query,limit+1);
         boolean more=rows.size()>limit;var items=more?rows.subList(0,limit):rows;return new TestCaseSearchPort.Page(items,more?items.getLast().id():null);
     }
+    public Map<String,Long> executionCounts(TrustedRequestContext actor, ProjectRef project) {
+        authorize(actor,project,ProjectAction.VIEW); var counts=new LinkedHashMap<String,Long>();
+        jdbc.query("SELECT CASE WHEN e.result IN ('PASS','FAIL','BLOCKED','SKIPPED') THEN e.result ELSE 'UNKNOWN' END AS bucket,COUNT(*) FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? GROUP BY bucket",rs->{counts.put(rs.getString(1),rs.getLong(2));},project.tenantId().value(),project.localId()); return Collections.unmodifiableMap(counts);
+    }
     public TestExecution execute(TrustedRequestContext actor, ProjectRef project, UUID id, UUID executionId, long version, String result, String notes) {
         authorize(actor, project, ProjectAction.EXECUTE_TESTS); Objects.requireNonNull(executionId);
         if (version < 1 || result == null || !Set.of("PASS", "FAIL", "BLOCKED", "SKIPPED").contains(result) || notes == null || notes.getBytes(StandardCharsets.UTF_8).length > 65536 || (!result.equals("PASS") && notes.isBlank())) throw new IllegalArgumentException("invalid test execution");
