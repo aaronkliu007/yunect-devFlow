@@ -51,6 +51,7 @@ watch([items,()=>props.lifecycleEnabled,()=>props.accessToken],()=>{void loadLif
 
 watch(items,()=>{treeNeedsRefresh.value=true})
 const iterationFilter=ref('');const appliedIteration=ref('');const iterationChoices=ref<{id:string;name:string}[]|null>(null);const iterationCursor=ref<string|null>(null);const iterationLoading=ref(false);let iterationScope=0
+const iterationChanged=ref(false)
 const keyword = ref(''); const appliedKeyword = ref(''); const statusFilter=ref('ALL');const appliedStatus=ref('ALL')
 const historyId = ref<string | null>(null); const historyBefore = ref<number | null>(null)
 const historicalCriteria=ref<{version:number;criteria:string}|null>(null)
@@ -104,7 +105,7 @@ function showSummary(status:string):boolean {
 let referenceOpenDenied = false
 defineExpose({ openReferenced: (item: {id:string;version:number;title:string}) => showDetail({...item,description:''}, document.activeElement as HTMLElement), wasReferenceOpenDenied: () => referenceOpenDenied, canSwitchProject, showSummary })
 function clearHistory(): void { conclusionRecords.value = null; conclusionHistoryId.value = null; conclusionBefore.value = null; versions.value = null; historyId.value = null; historyBefore.value = null; historicalCriteria.value=null; latest.value = null; linkedItems.value = null; linkedCursor.value = null }
-watch([tenant, project], () => { items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; iterationFilter.value='';appliedIteration.value='';iterationChoices.value=null;iterationCursor.value=null;iterationLoading.value=false;iterationScope++; statusFilter.value='ALL';appliedStatus.value='ALL'; clearHistory(); detail.value = null; detailOpener = null })
+watch([tenant, project], () => { items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; iterationFilter.value='';appliedIteration.value='';iterationChanged.value=false;iterationChoices.value=null;iterationCursor.value=null;iterationLoading.value=false;iterationScope++; statusFilter.value='ALL';appliedStatus.value='ALL'; clearHistory(); detail.value = null; detailOpener = null })
 watch([title, description, conclusion, conclusionSource], () => { previewing.value = false })
 watch(() => props.selection, value => {
   if (!value) return
@@ -112,7 +113,7 @@ watch(() => props.selection, value => {
   tenant.value = value.tenant; project.value = value.project; notice.value = ''
 }, { immediate: true })
 function failed(cause: unknown): void {
-  if(cause instanceof WorkflowError && [401,403].includes(cause.status)){iterationScope++;iterationChoices.value=null;iterationCursor.value=null;iterationFilter.value='';iterationLoading.value=false}
+  if(cause instanceof WorkflowError && [401,403].includes(cause.status)){iterationScope++;iterationChoices.value=null;iterationCursor.value=null;iterationFilter.value='';iterationLoading.value=false;iterationChanged.value=false}
   if (cause instanceof WorkflowError && cause.status === 401) {
     items.value = null; nextCursor.value = null; clearHistory(); detail.value = null
     if (!dirty.value) { emit('session-expired'); return }
@@ -143,6 +144,11 @@ async function lifecycleChanged():Promise<void>{
  try{const page=await firstPage(token,base,filter,status);if(token===props.accessToken && base===path.value && status===appliedStatus.value && filter===appliedKeyword.value){items.value=page.items;nextCursor.value=page.nextCursor}}
  catch(cause){if(token===props.accessToken && base===path.value)failed(cause)}finally{busy.value=false}
 }
+async function refreshAppliedIteration():Promise<void>{
+ if(!appliedIteration.value || !canQuery.value || dirty.value)return
+ const token=props.accessToken,base=path.value,status=appliedStatus.value,filter=appliedKeyword.value,iteration=appliedIteration.value;busy.value=true;items.value=null;nextCursor.value=null;error.value=''
+ try{const page=await firstPage(token,base,filter,status,iteration);if(token===props.accessToken&&base===path.value&&iteration===appliedIteration.value){items.value=page.items;nextCursor.value=page.nextCursor}}catch(cause){if(token===props.accessToken&&base===path.value)failed(cause)}finally{busy.value=false}
+}
 function clearSearch(): void { if (!canQuery.value || dirty.value) return; keyword.value = '';statusFilter.value='ALL';iterationFilter.value=''; void load() }
 function setFirstPage(result: Requirement[]): void { items.value = result; nextCursor.value = result.length === 100 ? result[result.length - 1]!.id : null }
 async function firstPage(token: string, requestPath: string, filter: string,status=appliedStatus.value,iteration=appliedIteration.value): Promise<{ items: Requirement[]; nextCursor: string | null }> {
@@ -164,7 +170,7 @@ async function loadMore(): Promise<void> {
   finally { busy.value = false }
 }
 let automaticAttempt = ''
-watch(() => props.accessToken, (token, previous) => { const designCopy=previous && !token ? (criteriaView.value?.draftSnapshot() || acceptanceOwnerView.value?.draftSnapshot() || lifecycleView.value?.draftSnapshot() || hierarchyView.value?.draftSnapshot() || designView.value?.draftSnapshot()) : ''; if(designCopy){recoveredDraft.value=designCopy;reauthenticationRequired.value=true;designRecovery.value=true} if(token && token!==previous && designRecovery.value){recoveredDraft.value='';reauthenticationRequired.value=false;designRecovery.value=false} if (token && token !== previous && recoveredConclusion.value) { recoveredDraft.value = ''; recoveredConclusion.value = false; reauthenticationRequired.value = false } if (conclusionMode.value) { if (previous && !token && conclusion.value.trim()) { recoveredConclusion.value = true; recoveredDraft.value = JSON.stringify({ conclusion: conclusion.value, source: conclusionSource.value, requestId: conclusionRequestId.value }, null, 2) } else if (token) recoveredDraft.value = ''; clear() } items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; iterationFilter.value='';appliedIteration.value='';iterationChoices.value=null;iterationCursor.value=null;iterationLoading.value=false;iterationScope++; statusFilter.value='ALL';appliedStatus.value='ALL'; clearHistory(); detail.value = null; detailOpener = null; automaticAttempt = '' })
+watch(() => props.accessToken, (token, previous) => { const designCopy=previous && !token ? (criteriaView.value?.draftSnapshot() || acceptanceOwnerView.value?.draftSnapshot() || lifecycleView.value?.draftSnapshot() || hierarchyView.value?.draftSnapshot() || designView.value?.draftSnapshot()) : ''; if(designCopy){recoveredDraft.value=designCopy;reauthenticationRequired.value=true;designRecovery.value=true} if(token && token!==previous && designRecovery.value){recoveredDraft.value='';reauthenticationRequired.value=false;designRecovery.value=false} if (token && token !== previous && recoveredConclusion.value) { recoveredDraft.value = ''; recoveredConclusion.value = false; reauthenticationRequired.value = false } if (conclusionMode.value) { if (previous && !token && conclusion.value.trim()) { recoveredConclusion.value = true; recoveredDraft.value = JSON.stringify({ conclusion: conclusion.value, source: conclusionSource.value, requestId: conclusionRequestId.value }, null, 2) } else if (token) recoveredDraft.value = ''; clear() } items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; iterationFilter.value='';appliedIteration.value='';iterationChanged.value=false;iterationChoices.value=null;iterationCursor.value=null;iterationLoading.value=false;iterationScope++; statusFilter.value='ALL';appliedStatus.value='ALL'; clearHistory(); detail.value = null; detailOpener = null; automaticAttempt = '' })
 async function loadOnEntry(): Promise<void> {
   if (!props.active || !props.selection || !canQuery.value || items.value || dirty.value) return
   const requestPath = path.value; const token = props.accessToken
@@ -314,7 +320,7 @@ async function loadLinkedItems(more = false): Promise<void> {
   finally { busy.value = false }
 }
 function designDenied(status:number,copy:string):void {
-  iterationScope++;iterationChoices.value=null;iterationCursor.value=null;iterationFilter.value='';iterationLoading.value=false
+  iterationScope++;iterationChoices.value=null;iterationCursor.value=null;iterationFilter.value='';iterationLoading.value=false;iterationChanged.value=false
   items.value=null;nextCursor.value=null;clearHistory();detail.value=null;detailOpener=null
   if(copy){recoveredDraft.value=copy;reauthenticationRequired.value=status===401;designRecovery.value=true}
   else if(status===401){emit('session-expired');return}
@@ -332,6 +338,7 @@ function closeDetail(): void {
   if (!(acceptanceOwnerView.value?.canClose() ?? true)) { detailNotice.value='请先处理验收负责人设置。'; return }
   if(criteriaRefreshPending.value!==null) notice.value='验收条件已保存，请刷新列表以查看最新需求版本。'
   detailNotice.value=''; criteriaRefreshPending.value=null;criteriaRefreshError.value=''; detail.value = null; linkedItems.value = null; linkedCursor.value = null
+  if(iterationChanged.value){iterationChanged.value=false;void refreshAppliedIteration()}
   if(viewMode.value==='tree' && treeNeedsRefresh.value){treeNeedsRefresh.value=false;void nextTick(()=>treeView.value?.refresh())}
   const opener = detailOpener; detailOpener = null
   if (opener?.isConnected) void nextTick(() => opener.focus())
@@ -392,7 +399,7 @@ function trapDetailFocus(event: KeyboardEvent): void {
           <RequirementAcceptanceOwner v-if="acceptanceOwnerEnabled && selection" ref="acceptanceOwnerView" :access-token="accessToken" :selection="selection" :requirement="detail" @changed="lifecycleChanged" @access-denied="designDenied" />
           <RequirementLifecycle v-if="lifecycleEnabled && selection" ref="lifecycleView" :access-token="accessToken" :selection="selection" :requirement="detail" @changed="lifecycleChanged" @access-denied="designDenied" />
           <RequirementTargetVersion v-if="targetVersionEnabled && selection" ref="targetVersionView" :access-token="accessToken" :selection="selection" :requirement="detail" :blocked="!(iterationView?.canClose() ?? true)" @access-denied="designDenied" />
-          <RequirementIteration v-if="iterationEnabled && selection" ref="iterationView" :access-token="accessToken" :selection="selection" :requirement="detail" :blocked="!(targetVersionView?.canClose() ?? true)" @access-denied="designDenied" />
+          <RequirementIteration v-if="iterationEnabled && selection" ref="iterationView" :access-token="accessToken" :selection="selection" :requirement="detail" :blocked="!(targetVersionView?.canClose() ?? true)" @changed="iterationChanged=true" @access-denied="designDenied" />
           <DesignArtifacts v-if="designEnabled && selection" ref="designView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" />
           <RequirementAttachments v-if="attachmentsEnabled && selection" ref="attachmentView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" />
           <section v-if="manualDecompositionEnabled" class="requirement-linked" aria-label="关联工作项"><div class="section-heading"><strong>关联工作项</strong><button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLinkedItems()">{{ linkedItems ? '刷新关联工作项' : '查看关联工作项' }}</button></div><p v-if="linkedItems && !linkedItems.length">暂无关联工作项。</p><ul v-if="linkedItems?.length" class="requirement-linked-list"><li v-for="entry in linkedItems" :key="entry.item.id.value"><button class="record-title-button" type="button" :aria-label="`打开工作项 ${entry.item.title}`" :title="entry.item.title" :disabled="busy" @click="emit('open-work-item', entry.item.id.value)">{{ entry.item.title }}</button><span>{{ linkedStatus[entry.item.status] }} · 关联需求第 {{ entry.requirementVersion }} 版</span></li></ul><button v-if="linkedCursor" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLinkedItems(true)">加载更多关联工作项</button></section>

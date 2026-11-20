@@ -90,6 +90,7 @@ const targetVersionDirty = ref(false)
 const targetVersionDraft = ref<string | null>(null)
 const iterationDirty = ref(false)
 const iterationDraft = ref<string | null>(null)
+const iterationChanged = ref(false)
 const canQuery = computed(() => !hierarchyDirty.value && !codeDirty.value && !targetVersionDirty.value && !iterationDirty.value && !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value && !reauthenticationRequired.value)
 const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
@@ -156,11 +157,11 @@ async function openAssigned(id: string, timeEdit?: PersonalTimeEdit): Promise<bo
 }
 function openProjectTime(range:{from:string;to:string}):boolean {
   if(!canSwitchProject() || !props.timeEnabled || !props.selection?.permissions?.includes('VIEW_PROJECT_TIME'))return false
-  closeDetails();timeItem.value=null;initialProjectTimeRange.value=range;projectTimeEpoch.value++;projectTimeOpen.value=true;return true
+  closeDetails(false);timeItem.value=null;initialProjectTimeRange.value=range;projectTimeEpoch.value++;projectTimeOpen.value=true;return true
 }
 function showSummary(type: ItemType, status: 'ALL' | Status): boolean {
   if (!canSwitchProject() || !canQuery.value) return false
-  closeDetails(); viewMode.value='list'; typeFilter.value=type; statusFilter.value=status; issuerFilter.value=''; subjectFilter.value=''; keywordFilter.value=''; iterationFilter.value=''; memberQuery.value=''; memberChoices.value=null; membersIncomplete.value=false; items.value=null; itemCursor.value=null
+  closeDetails(false); viewMode.value='list'; typeFilter.value=type; statusFilter.value=status; issuerFilter.value=''; subjectFilter.value=''; keywordFilter.value=''; iterationFilter.value=''; memberQuery.value=''; memberChoices.value=null; membersIncomplete.value=false; items.value=null; itemCursor.value=null
   void refresh(); return true
 }
 defineExpose({ canSwitchProject, notifyExternalTasks, openAssigned, showSummary, openProjectTime, wasOpenDenied: () => lastOpenDenied })
@@ -219,7 +220,7 @@ function failed(cause: unknown): void {
     const draft = snapshotDraft()
     if (Object.keys(draft).length) recoveredDraft.value = JSON.stringify(draft, null, 2)
     requirementChoices.value = []; requirementChoiceCursor.value = null
-    iterationChoices.value = null; iterationChoiceCursor.value = null; iterationFilter.value = ''; iterationLoading.value = false
+    iterationChoices.value = null; iterationChoiceCursor.value = null; iterationFilter.value = ''; iterationLoading.value = false; iterationChanged.value = false
     if (cause.status === 401 && !recoveredDraft.value) { emit('session-expired'); return }
     if (cause.status === 401) reauthenticationRequired.value = true
   }
@@ -271,8 +272,8 @@ function chooseAssignee(member: ProjectMember): void {
 function chooseFilterMember(member: ProjectMember): void {
   issuerFilter.value = member.issuer; subjectFilter.value = member.subject; memberChoices.value = null
 }
-async function loadFirstItems(token=props.accessToken, requestPath=path.value, scope=queryScopeGeneration): Promise<boolean> {
-  const criteria: ItemFilters = { type: typeFilter.value, status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), keyword: keywordFilter.value.trim(), iteration: iterationFilter.value }
+async function loadFirstItems(token=props.accessToken, requestPath=path.value, scope=queryScopeGeneration, savedCriteria?:ItemFilters): Promise<boolean> {
+  const criteria: ItemFilters = savedCriteria ?? { type: typeFilter.value, status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), keyword: keywordFilter.value.trim(), iteration: iterationFilter.value }
   if (!!criteria.issuer !== !!criteria.subject) throw new Error('筛选负责人时，请同时填写身份签发方和账号标识。')
   if (criteria.type === 'ALL' && criteria.status === 'ALL' && !criteria.issuer && !criteria.keyword && !criteria.iteration) {
     const rows = await workflowRequest<Item[]>(token, requestPath)
@@ -283,7 +284,7 @@ async function loadFirstItems(token=props.accessToken, requestPath=path.value, s
     if (scope!==queryScopeGeneration || props.accessToken!==token || path.value!==requestPath) return false
     items.value = page.items; itemCursor.value = page.nextCursor
   }
-  appliedFilter.value = typeFilter.value
+  appliedFilter.value = criteria.type
   appliedCriteria.value = criteria
   return true
 }
@@ -310,7 +311,7 @@ watch(() => props.accessToken, (token, previous) => {
   estimateDirty.value = false; estimateDraft.value = null
   verificationDirty.value = false; verificationDraft.value = null
   handoffId.value = null; handoffDirty.value = false; handoffDraft.value = null
-  targetVersionDirty.value = false; targetVersionDraft.value = null; iterationDirty.value = false; iterationDraft.value = null; hierarchyDirty.value = false; hierarchyDraft.value = null; codeDirty.value = false; codeDraft.value = null
+  targetVersionDirty.value = false; targetVersionDraft.value = null; iterationDirty.value = false; iterationDraft.value = null; iterationChanged.value = false; hierarchyDirty.value = false; hierarchyDraft.value = null; codeDirty.value = false; codeDraft.value = null
   detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; latestDetails.value = null; detailConflict.value = false
   planId.value = null; editPlan.value = null; originalPlan.value = null; planHistoryId.value = null; planCache.value = {}; latestPlan.value = null; planConflict.value = false
   title.value = ''; requestId.value = null; assigningId.value = null; assigneeIssuer.value = ''; assigneeSubject.value = ''; linkingId.value = null; chosenRequirement.value = ''; requirementChoices.value = []; requirementChoiceCursor.value = null; requirementKeyword.value = ''; appliedRequirementKeyword.value = ''; blockingId.value = null; blockReason.value = ''
@@ -563,14 +564,20 @@ async function openDetails(item: Item, opener?: HTMLElement): Promise<void> {
     if (props.compact && props.active) { busy.value = false; await nextTick(); focusDetailClose() }
   } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) } finally { busy.value = false }
 }
-function closeDetails(): void {
+function closeDetails(refreshIteration=true): void {
   if (busy.value || hierarchyDirty.value || codeDirty.value || targetVersionDirty.value || iterationDirty.value || detailsDirty.value || planDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value) return
   if (timeItem.value?.id.value === detailsId.value) timeItem.value = null
   detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; handoffId.value = null
+  if(iterationChanged.value){iterationChanged.value=false;if(appliedCriteria.value.iteration && viewMode.value==='list'){if(refreshIteration && canSwitchProject())void refreshAppliedIteration();else notifyExternalTasks({tenant:tenant.value.trim(),project:project.value.trim()})}}
   if(treeEphemeralId){items.value=items.value?.filter(entry=>entry.id.value!==treeEphemeralId) ?? null;treeEphemeralId=null}
   if(viewMode.value==='tree' && treeNeedsRefresh.value){treeNeedsRefresh.value=false;void nextTick(()=>treeView.value?.refresh())}
   const opener = detailOpener; detailOpener = null
   if (opener?.isConnected) void nextTick(() => opener.focus())
+}
+async function refreshAppliedIteration():Promise<void>{
+ if(!canQuery.value || !canSwitchProject())return
+ const token=props.accessToken,requestPath=path.value,scope=queryScopeGeneration,criteria={...appliedCriteria.value};busy.value=true;items.value=null;itemCursor.value=null;error.value=''
+ try{await loadFirstItems(token,requestPath,scope,criteria)}catch(cause){if(scope===queryScopeGeneration && token===props.accessToken && requestPath===path.value)failed(cause)}finally{busy.value=false}
 }
 function trapDetailFocus(event: KeyboardEvent): void {
   const panel = (event.currentTarget as HTMLElement).querySelector<HTMLElement>('.detail-panel')
@@ -748,7 +755,7 @@ async function showPlanHistory(item: Item): Promise<void> {
         <div v-if="planHistoryId === item.id.value" class="work-item-events"><p v-if="!planEvents.length">暂无计划修改记录。</p><div v-for="event in planEvents" :key="event.version"><p>{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · 第 {{ event.version }} 版</p><p>标题：{{ event.previous.title }} → {{ event.current.title }}</p><p>优先级：{{ priorityText(event.previous.priority) }} → {{ priorityText(event.current.priority) }}</p><p>开始：{{ event.previous.startDate ?? '未定' }} → {{ event.current.startDate ?? '未定' }}；结束：{{ event.previous.dueDate ?? '未定' }} → {{ event.current.dueDate ?? '未定' }}</p></div></div>
         <div v-if="detailsId === item.id.value && editDetails" :class="{ 'detail-overlay': compact }" @keydown.esc.stop.prevent="compact && closeDetails()" @keydown.tab="compact && trapDetailFocus($event)">
           <section class="workspace-form" :class="{ 'detail-panel': compact }" :role="compact ? 'dialog' : undefined" :aria-modal="compact ? 'true' : undefined" :aria-label="compact ? item.title : undefined">
-          <div v-if="compact" class="detail-panel-header"><div><span class="workspace-meta">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><h2>{{ item.title }}</h2></div><button class="detail-close" type="button" aria-label="关闭详情" :disabled="busy || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" @click="closeDetails">×</button></div>
+          <div v-if="compact" class="detail-panel-header"><div><span class="workspace-meta">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span><h2>{{ item.title }}</h2></div><button class="detail-close" type="button" aria-label="关闭详情" :disabled="busy || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" @click="closeDetails()">×</button></div>
           <div v-if="compact" class="review-actions"><span class="count-chip">{{ statusLabel(item.status) }}</span><button v-if="canUpdate && item.status !== 'READY_FOR_TEST' && handoffId !== item.id.value" class="button button-secondary" type="button" :disabled="!canQuery || detailsDirty || planDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || !!blockingId" @click="changeStatus(item)">{{ actionLabel(item) }}</button><button v-if="timeEnabled && !timeItem && (!selection?.permissions || selection.permissions.includes('LOG_TIME'))" class="button button-secondary" type="button" :disabled="busy || detailsDirty || planDirty || estimateDirty || verificationDirty || handoffDirty" @click="projectTimeOpen = false; timeItem = item">登记工时</button></div>
           <p v-if="compact && notice" class="workspace-meta" role="status">{{ notice }}</p>
           <p v-if="compact && detailsDirty" class="workspace-meta">保存或放弃修改后可关闭。</p><p v-if="compact && error" class="workspace-alert" role="alert">{{ error }}</p>
@@ -758,7 +765,7 @@ async function showPlanHistory(item: Item): Promise<void> {
           <CodeReferences v-if="codeReferenceEnabled && selection" :access-token="accessToken" :selection="selection" :item-id="item.id.value" :blocked="busy || hierarchyDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" @dirty-change="codeDirty=$event" @draft-change="codeDraft=$event" @access-denied="codeDenied" />
           <WorkItemHierarchy v-if="hierarchyEnabled && selection" :access-token="accessToken" :selection="selection" :item="{id:item.id.value,version:detailVersion}" :blocked="busy || codeDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" @dirty-change="hierarchyDirty=$event" @draft-change="hierarchyDraft=$event" @access-denied="hierarchyDenied" @open="openAssigned($event)" @changed="notifyExternalTasks({tenant:tenant.trim(),project:project.trim()})" />
           <RequirementTargetVersion v-if="targetVersionEnabled && selection" :access-token="accessToken" :selection="selection" :requirement="{ id: item.id.value, version: detailVersion }" kind="work-item" :blocked="iterationDirty || busy || hierarchyDirty || codeDirty || detailsDirty || planDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" @dirty-change="targetVersionDirty = $event" @draft-change="targetVersionDraft = $event" @access-denied="targetVersionDenied" />
-          <RequirementIteration v-if="iterationEnabled && selection" :access-token="accessToken" :selection="selection" :requirement="{ id: item.id.value, version: detailVersion }" kind="work-item" :blocked="busy || hierarchyDirty || codeDirty || targetVersionDirty || detailsDirty || planDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" @dirty-change="iterationDirty = $event" @draft-change="iterationDraft = $event" @access-denied="iterationDenied" />
+          <RequirementIteration v-if="iterationEnabled && selection" :access-token="accessToken" :selection="selection" :requirement="{ id: item.id.value, version: detailVersion }" kind="work-item" :blocked="busy || hierarchyDirty || codeDirty || targetVersionDirty || detailsDirty || planDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" @dirty-change="iterationDirty = $event" @draft-change="iterationDraft = $event" @changed="iterationChanged=true" @access-denied="iterationDenied" />
           <WorkItemEstimate v-if="estimateEnabled" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="item.id.value" :can-update="canUpdate" :can-view-actual="!!timeEnabled && !!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :blocked="busy || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || timeDirty || verificationDirty || handoffDirty" @dirty-change="estimateDirty = $event" @draft-change="estimateDraft = $event" @changed="estimateChanged" @session-expired="emit('session-expired')" />
           <DefectVerification v-if="defectVerificationEnabled && item.type === 'DEFECT'" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="item.id.value" :status="item.status" :version="item.version" :assignee-issuer="item.assigneeIssuer" :assignee-subject="item.assigneeSubject" :can-verify="!!selection?.permissions?.includes('VERIFY_DEFECT')" :can-update="canUpdate" :blocked="busy || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || timeDirty || estimateDirty || handoffDirty" @dirty-change="verificationDirty = $event" @draft-change="verificationDraft = $event" @changed="verificationChanged" @session-expired="emit('session-expired')" />
           <DefectTestReferences v-if="testReferencesEnabled && item.type === 'DEFECT' && selection" :access-token="accessToken" :selection="selection" :defect-id="item.id.value" :blocked="!canSwitchProject()" @open="emit('open-test-execution',$event)" @scope-denied="failed(new WorkflowError(403))" @session-expired="emit('session-expired')" />
