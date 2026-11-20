@@ -92,3 +92,24 @@ it('does not display malformed summary counts as reliable data',async()=>{
  render(ProjectIterations,{props:{accessToken:'token',selection,active:true,requirementReferencesEnabled:true,requirementSummaryEnabled:true}})
  await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联需求'}));expect(await screen.findByText('需求状态统计暂不可用。')).toBeVisible();expect(screen.queryByText('-1')).not.toBeInTheDocument()
 })
+
+it('ignores an old summary after leaving and returning to iterations',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
+ let resolveOld!:(value:unknown)=>void;const old=new Promise(resolve=>resolveOld=resolve)
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({items:[{id:'old',title:'旧需求',version:1}],nextCursor:null})).mockReturnValueOnce(old).mockResolvedValueOnce(ok({items:[{id:'new',title:'当前需求',version:1}],nextCursor:null})).mockResolvedValueOnce(ok({PLANNED:1}))
+ vi.stubGlobal('fetch',fetcher);const view=render(ProjectIterations,{props:{accessToken:'token',selection,active:true,requirementReferencesEnabled:true,requirementSummaryEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联需求'}));await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(3));await view.rerender({active:false});await view.rerender({active:true});const button=screen.getByRole('button',{name:'查看迭代一关联需求'});expect(button).toBeEnabled();await fireEvent.click(button);expect(await screen.findByText('当前需求')).toBeVisible();resolveOld(ok({PLANNED:9}));await new Promise(resolve=>setTimeout(resolve,0));expect(screen.queryByText('旧需求')).not.toBeInTheDocument();expect(screen.queryByText('9')).not.toBeInTheDocument()
+})
+
+it('does not emit an access denial from an inactive request after returning',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1};let resolveOld!:(value:unknown)=>void;const old=new Promise(resolve=>resolveOld=resolve)
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({items:[{id:'old',title:'旧需求',version:1}],nextCursor:null})).mockReturnValueOnce(old).mockResolvedValueOnce(ok({items:[{id:'new',title:'当前需求',version:1}],nextCursor:null})).mockResolvedValueOnce(ok({PLANNED:1}))
+ vi.stubGlobal('fetch',fetcher);const view=render(ProjectIterations,{props:{accessToken:'token',selection,active:true,requirementReferencesEnabled:true,requirementSummaryEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联需求'}));await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(3));await view.rerender({active:false});await view.rerender({active:true});await fireEvent.click(screen.getByRole('button',{name:'查看迭代一关联需求'}));await screen.findByText('当前需求');resolveOld({ok:false,status:403});await new Promise(resolve=>setTimeout(resolve,0));expect(view.emitted('access-denied')).toBeUndefined();expect(screen.getByText('当前需求')).toBeVisible();expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('preserves an uncertain iteration creation when the page is left',async()=>{
+ const row={id:'i1',name:'新迭代',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1};let resolveOld!:(value:unknown)=>void;const old=new Promise(resolve=>resolveOld=resolve)
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockReturnValueOnce(old).mockResolvedValueOnce(ok(row)).mockResolvedValueOnce(ok({items:[row],nextCursor:null}));vi.stubGlobal('fetch',fetcher);const view=render(ProjectIterations,{props:{accessToken:'token',selection,active:true}})
+ await waitFor(()=>expect(screen.getByRole('button',{name:'新建迭代'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'新建迭代'}));await fireEvent.update(screen.getByLabelText('迭代名称'),'新迭代');await fireEvent.update(screen.getByLabelText('开始日期'),'2026-12-01');await fireEvent.update(screen.getByLabelText('结束日期'),'2026-12-14');await fireEvent.click(screen.getByRole('button',{name:'保存迭代'}));await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));await view.rerender({active:false});await view.rerender({active:true});expect(screen.getByLabelText('迭代名称')).toHaveValue('新迭代');await fireEvent.click(screen.getByRole('button',{name:'重试保存'}));expect(await screen.findByText('新迭代')).toBeVisible();expect(fetcher.mock.calls[1]![1].body).toBe(fetcher.mock.calls[2]![1].body);resolveOld(ok(row));await new Promise(resolve=>setTimeout(resolve,0));expect(screen.getByText('新迭代')).toBeVisible()
+})
