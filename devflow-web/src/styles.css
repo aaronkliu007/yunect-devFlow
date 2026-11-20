@@ -658,6 +658,15 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .project-metric-link { padding: 2px 4px; border: 0; background: transparent; color: #246bfe; cursor: pointer; font: inherit; }
 .project-metric-link:hover { color: #1556d5; text-decoration: underline; }
 .project-metric-link:focus-visible { outline: 2px solid #246bfe; outline-offset: 2px; }
+.overview-status { margin-bottom: 24px; }
+.overview-status-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.overview-status-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 18px; text-align: left; color: var(--ink-900); background: #fff; border: 1px solid #e8edf2; border-radius: 4px; cursor: pointer; font: inherit; }
+.overview-status-card span { color: var(--ink-500); font-size: .875rem; }
+.overview-status-card strong { font-size: 1.5rem; line-height: 1; font-weight: 600; }
+.overview-status-card:hover { border-color: #8cb3ff; }
+.overview-status-card:focus-visible { outline: 2px solid #246bfe; outline-offset: 2px; }
+.overview-error { display: flex; align-items: center; gap: 12px; }
+@media (max-width: 800px) { .overview-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .personal-table.requirement-metrics-table thead th { width: 12.5%; }
 .personal-table.test-execution-metrics-table thead th { width: 16.666%; }
 
