@@ -15,6 +15,7 @@ import java.util.*;
 public final class RequirementLifecycleBatchController {
  private final ProjectContextFactory contexts;private final RequirementLifecycleService lifecycle;
  public RequirementLifecycleBatchController(ProjectContextFactory contexts,RequirementLifecycleService lifecycle){this.contexts=contexts;this.lifecycle=lifecycle;}
+ @GetMapping("/summary") public ApiResponse<Map<String,Long>> summary(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId){var p=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(lifecycle.statusCounts(contexts.forProject(auth,p),p));}
  @GetMapping("/batch") public ApiResponse<Map<UUID,RequirementLifecycleSummary>> batch(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam List<UUID> ids){var p=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(lifecycle.batch(contexts.forProject(auth,p),p,ids));}
  @GetMapping("/page") public ApiResponse<RequirementPage> page(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam(defaultValue="ALL") String status,@RequestParam(required=false) UUID after,@RequestParam(defaultValue="100") int limit,@RequestParam(defaultValue="") String keyword){var p=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(lifecycle.search(contexts.forProject(auth,p),p,status,after,limit,keyword));}
 

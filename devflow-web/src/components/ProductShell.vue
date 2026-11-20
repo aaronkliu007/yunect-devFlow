@@ -12,6 +12,7 @@ import RecentProjects from './RecentProjects.vue'
 import PersonalTime from './PersonalTime.vue'
 import PersonalMetrics from './PersonalMetrics.vue'
 import ProjectMetrics from './ProjectMetrics.vue'
+import RequirementMetrics from './RequirementMetrics.vue'
 import TestManagement from './TestManagement.vue'
 import PersonalTestAssignments from './PersonalTestAssignments.vue'
 import PersonalTestReviews from './PersonalTestReviews.vue'
@@ -74,6 +75,8 @@ const hasPortfolio = computed(() => hasProjectApi.value && hasWorkItemApi.value 
 const hasPersonalTime = computed(() => hasProjectApi.value && capabilities.value.has('personal-time-portfolio'))
 const hasPersonalMetrics = computed(() => hasPortfolio.value || hasPersonalTime.value)
 const hasRequirementApi = computed(() => moduleSet.value.has('requirement') && capabilities.value.has('requirement-api'))
+const hasRequirementMetrics=computed(()=>hasRequirementApi.value && capabilities.value.has('requirement-status-summary'))
+const hasDeliveryMetrics=computed(()=>hasWorkItemApi.value || hasRequirementMetrics.value)
 const hasTests = computed(() => moduleSet.value.has('test-management') && capabilities.value.has('test-management-api'))
 const hasAi = computed(() => (moduleSet.value.has('ai-copilot') || moduleSet.value.has('ai-runtime')) && capabilities.value.has('ai-workflow'))
 const routes: Route[] = ['my-work','my-time','my-metrics','projects','requirements','work-items','test-cases','versions','project-metrics','ai']
@@ -228,7 +231,7 @@ async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
       <a v-if="hasWorkItemApi" href="#/work-items" :class="{ active: route === 'work-items' }" :aria-current="route === 'work-items' ? 'page' : undefined" @click="follow($event,'work-items')">工作项</a>
       <a v-if="hasTests" href="#/test-cases" :class="{ active: route === 'test-cases' }" :aria-current="route === 'test-cases' ? 'page' : undefined" @click="follow($event,'test-cases')">测试用例</a>
       <a v-if="hasProjectApi && capabilities.has('project-versions')" href="#/versions" :class="{ active: route === 'versions' }" :aria-current="route === 'versions' ? 'page' : undefined" @click="follow($event,'versions')">版本</a>
-      <a v-if="hasWorkItemApi" href="#/project-metrics" :class="{ active: route === 'project-metrics' }" :aria-current="route === 'project-metrics' ? 'page' : undefined" @click="follow($event,'project-metrics')">交付统计</a>
+      <a v-if="hasDeliveryMetrics" href="#/project-metrics" :class="{ active: route === 'project-metrics' }" :aria-current="route === 'project-metrics' ? 'page' : undefined" @click="follow($event,'project-metrics')">交付统计</a>
       <a v-if="hasAi" href="#/ai" :class="{ active: route === 'ai' }" :aria-current="route === 'ai' ? 'page' : undefined" @click="follow($event,'ai')">AI 协作</a>
     </nav>
     <div class="workspace" :class="{ 'project-mode': isProjectRoute }">
@@ -271,9 +274,10 @@ async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
         <TestManagement v-if="hasTests" v-show="route === 'test-cases' && !!selectedProject" :key="scopeEpoch" ref="testManagement" :access-token="accessToken ?? ''" :selection="selectedProject" :active="route === 'test-cases' && !!selectedProject" :requirement-enabled="hasRequirementApi" :defect-links-enabled="hasWorkItemApi && capabilities.has('test-execution-defect-links')" :evidence-enabled="capabilities.has('test-execution-evidence')" @open-work-item="openRequirementWorkItem" @assignments-changed="personalTests?.load()" @reviews-changed="personalReviews?.load()" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" />
         <ProjectReleaseVersions v-if="hasProjectApi && capabilities.has('project-versions') && selectedProject" v-show="route === 'versions'" :key="scopeEpoch" ref="projectVersions" :access-token="accessToken ?? ''" :selection="selectedProject" :active="route === 'versions'" :requirement-references-enabled="hasRequirementApi && capabilities.has('requirement-version-references')" :work-item-references-enabled="hasWorkItemApi && capabilities.has('work-item-version-references')" @open-requirement="openVersionRequirement" @open-work-item="openRequirementWorkItem" @access-denied="versionAccessDenied" />
         <ProjectMetrics v-if="hasWorkItemApi && selectedProject" :key="scopeEpoch" v-show="route === 'project-metrics'" :access-token="accessToken ?? ''" :selection="selectedProject" :active="route === 'project-metrics'" :summary-enabled="capabilities.has('work-item-status-summary')" @session-expired="emit('session-expired')" @scope-denied="clearRevokedProject" @open-items="openProjectMetric" />
+        <RequirementMetrics v-if="hasRequirementMetrics && selectedProject" :key="scopeEpoch" v-show="route === 'project-metrics'" :access-token="accessToken ?? ''" :selection="selectedProject" :active="route === 'project-metrics'" @session-expired="emit('session-expired')" @scope-denied="clearRevokedProject" />
         <AiWorkspace v-if="hasAi" v-show="route === 'ai' && !!selectedProject" :key="scopeEpoch" ref="aiWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" @session-expired="emit('session-expired')" />
-        <section v-if="!selectedProject && ((route === 'requirements' && hasRequirementApi) || (route === 'work-items' && hasWorkItemApi) || (route === 'test-cases' && hasTests) || (route === 'versions' && hasProjectApi && capabilities.has('project-versions')) || (route === 'project-metrics' && hasWorkItemApi) || (route === 'ai' && hasAi))" class="content-panel personal-empty"><div><h2>先选择一个项目</h2><p>选择项目后，可以查看对应的工作内容。</p></div><button v-if="hasProjectApi" class="button button-primary" type="button" @click="navigate('projects')">选择项目</button></section>
-        <section v-if="(route === 'my-time' && !hasPersonalTime) || (route === 'my-metrics' && !hasPersonalMetrics) || (route === 'projects' && !hasProjectApi) || (route === 'requirements' && !hasRequirementApi) || (route === 'work-items' && !hasWorkItemApi) || (route === 'test-cases' && !hasTests) || (route === 'project-metrics' && !hasWorkItemApi) || (route === 'versions' && (!hasProjectApi || !capabilities.has('project-versions'))) || (route === 'ai' && !hasAi)" class="content-panel"><h2>当前页面不可用</h2><p>请返回工作台或联系管理员。</p><a href="#/my-work" class="button button-secondary">返回工作台</a></section>
+        <section v-if="!selectedProject && ((route === 'requirements' && hasRequirementApi) || (route === 'work-items' && hasWorkItemApi) || (route === 'test-cases' && hasTests) || (route === 'versions' && hasProjectApi && capabilities.has('project-versions')) || (route === 'project-metrics' && hasDeliveryMetrics) || (route === 'ai' && hasAi))" class="content-panel personal-empty"><div><h2>先选择一个项目</h2><p>选择项目后，可以查看对应的工作内容。</p></div><button v-if="hasProjectApi" class="button button-primary" type="button" @click="navigate('projects')">选择项目</button></section>
+        <section v-if="(route === 'my-time' && !hasPersonalTime) || (route === 'my-metrics' && !hasPersonalMetrics) || (route === 'projects' && !hasProjectApi) || (route === 'requirements' && !hasRequirementApi) || (route === 'work-items' && !hasWorkItemApi) || (route === 'test-cases' && !hasTests) || (route === 'project-metrics' && !hasDeliveryMetrics) || (route === 'versions' && (!hasProjectApi || !capabilities.has('project-versions'))) || (route === 'ai' && !hasAi)" class="content-panel"><h2>当前页面不可用</h2><p>请返回工作台或联系管理员。</p><a href="#/my-work" class="button button-secondary">返回工作台</a></section>
       </main>
     </div>
   </div>
