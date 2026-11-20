@@ -48,6 +48,13 @@ class JdbcWorkItemServiceTest {
         var second = page.items().stream().filter(row -> row.item().id().equals(unplanned.id())).findFirst().orElseThrow();
         assertEquals(WorkItemPriority.HIGH, first.priority()); assertEquals(java.time.LocalDate.of(2026, 12, 1), first.dueDate());
         assertEquals(WorkItemPriority.NORMAL, second.priority()); assertNull(second.dueDate());
+        assertNull(first.blockReason());
+        service.transition(context,project,planned.id(),3,WorkItemStatus.BLOCKED,"等待客户确认");
+        assertEquals("等待客户确认",service.personalWorkPage(context,project,null,10).items().stream().filter(row->row.item().id().equals(planned.id())).findFirst().orElseThrow().blockReason());
+        service.transition(context,project,planned.id(),4,WorkItemStatus.IN_PROGRESS);
+        assertNull(service.personalWorkPage(context,project,null,10).items().stream().filter(row->row.item().id().equals(planned.id())).findFirst().orElseThrow().blockReason());
+        service.transition(context,project,planned.id(),5,WorkItemStatus.BLOCKED,"环境尚未就绪");
+        assertEquals("环境尚未就绪",service.personalWorkPage(context,project,null,10).items().stream().filter(row->row.item().id().equals(planned.id())).findFirst().orElseThrow().blockReason());
         var one = service.personalWorkPage(context, project, null, 1);
         var two = service.personalWorkPage(context, project, one.nextCursor(), 1);
         assertEquals(1, one.items().size()); assertEquals(1, two.items().size());

@@ -6,5 +6,7 @@ import java.util.UUID;
 
 public record PersonalWorkPage(List<Entry> items, UUID nextCursor) {
     public PersonalWorkPage { items = List.copyOf(items); }
-    public record Entry(WorkItemView item, WorkItemPriority priority, LocalDate dueDate) {}
+    public record Entry(WorkItemView item, WorkItemPriority priority, LocalDate dueDate, String blockReason) {
+        public Entry(WorkItemView item, WorkItemPriority priority, LocalDate dueDate) { this(item,priority,dueDate,null); }
+    }
 }

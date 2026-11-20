@@ -667,3 +667,5 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .personal-table.project-execution-table thead th:nth-child(2) { width: 14%; }
 .personal-table.project-execution-table thead th:nth-child(3) { width: 26%; }
 .personal-table.project-execution-table thead th:last-child { width: 12%; }
+
+.personal-block-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--ink-700); font-size: .8rem; margin-top: .25rem; white-space: pre-wrap; }

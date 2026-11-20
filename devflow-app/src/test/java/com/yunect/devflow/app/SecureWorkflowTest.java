@@ -200,13 +200,15 @@ class SecureWorkflowTest {
             mvc.perform(put(assignment).header("Authorization", "Bearer " + guestToken).contentType(MediaType.APPLICATION_JSON).content(assignCarol)).andExpect(status().isForbidden());
             mvc.perform(put(assignment).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(assignCarol))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value("carol"));
+            mvc.perform(patch(invitedProject + "/work-items/" + guestItem + "/status").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"status\":\"BLOCKED\",\"reason\":\"等待外部接口\"}")).andExpect(status().isOk());
             mvc.perform(get(invitedProject + "/work-items/mine").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(guestItem));
             mvc.perform(get("/api/v1/my/work-items")).andExpect(status().isUnauthorized());
             mvc.perform(get("/api/v1/my/work-items").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(guestItem))
                     .andExpect(jsonPath("$.result.items[0].project.name").value("交付项目"))
-                    .andExpect(jsonPath("$.result.items[0].priority").value("NORMAL"));
+                    .andExpect(jsonPath("$.result.items[0].priority").value("NORMAL"))
+                    .andExpect(jsonPath("$.result.items[0].blockReason").value("等待外部接口"));
             mvc.perform(get(invitedProject + "/work-items/" + guestItem + "/assignment-history").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].newSubject").value("carol"));
             mvc.perform(post(invitedProject + "/requirements").header("Authorization", "Bearer " + guestToken).contentType(MediaType.APPLICATION_JSON)
@@ -218,7 +220,7 @@ class SecureWorkflowTest {
             mvc.perform(get(invitedProject + "/work-items").header("Authorization", "Bearer " + guestToken)).andExpect(status().isOk());
             mvc.perform(post(invitations + "/" + invitationId + "/revoke").header("Authorization", "Bearer " + token)).andExpect(status().isOk());
             mvc.perform(get("/api/v1/my/work-items").header("Authorization", "Bearer " + guestToken))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0)).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("等待外部接口"))));
             mvc.perform(get(invitedProject + "/summary").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get(invitedProject + "/work-items/mine").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get(invitedProject + "/my-permissions").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
