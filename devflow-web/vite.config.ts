@@ -10,7 +10,7 @@ const backendProxy = {
 
 export default defineConfig({
   plugins: [vue()],
-  build: { rollupOptions: { output: { manualChunks(id) { if (id.includes('node_modules') && (id.includes('/vue/') || id.includes('/@vue/'))) return 'vue-vendor'; if (id.includes('/src/components/TestManagement.vue') || id.includes('/src/components/TestPlans.vue')) return 'test-management' } } } },
+  build: { rollupOptions: { output: { manualChunks(id) { if (id.includes('node_modules') && (id.includes('/vue/') || id.includes('/@vue/'))) return 'vue-vendor'; if (id.includes('/src/components/WorkItemWorkspace.vue')) return 'work-items'; if (id.includes('/src/components/TestManagement.vue') || id.includes('/src/components/TestPlans.vue')) return 'test-management' } } } },
   server: {
     proxy: backendProxy,
   },
