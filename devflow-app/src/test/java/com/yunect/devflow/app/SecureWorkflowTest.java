@@ -384,7 +384,7 @@ class SecureWorkflowTest {
                         "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.personal-workbench.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true", "devflow.modules.design-artifact.enabled=true", "devflow.modules.code-reference.enabled=true", "devflow.modules.attachments.enabled=true", "devflow.attachments.local-root="+attachmentRoot.toString())
                 .run(context -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "personal-portfolio", "test-management-api", "design-artifact-api").doesNotContain("ai-workflow");
+                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "requirement-unknown-filter", "personal-portfolio", "test-management-api", "design-artifact-api").doesNotContain("ai-workflow");
                     var tenant = new TenantId("work-only");
                     context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "测试中心"));
                     var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
@@ -608,6 +608,7 @@ class SecureWorkflowTest {
                     String initial = "{\"id\":\"" + requirementId + "\",\"title\":\"人工需求\",\"description\":\"无 AI 也可使用\"}";
                     mvc.perform(post(requirements).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(initial))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(1));
+                    mvc.perform(get(requirements+"/lifecycle/page").param("status","UNKNOWN").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
                     String requirementSummary=requirements+"/lifecycle/summary";
                     mvc.perform(get(requirementSummary)).andExpect(status().isUnauthorized());
                     mvc.perform(get(requirementSummary).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.PLANNED").value(1));

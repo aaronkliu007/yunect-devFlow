@@ -1,4 +1,4 @@
-import {render,screen,waitFor} from '@testing-library/vue'
+import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import RequirementMetrics from '../src/components/RequirementMetrics.vue'
 const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
@@ -8,3 +8,7 @@ it('separates accepted current versions from outdated acceptance',async()=>{vi.s
 it('refuses malformed values instead of showing misleading totals',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({PLANNED:-1})));render(RequirementMetrics,{props});expect(await screen.findByRole('alert')).toHaveTextContent('不完整');expect(screen.queryByTestId('requirement-metric-total')).not.toBeInTheDocument()})
 it('clears data and signals loss of project access',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:false,status:403}));const view=render(RequirementMetrics,{props});await waitFor(()=>expect(view.emitted()['scope-denied']).toBeTruthy());expect(screen.queryByTestId('requirement-metric-total')).not.toBeInTheDocument()})
 it('does not expose old project results after switching scope',async()=>{let finish!:(v:unknown)=>void;const pending=new Promise(resolve=>{finish=resolve});vi.stubGlobal('fetch',vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(ok({})));const view=render(RequirementMetrics,{props});await view.rerender({selection:{...props.selection,project:'other'}});finish(ok({PLANNED:7}));await waitFor(()=>expect(screen.getByTestId('requirement-metric-total')).toHaveTextContent('0'))})
+
+it('opens the chosen requirement status, including anomalous records',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({STALE:2,UNKNOWN:1})));const view=render(RequirementMetrics,{props:{...props,unknownFilterEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看验收后变更需求'}));expect(view.emitted()['open-requirements']?.[0]).toEqual(['STALE']);await fireEvent.click(screen.getByRole('button',{name:'查看状态异常需求'}));expect(view.emitted()['open-requirements']?.[1]).toEqual(['UNKNOWN'])})
+
+it('does not offer an unsupported anomalous filter on an older server',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({UNKNOWN:1})));render(RequirementMetrics,{props});await screen.findByTestId('requirement-metric-unknown');expect(screen.queryByRole('button',{name:'查看状态异常需求'})).not.toBeInTheDocument()})
