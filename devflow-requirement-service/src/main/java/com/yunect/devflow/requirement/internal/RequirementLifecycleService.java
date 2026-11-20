@@ -8,7 +8,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import javax.sql.DataSource;
 import java.util.*;
-public final class RequirementLifecycleService {
+public final class RequirementLifecycleService implements RequirementStatusActivityQuery {
  private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;private final RequirementReadPort requirements;
  public RequirementLifecycleService(DataSource ds,ProjectAccessPort access,RequirementReadPort requirements){jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);this.requirements=Objects.requireNonNull(requirements);}
  private void authorize(TrustedRequestContext actor,ProjectRef project,boolean edit){access.requireAccess(actor,project,ProjectAction.VIEW);if(edit)access.requireAccess(actor,project,ProjectAction.EDIT_REQUIREMENT);}
@@ -26,6 +26,10 @@ public final class RequirementLifecycleService {
   });}catch(DuplicateKeyException e){throw new RequirementConflictException();}
  }
  public RequirementLifecycleHistoryPage history(TrustedRequestContext actor,ProjectRef project,UUID id,Long before,int limit){authorize(actor,project,false);requirements.getCurrent(actor,project,id);if(limit<1 || limit>100 || (before!=null && before<1))throw new IllegalArgumentException("invalid page");var rows=jdbc.query("SELECT request_id,revision,from_status,to_status,expected_requirement_version,note,actor_issuer,actor_subject,created_at FROM requirement_lifecycle_events WHERE requirement_id=? AND (? IS NULL OR revision<?) ORDER BY revision DESC LIMIT ?",(r,n)->new RequirementLifecycleHistoryPage.Event(UUID.fromString(r.getString(1)),r.getLong(2),r.getString(3),r.getString(4),r.getLong(5),r.getString(6),r.getString(7),r.getString(8),r.getTimestamp(9).toLocalDateTime()),id.toString(),before,before,limit+1);boolean more=rows.size()>limit;var selected=more?rows.subList(0,limit):rows;return new RequirementLifecycleHistoryPage(selected,more?selected.getLast().revision():null);}
+ @Override public List<RequirementStatusActivity> recentStatusChanges(TrustedRequestContext actor,ProjectRef project,int limit){
+  if(limit<1 || limit>100)throw new IllegalArgumentException("invalid limit");authorize(actor,project,false);
+  return jdbc.query("SELECT h.id,h.current_version,v.title,e.revision,e.from_status,e.to_status,e.actor_subject,e.created_at FROM requirement_heads h JOIN requirement_versions v ON v.requirement_id=h.id AND v.version=h.current_version JOIN requirement_lifecycle_events e ON e.requirement_id=h.id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY e.created_at DESC,e.requirement_id DESC,e.revision DESC LIMIT ?",(r,n)->new RequirementStatusActivity(UUID.fromString(r.getString(1)),r.getLong(2),r.getString(3),r.getLong(4),r.getString(5),r.getString(6),r.getString(7),r.getTimestamp(8,Calendar.getInstance(TimeZone.getTimeZone("UTC"))).toInstant()),project.tenantId().value(),project.localId(),limit);
+ }
  public Map<UUID,RequirementLifecycleSummary> batch(TrustedRequestContext actor,ProjectRef project,List<UUID> ids){
   authorize(actor,project,false);if(ids==null || ids.isEmpty() || ids.size()>100 || ids.stream().anyMatch(Objects::isNull))throw new IllegalArgumentException("invalid ids");
   var named=new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc);var args=new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("tenant",project.tenantId().value()).addValue("project",project.localId()).addValue("ids",ids.stream().map(UUID::toString).toList());

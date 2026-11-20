@@ -22,7 +22,7 @@ watch(()=>[props.active,props.accessToken,path.value],()=>{generation++;busy.val
 </script>
 <template>
  <section class="content-panel overview-activity" aria-label="最近工作项状态变更">
-  <div class="section-heading"><h2>最近状态变更</h2><button class="button button-secondary" type="button" :disabled="busy" @click="load">刷新</button></div>
+  <div class="section-heading"><h2>最近工作项状态变更</h2><button class="button button-secondary" type="button" :disabled="busy" @click="load">刷新</button></div>
   <p v-if="busy" role="status">正在加载状态记录…</p><p v-else-if="error" class="workspace-alert" role="alert">{{error}}</p><p v-else-if="rows && !rows.length">暂无状态变更记录。</p>
   <ul v-else-if="rows" class="overview-activity-list"><li v-for="row in rows" :key="`${row.itemId.value}:${row.version}`"><div><button class="project-metric-link overview-activity-title" type="button" :aria-label="`查看工作项 ${row.title}`" :title="row.title" @click="emit('open',row.itemId.value)">{{row.title}}</button><span class="overview-activity-change">{{labels[row.from]}} → {{labels[row.to]}}</span></div><small :title="row.actorSubject">{{row.actorSubject}} · {{formatDate(row.occurredAt)}}</small></li></ul>
  </section>

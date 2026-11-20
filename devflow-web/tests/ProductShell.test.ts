@@ -18,6 +18,12 @@ function stubFetch(mock: (...args: any[]) => any): void {
   }))
 }
 describe('personal-first navigation', () => {
+ it('keeps project overview available when only requirement activity is enabled',async()=>{
+  history.replaceState(null,'','#/project-overview')
+  render(ProductShell,{props:{...base,modules:['project','requirement'],capabilities:['project-directory','requirement-api','requirement-status-activity']}})
+  expect(screen.getByRole('link',{name:'概览'})).toBeVisible()
+  expect(screen.getByText('先选择一个项目')).toBeVisible()
+ })
  it('opens assigned work from the project overview',async()=>{
   const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
   const item={id:{value:'i1'},title:'项目中的任务',status:'TODO',type:'TASK',version:1}
@@ -38,6 +44,27 @@ describe('personal-first navigation', () => {
   await fireEvent.click(await screen.findByRole('button',{name:'处理 项目中的任务'}))
   expect(await screen.findByRole('dialog',{name:'项目中的任务'})).toBeVisible()
   expect(location.hash).toBe('#/work-items')
+ })
+ it('opens a requirement from the overview status history',async()=>{
+  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+  const requirement={id:'r1',version:2,title:'客户登记',description:'说明'}
+  vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{
+   if(url==='/api/v1/my/recent-projects' && options?.method==='POST')return ok(true)
+   if(url==='/api/v1/my/recent-projects')return ok({items:[{project:{tenantId:{value:'t'},localId:'p'},name:'项目'}],incomplete:false})
+   if(url.endsWith('/my-permissions'))return ok(['VIEW'])
+   if(url.includes('/requirements/activity/status'))return ok([{id:'r1',version:2,title:'客户登记',revision:1,from:'PLANNED',to:'IN_PROGRESS',actorSubject:'产品',occurredAt:'2026-11-20T07:00:00Z'}])
+   if(url.endsWith('/summary'))return ok({name:'项目'})
+   if(url.endsWith('/work-items/mine'))return ok({items:[],nextCursor:null})
+   if(url.endsWith('/requirements/r1/versions/2'))return ok(requirement)
+   if(url.endsWith('/requirements'))return ok([requirement])
+   if(url.endsWith('/work-items'))return ok([])
+   throw new Error(`unexpected ${url}`)
+  }))
+  render(ProductShell,{props:{...base,capabilities:[...base.capabilities,'personal-recent-projects','requirement-status-activity']}})
+  await fireEvent.click(await screen.findByRole('button',{name:'进入项目 项目'}))
+  await fireEvent.click(await screen.findByRole('link',{name:'概览'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'查看需求 客户登记'}))
+  expect(await screen.findByRole('dialog',{name:'客户登记'})).toBeVisible();expect(location.hash).toBe('#/requirements')
  })
  it('opens the filtered project list from an overview status card',async()=>{
   const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
