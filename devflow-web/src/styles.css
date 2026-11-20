@@ -703,3 +703,6 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 
 .manual-task-row > span:first-child { flex: 1 1 250px; min-width: 0; overflow-wrap: anywhere; }
 .manual-task-row > .review-actions { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+
+.iteration-summary { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 0; color: var(--text-secondary, #68778d); }
+.iteration-summary strong { color: var(--text-primary, #24334d); }

@@ -37,4 +37,10 @@ public final class WorkItemIterationService {
   boolean more=rows.size()>limit;var selected=more?rows.subList(0,limit):rows;return new WorkItemTargetItemsPage(selected,more?selected.getLast().id():null);
  }
 
+ public WorkItemIterationSummary summary(TrustedRequestContext actor,ProjectRef project,UUID target){
+  authorize(actor,project,false);if(target==null)throw new IllegalArgumentException("invalid iteration");versions.get(actor,project,target);
+  var rows=jdbc.query("SELECT i.item_type,i.status,COUNT(*) FROM work_item_iteration_heads t JOIN work_items i ON i.tenant_id=t.tenant_id AND i.project_id=t.project_id AND i.id=t.item_id WHERE t.tenant_id=? AND t.project_id=? AND t.target_id=? GROUP BY i.item_type,i.status ORDER BY i.item_type,i.status",(rs,n)->new WorkItemIterationSummary.Entry(rs.getString(1),rs.getString(2),rs.getLong(3)),project.tenantId().value(),project.localId(),target.toString());
+  return new WorkItemIterationSummary(rows);
+ }
+
 }

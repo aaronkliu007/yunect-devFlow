@@ -55,7 +55,13 @@ it('opens a requirement linked to the iteration',async()=>{
 })
 it('opens a work item linked to the iteration',async()=>{
  const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
- vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({items:[{id:'w1',title:'开发接口',type:'TASK',status:'TODO'}],nextCursor:null})))
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({items:[{id:'w1',title:'开发接口',type:'TASK',status:'TODO'}],nextCursor:null})).mockResolvedValueOnce(ok({items:[{type:'TASK',status:'TODO',count:1}]})))
  const view=render(ProjectIterations,{props:{accessToken:'token',selection,active:true,workItemReferencesEnabled:true}})
  await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联工作项'}));await fireEvent.click(await screen.findByRole('button',{name:'开发接口'}));expect((view.emitted('open-work-item')?.[0] as unknown[])?.[0]).toBe('w1')
+})
+it('shows current work item counts by type and status',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce(ok({items:[{type:'TASK',status:'IN_PROGRESS',count:3},{type:'DEFECT',status:'BLOCKED',count:2}]})))
+ render(ProjectIterations,{props:{accessToken:'token',selection,active:true,workItemReferencesEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联工作项'}));expect(await screen.findByText('任务 · 进行中')).toBeVisible();expect(screen.getByText('缺陷 · 已阻塞')).toBeVisible();expect(screen.getByText('3')).toBeVisible();expect(screen.getByText('2')).toBeVisible()
 })
