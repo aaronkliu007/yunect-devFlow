@@ -40,13 +40,25 @@ class JdbcWorkItemServiceTest {
         access.revoke(actor, project); assertThrows(ProjectAccessDeniedException.class, () -> service.createWithInitialPlan(context, id, initial));
     }
 
+    @Test void revokedAssigneeDoesNotImplyThatAnEarlierAttemptDidNotCreateTheTask() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard()); var actor = new SubjectRef("issuer", "retry-owner", true); var assignee = new SubjectRef("issuer", "developer", true);
+        var tenant = new TenantId("retry-assignee"); var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "r");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var eligible = new java.util.concurrent.atomic.AtomicBoolean(true); var service = new JdbcWorkItemService(ds, access, (subject, scope) -> eligible.get()); var id = new WorkItemId(UUID.randomUUID());
+        var initial = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "开发"), assignee, null, null, UUID.randomUUID(), 1);
+        service.createWithInitialPlan(context, id, initial); eligible.set(false);
+        assertThrows(IllegalStateException.class, () -> service.createWithInitialPlan(context, id, initial));
+        assertEquals(id, service.get(context, project, id).id());
+    }
+
     @Test void initialPlanningRejectsUnavailableAssigneeAndConflictingConcurrentPayloads() throws Exception {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
         var access = new InMemoryProjectAccessService(new TenantBoundaryGuard()); var actor = new SubjectRef("issuer", "planner-2", true); var assignee = new SubjectRef("issuer", "unavailable", true);
         var tenant = new TenantId("initial-concurrent"); var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "r");
         access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
         var service = new JdbcWorkItemService(ds, access, (subject, scope) -> !subject.subject().equals("unavailable")); var badId = new WorkItemId(UUID.randomUUID());
-        assertThrows(IllegalArgumentException.class, () -> service.createWithInitialPlan(context, badId, new InitialWorkItemPlan(new CreateWorkItemCommand(project, "不应创建"), assignee, null, null, UUID.randomUUID(), 1)));
+        assertThrows(IllegalStateException.class, () -> service.createWithInitialPlan(context, badId, new InitialWorkItemPlan(new CreateWorkItemCommand(project, "不应创建"), assignee, null, null, UUID.randomUUID(), 1)));
         assertTrue(service.list(context, project).isEmpty());
         var id = new WorkItemId(UUID.randomUUID()); var first = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "并发任务"), null, null, java.time.LocalDate.of(2026, 12, 1), UUID.fromString("00000000-0000-0000-0000-000000000001"), 1);
         var different = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "并发任务"), null, null, java.time.LocalDate.of(2026, 12, 2), UUID.fromString("00000000-0000-0000-0000-000000000001"), 1);

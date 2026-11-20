@@ -4,11 +4,15 @@ import ManualDecomposition from '../src/components/ManualDecomposition.vue'
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); sessionStorage.clear() })
 
+it('warns that an unavailable assignee may still have an existing task',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async(_path:string,options:RequestInit)=>({ok:true,json:async()=>({success:true,result:JSON.parse(options.body as string).tasks.map((item:{id:string})=>({id:item.id,outcome:'ASSIGNEE_UNAVAILABLE'}))})})));render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'}}});await fireEvent.update(screen.getByLabelText('候选任务'),'任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));expect(await screen.findByText('负责人当前不可用，请先核对任务是否已创建')).toBeVisible();expect(screen.getByRole('button',{name:'重试核对结果'})).toBeEnabled()
+})
+
 it('explains a creation conflict without presenting it as an uncertain result',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(_path:string,options:RequestInit)=>({ok:true,json:async()=>({success:true,result:JSON.parse(options.body as string).tasks.map((item:{id:string})=>({id:item.id,outcome:'CREATE_CONFLICT'}))})})));render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'}}});await fireEvent.update(screen.getByLabelText('候选任务'),'冲突任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));expect(await screen.findByText('任务编号或创建内容冲突，请核对现有工作项')).toBeVisible();expect(screen.queryByText('创建未确认，请检查后重试')).not.toBeInTheDocument()
 })
 it('explains when the selected assignee or task data is rejected',async()=>{
- vi.stubGlobal('fetch',vi.fn(async(_path:string,options:RequestInit)=>({ok:true,json:async()=>({success:true,result:JSON.parse(options.body as string).tasks.map((item:{id:string})=>({id:item.id,outcome:'CREATE_REJECTED'}))})})));render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'}}});await fireEvent.update(screen.getByLabelText('候选任务'),'任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));expect(await screen.findByText('任务信息或负责人不可用，请核对后重新分解')).toBeVisible()
+ vi.stubGlobal('fetch',vi.fn(async(_path:string,options:RequestInit)=>({ok:true,json:async()=>({success:true,result:JSON.parse(options.body as string).tasks.map((item:{id:string})=>({id:item.id,outcome:'CREATE_REJECTED'}))})})));render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'}}});await fireEvent.update(screen.getByLabelText('候选任务'),'任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));expect(await screen.findByText('任务信息不符合要求，请核对后重新分解')).toBeVisible()
 })
 
 it('preserves the selected assignee and dates in a retried task request',async()=>{

@@ -35,6 +35,14 @@ class ManualDecompositionTest {
         var result=new ManualDecomposition(requirements,commands,links).create(actor,project,requirement,1,List.of(new ManualDecomposition.Candidate(id.value(),"任务")));
         assertEquals(ManualDecomposition.Outcome.CREATE_FAILED,result.getFirst().outcome());
     }
+    @Test void unavailableAssigneeReportsAnUncertainEarlierOutcome() {
+        var commands=mock(IdempotentWorkItemCommandService.class);var initial=mock(InitialWorkItemCreationService.class);var links=mock(WorkItemRequirementLinkService.class);var requirements=mock(RequirementReadPort.class);
+        var project=new ProjectRef(new TenantId("tenant"),"project");var actor=new TrustedRequestContext(new SubjectRef("issuer","user",true),project.tenantId(),"request");var requirement=UUID.randomUUID();var id=new WorkItemId(UUID.randomUUID());
+        when(requirements.getCurrent(actor,project,requirement)).thenReturn(new RequirementVersion(requirement,project,1,"需求",""));when(initial.createWithInitialPlan(eq(actor),eq(id),any())).thenThrow(new WorkItemAssigneeUnavailableException());
+        var candidate=new ManualDecomposition.Candidate(id.value(),"任务",new SubjectRef("issuer","dev",true),null,null,true);
+        var result=new ManualDecomposition(requirements,commands,links,initial).create(actor,project,requirement,1,List.of(candidate));
+        assertEquals(ManualDecomposition.Outcome.ASSIGNEE_UNAVAILABLE,result.getFirst().outcome());
+    }
     @Test void retryDoesNotReattachAnIntentionallyUnlinkedTask() {
         var commands=mock(IdempotentWorkItemCommandService.class);var links=mock(WorkItemRequirementLinkService.class);var requirements=mock(RequirementReadPort.class);
         var project=new ProjectRef(new TenantId("tenant"),"project");var actor=new TrustedRequestContext(new SubjectRef("issuer","user",true),project.tenantId(),"request");var requirement=UUID.randomUUID();var id=new WorkItemId(UUID.randomUUID());

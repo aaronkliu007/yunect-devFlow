@@ -1,6 +1,6 @@
 package com.yunect.devflow.workitem.api;
 
-/** A creation was rejected before it could commit. */
+/** Creation was rejected and no attempt with this request identity committed. */
 public final class WorkItemCreationRejectedException extends IllegalArgumentException {
     public WorkItemCreationRejectedException() { super("work item creation rejected"); }
 }
