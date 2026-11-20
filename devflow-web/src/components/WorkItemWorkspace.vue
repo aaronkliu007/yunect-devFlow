@@ -89,7 +89,7 @@ const targetVersionDraft = ref<string | null>(null)
 const canQuery = computed(() => !hierarchyDirty.value && !codeDirty.value && !targetVersionDirty.value && !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value && !reauthenticationRequired.value)
 const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
 const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
-const timeItem = ref<Item | null>(null); const projectTimeOpen = ref(false); const timeDirty = ref(false); const timeDraft = ref<string | null>(null)
+const timeItem = ref<Item | null>(null); const projectTimeOpen = ref(false); const initialProjectTimeRange=ref<{from:string;to:string}|null>(null); const projectTimeEpoch=ref(0); const timeDirty = ref(false); const timeDraft = ref<string | null>(null)
 const initialTimeEdit = ref<PersonalTimeEdit | null>(null)
 const estimateDirty = ref(false); const estimateDraft = ref<string | null>(null)
 const verificationDirty = ref(false); const verificationDraft = ref<string | null>(null)
@@ -150,12 +150,16 @@ async function openAssigned(id: string, timeEdit?: PersonalTimeEdit): Promise<bo
     return false
   } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause); return false } finally { busy.value = false }
 }
+function openProjectTime(range:{from:string;to:string}):boolean {
+  if(!canSwitchProject() || !props.timeEnabled || !props.selection?.permissions?.includes('VIEW_PROJECT_TIME'))return false
+  closeDetails();timeItem.value=null;initialProjectTimeRange.value=range;projectTimeEpoch.value++;projectTimeOpen.value=true;return true
+}
 function showSummary(type: ItemType, status: 'ALL' | Status): boolean {
   if (!canSwitchProject() || !canQuery.value) return false
   closeDetails(); viewMode.value='list'; typeFilter.value=type; statusFilter.value=status; issuerFilter.value=''; subjectFilter.value=''; keywordFilter.value=''; memberQuery.value=''; memberChoices.value=null; membersIncomplete.value=false; items.value=null; itemCursor.value=null
   void refresh(); return true
 }
-defineExpose({ canSwitchProject, notifyExternalTasks, openAssigned, showSummary, wasOpenDenied: () => lastOpenDenied })
+defineExpose({ canSwitchProject, notifyExternalTasks, openAssigned, showSummary, openProjectTime, wasOpenDenied: () => lastOpenDenied })
 watch([tenant, project], () => { externalTaskGeneration++; externalTasksChanged.value = false; timeItem.value = null; projectTimeOpen.value = false })
 watch([tenant, project], () => { items.value = null; itemCursor.value = null; requirementChoices.value = []; requirementChoiceCursor.value = null; memberChoices.value = null; membersIncomplete.value = false; memberQuery.value = ''; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
@@ -673,8 +677,8 @@ async function showPlanHistory(item: Item): Promise<void> {
     <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
     <p v-if="notice" class="workspace-notice" role="status">{{ notice }}</p>
     <p v-if="viewMode==='list' && externalTasksChanged && items" class="workspace-notice" role="status">工作项可能有变化，点击“{{ compact ? '刷新列表' : '查看工作项' }}”或重新应用筛选后更新列表；当前草稿会保留。</p>
-    <button v-if="timeEnabled && selection?.permissions?.includes('VIEW_PROJECT_TIME')" class="button button-secondary" type="button" :disabled="timeDirty" @click="timeItem = null; projectTimeOpen = true">项目工时管理</button>
-    <TimeEntryPanel v-if="(timeItem || projectTimeOpen) && timeEnabled && !(compact && detailsId && timeItem?.id.value === detailsId)" :key="timeItem?.id.value ?? 'project-time'" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="timeItem?.id.value ?? ''" :title="timeItem?.title ?? '项目工时'" :can-log="!!timeItem && (!selection?.permissions || selection.permissions.includes('LOG_TIME'))" :can-manage="!!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :can-manage-records="!!selection?.permissions?.includes('MANAGE_PROJECT_TIME')" @dirty-change="timeDirty = $event" @draft-change="timeDraft = $event" @close="timeItem = null; projectTimeOpen = false" @session-expired="emit('session-expired')" />
+    <button v-if="timeEnabled && selection?.permissions?.includes('VIEW_PROJECT_TIME')" class="button button-secondary" type="button" :disabled="timeDirty" @click="timeItem = null; initialProjectTimeRange = null; projectTimeEpoch++; projectTimeOpen = true">项目工时管理</button>
+    <TimeEntryPanel v-if="(timeItem || projectTimeOpen) && timeEnabled && !(compact && detailsId && timeItem?.id.value === detailsId)" :key="timeItem?.id.value ?? `project-time-${projectTimeEpoch}`" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="timeItem?.id.value ?? ''" :title="timeItem?.title ?? '项目工时'" :initial-range="timeItem ? null : initialProjectTimeRange" :can-log="!!timeItem && (!selection?.permissions || selection.permissions.includes('LOG_TIME'))" :can-manage="!!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :can-manage-records="!!selection?.permissions?.includes('MANAGE_PROJECT_TIME')" @dirty-change="timeDirty = $event" @draft-change="timeDraft = $event" @close="timeItem = null; projectTimeOpen = false" @session-expired="emit('session-expired')" />
     <div v-if="recoveredDraft && (!compact || !detailsId)" class="workspace-form"><p>访问状态发生变化，未保存内容仅留在当前页面，请及时复制保存。</p><label>未保存草稿<textarea :value="formatRecoveryDraft(recoveredDraft)" aria-label="未保存草稿" readonly rows="6" /></label><div class="review-actions"><button v-if="!reauthenticationRequired" class="button button-secondary" type="button" @click="recoveredDraft = ''">清除本地草稿</button><button v-if="reauthenticationRequired" class="button button-primary" type="button" @click="emit('login-requested')">重新登录</button></div></div>
     <div v-if="hierarchyEnabled && selection" class="requirement-view-tabs" role="group" aria-label="工作项视图"><button class="button button-secondary" :aria-pressed="viewMode==='list'" :disabled="!canSwitchProject() || !!detailsId" @click="showView('list')">列表</button><button class="button button-secondary" :aria-pressed="viewMode==='tree'" :disabled="!canSwitchProject() || !!detailsId" @click="showView('tree')">工作项树</button></div>
     <RequirementTree v-if="hierarchyEnabled && selection" v-show="viewMode==='tree'" ref="treeView" :access-token="accessToken" :selection="selection" :active="!!active && viewMode==='tree'" kind="work-item" @open="openAssigned($event.id)" @access-denied="treeDenied" />

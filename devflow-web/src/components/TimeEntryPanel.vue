@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import { formatRecoveryDraft } from '../formatRecoveryDraft'
 import type { PersonalTimeEdit } from '../types'
-const props = defineProps<{ accessToken: string; tenant: string; project: string; workItemId: string; title: string; canLog: boolean; canManage?: boolean; canManageRecords?: boolean; compact?: boolean; initialEdit?: PersonalTimeEdit | null }>()
+const props = defineProps<{ accessToken: string; tenant: string; project: string; workItemId: string; title: string; canLog: boolean; canManage?: boolean; canManageRecords?: boolean; compact?: boolean; initialEdit?: PersonalTimeEdit | null; initialRange?: {from:string;to:string} | null }>()
 const emit = defineEmits<{ 'session-expired': []; 'dirty-change': [value: boolean]; 'draft-change': [value: string | null]; close: [] }>()
 type Entry = { id: string; workItemId: { value: string }; workDate: string; hours: number; activity: string; description: string; version: number; voided: boolean }
 type Row = { entry: Entry; actorIssuer: string; actorSubject: string }
@@ -30,7 +30,7 @@ function persistPending(value: Request | null) { if (!pendingKey) return; try { 
 const date = ref(''); const hours = ref(''); const activity = ref('研发'); const description = ref('')
 const pending = ref<Request | null>(readPending()); const busy = ref(false); const error = ref(''); const notice = ref(''); const entries = ref<Entry[] | null>(null)
 if (pending.value) { date.value = pending.value.workDate; hours.value = String(pending.value.hours); activity.value = pending.value.activity; description.value = pending.value.description }
-const cursor = ref<string | null>(null); const from = ref(''); const to = ref(''); const appliedFilters = ref('')
+const cursor = ref<string | null>(null); const from = ref(props.initialRange?.from ?? ''); const to = ref(props.initialRange?.to ?? ''); const appliedFilters = ref('')
 const currentItemOnly = ref(false); const projectPerson = ref('')
 const edit = ref<Entry | null>(null); const editHours = ref(''); const editReason = ref(''); const editMode = ref<'correct' | 'void'>('correct')
 const editOwner = ref<{ issuer: string; subject: string } | null>(null)
@@ -105,6 +105,7 @@ async function showHistory(e: Entry) {
   if (busy.value) return; busy.value = true; error.value = ''
   try { history.value = await workflowRequest<History[]>(props.accessToken, `${path.value}/${encodeURIComponent(e.id)}/history`); historyId.value = e.id } catch (cause) { fail(cause) } finally { busy.value = false }
 }
+onMounted(()=>{if(props.initialRange && props.canManage) void loadProject()})
 async function loadProject() {
   if (busy.value || !props.canManage) return; busy.value = true; error.value = ''; summary.value = null; projectRows.value = null
   try { const query = projectQuery.value; const [total, page] = await Promise.all([workflowRequest<Summary>(props.accessToken, withQuery(`${path.value}/summary`, query)), workflowRequest<Page>(props.accessToken, withQuery(`${path.value}/project-page`, query))]); summary.value = total; projectRows.value = page.items; projectCursor.value = page.nextCursor; projectFilters.value = query; if (!projectPerson.value) projectPeople.value = total.people }
