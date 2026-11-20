@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { loadPersonalPortfolio, type PortfolioItem } from '../api/personalPortfolio'
-import { WorkflowError } from '../api/workflow'
-const props = defineProps<{ accessToken: string; active: boolean; opening?: boolean; serverAggregation?: boolean; hideHeading?: boolean }>()
+import { WorkflowError, workflowRequest } from '../api/workflow'
+const props = defineProps<{ accessToken: string; active: boolean; opening?: boolean; serverAggregation?: boolean; hideHeading?: boolean; deferEnabled?:boolean }>()
 const emit = defineEmits<{ 'session-expired': []; open: [item: PortfolioItem] }>()
 const items = ref<PortfolioItem[] | null>(null); const loading = ref(false); const incomplete = ref(false); const error = ref('')
-const statusFilter = ref<'unfinished' | 'all' | PortfolioItem['status']>('unfinished')
+const statusFilter = ref<'unfinished' | 'later' | 'all' | PortfolioItem['status']>('unfinished')
+type PendingMark={tenant:string;project:string;id:string;deferred:boolean;requestId:string}
+const deferredIncomplete=ref(false),markBusy=ref(false),markUncertain=ref(false),markPending=ref<PendingMark|null>(null),markStorageWarning=ref(false)
+function markStorageKey():string|null{try{const part=props.accessToken.split('.')[1];if(!part)return null;const bytes=Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const identity=JSON.parse(new TextDecoder().decode(bytes));if(typeof identity.iss!=='string' || !identity.iss || typeof identity.sub!=='string' || !identity.sub)return null;return `devflow:pending-deferred:${JSON.stringify([identity.iss,identity.sub])}`}catch{return null}}
+function saveMark(value:PendingMark):void{try{const key=markStorageKey();if(!key)throw new Error();sessionStorage.setItem(key,JSON.stringify(value));markStorageWarning.value=false}catch{markStorageWarning.value=true}}
+function clearMark():void{try{const key=markStorageKey();if(key)sessionStorage.removeItem(key)}catch{/* 无法访问会话存储 */}markPending.value=null;markUncertain.value=false;markStorageWarning.value=false}
+function restoreMark():void{try{const key=markStorageKey(),raw=key?sessionStorage.getItem(key):null;if(!raw)return;const value=JSON.parse(raw);if(typeof value.tenant!=='string' || !value.tenant || typeof value.project!=='string' || !value.project || typeof value.id!=='string' || !value.id || typeof value.requestId!=='string' || !value.requestId || typeof value.deferred!=='boolean')return;markPending.value=value;markUncertain.value=true}catch{markStorageWarning.value=true}}
 const projectFilter = ref(''); const typeFilter = ref<'ALL' | 'TASK' | 'DEFECT'>('ALL'); const keyword = ref('')
 const clock=ref(Date.now());let clockTimer:ReturnType<typeof setInterval>|undefined
 function updateClock():void{clock.value=Date.now()}
@@ -30,7 +36,7 @@ const projectOptions = computed(() => {
 })
 const visibleItems = computed(() => {
   const query = keyword.value.trim().toLocaleLowerCase()
-  const filtered = (items.value ?? []).filter(item => (statusFilter.value === 'all' || (statusFilter.value === 'unfinished' ? item.status !== 'DONE' : item.status === statusFilter.value))
+  const filtered = (items.value ?? []).filter(item => (statusFilter.value === 'all' || (statusFilter.value === 'unfinished' ? item.status !== 'DONE' && (!props.deferEnabled || item.deferred !== true) : statusFilter.value === 'later' ? item.status !== 'DONE' && item.deferred === true : item.status === statusFilter.value))
     && (!projectFilter.value || projectKey(item) === projectFilter.value)
     && (typeFilter.value === 'ALL' || (item.type ?? 'TASK') === typeFilter.value)
     && (deadlineFilter.value === 'all' || deadline(item) === deadlineFilter.value)
@@ -51,39 +57,50 @@ const priorityLabels: Record<NonNullable<PortfolioItem['priority']>, string> = {
 async function load(): Promise<void> {
   if (!props.active || !props.accessToken) return
   const current = ++generation
-  items.value = null; visibleLimit.value = 50; loading.value = true; error.value = ''; incomplete.value = false
+  items.value = null; visibleLimit.value = 50; loading.value = true; error.value = ''; incomplete.value = false;deferredIncomplete.value=false
   try {
     const result = await loadPersonalPortfolio(props.accessToken, () => generation === current, props.serverAggregation)
-    if (generation === current) { items.value = result.items; incomplete.value = result.incomplete }
+    if (generation === current) { items.value = result.items; incomplete.value = result.incomplete;deferredIncomplete.value=!!props.deferEnabled && (result.deferredIncomplete===true || result.items.some(item=>typeof item.deferred!=='boolean')) }
   } catch (cause) {
     if (generation !== current) return
     if (cause instanceof WorkflowError && cause.status === 401) emit('session-expired')
     else error.value = cause instanceof Error ? cause.message : '加载失败，请重试。'
   } finally { if (generation === current) loading.value = false }
 }
+async function sendMark():Promise<void>{
+ if(!props.deferEnabled || markBusy.value || !markPending.value)return
+ const token=props.accessToken,seq=generation,pending={...markPending.value};markBusy.value=true;error.value=''
+ try{const result=await workflowRequest<boolean>(token,`/api/v1/my/deferred-work-items/${encodeURIComponent(pending.tenant)}/${encodeURIComponent(pending.project)}/${encodeURIComponent(pending.id)}`,'PUT',{deferred:pending.deferred,requestId:pending.requestId});if(seq!==generation || token!==props.accessToken)return;if(result!==pending.deferred)throw new WorkflowError(0);clearMark();markBusy.value=false;await load()}
+ catch(cause){if(seq!==generation || token!==props.accessToken)return;if(cause instanceof WorkflowError && cause.status===401){markUncertain.value=true;emit('session-expired')}else if(cause instanceof WorkflowError && cause.status===403){clearMark();invalidateProject(pending.tenant,pending.project);error.value='任务或项目权限已变化，请刷新工作台。'}else if(cause instanceof WorkflowError && [400,409].includes(cause.status)){clearMark();error.value='请求已失效，请刷新后重新操作。'}else{markUncertain.value=true;error.value=''}}finally{if(seq===generation)markBusy.value=false}
+}
+async function setDeferred(item:PortfolioItem):Promise<void>{if(!props.deferEnabled || markBusy.value || markUncertain.value || typeof item.deferred!=='boolean')return;markPending.value={tenant:item.project.tenant,project:item.project.project,id:item.id.value,deferred:!item.deferred,requestId:crypto.randomUUID()};saveMark(markPending.value);await sendMark()}
 function invalidateProject(tenant: string, project: string): void {
-  generation++; loading.value = false
+  generation++; loading.value = false; markBusy.value=false
   items.value = items.value?.filter(item => item.project.tenant !== tenant || item.project.project !== project) ?? null
   incomplete.value = true
 }
 defineExpose({ invalidateProject })
-watch(() => [props.active, props.accessToken], () => { generation++; items.value = null; error.value = ''; loading.value = false; if (props.active && props.accessToken) void load() }, { immediate: true })
+watch(() => [props.accessToken,props.deferEnabled], () => {generation++;items.value=null;error.value='';loading.value=false;markBusy.value=false;markUncertain.value=false;markPending.value=null;markStorageWarning.value=false;deferredIncomplete.value=false;if(props.deferEnabled)restoreMark();else if(statusFilter.value==='later')statusFilter.value='unfinished';if(props.active && props.accessToken)void load()},{immediate:true})
+watch(()=>props.active,()=>{generation++;items.value=null;error.value='';loading.value=false;markBusy.value=false;if(markPending.value)markUncertain.value=true;if(props.active && props.accessToken)void load()})
 watch(() => props.accessToken, () => { clearFilters() })
 </script>
 <template>
   <section class="personal-work" :aria-labelledby="hideHeading ? undefined : 'portfolio-heading'" :aria-label="hideHeading ? '我的工作' : undefined">
     <div v-if="!hideHeading" class="personal-heading"><h1 id="portfolio-heading">工作台</h1></div>
     <section class="content-panel personal-list" aria-label="分配给我的工作项">
-      <div class="section-heading"><h2>分配给我的工作项</h2><button class="button button-secondary" type="button" :disabled="loading" @click="load">刷新</button></div>
-      <div class="portfolio-filters" aria-label="工作项状态筛选"><button v-for="filter in [{ id: 'unfinished', label: '未完成' }, { id: 'TODO', label: '待处理' }, { id: 'IN_PROGRESS', label: '进行中' }, { id: 'BLOCKED', label: '已阻塞' }, { id: 'READY_FOR_TEST', label: '待复测' }, { id: 'DONE', label: '已完成' }, { id: 'all', label: '全部' }] as const" :key="filter.id" type="button" :class="{ active: statusFilter === filter.id }" :aria-pressed="statusFilter === filter.id" @click="statusFilter = filter.id">{{ filter.label }}</button></div>
+      <div class="section-heading"><h2>分配给我的工作项</h2><button class="button button-secondary" type="button" :disabled="loading || markBusy" @click="load">刷新</button></div>
+      <div class="portfolio-filters" aria-label="工作项状态筛选"><button v-for="filter in [{ id: 'unfinished', label: '未完成' }, ...(deferEnabled ? [{ id: 'later' as const, label: '稍后处理' }] : []), { id: 'TODO', label: '待处理' }, { id: 'IN_PROGRESS', label: '进行中' }, { id: 'BLOCKED', label: '已阻塞' }, { id: 'READY_FOR_TEST', label: '待复测' }, { id: 'DONE', label: '已完成' }, { id: 'all', label: '全部' }] as const" :key="filter.id" type="button" :class="{ active: statusFilter === filter.id }" :aria-pressed="statusFilter === filter.id" @click="statusFilter = filter.id">{{ filter.label }}</button></div>
       <div class="portfolio-criteria"><label>项目<select v-model="projectFilter" aria-label="项目筛选"><option value="">全部项目</option><option v-for="project in projectOptions" :key="project.key" :value="project.key">{{ project.label }}</option></select></label><label>类型<select v-model="typeFilter" aria-label="工作项类型筛选"><option value="ALL">全部类型</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label><label>优先级<select v-model="priorityFilter" aria-label="优先级筛选"><option value="ALL">全部优先级</option><option value="URGENT">紧急</option><option value="HIGH">高</option><option value="NORMAL">普通</option><option value="LOW">低</option><option value="UNKNOWN">未知</option></select></label><label>完成日期<select v-model="deadlineFilter" aria-label="完成日期筛选"><option value="all">全部日期</option><option value="overdue">已逾期</option><option value="today">今天到期</option><option value="unscheduled">未设置日期</option></select></label><label>排序<select v-model="sortOrder" aria-label="工作项排序"><option value="original">默认顺序</option><option value="focus">建议优先处理</option><option value="due">计划完成日期</option><option value="priority">优先级</option></select></label><label>标题<input v-model="keyword" aria-label="搜索工作项标题" maxlength="120" placeholder="搜索工作项" /></label><button v-if="projectFilter || typeFilter !== 'ALL' || priorityFilter !== 'ALL' || deadlineFilter !== 'all' || sortOrder !== 'original' || keyword || statusFilter !== 'unfinished'" class="button button-secondary" type="button" @click="clearFilters">清除筛选</button></div>
       <p v-if="sortOrder === 'focus'" class="workspace-meta">排序依据：逾期、今天到期、阻塞、紧急、高优先级；已完成置后（按本机日期）。</p>
       <p v-if="loading" role="status">正在汇总各项目工作项…</p>
       <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
+      <div v-if="markUncertain && markPending" class="workspace-alert" role="status">操作结果尚未确认，请重试核对。 <button class="button button-secondary" type="button" :disabled="markBusy || !accessToken" @click="sendMark">重试核对</button></div>
+      <p v-if="markStorageWarning && markPending" class="workspace-alert">浏览器无法保存重试信息，请在刷新前重试核对。</p>
+      <p v-if="deferredIncomplete" class="workspace-alert" role="status">稍后处理标记暂不可用，请刷新后重试。</p>
       <p v-if="incomplete" class="workspace-alert" role="status">部分项目或工作项未能汇总，当前结果可能不完整。</p>
       <p v-if="items && !items.length && !incomplete">暂无分配给你的工作项。</p>
       <p v-else-if="items?.length && !visibleItems.length && !incomplete">当前筛选条件下没有工作项。</p>
-      <div v-if="shownItems.length" class="personal-table-wrap"><table class="personal-table portfolio-table" aria-label="分配给我的工作项"><thead><tr><th scope="col">工作项</th><th scope="col">所属项目</th><th scope="col">状态</th><th scope="col">优先级</th><th scope="col">计划完成</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="item in shownItems" :key="JSON.stringify([item.project.tenant, item.project.project, item.id.value])"><td><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span> <strong :title="item.title">{{ item.title }}</strong></td><td :title="item.project.name">{{ item.project.name }}</td><td><span class="personal-status">{{ labels[item.status] }}</span></td><td>{{ item.priority ? priorityLabels[item.priority] : '—' }}</td><td><span>{{ !item.dueDate ? '—' : validDueDate(item.dueDate) ? item.dueDate : '日期无效' }}</span><span v-if="deadline(item)==='overdue'" class="deadline-hint overdue" title="按浏览器本地日期判断">已逾期</span><span v-else-if="deadline(item)==='today'" class="deadline-hint" title="按浏览器本地日期判断">今天到期</span></td><td><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`处理 ${item.title}`" @click="emit('open', item)">处理</button></td></tr></tbody></table></div>
+      <div v-if="shownItems.length" class="personal-table-wrap"><table class="personal-table portfolio-table" :class="{ 'has-deferred': deferEnabled }" aria-label="分配给我的工作项"><thead><tr><th scope="col">工作项</th><th scope="col">所属项目</th><th scope="col">状态</th><th scope="col">优先级</th><th scope="col">计划完成</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="item in shownItems" :key="JSON.stringify([item.project.tenant, item.project.project, item.id.value])"><td><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }}</span> <strong :title="item.title">{{ item.title }}</strong></td><td :title="item.project.name">{{ item.project.name }}</td><td><span class="personal-status">{{ labels[item.status] }}</span></td><td>{{ item.priority ? priorityLabels[item.priority] : '—' }}</td><td><span>{{ !item.dueDate ? '—' : validDueDate(item.dueDate) ? item.dueDate : '日期无效' }}</span><span v-if="deadline(item)==='overdue'" class="deadline-hint overdue" title="按浏览器本地日期判断">已逾期</span><span v-else-if="deadline(item)==='today'" class="deadline-hint" title="按浏览器本地日期判断">今天到期</span></td><td><div class="personal-time-actions"><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`处理 ${item.title}`" @click="emit('open', item)">处理</button><button v-if="deferEnabled && (item.status !== 'DONE' || item.deferred === true)" class="button button-secondary" type="button" :disabled="markBusy || markUncertain || typeof item.deferred !== 'boolean'" :aria-label="`${item.deferred ? '恢复待办' : '稍后处理'} ${item.title}`" @click="setDeferred(item)">{{ item.deferred ? '恢复待办' : '稍后处理' }}</button></div></td></tr></tbody></table></div>
       <button v-if="shownItems.length < visibleItems.length" class="button button-secondary" type="button" @click="visibleLimit += 50">显示更多</button>
     </section>
   </section>

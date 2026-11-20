@@ -1,6 +1,7 @@
 package com.yunect.devflow.app;
 
 import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.personal.api.DeferredWorkPort;
 import com.yunect.devflow.security.oidc.OidcContextFactory;
 import com.yunect.devflow.tenant.api.TenantMembershipDirectoryPort;
 import com.yunect.devflow.workitem.api.*;
@@ -25,19 +26,21 @@ public final class PersonalPortfolioController {
     private final ProjectDirectoryPort projects;
     private final ProjectInvitationPort invitations;
     private final WorkItemQueryService workItems;
+    private final Optional<DeferredWorkPort> deferred;
     public PersonalPortfolioController(OidcContextFactory identities, ProjectContextFactory contexts, TenantMembershipDirectoryPort memberships,
-            ProjectDirectoryPort projects, ProjectInvitationPort invitations, WorkItemQueryService workItems) {
+            ProjectDirectoryPort projects, ProjectInvitationPort invitations, WorkItemQueryService workItems, Optional<DeferredWorkPort> deferred) {
         this.identities = identities; this.contexts = contexts; this.memberships = memberships;
-        this.projects = projects; this.invitations = invitations; this.workItems = workItems;
+        this.projects = projects; this.invitations = invitations; this.workItems = workItems; this.deferred=deferred;
     }
-    public record Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate) {}
-    public record Result(List<Entry> items, boolean incomplete) { public Result { items = List.copyOf(items); } }
+    public record Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred) {}
+    public record Result(List<Entry> items, boolean incomplete, boolean deferredIncomplete) { public Result { items = List.copyOf(items); } }
     @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth) { return ApiResponse.success(collect(auth)); }
     Result collect(JwtAuthenticationToken auth) {
         var actor = identities.authenticatedSubject(auth);
         if (!actor.issuer().equals(actor.issuer().strip()) || !actor.subject().equals(actor.subject().strip())) throw new SecurityException("identity cannot be normalized for filtering");
         var discovery = PersonalProjectDiscovery.discover(auth, identities, memberships, projects, invitations);
         boolean incomplete = discovery.incomplete();
+        boolean deferredIncomplete = false;
         var result = new ArrayList<Entry>();
         for (var project : discovery.projects()) {
             var projectRows = new ArrayList<PersonalWorkPage.Entry>();
@@ -53,13 +56,15 @@ public final class PersonalPortfolioController {
                     cursor = page.nextCursor();
                 }
                 projects.get(contexts.forProject(auth, project), project);
+                Set<UUID> marked = new HashSet<>(); boolean marksAvailable=deferred.isPresent();
+                if(marksAvailable){try{for(int start=0;start<projectRows.size();start+=100){var ids=projectRows.subList(start,Math.min(start+100,projectRows.size())).stream().map(item->item.item().id().value()).toList();marked.addAll(deferred.orElseThrow().find(actor,project.tenantId().value(),project.localId(),ids));}}catch(RuntimeException failure){marksAvailable=false;deferredIncomplete=true;LOG.warn("Personal work marks unavailable: {}",failure.getClass().getSimpleName());}}
                 for (var item : projectRows) {
                     if (result.size() >= MAX_ITEMS) { incomplete = true; break; }
-                    result.add(new Entry(summary, item.item(), item.priority(), item.dueDate()));
+                    result.add(new Entry(summary, item.item(), item.priority(), item.dueDate(), marksAvailable?marked.contains(item.item().id().value()):null));
                 }
                 if (result.size() >= MAX_ITEMS) { incomplete = true; break; }
             } catch (RuntimeException failure) { LOG.warn("Personal portfolio project read failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
         }
-        return new Result(result, incomplete);
+        return new Result(result, incomplete, deferredIncomplete);
     }
 }

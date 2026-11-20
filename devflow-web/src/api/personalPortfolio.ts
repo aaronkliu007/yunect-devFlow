@@ -1,7 +1,7 @@
 import { WorkflowError, workflowRequest } from './workflow'
 import type { ProjectSelection } from '../types'
 
-export type PortfolioItem = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'; type?: 'TASK' | 'DEFECT'; priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'; dueDate?: string | null; project: ProjectSelection }
+export type PortfolioItem = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'; type?: 'TASK' | 'DEFECT'; priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'; dueDate?: string | null; deferred?: boolean | null; project: ProjectSelection }
 type Page<T, C> = { items: T[]; nextCursor: C | null }
 type TenantChoices = { items: { id: { value: string } }[]; incomplete: boolean }
 type ProjectSummary = { project: { localId: string }; name: string }
@@ -12,12 +12,12 @@ const maxPages = 20
 const maxProjects = 200
 
 /** Discovers sources through their public APIs; incomplete sources are never reported as a complete portfolio. */
-export async function loadPersonalPortfolio(token: string, current: () => boolean, serverAggregation = false): Promise<{ items: PortfolioItem[]; incomplete: boolean }> {
+export async function loadPersonalPortfolio(token: string, current: () => boolean, serverAggregation = false): Promise<{ items: PortfolioItem[]; incomplete: boolean; deferredIncomplete?:boolean }> {
   if (serverAggregation) {
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
-    const result = await workflowRequest<{ items: { project: { project: { tenantId: { value: string }; localId: string }; name: string }; item: WorkItem; priority?: PortfolioItem['priority']; dueDate?: string | null }[]; incomplete: boolean }>(token, '/api/v1/my/work-items')
+    const result = await workflowRequest<{ items: { project: { project: { tenantId: { value: string }; localId: string }; name: string }; item: WorkItem; priority?: PortfolioItem['priority']; dueDate?: string | null; deferred?:boolean|null }[]; incomplete: boolean; deferredIncomplete?:boolean }>(token, '/api/v1/my/work-items')
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
-    return { items: result.items.map(entry => ({ ...entry.item, priority: entry.priority, dueDate: entry.dueDate, project: { tenant: entry.project.project.tenantId.value, project: entry.project.project.localId, name: entry.project.name } })), incomplete: result.incomplete }
+    return { items: result.items.map(entry => ({ ...entry.item, priority: entry.priority, dueDate: entry.dueDate, deferred:entry.deferred, project: { tenant: entry.project.project.tenantId.value, project: entry.project.project.localId, name: entry.project.name } })), incomplete: result.incomplete, deferredIncomplete:result.deferredIncomplete }
   }
   let incomplete = false
   let fatal: unknown = null

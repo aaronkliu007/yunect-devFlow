@@ -543,8 +543,17 @@ class SecureWorkflowTest {
                     mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
                     mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].id.value", org.hamcrest.Matchers.hasItem(itemId)));
                     mvc.perform(get(path + "/mine").param("assigneeSubject", "alice").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].id.value", org.hamcrest.Matchers.hasItem(itemId)));
+                    String deferredPath="/api/v1/my/deferred-work-items/work-only/p/"+itemId,deferredRequest=UUID.randomUUID().toString(),deferredBody="{\"deferred\":true,\"requestId\":\""+deferredRequest+"\"}";
+                    mvc.perform(put(deferredPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(deferredBody)).andExpect(status().isForbidden());
+                    mvc.perform(put(deferredPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(deferredBody)).andExpect(status().isOk());
+                    mvc.perform(put(deferredPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(deferredBody)).andExpect(status().isOk());
+                    mvc.perform(get("/api/v1/my/work-items").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[?(@.item.id.value == '"+itemId+"')].deferred",org.hamcrest.Matchers.hasItem(true)));
+                    mvc.perform(put(deferredPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content("{\"deferred\":false,\"requestId\":\""+UUID.randomUUID()+"\"}")).andExpect(status().isOk());
+                    mvc.perform(put(deferredPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(deferredBody)).andExpect(status().isOk());
+                    mvc.perform(get("/api/v1/my/work-items").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[?(@.item.id.value == '"+itemId+"')].deferred",org.hamcrest.Matchers.hasItem(false)));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?", tenant.value(), "p", ISSUER, "bob", "VIEW");
+                    mvc.perform(put(deferredPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content("{\"deferred\":false,\"requestId\":\""+UUID.randomUUID()+"\"}")).andExpect(status().isForbidden());
                     mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "VIEW");
                     mvc.perform(get(path).header("Authorization", "Bearer " + signedToken()))

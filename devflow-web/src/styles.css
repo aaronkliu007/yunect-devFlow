@@ -486,6 +486,12 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .portfolio-table th:nth-child(3), .portfolio-table th:nth-child(4) { width: 10%; }
 .portfolio-table th:nth-child(5) { width: 13%; }
 .portfolio-table th:last-child { width: 9%; }
+.portfolio-table.has-deferred { min-width: 900px; }
+.portfolio-table.has-deferred th:first-child { width: 30%; }
+.portfolio-table.has-deferred th:nth-child(2) { width: 20%; }
+.portfolio-table.has-deferred th:nth-child(3), .portfolio-table.has-deferred th:nth-child(4) { width: 9%; }
+.portfolio-table.has-deferred th:nth-child(5) { width: 13%; }
+.portfolio-table.has-deferred th:last-child { width: 19%; }
 .personal-time-table { min-width: 1080px; }
 .personal-time-table th:nth-child(1) { width: 12%; }
 .personal-time-table th:nth-child(2) { width: 18%; }
