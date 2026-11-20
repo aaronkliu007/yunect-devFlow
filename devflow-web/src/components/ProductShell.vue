@@ -135,19 +135,21 @@ async function openRequirementWorkItem(id: string): Promise<void> {
   const opened = await workItemWorkspace.value?.openAssigned(id)
   if (props.accessToken !== token || selectedProject.value !== project) return
   if (opened) navigate('work-items')
+  else if(workItemWorkspace.value?.wasOpenDenied())clearRevokedProject()
   else scopeError.value = '工作项未能打开，请检查项目权限后重试。'
 }
 async function openDefectTestExecution(entry:{caseId:string;executionId:string}):Promise<void>{
  if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再打开测试记录。';return}
  const token=props.accessToken,project=selectedProject.value;const opened=await testManagement.value?.openExecution(entry.caseId,entry.executionId)
  if(props.accessToken!==token || selectedProject.value!==project)return
- if(opened)navigate('test-cases');else scopeError.value='测试记录未能打开，请检查项目权限后重试。'
+ if(opened)navigate('test-cases');else if(testManagement.value?.wasExecutionOpenDenied())clearRevokedProject();else scopeError.value='测试记录未能打开，请检查项目权限后重试。'
 }
 async function openVersionRequirement(item:{id:string;version:number;title:string}):Promise<void>{
  if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再打开需求。';return}
  const token=props.accessToken,project=selectedProject.value;const opened=await requirementWorkspace.value?.openReferenced(item)
  if(props.accessToken!==token || selectedProject.value!==project)return
  if(opened){navigate('requirements');await nextTick();document.querySelector<HTMLButtonElement>('.requirement-detail .detail-close')?.focus()}
+ else if(requirementWorkspace.value?.wasReferenceOpenDenied())clearRevokedProject()
  else scopeError.value='需求未能打开，请检查项目权限后重试。'
 }
 const portfolioOpening = ref(false)

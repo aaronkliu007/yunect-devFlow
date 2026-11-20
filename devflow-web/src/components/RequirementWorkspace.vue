@@ -98,7 +98,8 @@ function showSummary(status:string):boolean {
  if(!props.lifecycleEnabled || !canQuery.value || !canSwitchProject() || !['ALL','PLANNED','IN_PROGRESS','READY_FOR_ACCEPTANCE','ACCEPTED','REJECTED','STALE','UNKNOWN'].includes(status) || (status==='UNKNOWN' && !props.unknownFilterEnabled))return false
  closeDetail(); viewMode.value='list'; keyword.value=''; statusFilter.value=status; items.value=null; nextCursor.value=null; void load(); return true
 }
-defineExpose({ openReferenced: (item: {id:string;version:number;title:string}) => showDetail({...item,description:''}, document.activeElement as HTMLElement), canSwitchProject, showSummary })
+let referenceOpenDenied = false
+defineExpose({ openReferenced: (item: {id:string;version:number;title:string}) => showDetail({...item,description:''}, document.activeElement as HTMLElement), wasReferenceOpenDenied: () => referenceOpenDenied, canSwitchProject, showSummary })
 function clearHistory(): void { conclusionRecords.value = null; conclusionHistoryId.value = null; conclusionBefore.value = null; versions.value = null; historyId.value = null; historyBefore.value = null; historicalCriteria.value=null; latest.value = null; linkedItems.value = null; linkedCursor.value = null }
 watch([tenant, project], () => { items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; statusFilter.value='ALL';appliedStatus.value='ALL'; clearHistory(); detail.value = null; detailOpener = null })
 watch([title, description, conclusion, conclusionSource], () => { previewing.value = false })
@@ -277,6 +278,7 @@ async function showConclusions(item: Requirement, more = false): Promise<void> {
   } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) } finally { busy.value = false }
 }
 async function showDetail(item: Requirement, opener: HTMLElement): Promise<boolean> {
+  referenceOpenDenied = false
   if (!canQuery.value || dirty.value || !(hierarchyView.value?.canClose() ?? true) || !(designView.value?.canClose() ?? true) || !(attachmentView.value?.canClose() ?? true) || !(targetVersionView.value?.canClose() ?? true) || !(lifecycleView.value?.canClose() ?? true) || !(criteriaView.value?.canClose() ?? true) || !(acceptanceOwnerView.value?.canClose() ?? true)) return false
   const token = props.accessToken; const requestPath = path.value
   busy.value = true; error.value = ''
@@ -285,7 +287,7 @@ async function showDetail(item: Requirement, opener: HTMLElement): Promise<boole
     if (props.accessToken !== token || path.value !== requestPath) return false
     detailOpener = opener; linkedItems.value = null; linkedCursor.value = null; detail.value = result
     await nextTick(); document.querySelector<HTMLButtonElement>('.requirement-detail .detail-close')?.focus(); return true
-  } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause); return false }
+  } catch (cause) { if (props.accessToken === token && path.value === requestPath) { referenceOpenDenied = cause instanceof WorkflowError && cause.status === 403; failed(cause) }; return false }
   finally { busy.value = false }
 }
 async function loadLinkedItems(more = false): Promise<void> {

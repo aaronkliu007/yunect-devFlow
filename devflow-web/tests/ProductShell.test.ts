@@ -95,6 +95,31 @@ describe('personal-first navigation', () => {
   await waitFor(()=>expect(location.hash).toBe('#/test-cases'))
   expect(await screen.findByText('登录测试 · 执行记录')).toBeVisible()
  })
+ it.each(['work','requirement','test'] as const)('clears project activity when %s detail access is revoked',async(kind)=>{
+  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+  const work={itemId:{value:'i1'},title:'受限任务',type:'TASK',version:2,from:'TODO',to:'IN_PROGRESS',actorSubject:'开发',occurredAt:'2026-11-20T07:00:00Z'}
+  const req={id:'r1',version:2,title:'受限需求',revision:1,from:'PLANNED',to:'IN_PROGRESS',actorSubject:'产品',occurredAt:'2026-11-20T07:00:00Z'}
+  const run={id:'e1',caseId:'c1',caseVersion:2,caseTitle:'受限测试',result:'PASS',executedAt:'2026-11-20T07:00:00'}
+  vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{
+   if(url==='/api/v1/my/recent-projects' && options?.method==='POST')return ok(true)
+   if(url==='/api/v1/my/recent-projects')return ok({items:[{project:{tenantId:{value:'t'},localId:'p'},name:'项目'}],incomplete:false})
+   if(url.endsWith('/my-permissions'))return ok(['VIEW'])
+   if(url.includes('/work-items/activity/status'))return ok([work])
+   if(url.includes('/requirements/activity/status'))return ok([req])
+   if(url.includes('/test-cases/executions/project-page'))return ok({items:[run],nextCursor:null})
+   if(url.endsWith('/work-items/i1') || url.endsWith('/requirements/r1/versions/2') || url.endsWith('/test-cases/c1/executions/e1'))return {ok:false,status:403}
+   if(url.endsWith('/summary'))return ok({name:'项目'})
+   if(url.endsWith('/work-items/mine'))return ok({items:[],nextCursor:null})
+   if(url.endsWith('/work-items') || url.endsWith('/requirements') || url.endsWith('/test-cases'))return ok([])
+   throw new Error(`unexpected ${url}`)
+  }))
+  render(ProductShell,{props:{...base,modules:[...base.modules,'test-management'],capabilities:[...base.capabilities,'personal-recent-projects','project-status-activity','requirement-status-activity','test-management-api','test-execution-project-page']}})
+  await fireEvent.click(await screen.findByRole('button',{name:'进入项目 项目'}));await fireEvent.click(await screen.findByRole('link',{name:'概览'}))
+  await fireEvent.click(await screen.findByRole('button',{name:kind==='work'?'查看工作项 受限任务':kind==='requirement'?'查看需求 受限需求':'查看测试执行 受限测试'}))
+  await waitFor(()=>expect(location.hash).toBe('#/my-work'))
+  expect(screen.queryByText('受限任务')).not.toBeInTheDocument();expect(screen.queryByText('受限需求')).not.toBeInTheDocument();expect(screen.queryByText('受限测试')).not.toBeInTheDocument()
+  expect(screen.getByRole('alert')).toHaveTextContent('项目访问权限已变化')
+ })
  it('opens the filtered project list from an overview status card',async()=>{
   const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
   const fetcher=vi.fn(async(url:string,options?:RequestInit)=>{
