@@ -477,6 +477,9 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .personal-table th:first-child { width: 65%; }
 .personal-table th:nth-child(2) { width: 20%; }
 .personal-table th:last-child { width: 15%; }
+.requirement-import .personal-table th:first-child { width: 35%; }
+.requirement-import .personal-table th:last-child { width: 65%; }
+.requirement-import .review-actions { margin-top: .75rem; flex-wrap: wrap; }
 .portfolio-table { min-width: 780px; }
 .portfolio-table th:first-child { width: 36%; }
 .portfolio-table th:nth-child(2) { width: 22%; }

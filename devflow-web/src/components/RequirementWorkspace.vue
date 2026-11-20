@@ -11,9 +11,11 @@ import RequirementCriteria from './RequirementCriteria.vue'
 import RequirementAcceptanceOwner from './RequirementAcceptanceOwner.vue'
 import RequirementHierarchy from './RequirementHierarchy.vue'
 import RequirementTree from './RequirementTree.vue'
+import RequirementExcelImport from './RequirementExcelImport.vue'
 
-const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean; designEnabled?: boolean; attachmentsEnabled?: boolean; targetVersionEnabled?: boolean; lifecycleEnabled?: boolean; criteriaEnabled?: boolean; acceptanceOwnerEnabled?: boolean; hierarchyEnabled?: boolean; compact?: boolean; active?: boolean }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean; designEnabled?: boolean; attachmentsEnabled?: boolean; targetVersionEnabled?: boolean; lifecycleEnabled?: boolean; criteriaEnabled?: boolean; acceptanceOwnerEnabled?: boolean; hierarchyEnabled?: boolean; excelImportEnabled?: boolean; compact?: boolean; active?: boolean }>()
 const createOpen = ref(false)
+const importOpen=ref(false);const importView=ref<InstanceType<typeof RequirementExcelImport>|null>(null)
 const detail = ref<Requirement | null>(null)
 const designView=ref<InstanceType<typeof DesignArtifacts>|null>(null); const detailNotice=ref(''); const designRecovery=ref(false)
 const attachmentView=ref<InstanceType<typeof RequirementAttachments>|null>(null)
@@ -91,7 +93,7 @@ const canEdit = computed(() => !props.selection?.permissions || props.selection.
 const canDecompose = computed(() => !!props.manualDecompositionEnabled && (!props.selection?.permissions || (props.selection.permissions.includes('CREATE_WORK_ITEM') && props.selection.permissions.includes('UPDATE_WORK_ITEM'))))
 const dirty = computed(() => !!requestId.value || !!editing.value || !!decomposing.value || !!title.value.trim() || !!description.value.trim())
 const changed = computed(() => !!editing.value && (conclusionMode.value ? !!conclusion.value.trim() : (title.value !== editing.value.title || description.value !== editing.value.description)))
-defineExpose({ openReferenced: (item: {id:string;version:number;title:string}) => showDetail({...item,description:''}, document.activeElement as HTMLElement), canSwitchProject: () => !busy.value && !dirty.value && !recoveredDraft.value && (designView.value?.canClose() ?? true) && (attachmentView.value?.canClose() ?? true) && (targetVersionView.value?.canClose() ?? true) && (lifecycleView.value?.canClose() ?? true) && (criteriaView.value?.canClose() ?? true) && (acceptanceOwnerView.value?.canClose() ?? true) && (hierarchyView.value?.canClose() ?? true) })
+defineExpose({ openReferenced: (item: {id:string;version:number;title:string}) => showDetail({...item,description:''}, document.activeElement as HTMLElement), canSwitchProject: () => !busy.value && !dirty.value && !recoveredDraft.value && (importView.value?.canClose() ?? true) && (designView.value?.canClose() ?? true) && (attachmentView.value?.canClose() ?? true) && (targetVersionView.value?.canClose() ?? true) && (lifecycleView.value?.canClose() ?? true) && (criteriaView.value?.canClose() ?? true) && (acceptanceOwnerView.value?.canClose() ?? true) && (hierarchyView.value?.canClose() ?? true) })
 function clearHistory(): void { conclusionRecords.value = null; conclusionHistoryId.value = null; conclusionBefore.value = null; versions.value = null; historyId.value = null; historyBefore.value = null; historicalCriteria.value=null; latest.value = null; linkedItems.value = null; linkedCursor.value = null }
 watch([tenant, project], () => { items.value = null; nextCursor.value = null; keyword.value = ''; appliedKeyword.value = ''; statusFilter.value='ALL';appliedStatus.value='ALL'; clearHistory(); detail.value = null; detailOpener = null })
 watch([title, description, conclusion, conclusionSource], () => { previewing.value = false })
@@ -117,6 +119,7 @@ async function load(): Promise<void> {
   const token = props.accessToken; const requestPath = path.value; const filter = keyword.value.trim();const status=props.lifecycleEnabled ? statusFilter.value : 'ALL'
   try { const page = await firstPage(token, requestPath, filter,status); if (props.accessToken === token && path.value === requestPath) { items.value = page.items; nextCursor.value = page.nextCursor; appliedKeyword.value = filter;appliedStatus.value=status; clearHistory() } } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause) } finally { busy.value = false }
 }
+async function importDone():Promise<void>{importOpen.value=false;await load();notice.value='需求已导入。'}
 async function lifecycleChanged():Promise<void>{
  treeView.value?.refreshStatuses()
  if(appliedStatus.value==='ALL'){void loadLifecycleSummaries();return}
@@ -337,7 +340,8 @@ function trapDetailFocus(event: KeyboardEvent): void {
 <template>
   <section id="requirement-workspace" class="content-panel ai-workspace" aria-labelledby="requirements-title">
     <h3 id="requirements-title" :class="{ 'sr-only': !!selection }">需求</h3>
-    <div v-if="compact" class="work-item-toolbar"><div class="review-actions"><button v-if="savedPending && canEdit" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="restorePending">恢复未确认结论</button><button v-if="savedPending" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="discardPending">放弃本地核对</button><button v-if="viewMode==='list'" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="load">刷新列表</button></div><button v-if="canEdit" class="button button-primary" type="button" :aria-expanded="createOpen || !!editing" :disabled="!!editing" @click="createOpen = !createOpen">{{ createOpen ? '收起新建' : '新建需求' }}</button></div>
+    <div v-if="compact" class="work-item-toolbar"><div class="review-actions"><button v-if="savedPending && canEdit" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="restorePending">恢复未确认结论</button><button v-if="savedPending" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="discardPending">放弃本地核对</button><button v-if="viewMode==='list'" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="load">刷新列表</button><button v-if="excelImportEnabled && canEdit && selection && !importOpen" class="button button-secondary" type="button" :disabled="!canQuery || dirty || importOpen" @click="importOpen=true">导入</button></div><button v-if="canEdit" class="button button-primary" type="button" :aria-expanded="createOpen || !!editing" :disabled="!!editing" @click="createOpen = !createOpen">{{ createOpen ? '收起新建' : '新建需求' }}</button></div>
+    <RequirementExcelImport v-if="importOpen && selection && excelImportEnabled" ref="importView" :access-token="accessToken" :selection="selection" @close="importOpen=false" @imported="importDone" @access-denied="failed(new WorkflowError($event))" />
     <div class="workspace-form">
       <div v-if="!selection" class="workspace-row"><label>租户标识<input v-model="tenant" aria-label="需求管理租户标识" :disabled="busy || dirty" /></label><label>项目标识<input v-model="project" aria-label="需求管理项目标识" :disabled="busy || dirty" /></label></div>
       <button v-if="!compact && savedPending && canEdit" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="restorePending">恢复未确认结论</button><button v-if="!compact && savedPending" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="discardPending">放弃本地核对</button><button v-if="!compact" class="button button-secondary" type="button" :disabled="!canQuery || dirty" @click="load">查看需求</button>
