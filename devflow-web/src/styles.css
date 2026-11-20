@@ -666,6 +666,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .overview-status-card:hover { border-color: #8cb3ff; }
 .overview-status-card:focus-visible { outline: 2px solid #246bfe; outline-offset: 2px; }
 .overview-error { display: flex; align-items: center; gap: 12px; }
+.overview-work-filter { display: flex; gap: 6px; margin: 12px 0; }
+.overview-work-filter button[aria-pressed="true"] { color: #246bfe; border-color: #9bbdff; background: #eef4ff; }
 .product-shell .project-mode .overview-activity { margin-top: 32px; }
 .overview-activity .section-heading { align-items: center; }
 .overview-activity .section-heading h2 { margin: 0; font-size: 1rem; }

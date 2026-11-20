@@ -30,3 +30,22 @@ it('clears the previous project results while a new project loads', async () => 
   finish(ok({ items: [], nextCursor: null }))
   await waitFor(() => expect(screen.getByText('当前项目没有分配给你的工作项。')).toBeVisible())
 })
+
+it('focuses the overview on unfinished work and lets users include completed items',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({items:[{id:{value:'a'},title:'待处理任务',status:'TODO',type:'TASK'},{id:{value:'b'},title:'已完成任务',status:'DONE',type:'TASK'}],nextCursor:null})))
+ render(PersonalWork,{props:{accessToken:'token',selection,enabled:true,hideHeading:true,overview:true,active:true}})
+ expect(await screen.findByText('待处理任务')).toBeVisible()
+ expect(screen.queryByText('已完成任务')).not.toBeInTheDocument()
+ await fireEvent.click(screen.getByRole('button',{name:'全部工作项'}))
+ expect(screen.getByText('已完成任务')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'未完成工作项'}))
+ expect(screen.queryByText('已完成任务')).not.toBeInTheDocument()
+})
+
+it('does not claim there is no unfinished work when more pages are available',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[{id:{value:'a'},title:'已完成任务',status:'DONE'}],nextCursor:'cursor'})).mockResolvedValueOnce(ok({items:[{id:{value:'b'},title:'后续待办',status:'TODO'}],nextCursor:null})))
+ render(PersonalWork,{props:{accessToken:'token',selection,enabled:true,hideHeading:true,overview:true,active:true}})
+ expect(await screen.findByText('已加载的记录中没有未完成工作项。')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'加载更多'}))
+ expect(await screen.findByText('后续待办')).toBeVisible()
+})
