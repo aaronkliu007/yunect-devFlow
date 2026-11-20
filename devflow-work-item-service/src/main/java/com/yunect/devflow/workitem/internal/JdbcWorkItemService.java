@@ -14,7 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-public final class JdbcWorkItemService implements IdempotentWorkItemCommandService, WorkItemQueryService, WorkItemStatusService, WorkItemAssignmentService, WorkItemRequirementLinkService, WorkItemDetailsService, WorkItemPlanService, WorkItemCommentService {
+public final class JdbcWorkItemService implements IdempotentWorkItemCommandService, InitialWorkItemCreationService, WorkItemQueryService, WorkItemStatusService, WorkItemAssignmentService, WorkItemRequirementLinkService, WorkItemDetailsService, WorkItemPlanService, WorkItemCommentService {
     private final JdbcTemplate jdbc;
     private final ProjectAccessPort access;
     private final ProjectSubjectEligibilityPort eligibility;
@@ -35,6 +35,34 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
     }
     @Override public WorkItemView create(TrustedRequestContext context, CreateWorkItemCommand command) {
         return create(context, new WorkItemId(UUID.randomUUID()), command);
+    }
+    @Override public WorkItemView createWithInitialPlan(TrustedRequestContext context, WorkItemId id, InitialWorkItemPlan initial) {
+        Objects.requireNonNull(context); Objects.requireNonNull(id); Objects.requireNonNull(initial);
+        var command = initial.command(); var project = command.project(); var assignee = initial.assignee();
+        access.requireAccess(context, project, ProjectAction.CREATE_WORK_ITEM);
+        access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
+        if (command.title().length() > 255 || command.title().getBytes(StandardCharsets.UTF_8).length > 1020) throw new IllegalArgumentException("title too long");
+        if (assignee != null && !eligibility.canView(assignee, project)) throw new IllegalArgumentException("assignee unavailable");
+        String tenant = project.tenantId().value(), projectId = project.localId(), itemId = id.value().toString();
+        String issuer = assignee == null ? null : assignee.issuer(), subject = assignee == null ? null : assignee.subject();
+        try {
+            transactions.executeWithoutResult(tx -> {
+                access.requireAccess(context, project, ProjectAction.CREATE_WORK_ITEM);
+                access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
+                if (assignee != null && !eligibility.canView(assignee, project)) throw new IllegalArgumentException("assignee unavailable");
+                jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,original_title,creator_issuer,creator_subject,item_type,assignee_issuer,assignee_subject,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", itemId, tenant, projectId, command.title(), command.title(), context.subject().issuer(), context.subject().subject(), command.type().name(), issuer, subject);
+                jdbc.update("INSERT INTO work_item_initial_plans VALUES (?,?,?,?,?,?,?,?,?)", itemId, tenant, projectId, context.subject().issuer(), context.subject().subject(), issuer, subject, initial.startDate(), initial.dueDate());
+                if (assignee != null) jdbc.update("INSERT INTO work_item_assignment_history VALUES (?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", tenant, projectId, itemId, 1, null, null, issuer, subject, context.subject().issuer(), context.subject().subject());
+                if (initial.startDate() != null || initial.dueDate() != null) {
+                    jdbc.update("INSERT INTO work_item_plans VALUES (?,?,?,?,?,?)", tenant, projectId, itemId, WorkItemPriority.NORMAL.name(), initial.startDate(), initial.dueDate());
+                    jdbc.update("INSERT INTO work_item_plan_history VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", tenant, projectId, itemId, 1, command.title(), WorkItemPriority.NORMAL.name(), null, null, command.title(), WorkItemPriority.NORMAL.name(), initial.startDate(), initial.dueDate(), context.subject().issuer(), context.subject().subject());
+                }
+            });
+        } catch (DuplicateKeyException duplicate) {
+            var matches = jdbc.query("SELECT p.tenant_id,p.project_id,p.actor_issuer,p.actor_subject,p.assignee_issuer,p.assignee_subject,p.start_date,p.due_date,w.original_title,w.item_type FROM work_item_initial_plans p JOIN work_items w ON w.id=p.item_id WHERE p.item_id=?", (rs,n) -> tenant.equals(rs.getString(1)) && projectId.equals(rs.getString(2)) && context.subject().issuer().equals(rs.getString(3)) && context.subject().subject().equals(rs.getString(4)) && Objects.equals(issuer,rs.getString(5)) && Objects.equals(subject,rs.getString(6)) && Objects.equals(initial.startDate(),rs.getObject(7,java.time.LocalDate.class)) && Objects.equals(initial.dueDate(),rs.getObject(8,java.time.LocalDate.class)) && command.title().equals(rs.getString(9)) && command.type().name().equals(rs.getString(10)), itemId);
+            if (matches.size() != 1 || !matches.getFirst()) throw new WorkItemConflictException();
+        }
+        return get(context, project, id);
     }
     @Override public WorkItemView create(TrustedRequestContext context, WorkItemId id, CreateWorkItemCommand command) {
         Objects.requireNonNull(id); Objects.requireNonNull(command);

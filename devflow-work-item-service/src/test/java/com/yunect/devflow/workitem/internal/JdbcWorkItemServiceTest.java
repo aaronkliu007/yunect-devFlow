@@ -17,6 +17,45 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void initialPlanningReplayCannotOverwriteLaterChanges() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard()); var actor = new SubjectRef("issuer", "planner", true); var assignee = new SubjectRef("issuer", "developer", true);
+        var tenant = new TenantId("initial-plan"); var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "r");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access, (subject, scope) -> true); var id = new WorkItemId(UUID.randomUUID());
+        var initial = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "接口开发"), assignee, java.time.LocalDate.of(2026, 12, 1), java.time.LocalDate.of(2026, 12, 4));
+        var created = service.createWithInitialPlan(context, id, initial);
+        assertEquals("developer", created.assigneeSubject()); assertEquals(java.time.LocalDate.of(2026, 12, 4), service.plan(context, project, id).plan().dueDate());
+        var updated = service.updatePlan(context, project, id, created.version(), new WorkItemPlan("接口开发", WorkItemPriority.HIGH, null, java.time.LocalDate.of(2026, 12, 10)));
+        var replay = service.createWithInitialPlan(context, id, initial);
+        assertEquals(updated.version(), replay.version()); assertEquals(java.time.LocalDate.of(2026, 12, 10), service.plan(context, project, id).plan().dueDate());
+        assertEquals("developer", service.assignmentHistory(context, project, id).getFirst().newSubject());
+        assertEquals(java.time.LocalDate.of(2026, 12, 4), service.planHistory(context, project, id).getFirst().current().dueDate());
+        assertThrows(WorkItemConflictException.class, () -> service.createWithInitialPlan(context, id, new InitialWorkItemPlan(new CreateWorkItemCommand(project, "接口开发"), assignee, null, null)));
+        var other = new SubjectRef("issuer", "other-planner", true); access.grant(other, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        assertThrows(WorkItemConflictException.class, () -> service.createWithInitialPlan(new TrustedRequestContext(other, tenant, "other"), id, initial));
+        access.revoke(actor, project); assertThrows(ProjectAccessDeniedException.class, () -> service.createWithInitialPlan(context, id, initial));
+    }
+
+    @Test void initialPlanningRejectsUnavailableAssigneeAndConflictingConcurrentPayloads() throws Exception {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard()); var actor = new SubjectRef("issuer", "planner-2", true); var assignee = new SubjectRef("issuer", "unavailable", true);
+        var tenant = new TenantId("initial-concurrent"); var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "r");
+        access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access, (subject, scope) -> !subject.subject().equals("unavailable")); var badId = new WorkItemId(UUID.randomUUID());
+        assertThrows(IllegalArgumentException.class, () -> service.createWithInitialPlan(context, badId, new InitialWorkItemPlan(new CreateWorkItemCommand(project, "不应创建"), assignee, null, null)));
+        assertTrue(service.list(context, project).isEmpty());
+        var id = new WorkItemId(UUID.randomUUID()); var first = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "并发任务"), null, null, java.time.LocalDate.of(2026, 12, 1));
+        var different = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "并发任务"), null, null, java.time.LocalDate.of(2026, 12, 2));
+        var gate = new java.util.concurrent.CountDownLatch(1); var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var one = executor.submit(() -> { gate.await(); try { service.createWithInitialPlan(context, id, first); return true; } catch (WorkItemConflictException conflict) { return false; } });
+            var two = executor.submit(() -> { gate.await(); try { service.createWithInitialPlan(context, id, different); return true; } catch (WorkItemConflictException conflict) { return false; } });
+            gate.countDown(); assertNotEquals(one.get(), two.get()); assertEquals(1, service.list(context, project).size());
+            var actual = service.plan(context, project, id).plan().dueDate(); assertTrue(actual.equals(first.dueDate()) || actual.equals(different.dueDate()));
+        } finally { executor.shutdownNow(); }
+    }
+
     @Test void statusSummaryUsesProjectScopeAndRechecksPermission() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
         var access = new InMemoryProjectAccessService(new TenantBoundaryGuard()); var user = new SubjectRef("issuer", "summary", true); var tenant = new TenantId("summary");
