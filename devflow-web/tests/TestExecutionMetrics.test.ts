@@ -40,3 +40,30 @@ it('removes previously loaded records and pagination on refresh',async()=>{
  expect(screen.queryByText('已加载的记录 · 第 1 版')).not.toBeInTheDocument()
  expect(screen.queryByRole('button',{name:'加载更多'})).not.toBeInTheDocument()
 })
+
+it('applies the same UTC date range to counts and execution pages',async()=>{
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({FAIL:2})).mockResolvedValueOnce(ok({FAIL:1})).mockResolvedValueOnce(ok({items:[],nextCursor:null}));vi.stubGlobal('fetch',fetcher)
+ render(TestExecutionMetrics,{props:{...props,pageEnabled:true,dateFilterEnabled:true}})
+ await screen.findByTestId('test-execution-total')
+ await fireEvent.update(screen.getByLabelText('执行开始日期（UTC）'),'2026-11-01')
+ await fireEvent.update(screen.getByLabelText('执行结束日期（UTC）'),'2026-11-20')
+ await fireEvent.click(screen.getByRole('button',{name:'查询'}))
+ await waitFor(()=>expect(screen.getByTestId('test-execution-total')).toHaveTextContent('1'))
+ expect(fetcher.mock.calls[1]?.[0]).toContain('from=2026-11-01&to=2026-11-20')
+ await fireEvent.click(screen.getByRole('button',{name:'查看失败执行记录'}))
+ await screen.findByText('暂无执行记录。')
+ expect(fetcher.mock.calls[2]?.[0]).toContain('from=2026-11-01&to=2026-11-20')
+})
+
+it('retains the applied date range in drilldown while edited dates are not submitted',async()=>{
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({FAIL:1})).mockResolvedValueOnce(ok({FAIL:1})).mockResolvedValueOnce(ok({items:[],nextCursor:null}));vi.stubGlobal('fetch',fetcher)
+ render(TestExecutionMetrics,{props:{...props,pageEnabled:true,dateFilterEnabled:true}});await screen.findByTestId('test-execution-total')
+ await fireEvent.update(screen.getByLabelText('执行开始日期（UTC）'),'2026-11-01');await fireEvent.click(screen.getByRole('button',{name:'查询'}));await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2))
+ await fireEvent.update(screen.getByLabelText('执行开始日期（UTC）'),'2026-11-19');await fireEvent.click(await screen.findByRole('button',{name:'查看失败执行记录'}));await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(3))
+ expect(fetcher.mock.calls[2]?.[0]).toContain('from=2026-11-01')
+})
+it('rejects inverted dates without changing the displayed results',async()=>{
+ const fetcher=vi.fn().mockResolvedValue(ok({PASS:1}));vi.stubGlobal('fetch',fetcher);render(TestExecutionMetrics,{props:{...props,dateFilterEnabled:true}});await screen.findByTestId('test-execution-total')
+ await fireEvent.update(screen.getByLabelText('执行开始日期（UTC）'),'2026-11-20');await fireEvent.update(screen.getByLabelText('执行结束日期（UTC）'),'2026-11-01');await fireEvent.click(screen.getByRole('button',{name:'查询'}))
+ expect(screen.getByRole('alert')).toHaveTextContent('有效的日期范围');expect(screen.getByTestId('test-execution-total')).toHaveTextContent('1');expect(fetcher).toHaveBeenCalledTimes(1)
+})

@@ -74,18 +74,30 @@ public final class TestManagementService implements TestAssignmentQueryPort, Tes
         var rows=jdbc.query("SELECT h.id,h.current_version,v.title FROM test_case_heads h JOIN test_case_versions v ON v.case_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR h.id>?) AND INSTR(v.title,?)>0 ORDER BY h.id LIMIT ?",(rs,n)->new TestCaseSearchPort.Hit(UUID.fromString(rs.getString(1)),rs.getLong(2),rs.getString(3)),project.tenantId().value(),project.localId(),after==null?null:after.toString(),after==null?null:after.toString(),query,limit+1);
         boolean more=rows.size()>limit;var items=more?rows.subList(0,limit):rows;return new TestCaseSearchPort.Page(items,more?items.getLast().id():null);
     }
-    public Map<String,Long> executionCounts(TrustedRequestContext actor, ProjectRef project) {
+    private static String executionDateFilter(LocalDate from, LocalDate to, List<Object> args) {
+        if ((from != null && from.getYear() < 1000) || (to != null && (to.getYear() < 1000 || to.getYear() > 9998)) || (from != null && from.getYear() > 9999) || (from != null && to != null && from.isAfter(to))) throw new IllegalArgumentException("invalid execution date range");
+        var sql=new StringBuilder();
+        if(from!=null){sql.append(" AND e.executed_at>=?");args.add(Timestamp.valueOf(from.atStartOfDay()));}
+        if(to!=null){sql.append(" AND e.executed_at<?");args.add(Timestamp.valueOf(to.plusDays(1).atStartOfDay()));}
+        return sql.toString();
+    }
+    public Map<String,Long> executionCounts(TrustedRequestContext actor, ProjectRef project) { return executionCounts(actor,project,null,null); }
+    public Map<String,Long> executionCounts(TrustedRequestContext actor, ProjectRef project, LocalDate from, LocalDate to) {
         authorize(actor,project,ProjectAction.VIEW); var counts=new LinkedHashMap<String,Long>();
-        jdbc.query("SELECT CASE WHEN e.result IN ('PASS','FAIL','BLOCKED','SKIPPED') THEN e.result ELSE 'UNKNOWN' END AS bucket,COUNT(*) FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? GROUP BY bucket",rs->{counts.put(rs.getString(1),rs.getLong(2));},project.tenantId().value(),project.localId()); return Collections.unmodifiableMap(counts);
+        var args=new ArrayList<Object>(List.of(project.tenantId().value(),project.localId()));var dateFilter=executionDateFilter(from,to,args);
+        jdbc.query("SELECT CASE WHEN e.result IN ('PASS','FAIL','BLOCKED','SKIPPED') THEN e.result ELSE 'UNKNOWN' END AS bucket,COUNT(*) FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?"+dateFilter+" GROUP BY bucket",rs->{counts.put(rs.getString(1),rs.getLong(2));},args.toArray()); return Collections.unmodifiableMap(counts);
     }
     public record ProjectExecution(UUID id,UUID caseId,long caseVersion,String caseTitle,String result,LocalDateTime executedAt) {}
-    public TestHistoryPage<ProjectExecution> projectExecutions(TrustedRequestContext actor,ProjectRef project,String result,String before,int limit) {
+    public TestHistoryPage<ProjectExecution> projectExecutions(TrustedRequestContext actor,ProjectRef project,String result,String before,int limit) { return projectExecutions(actor,project,result,before,limit,null,null); }
+    public TestHistoryPage<ProjectExecution> projectExecutions(TrustedRequestContext actor,ProjectRef project,String result,String before,int limit,LocalDate from,LocalDate to) {
         authorize(actor,project,ProjectAction.VIEW);if(result==null || !Set.of("ALL","PASS","FAIL","BLOCKED","SKIPPED","UNKNOWN").contains(result) || limit<1 || limit>100)throw new IllegalArgumentException("invalid execution filter");
         var cursor=HistoryCursor.parse(before);String match=" AND (?='ALL' OR (?='UNKNOWN' AND e.result NOT IN ('PASS','FAIL','BLOCKED','SKIPPED')) OR e.result=?)";
         var tenant=project.tenantId().value();var projectId=project.localId();
-        if(cursor!=null){var exists=jdbc.queryForObject("SELECT COUNT(*) FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?"+match+" AND e.id=? AND e.executed_at=?",Long.class,tenant,projectId,result,result,result,cursor.id().toString(),Timestamp.valueOf(cursor.time()));if(exists==null || exists!=1)throw new IllegalArgumentException("invalid cursor");}
+        var args=new ArrayList<Object>(List.of(tenant,projectId,result,result,result));var dateFilter=executionDateFilter(from,to,args);
+        if(cursor!=null){var cursorArgs=new ArrayList<>(args);cursorArgs.add(cursor.id().toString());cursorArgs.add(Timestamp.valueOf(cursor.time()));var exists=jdbc.queryForObject("SELECT COUNT(*) FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?"+match+dateFilter+" AND e.id=? AND e.executed_at=?",Long.class,cursorArgs.toArray());if(exists==null || exists!=1)throw new IllegalArgumentException("invalid cursor");}
         var at=cursor==null?null:Timestamp.valueOf(cursor.time());var id=cursor==null?null:cursor.id().toString();
-        var rows=jdbc.query("SELECT e.id,e.case_id,e.case_version,v.title,e.result,e.executed_at FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id JOIN test_case_versions v ON v.case_id=e.case_id AND v.version=e.case_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?"+match+" AND (? IS NULL OR e.executed_at<? OR (e.executed_at=? AND e.id<?)) ORDER BY e.executed_at DESC,e.id DESC LIMIT ?",(rs,n)->{var run=UUID.fromString(rs.getString(1));var time=rs.getTimestamp(6).toLocalDateTime();return new HistoryRow<>(new ProjectExecution(run,UUID.fromString(rs.getString(2)),rs.getLong(3),rs.getString(4),rs.getString(5),time),new HistoryCursor(time,run));},tenant,projectId,result,result,result,at,at,at,id,limit+1);return historyPage(rows,limit);
+        Collections.addAll(args,at,at,at,id,limit+1);
+        var rows=jdbc.query("SELECT e.id,e.case_id,e.case_version,v.title,e.result,e.executed_at FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id JOIN test_case_versions v ON v.case_id=e.case_id AND v.version=e.case_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?"+match+dateFilter+" AND (? IS NULL OR e.executed_at<? OR (e.executed_at=? AND e.id<?)) ORDER BY e.executed_at DESC,e.id DESC LIMIT ?",(rs,n)->{var run=UUID.fromString(rs.getString(1));var time=rs.getTimestamp(6).toLocalDateTime();return new HistoryRow<>(new ProjectExecution(run,UUID.fromString(rs.getString(2)),rs.getLong(3),rs.getString(4),rs.getString(5),time),new HistoryCursor(time,run));},args.toArray());return historyPage(rows,limit);
     }
     public TestExecution execute(TrustedRequestContext actor, ProjectRef project, UUID id, UUID executionId, long version, String result, String notes) {
         authorize(actor, project, ProjectAction.EXECUTE_TESTS); Objects.requireNonNull(executionId);
