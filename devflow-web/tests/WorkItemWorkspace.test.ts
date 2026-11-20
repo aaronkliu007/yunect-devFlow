@@ -63,6 +63,38 @@ it('preserves a target selection and hides project data when access is revoked',
   expect(screen.queryByDisplayValue('项目机密')).not.toBeInTheDocument()
 })
 
+it('protects a pending work item iteration while the detail is open', async () => {
+  const item = { id: { value: 'i1' }, title: '接口任务', status: 'TODO', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 1, details: { description: '', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond({ revision: 0, targetId: null, targetName: null, targetRevision: null })).mockResolvedValueOnce(respond({ items: [{ id: 'v1', name: '迭代一', status: 'PLANNED', revision: 1 }], nextCursor: null })))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'UPDATE_WORK_ITEM'] }, compact: true, active: true, iterationEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 接口任务' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '设置所属迭代' })).toBeEnabled())
+  await fireEvent.click(screen.getByRole('button', { name: '设置所属迭代' }))
+  await waitFor(() => expect(screen.getByLabelText('所属迭代')).toBeEnabled())
+  await fireEvent.update(screen.getByLabelText('所属迭代'), 'v1')
+  expect(screen.getByRole('button', { name: '关闭详情' })).toBeDisabled()
+  expect(screen.getByLabelText('工作说明')).toBeDisabled()
+  await fireEvent.click(screen.getByRole('button', { name: '取消' }))
+  expect(screen.getByRole('button', { name: '关闭详情' })).toBeEnabled()
+})
+
+it('preserves a iteration selection and hides project data when access is revoked', async () => {
+  const item = { id: { value: 'i1' }, title: '受保护任务', status: 'TODO', version: 1, type: 'TASK' }
+  const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({ version: 1, details: { description: '项目机密', reproduction: '', expected: '', actual: '' } })).mockResolvedValueOnce(respond({ revision: 0, targetId: null, targetName: null, targetRevision: null })).mockResolvedValueOnce(respond({ items: [{ id: 'v1', name: '迭代一', status: 'PLANNED', revision: 1 }], nextCursor: null })).mockResolvedValueOnce({ok:false,status:403}))
+  render(WorkItemWorkspace, { props: { accessToken: 'token', selection: { tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'UPDATE_WORK_ITEM'] }, compact: true, active: true, iterationEnabled: true } })
+  await fireEvent.click(await screen.findByRole('button', { name: '查看详情 受保护任务' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '设置所属迭代' })).toBeEnabled())
+  await fireEvent.click(screen.getByRole('button', { name: '设置所属迭代' }))
+  await waitFor(() => expect(screen.getByLabelText('所属迭代')).toBeEnabled())
+  await fireEvent.update(screen.getByLabelText('所属迭代'), 'v1')
+  await fireEvent.click(screen.getByRole('button', { name: '保存所属迭代' }))
+  expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('v1')
+  expect(screen.queryByText('受保护任务')).not.toBeInTheDocument()
+  expect(screen.queryByDisplayValue('项目机密')).not.toBeInTheDocument()
+})
+
 it('hands a defect to verification and records a failed retest without closing it', async () => {
   const item = { id: { value: 'd1' }, title: '保存失败', status: 'IN_PROGRESS', version: 2, type: 'DEFECT' }
   const respond = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })

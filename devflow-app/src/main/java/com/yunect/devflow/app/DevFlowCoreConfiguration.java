@@ -93,7 +93,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && "database".equals(environment.getProperty("devflow.authorization.mode"))) capabilities.add("manual-task-initial-planning");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("requirement-target-version");capabilities.add("requirement-version-references");capabilities.add("requirement-iteration");}
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-requirement-acceptance");
-        if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("work-item-target-version");capabilities.add("work-item-version-references");}
+        if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("work-item-target-version");capabilities.add("work-item-version-references");capabilities.add("work-item-iteration");}
         return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), capabilities);
     }
 
@@ -257,6 +257,9 @@ public class DevFlowCoreConfiguration {
     @Bean
     @ConditionalOnExpression("'${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
     com.yunect.devflow.workitem.internal.WorkItemTargetVersionService workItemTargetVersions(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService items,com.yunect.devflow.project.api.ProjectReleaseVersionReadPort versions){return new com.yunect.devflow.workitem.internal.WorkItemTargetVersionService(dataSource,access,items,versions);}
+    @Bean
+    @ConditionalOnExpression("'${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    com.yunect.devflow.workitem.internal.WorkItemIterationService workItemIterations(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService items,com.yunect.devflow.project.api.ProjectIterationService iterations){return new com.yunect.devflow.workitem.internal.WorkItemIterationService(dataSource,access,items,iterations);}
     @Bean
     @ConditionalOnProperty(prefix="devflow.work-item.api",name="enabled",havingValue="true")
     com.yunect.devflow.workitem.internal.WorkItemHierarchyService workItemHierarchy(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService items){return new com.yunect.devflow.workitem.internal.WorkItemHierarchyService(dataSource,access,items);}
