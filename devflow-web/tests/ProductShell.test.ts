@@ -24,6 +24,12 @@ describe('personal-first navigation', () => {
   expect(screen.getByRole('link',{name:'概览'})).toBeVisible()
   expect(screen.getByText('先选择一个项目')).toBeVisible()
  })
+ it('keeps project overview available when only testing activity is enabled',async()=>{
+  history.replaceState(null,'','#/project-overview')
+  render(ProductShell,{props:{...base,modules:['project','test-management'],capabilities:['project-directory','test-management-api','test-execution-project-page']}})
+  expect(screen.getByRole('link',{name:'概览'})).toBeVisible()
+  expect(screen.getByText('先选择一个项目')).toBeVisible()
+ })
  it('opens assigned work from the project overview',async()=>{
   const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
   const item={id:{value:'i1'},title:'项目中的任务',status:'TODO',type:'TASK',version:1}
@@ -65,6 +71,29 @@ describe('personal-first navigation', () => {
   await fireEvent.click(await screen.findByRole('link',{name:'概览'}))
   await fireEvent.click(await screen.findByRole('button',{name:'查看需求 客户登记'}))
   expect(await screen.findByRole('dialog',{name:'客户登记'})).toBeVisible();expect(location.hash).toBe('#/requirements')
+ })
+ it('opens the exact test execution from project activity',async()=>{
+  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+  const run={id:'e1',caseId:'c1',caseVersion:2,result:'PASS',executedAt:'2026-11-20T08:00:00'}
+  vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{
+   if(url==='/api/v1/my/recent-projects' && options?.method==='POST')return ok(true)
+   if(url==='/api/v1/my/recent-projects')return ok({items:[{project:{tenantId:{value:'t'},localId:'p'},name:'项目'}],incomplete:false})
+   if(url.endsWith('/my-permissions'))return ok(['VIEW'])
+   if(url.includes('/test-cases/executions/project-page'))return ok({items:[{...run,caseTitle:'登录测试'}],nextCursor:null})
+   if(url.endsWith('/test-cases/c1/executions/e1'))return ok(run)
+   if(url.endsWith('/test-cases/c1/versions/2'))return ok({id:'c1',version:2,title:'登录测试',steps:'步骤',expected:'结果'})
+   if(url.endsWith('/summary'))return ok({name:'项目'})
+   if(url.endsWith('/work-items/mine'))return ok({items:[],nextCursor:null})
+   if(url.endsWith('/work-items'))return ok([])
+   if(url.endsWith('/test-cases'))return ok([])
+   throw new Error(`unexpected ${url}`)
+  }))
+  render(ProductShell,{props:{...base,modules:[...base.modules,'test-management'],capabilities:[...base.capabilities,'personal-recent-projects','test-management-api','test-execution-project-page']}})
+  await fireEvent.click(await screen.findByRole('button',{name:'进入项目 项目'}))
+  await fireEvent.click(await screen.findByRole('link',{name:'概览'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'查看测试执行 登录测试'}))
+  await waitFor(()=>expect(location.hash).toBe('#/test-cases'))
+  expect(await screen.findByText('登录测试 · 执行记录')).toBeVisible()
  })
  it('opens the filtered project list from an overview status card',async()=>{
   const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
