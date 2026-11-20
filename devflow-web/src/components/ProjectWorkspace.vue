@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 
 const props = defineProps<{ accessToken: string; allowSelection?: () => boolean; discoverTenants?: boolean; active?: boolean }>()
@@ -27,6 +27,7 @@ type TenantChoices = { items: { id: { value: string }; name: string }[]; incompl
 const tenants = ref<TenantChoices | null>(null)
 const duplicateTenantNames = computed(() => { const counts = new Map<string, number>(); for (const item of tenants.value?.items ?? []) counts.set(item.name, (counts.get(item.name) ?? 0) + 1); return counts })
 const loadingTenants = ref(false); const loadingDirectory = ref(false); const loadingIncoming = ref(false); const acceptingInvitation = ref(false); let tenantLookupAttempted = false; let tenantGeneration = 0
+onBeforeUnmount(() => { tenantGeneration++ })
 const projects = ref<Project[] | null>(null); const selected = ref<Project | null>(null)
 const projectCursor = ref<string | null>(null)
 const issuer = ref(''); const subject = ref(''); const member = ref<Member | null>(null); const actions = ref<Action[]>([])
@@ -45,7 +46,7 @@ const base = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.t
 const selectedPath = computed(() => `/api/v1/tenants/${encodeURIComponent(selectedTenant.value)}/projects/${encodeURIComponent(selected.value?.project.localId ?? '')}`)
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !busy.value && !pendingCreate.value)
 watch(tenant, () => { projects.value = null; projectCursor.value = null; selected.value = null; member.value = null; memberConflict.value = false; changes.value = null; incoming.value = null; incomingCursor.value = null; sent.value = null })
-watch(() => props.accessToken, () => { tenantGeneration++; tenants.value = null; tenant.value = ''; projects.value = null; projectCursor.value = null; selected.value = null; member.value = null; changes.value = null; incoming.value = null; incomingCursor.value = null; sent.value = null; invitationHistory.value = null; tenantLookupAttempted = false; if (loadingTenants.value || selecting.value || loadingDirectory.value || loadingIncoming.value || acceptingInvitation.value) { loadingTenants.value = false; selecting.value = false; loadingDirectory.value = false; loadingIncoming.value = false; acceptingInvitation.value = false; busy.value = false } })
+watch(() => props.accessToken, () => { tenantGeneration++; tenants.value = null; tenant.value = ''; projects.value = null; projectCursor.value = null; selected.value = null; selectedTenant.value = ''; member.value = null; memberConflict.value = false; issuer.value = ''; subject.value = ''; actions.value = []; changes.value = null; incoming.value = null; incomingCursor.value = null; sent.value = null; invitationHistory.value = null; projectId.value = ''; name.value = ''; pendingCreate.value = false; pendingInvite.value = null; inviteIssuer.value = ''; inviteSubject.value = ''; inviteHome.value = ''; inviteExpiry.value = ''; inviteActions.value = ['VIEW']; error.value = ''; notice.value = ''; tenantLookupAttempted = false; loadingTenants.value = false; selecting.value = false; loadingDirectory.value = false; loadingIncoming.value = false; acceptingInvitation.value = false; busy.value = false })
 watch([issuer, subject], () => { member.value = null; memberConflict.value = false })
 
 function failed(cause: unknown): void {
@@ -112,45 +113,56 @@ async function load(more = false): Promise<void> {
 }
 async function create(): Promise<void> {
   if (!props.accessToken || !tenant.value.trim() || !projectId.value.trim() || !name.value.trim() || busy.value) return
+  const generation = tenantGeneration; const token = props.accessToken; const path = base.value; const owner = tenant.value.trim()
   busy.value = true; pendingCreate.value = true; error.value = ''; notice.value = ''
   try {
-    const result = await workflowRequest<Project>(props.accessToken, base.value, 'POST', { projectId: projectId.value.trim(), name: name.value })
+    const result = await workflowRequest<Project>(token, path, 'POST', { projectId: projectId.value.trim(), name: name.value })
+    if (generation !== tenantGeneration || token !== props.accessToken || path !== base.value) return
     pendingCreate.value = false; projectId.value = ''; name.value = ''
-    notice.value = await select(result) ? '项目已创建' : '项目已创建，但未能进入，请检查权限或未保存内容。'
-    try { const page = await workflowRequest<ProjectPage>(props.accessToken, `${base.value}/page?limit=100`); projects.value = page.items; projectCursor.value = page.nextCursor } catch (cause) { failed(cause) }
+    const entered = await select(result, owner)
+    if (generation !== tenantGeneration || token !== props.accessToken || path !== base.value) return
+    notice.value = entered ? '项目已创建' : '项目已创建，但未能进入，请检查权限或未保存内容。'
+    try { const page = await workflowRequest<ProjectPage>(token, `${path}/page?limit=100`); if (generation === tenantGeneration && token === props.accessToken && path === base.value) { projects.value = page.items; projectCursor.value = page.nextCursor } } catch (cause) { if (generation === tenantGeneration && token === props.accessToken && path === base.value) failed(cause) }
   } catch (cause) {
+    if (generation !== tenantGeneration || token !== props.accessToken || path !== base.value) return
     if (cause instanceof WorkflowError && [400, 401, 403, 409].includes(cause.status)) pendingCreate.value = false
     failed(cause)
-  } finally { busy.value = false }
+  } finally { if (generation === tenantGeneration && token === props.accessToken) busy.value = false }
 }
 async function queryMember(): Promise<void> {
   if (!canQuery.value || !selected.value || !issuer.value.trim() || !subject.value.trim()) return
+  const generation = tenantGeneration; const token = props.accessToken; const path = selectedPath.value
   busy.value = true; error.value = ''; notice.value = ''
   try {
-    member.value = await workflowRequest<Member>(props.accessToken, `${selectedPath.value}/members/permissions/query`, 'POST', { issuer: issuer.value, subject: subject.value })
-    actions.value = [...member.value.permissions]; memberConflict.value = false
-  } catch (cause) { failed(cause) }
-  finally { busy.value = false }
+    const result = await workflowRequest<Member>(token, `${path}/members/permissions/query`, 'POST', { issuer: issuer.value, subject: subject.value })
+    if (generation !== tenantGeneration || token !== props.accessToken || path !== selectedPath.value) return
+    member.value = result; actions.value = [...result.permissions]; memberConflict.value = false
+  } catch (cause) { if (generation === tenantGeneration && token === props.accessToken && path === selectedPath.value) failed(cause) }
+  finally { if (generation === tenantGeneration && token === props.accessToken) busy.value = false }
 }
 async function saveMember(): Promise<void> {
   if (!canQuery.value || !selected.value || !member.value) return
+  const generation = tenantGeneration; const token = props.accessToken; const path = selectedPath.value
   busy.value = true; error.value = ''; notice.value = ''
   try {
-    member.value = await workflowRequest<Member>(props.accessToken, `${selectedPath.value}/members/permissions`, 'PUT', {
+    const result = await workflowRequest<Member>(token, `${path}/members/permissions`, 'PUT', {
       issuer: member.value.issuer, subject: member.value.subject, permissions: actions.value, expectedRevision: member.value.revision,
     })
-    actions.value = [...member.value.permissions]; notice.value = '成员权限已保存'; changes.value = null
+    if (generation !== tenantGeneration || token !== props.accessToken || path !== selectedPath.value) return
+    member.value = result; actions.value = [...result.permissions]; notice.value = '成员权限已保存'; changes.value = null
   } catch (cause) {
+    if (generation !== tenantGeneration || token !== props.accessToken || path !== selectedPath.value) return
     if (cause instanceof WorkflowError && cause.status === 409) { member.value = null; memberConflict.value = true; error.value = '成员权限已发生变化，请重新查询并核对后保存。' }
     else failed(cause)
-  } finally { busy.value = false }
+  } finally { if (generation === tenantGeneration && token === props.accessToken) busy.value = false }
 }
 async function loadHistory(): Promise<void> {
   if (!canQuery.value || !selected.value) return
+  const generation = tenantGeneration; const token = props.accessToken; const path = selectedPath.value
   busy.value = true; error.value = ''; notice.value = ''
-  try { changes.value = await workflowRequest<Change[]>(props.accessToken, `${selectedPath.value}/permission-history`) }
-  catch (cause) { failed(cause) }
-  finally { busy.value = false }
+  try { const result = await workflowRequest<Change[]>(token, `${path}/permission-history`); if (generation === tenantGeneration && token === props.accessToken && path === selectedPath.value) changes.value = result }
+  catch (cause) { if (generation === tenantGeneration && token === props.accessToken && path === selectedPath.value) failed(cause) }
+  finally { if (generation === tenantGeneration && token === props.accessToken) busy.value = false }
 }
 const actionText = (values: Action[]): string => values.length ? values.map(value => options.find(option => option.value === value)?.label ?? value).join('、') : '无权限'
 function discardMemberEdits(): void { actions.value = member.value ? [...member.value.permissions] : []; memberConflict.value = false; error.value = '' }
@@ -189,8 +201,11 @@ async function acceptInvite(invitation: Invitation): Promise<void> {
 }
 async function loadSent(): Promise<void> {
   if (!canQuery.value || !selected.value) return
-  busy.value = true; error.value = ''; notice.value = ''
-  try { sent.value = await workflowRequest<Invitation[]>(props.accessToken, `${selectedPath.value}/invitations`) } catch (cause) { failed(cause) } finally { busy.value = false }
+  const generation=tenantGeneration, token=props.accessToken, path=selectedPath.value
+  busy.value=true; error.value=''; notice.value=''
+  try { const result=await workflowRequest<Invitation[]>(token,`${path}/invitations`); if(generation===tenantGeneration && token===props.accessToken && path===selectedPath.value) sent.value=result }
+  catch(cause) { if(generation===tenantGeneration && token===props.accessToken && path===selectedPath.value) failed(cause) }
+  finally { if(generation===tenantGeneration && token===props.accessToken) busy.value=false }
 }
 async function createInvite(): Promise<void> {
   if (!canQuery.value || !selected.value) return
@@ -199,22 +214,27 @@ async function createInvite(): Promise<void> {
     if (!inviteIssuer.value.trim() || !inviteSubject.value.trim() || !inviteHome.value.trim() || !Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now() || !inviteActions.value.includes('VIEW')) { error.value = '请填写受邀人、所属租户和未来的有效期，并保留查看项目权限。'; return }
     pendingInvite.value = { id: crypto.randomUUID(), issuer: inviteIssuer.value.trim(), subject: inviteSubject.value.trim(), homeTenant: inviteHome.value.trim(), permissions: [...inviteActions.value], expiresAt: expiry.toISOString() }
   }
+  const generation=tenantGeneration, token=props.accessToken, path=selectedPath.value
   busy.value = true; error.value = ''; notice.value = ''
   try {
-    await workflowRequest<Invitation>(props.accessToken, `${selectedPath.value}/invitations`, 'POST', pendingInvite.value)
+    await workflowRequest<Invitation>(token, `${path}/invitations`, 'POST', pendingInvite.value)
+    if(generation!==tenantGeneration || token!==props.accessToken || path!==selectedPath.value)return
     pendingInvite.value = null; clearInvite(); notice.value = '邀请已创建，请将项目入口告知受邀人。'
-    sent.value = await workflowRequest<Invitation[]>(props.accessToken, `${selectedPath.value}/invitations`)
-  } catch (cause) { if (cause instanceof WorkflowError && [400, 401, 403, 409].includes(cause.status)) pendingInvite.value = null; failed(cause) } finally { busy.value = false }
+    const result=await workflowRequest<Invitation[]>(token, `${path}/invitations`)
+    if(generation===tenantGeneration && token===props.accessToken && path===selectedPath.value)sent.value=result
+  } catch (cause) { if(generation!==tenantGeneration || token!==props.accessToken || path!==selectedPath.value)return; if (cause instanceof WorkflowError && [400, 401, 403, 409].includes(cause.status)) pendingInvite.value = null; failed(cause) } finally { if(generation===tenantGeneration && token===props.accessToken)busy.value = false }
 }
 async function revokeInvite(invitation: Invitation): Promise<void> {
-  if (!canQuery.value) return
+  if (!canQuery.value || !selected.value) return
+  const generation=tenantGeneration, token=props.accessToken, path=selectedPath.value
   busy.value = true; error.value = ''; notice.value = ''
-  try { await workflowRequest(props.accessToken, `${selectedPath.value}/invitations/${encodeURIComponent(invitation.id)}/revoke`, 'POST'); sent.value = await workflowRequest<Invitation[]>(props.accessToken, `${selectedPath.value}/invitations`); notice.value = '邀请已撤销。' } catch (cause) { failed(cause) } finally { busy.value = false }
+  try { await workflowRequest(token, `${path}/invitations/${encodeURIComponent(invitation.id)}/revoke`, 'POST'); if(generation!==tenantGeneration || token!==props.accessToken || path!==selectedPath.value)return; const result=await workflowRequest<Invitation[]>(token, `${path}/invitations`); if(generation===tenantGeneration && token===props.accessToken && path===selectedPath.value){sent.value=result;notice.value='邀请已撤销。'} } catch (cause) { if(generation===tenantGeneration && token===props.accessToken && path===selectedPath.value)failed(cause) } finally { if(generation===tenantGeneration && token===props.accessToken)busy.value = false }
 }
 async function loadInviteHistory(invitation: Invitation): Promise<void> {
-  if (!canQuery.value) return
+  if (!canQuery.value || !selected.value) return
+  const generation=tenantGeneration, token=props.accessToken, path=selectedPath.value
   busy.value = true; error.value = ''
-  try { invitationHistory.value = await workflowRequest<InvitationEvent[]>(props.accessToken, `${selectedPath.value}/invitations/${encodeURIComponent(invitation.id)}/history`) } catch (cause) { failed(cause) } finally { busy.value = false }
+  try { const result=await workflowRequest<InvitationEvent[]>(token, `${path}/invitations/${encodeURIComponent(invitation.id)}/history`); if(generation===tenantGeneration && token===props.accessToken && path===selectedPath.value)invitationHistory.value=result } catch (cause) { if(generation===tenantGeneration && token===props.accessToken && path===selectedPath.value)failed(cause) } finally { if(generation===tenantGeneration && token===props.accessToken)busy.value = false }
 }
 const isValidInvite = (item: Invitation): boolean => new Date(item.expiresAt).getTime() > Date.now()
 </script>

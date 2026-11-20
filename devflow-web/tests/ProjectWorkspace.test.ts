@@ -253,6 +253,29 @@ it('loads the member version before saving permissions', async () => {
   expect(JSON.parse(fetchMock.mock.calls[2]?.[1].body as string)).toMatchObject({ expectedRevision: 3, issuer: 'issuer', subject: 'bob' })
 })
 
+it('discards delayed member permissions and releases the new session after an identity switch', async () => {
+  const respond = (result: unknown) => ({ok:true,json:async()=>({success:true,result})})
+  let finish!: (value:unknown)=>void
+  const delayed = new Promise(resolve=>{finish=resolve})
+  stubFetch(vi.fn().mockResolvedValueOnce(respond([{project:{localId:'old'},name:'旧项目'}])).mockReturnValueOnce(delayed).mockResolvedValueOnce(respond([{project:{localId:'new'},name:'新项目'}])))
+  const view=render(ProjectWorkspace,{props:{accessToken:'old'}})
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'a');await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}));await fireEvent.click(await screen.findByRole('button',{name:'选择 旧项目'}))
+  await fireEvent.update(await screen.findByLabelText('成员身份签发方'),'old-issuer');await fireEvent.update(screen.getByLabelText('成员账号标识'),'old-user');await fireEvent.click(screen.getByRole('button',{name:'查询成员权限'}))
+  await view.rerender({accessToken:'new'});expect(screen.getByLabelText('项目目录租户标识')).toBeEnabled()
+  await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'b');await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}));await fireEvent.click(await screen.findByRole('button',{name:'选择 新项目'}))
+  finish(respond({issuer:'old-issuer',subject:'old-user',permissions:['VIEW','MANAGE_PROJECT'],revision:1}));await new Promise(resolve=>setTimeout(resolve,0))
+  expect(screen.getByRole('button',{name:'保存成员权限'})).toBeDisabled();expect(screen.getByLabelText('成员身份签发方')).toHaveValue('');expect(screen.getByLabelText('成员账号标识')).toHaveValue('')
+})
+it('does not enter a project created by the previous identity after its response arrives',async()=>{
+ const respond=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});let finish!:(value:unknown)=>void;const delayed=new Promise(resolve=>{finish=resolve});const mock=vi.fn().mockReturnValueOnce(delayed);stubFetch(mock);const view=render(ProjectWorkspace,{props:{accessToken:'old'}});await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'a');await fireEvent.click(screen.getByText('创建项目',{selector:'summary'}));await fireEvent.update(screen.getByLabelText('新项目标识'),'old-project');await fireEvent.update(screen.getByLabelText('新项目名称'),'旧项目');await fireEvent.click(screen.getByRole('button',{name:'创建项目'}));await view.rerender({accessToken:'new'});await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'b');finish(respond({project:{localId:'old-project'},name:'旧项目'}));await new Promise(resolve=>setTimeout(resolve,0));expect(view.emitted('select')).toBeUndefined();expect(screen.queryByText('项目已创建')).not.toBeInTheDocument();expect(mock).toHaveBeenCalledTimes(1)
+})
+it('does not continue a previous identity invitation submission in a new session',async()=>{
+ const respond=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});let finish!:(value:unknown)=>void;const delayed=new Promise(resolve=>{finish=resolve});const mock=vi.fn().mockResolvedValueOnce(respond([{project:{localId:'p'},name:'项目'}])).mockReturnValueOnce(delayed);stubFetch(mock);const view=render(ProjectWorkspace,{props:{accessToken:'old'}});await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'a');await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}));await fireEvent.click(await screen.findByRole('button',{name:'选择 项目'}));await fireEvent.update(await screen.findByLabelText('受邀人身份签发方'),'issuer');await fireEvent.update(screen.getByLabelText('受邀人账号标识'),'alice');await fireEvent.update(screen.getByLabelText('受邀人所属租户'),'other');await fireEvent.update(screen.getByLabelText('邀请有效期至'),'2099-01-01T12:00');await fireEvent.click(screen.getByRole('button',{name:'创建邀请'}));await view.rerender({accessToken:'new'});finish(respond({id:'invitation'}));await new Promise(resolve=>setTimeout(resolve,0));expect(mock).toHaveBeenCalledTimes(2);expect(screen.queryByText('邀请已创建，请将项目入口告知受邀人。')).not.toBeInTheDocument();expect(screen.getByLabelText('项目目录租户标识')).toBeEnabled()
+})
+it('does not enter a project after the project selector is unmounted',async()=>{
+ const respond=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});let finish!:(value:unknown)=>void;const delayed=new Promise(resolve=>{finish=resolve});const mock=vi.fn().mockReturnValueOnce(delayed);stubFetch(mock);const view=render(ProjectWorkspace,{props:{accessToken:'old'}});await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'a');await fireEvent.click(screen.getByText('创建项目',{selector:'summary'}));await fireEvent.update(screen.getByLabelText('新项目标识'),'p');await fireEvent.update(screen.getByLabelText('新项目名称'),'项目');await fireEvent.click(screen.getByRole('button',{name:'创建项目'}));view.unmount();finish(respond({project:{localId:'p'},name:'项目'}));await new Promise(resolve=>setTimeout(resolve,0));expect(view.emitted('select')).toBeUndefined();expect(mock).toHaveBeenCalledTimes(1)
+})
+
 it('does not change the selected project when another form cannot switch safely', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   stubFetch( vi.fn().mockResolvedValue(respond([{ project: { localId: 'p2' }, name: '项目二' }])))
