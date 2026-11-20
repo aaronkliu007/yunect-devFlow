@@ -835,6 +835,8 @@ class SecureWorkflowTest {
                     mvc.perform(get(testSummary).param("from","2099-01-01").param("to","2099-01-31").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.PASS").doesNotExist());
                     mvc.perform(get(testProjectPage).param("from","2099-01-01").param("to","2099-01-31").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
                     mvc.perform(get(testSummary).param("from","2099-02-01").param("to","2099-01-01").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isBadRequest());
+                    mvc.perform(get(testSummary).param("planId",planId).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.PASS").doesNotExist());
+                    mvc.perform(get(testProjectPage).param("planId",planId).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/test-cases/executions/summary").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?",tenant.value(),"p",ISSUER,"bob","VIEW");
                     mvc.perform(get(testSummary).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());

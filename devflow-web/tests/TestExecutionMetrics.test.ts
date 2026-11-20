@@ -67,3 +67,20 @@ it('rejects inverted dates without changing the displayed results',async()=>{
  await fireEvent.update(screen.getByLabelText('执行开始日期（UTC）'),'2026-11-20');await fireEvent.update(screen.getByLabelText('执行结束日期（UTC）'),'2026-11-01');await fireEvent.click(screen.getByRole('button',{name:'查询'}))
  expect(screen.getByRole('alert')).toHaveTextContent('有效的日期范围');expect(screen.getByTestId('test-execution-total')).toHaveTextContent('1');expect(fetcher).toHaveBeenCalledTimes(1)
 })
+it('filters summaries and execution pages by the selected plan, with paged plan choices',async()=>{
+ const fetcher=vi.fn(async(path:string)=>{if(path.includes('/plans/page?')&&path.includes('after='))return ok({items:[{id:'plan2',title:'验收测试计划'}],nextCursor:null});if(path.includes('/plans/page'))return ok({items:[{id:'plan1',title:'冒烟计划'}],nextCursor:'next'});if(path.includes('/project-page?'))return ok({items:[],nextCursor:null});return ok({PASS:1})});vi.stubGlobal('fetch',fetcher)
+ render(TestExecutionMetrics,{props:{...props,pageEnabled:true,dateFilterEnabled:true,planFilterEnabled:true}})
+ await screen.findByRole('option',{name:'冒烟计划'});await fireEvent.click(screen.getByRole('button',{name:'加载更多计划'}));await screen.findByRole('option',{name:'验收测试计划'})
+ await fireEvent.update(screen.getByLabelText('测试计划'),'plan2');await fireEvent.click(screen.getByRole('button',{name:'查询'}));await waitFor(()=>expect(fetcher.mock.calls.some(call=>call[0].includes('/summary?planId=plan2'))).toBe(true))
+ await fireEvent.click(await screen.findByRole('button',{name:'查看全部执行记录'}));await waitFor(()=>expect(fetcher.mock.calls.some(call=>call[0].includes('/project-page?')&&call[0].includes('planId=plan2'))).toBe(true));expect(screen.getByText(/仅包含该计划派发/)).toBeVisible()
+})
+it('does not restore summary or plan choices after plan access is revoked',async()=>{
+ let finish!:(v:unknown)=>void;const pending=new Promise(resolve=>{finish=resolve});const fetcher=vi.fn((path:string)=>path.includes('/plans/page')?Promise.resolve({ok:false,status:403}):pending);vi.stubGlobal('fetch',fetcher)
+ const view=render(TestExecutionMetrics,{props:{...props,planFilterEnabled:true}});await waitFor(()=>expect(view.emitted()['scope-denied']).toBeTruthy());finish(ok({PASS:3}));await new Promise(resolve=>setTimeout(resolve,0))
+ expect(screen.queryByTestId('test-execution-total')).not.toBeInTheDocument()
+})
+it('does not restore plan choices after summary access is revoked',async()=>{
+ let finish!:(v:unknown)=>void;const pending=new Promise(resolve=>{finish=resolve});const fetcher=vi.fn((path:string)=>path.includes('/plans/page')?pending:Promise.resolve({ok:false,status:403}));vi.stubGlobal('fetch',fetcher)
+ const view=render(TestExecutionMetrics,{props:{...props,planFilterEnabled:true}});await waitFor(()=>expect(view.emitted()['scope-denied']).toBeTruthy());finish(ok({items:[{id:'p',title:'不应恢复的计划'}],nextCursor:null}));await new Promise(resolve=>setTimeout(resolve,0))
+ expect(screen.queryByRole('option',{name:'不应恢复的计划'})).not.toBeInTheDocument()
+})

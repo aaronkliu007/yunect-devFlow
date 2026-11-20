@@ -82,18 +82,25 @@ public final class TestManagementService implements TestAssignmentQueryPort, Tes
         return sql.toString();
     }
     public Map<String,Long> executionCounts(TrustedRequestContext actor, ProjectRef project) { return executionCounts(actor,project,null,null); }
-    public Map<String,Long> executionCounts(TrustedRequestContext actor, ProjectRef project, LocalDate from, LocalDate to) {
+    public Map<String,Long> executionCounts(TrustedRequestContext actor, ProjectRef project, LocalDate from, LocalDate to) { return executionCounts(actor,project,from,to,null); }
+    private String executionPlanFilter(ProjectRef project, UUID planId, List<Object> args) {
+        if(planId==null)return "";
+        planUnchecked(project,planId,false);args.add(planId.toString());
+        return " AND EXISTS (SELECT 1 FROM test_assignment_execution_links el JOIN test_plan_assignment_links pl ON pl.assignment_id=el.assignment_id WHERE el.execution_id=e.id AND pl.plan_id=?)";
+    }
+    public Map<String,Long> executionCounts(TrustedRequestContext actor, ProjectRef project, LocalDate from, LocalDate to, UUID planId) {
         authorize(actor,project,ProjectAction.VIEW); var counts=new LinkedHashMap<String,Long>();
-        var args=new ArrayList<Object>(List.of(project.tenantId().value(),project.localId()));var dateFilter=executionDateFilter(from,to,args);
+        var args=new ArrayList<Object>(List.of(project.tenantId().value(),project.localId()));var dateFilter=executionDateFilter(from,to,args)+executionPlanFilter(project,planId,args);
         jdbc.query("SELECT CASE WHEN e.result IN ('PASS','FAIL','BLOCKED','SKIPPED') THEN e.result ELSE 'UNKNOWN' END AS bucket,COUNT(*) FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?"+dateFilter+" GROUP BY bucket",rs->{counts.put(rs.getString(1),rs.getLong(2));},args.toArray()); return Collections.unmodifiableMap(counts);
     }
     public record ProjectExecution(UUID id,UUID caseId,long caseVersion,String caseTitle,String result,LocalDateTime executedAt) {}
     public TestHistoryPage<ProjectExecution> projectExecutions(TrustedRequestContext actor,ProjectRef project,String result,String before,int limit) { return projectExecutions(actor,project,result,before,limit,null,null); }
-    public TestHistoryPage<ProjectExecution> projectExecutions(TrustedRequestContext actor,ProjectRef project,String result,String before,int limit,LocalDate from,LocalDate to) {
+    public TestHistoryPage<ProjectExecution> projectExecutions(TrustedRequestContext actor,ProjectRef project,String result,String before,int limit,LocalDate from,LocalDate to) { return projectExecutions(actor,project,result,before,limit,from,to,null); }
+    public TestHistoryPage<ProjectExecution> projectExecutions(TrustedRequestContext actor,ProjectRef project,String result,String before,int limit,LocalDate from,LocalDate to,UUID planId) {
         authorize(actor,project,ProjectAction.VIEW);if(result==null || !Set.of("ALL","PASS","FAIL","BLOCKED","SKIPPED","UNKNOWN").contains(result) || limit<1 || limit>100)throw new IllegalArgumentException("invalid execution filter");
         var cursor=HistoryCursor.parse(before);String match=" AND (?='ALL' OR (?='UNKNOWN' AND e.result NOT IN ('PASS','FAIL','BLOCKED','SKIPPED')) OR e.result=?)";
         var tenant=project.tenantId().value();var projectId=project.localId();
-        var args=new ArrayList<Object>(List.of(tenant,projectId,result,result,result));var dateFilter=executionDateFilter(from,to,args);
+        var args=new ArrayList<Object>(List.of(tenant,projectId,result,result,result));var dateFilter=executionDateFilter(from,to,args)+executionPlanFilter(project,planId,args);
         if(cursor!=null){var cursorArgs=new ArrayList<>(args);cursorArgs.add(cursor.id().toString());cursorArgs.add(Timestamp.valueOf(cursor.time()));var exists=jdbc.queryForObject("SELECT COUNT(*) FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?"+match+dateFilter+" AND e.id=? AND e.executed_at=?",Long.class,cursorArgs.toArray());if(exists==null || exists!=1)throw new IllegalArgumentException("invalid cursor");}
         var at=cursor==null?null:Timestamp.valueOf(cursor.time());var id=cursor==null?null:cursor.id().toString();
         Collections.addAll(args,at,at,at,id,limit+1);
