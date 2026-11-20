@@ -1,7 +1,7 @@
 import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import RequirementHierarchy from '../src/components/RequirementHierarchy.vue'
-afterEach(()=>vi.unstubAllGlobals())
+afterEach(()=>{vi.unstubAllGlobals();sessionStorage.clear()})
 const props={accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},requirement:{id:'child',version:2}}
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 it('selects a parent, safely retries and lists direct children',async()=>{
@@ -20,4 +20,24 @@ it('retains the child draft when creation loses permission',async()=>{
 })
 it('displays captured parent titles and does not invent missing historical names',async()=>{
  const events=[{requestId:'a',oldParentId:'p1',oldParentTitle:'原上级',parentId:'p2',parentTitle:'新上级',actorSubject:'editor',createdAt:'2026-11-20'},{requestId:'b',oldParentId:null,oldParentTitle:null,parentId:'p1',parentTitle:null,actorSubject:'editor',createdAt:'2026-11-19'}];vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce(ok({items:events,nextCursor:null})));render(RequirementHierarchy,{props});await waitFor(()=>expect(screen.getByRole('button',{name:'关系记录'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'关系记录'}));expect(await screen.findByText(/原上级 → 新上级/)).toBeVisible();expect(screen.getByText(/历史标题未记录/)).toBeVisible();expect(screen.queryByText(/p1/)).not.toBeInTheDocument()
+})
+it('restores the same child requirement request after reopening and retries it safely',async()=>{
+ const token=`header.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.signature`;const viewProps={...props,accessToken:token};const child={id:'c',version:1,title:'子需求',description:'验收说明'};const mock=vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce(ok(child)).mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[child],nextCursor:null}));vi.stubGlobal('fetch',mock)
+ const view=render(RequirementHierarchy,{props:viewProps});await waitFor(()=>expect(screen.getByRole('button',{name:'新建子需求'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'新建子需求'}));await fireEvent.update(screen.getByLabelText('子需求标题'),'子需求');await fireEvent.update(screen.getByLabelText('子需求描述'),'验收说明');await fireEvent.click(screen.getByRole('button',{name:'创建子需求'}));await screen.findByRole('button',{name:'重试创建'});const first=JSON.parse(mock.mock.calls[2]![1].body as string);view.unmount()
+ render(RequirementHierarchy,{props:{...viewProps,requirement:{...viewProps.requirement,version:3}}});expect(await screen.findByDisplayValue('验收说明')).toBeVisible();await fireEvent.click(await screen.findByRole('button',{name:'重试创建'}));expect(JSON.parse(mock.mock.calls[5]![1].body as string)).toEqual(first);await screen.findByText('子需求已创建。');expect(sessionStorage.length).toBe(0)
+})
+it('only restores a saved child requirement after access and edit permission checks',async()=>{
+ const token=`header.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.signature`;const pending={requestId:crypto.randomUUID(),childId:crypto.randomUUID(),expectedParentRevision:2,title:'保密需求',description:'描述'};sessionStorage.setItem(`devflow:pending-child-requirement:${JSON.stringify(['issuer','alice','t','p','child'])}`,JSON.stringify(pending))
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})));render(RequirementHierarchy,{props:{...props,accessToken:token,selection:{...props.selection,permissions:['VIEW']}}});await screen.findByText('暂无子需求');expect(screen.queryByDisplayValue('保密需求')).not.toBeInTheDocument()
+})
+it('does not restore a pending requirement when project access is denied',async()=>{
+ const token=`header.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.signature`;sessionStorage.setItem(`devflow:pending-child-requirement:${JSON.stringify(['issuer','alice','t','p','child'])}`,JSON.stringify({requestId:crypto.randomUUID(),childId:crypto.randomUUID(),expectedParentRevision:2,title:'未授权草稿',description:'未授权描述'}));vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:false,status:403}));const view=render(RequirementHierarchy,{props:{...props,accessToken:token}});await waitFor(()=>expect(view.emitted()['access-denied']).toBeTruthy());expect(screen.queryByDisplayValue('未授权草稿')).not.toBeInTheDocument()
+})
+it('does not restore a different identity’s child requirement',async()=>{
+ const token=`header.${btoa(JSON.stringify({iss:'issuer',sub:'bob'}))}.signature`;sessionStorage.setItem(`devflow:pending-child-requirement:${JSON.stringify(['issuer','alice','t','p','child'])}`,JSON.stringify({requestId:crypto.randomUUID(),childId:crypto.randomUUID(),expectedParentRevision:2,title:'Alice 的需求',description:'私有描述'}))
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})));render(RequirementHierarchy,{props:{...props,accessToken:token}});await waitFor(()=>expect(screen.getByRole('button',{name:'新建子需求'})).toBeEnabled());expect(screen.queryByDisplayValue('Alice 的需求')).not.toBeInTheDocument()
+})
+it('warns when session storage cannot retain an uncertain request',async()=>{
+ const token=`header.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.signature`;vi.stubGlobal('sessionStorage',{getItem:()=>null,setItem:()=>{throw new Error('unavailable')},removeItem:()=>{}});vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockRejectedValueOnce(new Error('offline')))
+ render(RequirementHierarchy,{props:{...props,accessToken:token}});await waitFor(()=>expect(screen.getByRole('button',{name:'新建子需求'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'新建子需求'}));await fireEvent.update(screen.getByLabelText('子需求标题'),'待核对需求');await fireEvent.click(screen.getByRole('button',{name:'创建子需求'}));expect(await screen.findByText(/无法保存重试信息/)).toBeVisible()
 })
