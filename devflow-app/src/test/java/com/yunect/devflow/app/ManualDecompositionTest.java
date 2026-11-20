@@ -13,6 +13,15 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class ManualDecompositionTest {
+    @Test void plannedCandidateUsesTheInitialCreationPortAndKeepsTheSamePlanOnRetry() {
+        var commands=mock(IdempotentWorkItemCommandService.class); var initial=mock(InitialWorkItemCreationService.class); var links=mock(WorkItemRequirementLinkService.class); var requirements=mock(RequirementReadPort.class);
+        var actor=new TrustedRequestContext(new SubjectRef("issuer","planner",true),new TenantId("t"),"r"); var project=new ProjectRef(new TenantId("t"),"p"); var requirement=UUID.randomUUID(); var id=new WorkItemId(UUID.randomUUID());
+        when(requirements.getCurrent(actor,project,requirement)).thenReturn(new RequirementVersion(requirement,project,1,"需求",""));
+        when(initial.createWithInitialPlan(eq(actor),eq(id),any())).thenReturn(new WorkItemView(id,project,"任务"));
+        var candidate=new ManualDecomposition.Candidate(id.value(),"任务",new SubjectRef("issuer","dev",true),java.time.LocalDate.of(2026,12,1),java.time.LocalDate.of(2026,12,5),true);
+        var service=new ManualDecomposition(requirements,commands,links,initial); assertEquals(ManualDecomposition.Outcome.LINKED,service.create(actor,project,requirement,1,List.of(candidate)).getFirst().outcome());
+        verify(initial).createWithInitialPlan(eq(actor),eq(id),argThat(value->value.assignee().subject().equals("dev") && value.dueDate().equals(java.time.LocalDate.of(2026,12,5)))); verify(commands,never()).create(any(),any(),any());
+    }
     @Test void stopsBeforeNextCandidateIfSourceChangesAfterCreateFailure() {
         var commands=mock(IdempotentWorkItemCommandService.class);var links=mock(WorkItemRequirementLinkService.class);var requirements=mock(RequirementReadPort.class);
         var project=new ProjectRef(new TenantId("tenant"),"project");var actor=new TrustedRequestContext(new SubjectRef("issuer","user",true),project.tenantId(),"request");var requirement=UUID.randomUUID();var first=new WorkItemId(UUID.randomUUID());var second=new WorkItemId(UUID.randomUUID());

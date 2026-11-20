@@ -5,20 +5,28 @@ import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.requirement.api.RequirementReadPort;
 import com.yunect.devflow.security.api.TrustedRequestContext;
 import com.yunect.devflow.security.api.TenantAccessDeniedException;
+import com.yunect.devflow.security.api.SubjectRef;
 import com.yunect.devflow.workitem.api.*;
+import java.time.LocalDate;
 import java.util.*;
 
 /** Coordinates independently committed public module calls; retries use stable task identifiers. */
 final class ManualDecomposition {
     enum Outcome { LINKED, LINK_PENDING, LINK_CONFLICT, CREATE_FAILED, LINKED_SOURCE_CHANGED, SOURCE_CHANGED, LINKED_SOURCE_UNVERIFIED, SOURCE_UNVERIFIED }
-    record Candidate(UUID id, String title) {}
+    record Candidate(UUID id, String title, SubjectRef assignee, LocalDate startDate, LocalDate dueDate, boolean planned) {
+        Candidate(UUID id, String title) { this(id, title, null, null, null, false); }
+    }
     record ItemResult(UUID id, Outcome outcome) {}
     private final RequirementReadPort requirements;
     private final IdempotentWorkItemCommandService commands;
     private final WorkItemRequirementLinkService links;
+    private final InitialWorkItemCreationService initial;
 
     ManualDecomposition(RequirementReadPort requirements, IdempotentWorkItemCommandService commands, WorkItemRequirementLinkService links) {
-        this.requirements = Objects.requireNonNull(requirements); this.commands = Objects.requireNonNull(commands); this.links = Objects.requireNonNull(links);
+        this(requirements, commands, links, null);
+    }
+    ManualDecomposition(RequirementReadPort requirements, IdempotentWorkItemCommandService commands, WorkItemRequirementLinkService links, InitialWorkItemCreationService initial) {
+        this.requirements = Objects.requireNonNull(requirements); this.commands = Objects.requireNonNull(commands); this.links = Objects.requireNonNull(links); this.initial = initial;
     }
     List<ItemResult> create(TrustedRequestContext actor, ProjectRef project, UUID requirement, long version, List<Candidate> candidates) {
         Objects.requireNonNull(actor); Objects.requireNonNull(project); Objects.requireNonNull(requirement);
@@ -27,6 +35,10 @@ final class ManualDecomposition {
         for (var candidate : candidates) {
             if (candidate == null || candidate.id() == null || !ids.add(candidate.id()) || candidate.title() == null || candidate.title().isBlank() || candidate.title().strip().length() > 255)
                 throw new IllegalArgumentException("invalid or duplicate candidate");
+            if (candidate.planned()) {
+                if (initial == null) throw new IllegalArgumentException("initial planning unavailable");
+                new InitialWorkItemPlan(new CreateWorkItemCommand(project, candidate.title()), candidate.assignee(), candidate.startDate(), candidate.dueDate(), requirement, version);
+            }
         }
         if (requirements.getCurrent(actor, project, requirement).version() != version) throw new RequirementVersionChangedException();
         var results = new ArrayList<ItemResult>();
@@ -43,7 +55,7 @@ final class ManualDecomposition {
             }
             firstCandidate = false;
             var id = new WorkItemId(candidate.id()); WorkItemView item;
-            try { item = commands.create(actor, id, new CreateWorkItemCommand(project, candidate.title())); }
+            try { var command = new CreateWorkItemCommand(project, candidate.title()); item = candidate.planned() ? initial.createWithInitialPlan(actor, id, new InitialWorkItemPlan(command, candidate.assignee(), candidate.startDate(), candidate.dueDate(), requirement, version)) : commands.create(actor, id, command); }
             catch (ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied) { throw denied; }
             catch (RuntimeException failure) { results.add(new ItemResult(candidate.id(), Outcome.CREATE_FAILED)); continue; }
             try {

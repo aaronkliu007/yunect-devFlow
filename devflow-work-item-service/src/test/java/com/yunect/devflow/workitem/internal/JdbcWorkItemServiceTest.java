@@ -23,7 +23,7 @@ class JdbcWorkItemServiceTest {
         var tenant = new TenantId("initial-plan"); var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "r");
         access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
         var service = new JdbcWorkItemService(ds, access, (subject, scope) -> true); var id = new WorkItemId(UUID.randomUUID());
-        var initial = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "接口开发"), assignee, java.time.LocalDate.of(2026, 12, 1), java.time.LocalDate.of(2026, 12, 4));
+        var source = UUID.randomUUID(); var initial = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "接口开发"), assignee, java.time.LocalDate.of(2026, 12, 1), java.time.LocalDate.of(2026, 12, 4), source, 1);
         var created = service.createWithInitialPlan(context, id, initial);
         assertEquals("developer", created.assigneeSubject()); assertEquals(java.time.LocalDate.of(2026, 12, 4), service.plan(context, project, id).plan().dueDate());
         var updated = service.updatePlan(context, project, id, created.version(), new WorkItemPlan("接口开发", WorkItemPriority.HIGH, null, java.time.LocalDate.of(2026, 12, 10)));
@@ -31,7 +31,9 @@ class JdbcWorkItemServiceTest {
         assertEquals(updated.version(), replay.version()); assertEquals(java.time.LocalDate.of(2026, 12, 10), service.plan(context, project, id).plan().dueDate());
         assertEquals("developer", service.assignmentHistory(context, project, id).getFirst().newSubject());
         assertEquals(java.time.LocalDate.of(2026, 12, 4), service.planHistory(context, project, id).getFirst().current().dueDate());
-        assertThrows(WorkItemConflictException.class, () -> service.createWithInitialPlan(context, id, new InitialWorkItemPlan(new CreateWorkItemCommand(project, "接口开发"), assignee, null, null)));
+        assertThrows(WorkItemConflictException.class, () -> service.createWithInitialPlan(context, id, new InitialWorkItemPlan(new CreateWorkItemCommand(project, "接口开发"), assignee, null, null, source, 1)));
+        assertThrows(WorkItemConflictException.class, () -> service.createWithInitialPlan(context, id, new InitialWorkItemPlan(new CreateWorkItemCommand(project, "接口开发"), assignee, initial.startDate(), initial.dueDate(), UUID.randomUUID(), 1)));
+        assertThrows(WorkItemConflictException.class, () -> service.createWithInitialPlan(context, id, new InitialWorkItemPlan(new CreateWorkItemCommand(project, "接口开发"), assignee, initial.startDate(), initial.dueDate(), source, 2)));
         var other = new SubjectRef("issuer", "other-planner", true); access.grant(other, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
         assertThrows(WorkItemConflictException.class, () -> service.createWithInitialPlan(new TrustedRequestContext(other, tenant, "other"), id, initial));
         access.revoke(actor, project); assertThrows(ProjectAccessDeniedException.class, () -> service.createWithInitialPlan(context, id, initial));
@@ -43,10 +45,10 @@ class JdbcWorkItemServiceTest {
         var tenant = new TenantId("initial-concurrent"); var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(actor, tenant, "r");
         access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
         var service = new JdbcWorkItemService(ds, access, (subject, scope) -> !subject.subject().equals("unavailable")); var badId = new WorkItemId(UUID.randomUUID());
-        assertThrows(IllegalArgumentException.class, () -> service.createWithInitialPlan(context, badId, new InitialWorkItemPlan(new CreateWorkItemCommand(project, "不应创建"), assignee, null, null)));
+        assertThrows(IllegalArgumentException.class, () -> service.createWithInitialPlan(context, badId, new InitialWorkItemPlan(new CreateWorkItemCommand(project, "不应创建"), assignee, null, null, UUID.randomUUID(), 1)));
         assertTrue(service.list(context, project).isEmpty());
-        var id = new WorkItemId(UUID.randomUUID()); var first = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "并发任务"), null, null, java.time.LocalDate.of(2026, 12, 1));
-        var different = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "并发任务"), null, null, java.time.LocalDate.of(2026, 12, 2));
+        var id = new WorkItemId(UUID.randomUUID()); var first = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "并发任务"), null, null, java.time.LocalDate.of(2026, 12, 1), UUID.fromString("00000000-0000-0000-0000-000000000001"), 1);
+        var different = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "并发任务"), null, null, java.time.LocalDate.of(2026, 12, 2), UUID.fromString("00000000-0000-0000-0000-000000000001"), 1);
         var gate = new java.util.concurrent.CountDownLatch(1); var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
             var one = executor.submit(() -> { gate.await(); try { service.createWithInitialPlan(context, id, first); return true; } catch (WorkItemConflictException conflict) { return false; } });

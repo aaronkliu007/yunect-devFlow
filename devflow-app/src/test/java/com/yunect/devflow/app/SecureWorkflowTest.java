@@ -386,7 +386,7 @@ class SecureWorkflowTest {
                         "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.personal-workbench.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true", "devflow.modules.design-artifact.enabled=true", "devflow.modules.code-reference.enabled=true", "devflow.modules.attachments.enabled=true", "devflow.attachments.local-root="+attachmentRoot.toString())
                 .run(context -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "requirement-unknown-filter", "personal-portfolio", "test-management-api", "test-execution-summary", "test-execution-project-page", "test-execution-date-filter", "design-artifact-api").doesNotContain("ai-workflow");
+                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "requirement-unknown-filter", "personal-portfolio", "test-management-api", "test-execution-summary", "test-execution-project-page", "test-execution-date-filter", "design-artifact-api", "manual-task-initial-planning").doesNotContain("ai-workflow");
                     var tenant = new TenantId("work-only");
                     context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "测试中心"));
                     var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
@@ -770,6 +770,15 @@ class SecureWorkflowTest {
                     mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content(batch.replace("\"requirementVersion\":2", "\"requirementVersion\":1")))
                             .andExpect(status().isConflict());
+                    String plannedId = UUID.randomUUID().toString();
+                    String planned = "{\"requirementVersion\":2,\"tasks\":[{\"id\":\"" + plannedId + "\",\"title\":\"带计划任务\",\"planning\":{\"assigneeIssuer\":\"" + ISSUER + "\",\"assigneeSubject\":\"bob\",\"startDate\":\"2026-12-01\",\"dueDate\":\"2026-12-05\"}}]}";
+                    mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(planned)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
+                    mvc.perform(get(path + "/" + plannedId).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value("bob"));
+                    mvc.perform(get(path + "/" + plannedId + "/plan").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.plan.dueDate").value("2026-12-05"));
+                    mvc.perform(put(path + "/" + plannedId + "/plan").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"title\":\"带计划任务\",\"priority\":\"HIGH\",\"startDate\":null,\"dueDate\":\"2026-12-10\"}")).andExpect(status().isOk());
+                    mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(planned)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
+                    mvc.perform(get(path + "/" + plannedId + "/plan").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.plan.dueDate").value("2026-12-10"));
+                    mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(planned.replace("2026-12-05", "2026-11-01"))).andExpect(status().isBadRequest());
                     String conclusionUrl = requirements + "/" + requirementId + "/conclusions";
                     String conclusionBody = "{\"requestId\":\"" + UUID.randomUUID() + "\",\"expectedVersion\":2,\"body\":\"客户已确认\",\"source\":\"项目会议\"}";
                     mvc.perform(post(conclusionUrl).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(conclusionBody)).andExpect(status().isForbidden());
