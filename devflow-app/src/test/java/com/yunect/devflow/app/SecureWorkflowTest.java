@@ -773,6 +773,8 @@ class SecureWorkflowTest {
                     String plannedId = UUID.randomUUID().toString();
                     String planned = "{\"requirementVersion\":2,\"tasks\":[{\"id\":\"" + plannedId + "\",\"title\":\"带计划任务\",\"planning\":{\"assigneeIssuer\":\"" + ISSUER + "\",\"assigneeSubject\":\"bob\",\"startDate\":\"2026-12-01\",\"dueDate\":\"2026-12-05\"}}]}";
                     mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(planned)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
+                    String legacyReplay = "{\"requirementVersion\":2,\"tasks\":[{\"id\":\"" + plannedId + "\",\"title\":\"带计划任务\"}]}";
+                    mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(legacyReplay)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("CREATE_FAILED"));
                     mvc.perform(get(path + "/" + plannedId).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value("bob"));
                     mvc.perform(get(path + "/" + plannedId + "/plan").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.plan.dueDate").value("2026-12-05"));
                     mvc.perform(put(path + "/" + plannedId + "/plan").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"title\":\"带计划任务\",\"priority\":\"HIGH\",\"startDate\":null,\"dueDate\":\"2026-12-10\"}")).andExpect(status().isOk());

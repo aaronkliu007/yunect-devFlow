@@ -74,7 +74,7 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
                     command.project().localId(), command.title(), command.title(), context.subject().issuer(), context.subject().subject(), command.type().name());
         } catch (DuplicateKeyException duplicate) {
             record Existing(boolean same, String currentTitle, WorkItemStatus status, long version, String issuer, String subject, WorkItemType type) {}
-            var same = jdbc.query("SELECT tenant_id,project_id,title,creator_issuer,creator_subject,status,version,assignee_issuer,assignee_subject,item_type,original_title FROM work_items WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?", (rs, n) -> new Existing(
+            var same = jdbc.query("SELECT tenant_id,project_id,title,creator_issuer,creator_subject,status,version,assignee_issuer,assignee_subject,item_type,original_title FROM work_items WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND NOT EXISTS (SELECT 1 FROM work_item_initial_plans p WHERE p.item_id=work_items.id)", (rs, n) -> new Existing(
                     command.project().tenantId().value().equals(rs.getString(1)) && command.project().localId().equals(rs.getString(2))
                     && command.title().equals(rs.getString(11)) && context.subject().issuer().equals(rs.getString(4))
                     && context.subject().subject().equals(rs.getString(5)) && command.type().name().equals(rs.getString(10)), rs.getString(3), WorkItemStatus.valueOf(rs.getString(6)), rs.getLong(7), rs.getString(8), rs.getString(9), WorkItemType.valueOf(rs.getString(10))), id.value().toString(), command.project().tenantId().value(), command.project().localId());

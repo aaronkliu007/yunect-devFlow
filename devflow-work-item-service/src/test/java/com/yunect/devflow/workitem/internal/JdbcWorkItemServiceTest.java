@@ -26,6 +26,7 @@ class JdbcWorkItemServiceTest {
         var source = UUID.randomUUID(); var initial = new InitialWorkItemPlan(new CreateWorkItemCommand(project, "接口开发"), assignee, java.time.LocalDate.of(2026, 12, 1), java.time.LocalDate.of(2026, 12, 4), source, 1);
         var created = service.createWithInitialPlan(context, id, initial);
         assertEquals("developer", created.assigneeSubject()); assertEquals(java.time.LocalDate.of(2026, 12, 4), service.plan(context, project, id).plan().dueDate());
+        assertThrows(WorkItemConflictException.class, () -> service.create(context, id, new CreateWorkItemCommand(project, "接口开发")));
         var updated = service.updatePlan(context, project, id, created.version(), new WorkItemPlan("接口开发", WorkItemPriority.HIGH, null, java.time.LocalDate.of(2026, 12, 10)));
         var replay = service.createWithInitialPlan(context, id, initial);
         assertEquals(updated.version(), replay.version()); assertEquals(java.time.LocalDate.of(2026, 12, 10), service.plan(context, project, id).plan().dueDate());
