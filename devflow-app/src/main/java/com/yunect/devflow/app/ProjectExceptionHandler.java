@@ -18,6 +18,6 @@ public final class ProjectExceptionHandler {
     ResponseEntity<Void> denied() { return ResponseEntity.status(HttpStatus.FORBIDDEN).build(); }
     @ExceptionHandler(IllegalArgumentException.class)
     ResponseEntity<Void> invalid() { return ResponseEntity.badRequest().build(); }
-    @ExceptionHandler({ProjectConflictException.class, ProjectPermissionsConflictException.class, DeferredWorkConflictException.class, PersonalWorkOrderConflictException.class, PersonalSavedViewsConflictException.class})
+    @ExceptionHandler({ProjectConflictException.class, ProjectPermissionsConflictException.class, DeferredWorkConflictException.class, PersonalWorkOrderConflictException.class, PersonalSavedViewsConflictException.class, com.yunect.devflow.project.api.ProjectIterationConflictException.class})
     ResponseEntity<Void> conflict() { return ResponseEntity.status(HttpStatus.CONFLICT).build(); }
 }

@@ -2,7 +2,9 @@ package com.yunect.devflow.personal.api;
 import com.yunect.devflow.security.api.SubjectRef;
 import java.util.*;
 public interface PersonalSavedViewsPort {
- record Filters(String status,String tenant,String project,String type,String priority,String deadline,String sort,String keyword) {}
+ record Filters(String status,String tenant,String project,String type,String priority,String deadline,String sort,String keyword,UUID iterationId) {
+  public Filters(String status,String tenant,String project,String type,String priority,String deadline,String sort,String keyword){this(status,tenant,project,type,priority,deadline,sort,keyword,null);}
+ }
  record View(UUID id,String name,Filters filters) {}
  record Snapshot(long revision,List<View> items) { public Snapshot { items=List.copyOf(items); } }
  Snapshot list(SubjectRef actor);
