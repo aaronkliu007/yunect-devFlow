@@ -8,11 +8,11 @@ type Action = 'VIEW' | 'CREATE_WORK_ITEM' | 'UPDATE_WORK_ITEM' | 'VERIFY_DEFECT'
 type Project = { project: { localId: string }; name: string }
 type ProjectPage = { items: Project[]; nextCursor: string | null }
 type Member = { issuer: string; subject: string; permissions: Action[]; revision: number }
-type Change = { actorSubject: string; targetSubject: string; previousPermissions: Action[]; permissions: Action[]; occurredAt: string }
+type Change = { actorIssuer?: string; actorSubject: string; targetIssuer?: string; targetSubject: string; previousPermissions: Action[]; permissions: Action[]; occurredAt: string }
 type Invitation = { id: string; project: { tenantId: { value: string }; localId: string }; homeTenant: { value: string }; targetIssuer: string; targetSubject: string; permissions: Action[]; status: 'PENDING' | 'ACCEPTED' | 'REVOKED'; expiresAt: string }
 type InvitationCursor = { ownerTenant: string; projectId: string; id: string }
 type InvitationPage = { items: Invitation[]; nextCursor: InvitationCursor | null }
-type InvitationEvent = { type: string; actorSubject: string; occurredAt: string }
+type InvitationEvent = { type: string; actorIssuer?: string; actorSubject: string; occurredAt: string }
 const options: { value: Action; label: string }[] = [
   { value: 'VIEW', label: '查看项目' }, { value: 'CREATE_WORK_ITEM', label: '创建工作项' },
   { value: 'UPDATE_WORK_ITEM', label: '更新工作项' }, { value: 'EDIT_REQUIREMENT', label: '编辑需求' },
@@ -165,6 +165,7 @@ async function loadHistory(): Promise<void> {
   finally { if (generation === tenantGeneration && token === props.accessToken) busy.value = false }
 }
 const actionText = (values: Action[]): string => values.length ? values.map(value => options.find(option => option.value === value)?.label ?? value).join('、') : '无权限'
+const identityText = (subject: string, issuer?: string): string => `${subject}（${issuer || '身份来源未记录'}）`
 function discardMemberEdits(): void { actions.value = member.value ? [...member.value.permissions] : []; memberConflict.value = false; error.value = '' }
 function clearInvite(): void { if (pendingInvite.value) return; inviteIssuer.value = ''; inviteSubject.value = ''; inviteHome.value = ''; inviteExpiry.value = ''; inviteActions.value = ['VIEW']; error.value = '' }
 async function loadIncoming(more = false): Promise<void> {
@@ -269,7 +270,7 @@ const isValidInvite = (item: Invitation): boolean => new Date(item.expiresAt).ge
         <fieldset class="project-permissions" :disabled="!member || busy"><legend>权限</legend><label v-for="option in options" :key="option.value"><input v-model="actions" type="checkbox" :value="option.value" /> {{ option.label }}</label></fieldset>
         <p class="workspace-meta">选择任何权限时需包含“查看项目”；全部取消表示移除该成员的项目权限。</p>
         <div class="review-actions"><button class="button button-primary" type="button" :disabled="!member || !canQuery" @click="saveMember">保存成员权限</button><button v-if="memberDirty" class="button button-secondary" type="button" :disabled="busy" @click="discardMemberEdits">撤销未保存的更改</button><button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadHistory">查看授权记录</button></div>
-        <div v-if="changes" class="workspace-history"><p>最近 100 条授权记录</p><p v-if="!changes.length">暂无授权变更记录。</p><ul v-else><li v-for="(change,index) in changes" :key="index"><span>{{ new Date(change.occurredAt).toLocaleString() }} · {{ change.actorSubject }} → {{ change.targetSubject }}：{{ actionText(change.previousPermissions) }} → {{ actionText(change.permissions) }}</span></li></ul></div>
+        <div v-if="changes" class="workspace-history"><p>最近 100 条授权记录</p><p v-if="!changes.length">暂无授权变更记录。</p><ul v-else><li v-for="(change,index) in changes" :key="index"><span>{{ new Date(change.occurredAt).toLocaleString() }} · {{ identityText(change.actorSubject, change.actorIssuer) }} → {{ identityText(change.targetSubject, change.targetIssuer) }}：{{ actionText(change.previousPermissions) }} → {{ actionText(change.permissions) }}</span></li></ul></div>
         <details><summary>跨中心邀请</summary><div class="workspace-form">
           <p>受邀人须属于有效的其他租户。邀请只授权当前项目，系统不会自动发送通知。</p>
           <div class="workspace-row"><label>身份签发方<input v-model="inviteIssuer" aria-label="受邀人身份签发方" :disabled="busy || !!pendingInvite" /></label><label>账号标识<input v-model="inviteSubject" aria-label="受邀人账号标识" :disabled="busy || !!pendingInvite" /></label></div>
@@ -277,8 +278,8 @@ const isValidInvite = (item: Invitation): boolean => new Date(item.expiresAt).ge
           <fieldset class="project-permissions" :disabled="busy || !!pendingInvite"><legend>授予的项目权限</legend><label v-for="option in options" :key="option.value"><input v-model="inviteActions" type="checkbox" :aria-label="`邀请权限：${option.label}`" :value="option.value" :disabled="option.value === 'VIEW'" /> {{ option.label }}</label></fieldset>
           <div class="review-actions"><button class="button button-primary" type="button" :disabled="!canQuery" @click="createInvite">{{ pendingInvite ? '重试创建邀请' : '创建邀请' }}</button><button v-if="inviteDirty && !pendingInvite" class="button button-secondary" type="button" :disabled="busy" @click="clearInvite">清空邀请内容</button><button class="button button-secondary" type="button" :disabled="!canQuery || !!pendingInvite" @click="loadSent">查看已发邀请</button></div>
           <p v-if="pendingInvite" class="workspace-meta">创建结果尚未确认，请重试核对；确认前无法切换项目。</p>
-          <div v-if="sent" class="workspace-history"><p>已发邀请（最多 100 条）</p><p v-if="!sent.length">暂无邀请。</p><ul v-else><li v-for="item in sent" :key="item.id"><span>{{ item.targetSubject }} · {{ item.homeTenant.value }} · {{ item.status }} · {{ actionText(item.permissions) }} · {{ new Date(item.expiresAt).toLocaleString() }}</span><button v-if="item.status !== 'REVOKED'" class="button button-secondary" type="button" :disabled="busy" @click="revokeInvite(item)">撤销邀请</button><button class="button button-secondary" type="button" :disabled="busy" @click="loadInviteHistory(item)">查看邀请记录</button></li></ul></div>
-          <div v-if="invitationHistory" class="workspace-history"><p>邀请操作记录</p><ul><li v-for="(event,index) in invitationHistory" :key="index">{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · {{ event.type }}</li></ul></div>
+          <div v-if="sent" class="workspace-history"><p>已发邀请（最多 100 条）</p><p v-if="!sent.length">暂无邀请。</p><ul v-else><li v-for="item in sent" :key="item.id"><span>{{ identityText(item.targetSubject, item.targetIssuer) }} · {{ item.homeTenant.value }} · {{ item.status }} · {{ actionText(item.permissions) }} · {{ new Date(item.expiresAt).toLocaleString() }}</span><button v-if="item.status !== 'REVOKED'" class="button button-secondary" type="button" :disabled="busy" @click="revokeInvite(item)">撤销邀请</button><button class="button button-secondary" type="button" :disabled="busy" @click="loadInviteHistory(item)">查看邀请记录</button></li></ul></div>
+          <div v-if="invitationHistory" class="workspace-history"><p>邀请操作记录</p><ul><li v-for="(event,index) in invitationHistory" :key="index"><span>{{ new Date(event.occurredAt).toLocaleString() }} · {{ identityText(event.actorSubject, event.actorIssuer) }} · {{ event.type }}</span></li></ul></div>
         </div></details>
       </div>
     </div>
