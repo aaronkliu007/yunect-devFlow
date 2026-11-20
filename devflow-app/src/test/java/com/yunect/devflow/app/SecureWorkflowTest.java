@@ -203,6 +203,9 @@ class SecureWorkflowTest {
             mvc.perform(patch(invitedProject + "/work-items/" + guestItem + "/status").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"status\":\"BLOCKED\",\"reason\":\"等待外部接口\"}")).andExpect(status().isOk());
             mvc.perform(get(invitedProject + "/work-items/mine").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(guestItem));
+            mvc.perform(get(invitedProject + "/work-items/mine/unfinished")).andExpect(status().isUnauthorized());
+            mvc.perform(get(invitedProject + "/work-items/mine/unfinished").header("Authorization", "Bearer " + guestToken))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(guestItem));
             mvc.perform(get("/api/v1/my/work-items")).andExpect(status().isUnauthorized());
             mvc.perform(get("/api/v1/my/work-items").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(guestItem))
@@ -223,6 +226,7 @@ class SecureWorkflowTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0)).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("等待外部接口"))));
             mvc.perform(get(invitedProject + "/summary").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get(invitedProject + "/work-items/mine").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
+            mvc.perform(get(invitedProject + "/work-items/mine/unfinished").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get(invitedProject + "/my-permissions").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get("/api/v1/tenants/guest-home/invitations/page").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));

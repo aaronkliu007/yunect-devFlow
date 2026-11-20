@@ -49,3 +49,20 @@ it('does not claim there is no unfinished work when more pages are available',as
  await fireEvent.click(screen.getByRole('button',{name:'加载更多'}))
  expect(await screen.findByText('后续待办')).toBeVisible()
 })
+it('requests unfinished work on the server before pagination and reloads when the scope changes',async()=>{
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[{id:{value:'a'},title:'未完成',status:'TODO'}],nextCursor:null})).mockResolvedValueOnce(ok({items:[{id:{value:'b'},title:'已完成',status:'DONE'}],nextCursor:null}))
+ vi.stubGlobal('fetch',fetcher)
+ render(PersonalWork,{props:{accessToken:'token',selection,enabled:true,hideHeading:true,overview:true,active:true,serverUnfinishedEnabled:true}})
+ await screen.findByText('未完成');expect(String(fetcher.mock.calls[0]![0])).toContain('/work-items/mine/unfinished')
+ await fireEvent.click(screen.getByRole('button',{name:'全部工作项'}))
+ await screen.findByRole('button',{name:'处理 已完成'});expect(String(fetcher.mock.calls[1]![0])).toMatch(/\/work-items\/mine$/)
+})
+it('ignores a late unfinished response after switching to all work',async()=>{
+ let finish!:(value:unknown)=>void
+ vi.stubGlobal('fetch',vi.fn().mockReturnValueOnce(new Promise(resolve=>{finish=resolve})).mockResolvedValueOnce(ok({items:[{id:{value:'b'},title:'全部记录',status:'DONE'}],nextCursor:null})))
+ render(PersonalWork,{props:{accessToken:'token',selection,enabled:true,hideHeading:true,overview:true,active:true,serverUnfinishedEnabled:true}})
+ await fireEvent.click(screen.getByRole('button',{name:'全部工作项'}));await screen.findByText('全部记录')
+ finish(ok({items:[{id:{value:'a'},title:'过期请求',status:'TODO'}],nextCursor:null}))
+ await waitFor(()=>expect(screen.queryByText('过期请求')).not.toBeInTheDocument())
+ expect(screen.getByText('全部记录')).toBeVisible()
+})

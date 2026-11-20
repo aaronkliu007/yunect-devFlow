@@ -17,6 +17,25 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void unfinishedPersonalPageFiltersBeforePaginationAndRechecksAccess() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard()); var user = new SubjectRef("issuer", "todo-reader", true); var tenant = new TenantId("unfinished-page");
+        var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(user, tenant, "r");
+        access.grant(user, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds, access, (subject, scope) -> true);
+        var pending=service.create(context,new CreateWorkItemCommand(project,"待办"));service.assign(context,project,pending.id(),1,user);
+        var completed=service.create(context,new CreateWorkItemCommand(project,"已完成"));service.assign(context,project,completed.id(),1,user);service.transition(context,project,completed.id(),2,WorkItemStatus.IN_PROGRESS);service.transition(context,project,completed.id(),3,WorkItemStatus.DONE);
+        var page=service.unfinishedPersonalWork(context,project,null,1);assertEquals(1,page.items().size());assertEquals(pending.id(),page.items().getFirst().id());assertNull(page.nextCursor());
+        var otherIdentity=new SubjectRef("other-issuer","todo-reader",true);access.grant(otherIdentity,project,Set.of(ProjectAction.VIEW));
+        assertTrue(service.unfinishedPersonalWork(new TrustedRequestContext(otherIdentity,tenant,"other"),project,null,10).items().isEmpty());
+        var otherProject=new ProjectRef(tenant,"other");access.grant(user,otherProject,Set.of(ProjectAction.VIEW));assertTrue(service.unfinishedPersonalWork(context,otherProject,null,10).items().isEmpty());
+        var next=service.create(context,new CreateWorkItemCommand(project,"另一待办"));service.assign(context,project,next.id(),1,user);
+        var first=service.unfinishedPersonalWork(context,project,null,1);assertNotNull(first.nextCursor());
+        var firstItem=first.items().getFirst();service.transition(context,project,firstItem.id(),firstItem.version(),WorkItemStatus.IN_PROGRESS);service.transition(context,project,firstItem.id(),firstItem.version()+1,WorkItemStatus.DONE);
+        var second=service.unfinishedPersonalWork(context,project,first.nextCursor(),1);assertEquals(1,second.items().size());assertNotEquals(firstItem.id(),second.items().getFirst().id());
+        access.revoke(user,project);assertThrows(ProjectAccessDeniedException.class,()->service.unfinishedPersonalWork(context,project,null,1));
+    }
+
     @Test void recentStatusChangesAreProjectScopedAndRecheckAccess() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
         var access = new InMemoryProjectAccessService(new TenantBoundaryGuard()); var user = new SubjectRef("issuer", "activity", true); var tenant = new TenantId("activity");

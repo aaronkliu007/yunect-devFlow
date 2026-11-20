@@ -124,6 +124,24 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         var selected = rows.subList(0, Math.min(limit, rows.size()));
         return new WorkItemPage(selected, rows.size() > limit ? selected.getLast().id().value() : null);
     }
+    @Override public WorkItemPage unfinishedPersonalWork(TrustedRequestContext context, ProjectRef project, UUID before, int limit) {
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid page size");
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        var actor=context.subject();
+        if (!actor.issuer().equals(actor.issuer().strip()) || !actor.subject().equals(actor.subject().strip())) throw new SecurityException("identity cannot be normalized for filtering");
+        var tenant=project.tenantId().value();var projectId=project.localId();var args=new java.util.ArrayList<Object>();
+        args.add(tenant);args.add(projectId);args.add(actor.issuer());args.add(actor.subject());
+        String position="";
+        if(before!=null){
+            Integer found=jdbc.queryForObject("SELECT COUNT(*) FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY assignee_issuer=BINARY ? AND BINARY assignee_subject=BINARY ? AND id=?",Integer.class,tenant,projectId,actor.issuer(),actor.subject(),before.toString());
+            if(found==null || found!=1)throw new IllegalArgumentException("invalid cursor");
+            position=" AND (created_at,id) < (SELECT created_at,id FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?)";
+            args.add(tenant);args.add(projectId);args.add(before.toString());
+        }
+        args.add(limit+1);
+        var rows=jdbc.query("SELECT id,title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY assignee_issuer=BINARY ? AND BINARY assignee_subject=BINARY ? AND status<>'DONE'"+position+" ORDER BY created_at DESC,id DESC LIMIT ?",(rs,n)->new WorkItemView(new WorkItemId(UUID.fromString(rs.getString(1))),project,rs.getString(2),WorkItemStatus.valueOf(rs.getString(3)),rs.getLong(4),rs.getString(5),rs.getString(6),WorkItemType.valueOf(rs.getString(7))),args.toArray());
+        var selected=rows.subList(0,Math.min(limit,rows.size()));return new WorkItemPage(selected,rows.size()>limit?selected.getLast().id().value():null);
+    }
     @Override public PersonalWorkPage personalWorkPage(TrustedRequestContext context, ProjectRef project, UUID before, int limit) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid page size");
