@@ -660,3 +660,10 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .project-metric-link:focus-visible { outline: 2px solid #246bfe; outline-offset: 2px; }
 .personal-table.requirement-metrics-table thead th { width: 12.5%; }
 .personal-table.test-execution-metrics-table thead th { width: 16.666%; }
+
+.project-execution-list { margin-top: 18px; }
+.project-execution-list .section-heading { align-items: center; }
+.personal-table.project-execution-table thead th:first-child { width: 48%; }
+.personal-table.project-execution-table thead th:nth-child(2) { width: 14%; }
+.personal-table.project-execution-table thead th:nth-child(3) { width: 26%; }
+.personal-table.project-execution-table thead th:last-child { width: 12%; }

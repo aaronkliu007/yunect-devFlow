@@ -384,7 +384,7 @@ class SecureWorkflowTest {
                         "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.personal-workbench.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true", "devflow.modules.design-artifact.enabled=true", "devflow.modules.code-reference.enabled=true", "devflow.modules.attachments.enabled=true", "devflow.attachments.local-root="+attachmentRoot.toString())
                 .run(context -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "requirement-unknown-filter", "personal-portfolio", "test-management-api", "test-execution-summary", "design-artifact-api").doesNotContain("ai-workflow");
+                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "requirement-unknown-filter", "personal-portfolio", "test-management-api", "test-execution-summary", "test-execution-project-page", "design-artifact-api").doesNotContain("ai-workflow");
                     var tenant = new TenantId("work-only");
                     context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "测试中心"));
                     var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
@@ -827,11 +827,15 @@ class SecureWorkflowTest {
                     mvc.perform(get(testRun).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(1));
                     mvc.perform(get(testRun + "/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
                     String testSummary=testCases+"/executions/summary";
+                    String testProjectPage=testCases+"/executions/project-page";
+                    mvc.perform(get(testProjectPage)).andExpect(status().isUnauthorized());
+                    mvc.perform(get(testProjectPage).param("result","PASS").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(testRunId));
                     mvc.perform(get(testSummary)).andExpect(status().isUnauthorized());
                     mvc.perform(get(testSummary).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.PASS").value(1));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/test-cases/executions/summary").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?",tenant.value(),"p",ISSUER,"bob","VIEW");
                     mvc.perform(get(testSummary).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(get(testProjectPage).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)",tenant.value(),"p",ISSUER,"bob","VIEW");
                     String evidence="/api/v1/tenants/work-only/projects/p/test-execution-evidence",evidenceId=UUID.randomUUID().toString();
                     mvc.perform(multipart(evidence).file(sampleFile).param("id",evidenceId).param("caseId",testId).param("executionId",testRunId).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
