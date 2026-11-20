@@ -1,7 +1,7 @@
 import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import WorkItemHierarchy from '../src/components/WorkItemHierarchy.vue'
-afterEach(()=>vi.unstubAllGlobals())
+afterEach(()=>{vi.unstubAllGlobals();sessionStorage.clear()})
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 const props={accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},item:{id:'child',version:2}}
 it('sets a parent and retains the same request on an uncertain result',async()=>{
@@ -15,4 +15,26 @@ it('creates a child defect and safely retries an uncertain result',async()=>{
 })
 it('preserves a child draft when permission is revoked',async()=>{
  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce({ok:false,status:403}));const view=render(WorkItemHierarchy,{props:{...props,selection:{...props.selection,permissions:['VIEW','UPDATE_WORK_ITEM','CREATE_WORK_ITEM']}}});await waitFor(()=>expect(screen.getByRole('button',{name:'新建子工作项'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'新建子工作项'}));await fireEvent.update(screen.getByLabelText('子工作项标题'),'未提交任务');await fireEvent.click(screen.getByRole('button',{name:'创建子工作项'}));await waitFor(()=>expect(view.emitted()['access-denied']).toBeTruthy());const [status,copy]=view.emitted()['access-denied']![0] as [number,string];expect(status).toBe(403);expect(copy).toContain('未提交任务');expect(screen.queryByLabelText('子工作项标题')).not.toBeInTheDocument()
+})
+it('restores an uncertain child creation after reload and retries the original request',async()=>{
+ const token=`header.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.signature`;const selected={...props.selection,permissions:['VIEW','UPDATE_WORK_ITEM','CREATE_WORK_ITEM']};const viewProps={...props,accessToken:token,selection:selected}
+ const mock=vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce(ok({id:{value:'created'}})).mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null}));vi.stubGlobal('fetch',mock)
+ const view=render(WorkItemHierarchy,{props:viewProps});await waitFor(()=>expect(screen.getByRole('button',{name:'新建子工作项'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'新建子工作项'}));await fireEvent.update(screen.getByLabelText('子工作项标题'),'恢复后的子任务');await fireEvent.click(screen.getByRole('button',{name:'创建子工作项'}));await screen.findByRole('button',{name:'重试创建'});const first=JSON.parse(mock.mock.calls[2]![1].body as string);view.unmount()
+ render(WorkItemHierarchy,{props:{...viewProps,item:{...viewProps.item,version:3}}});await fireEvent.click(await screen.findByRole('button',{name:'重试创建'}));expect(JSON.parse(mock.mock.calls[5]![1].body as string)).toEqual(first);await screen.findByText('子工作项已创建。');expect(sessionStorage.length).toBe(0)
+})
+it('does not restore an uncertain request before access is verified',async()=>{
+ const token=(sub:string)=>`header.${btoa(JSON.stringify({iss:'issuer',sub}))}.signature`;const selected={...props.selection,permissions:['VIEW','UPDATE_WORK_ITEM','CREATE_WORK_ITEM']};const pending={requestId:crypto.randomUUID(),childId:crypto.randomUUID(),expectedParentRevision:2,title:'私有草稿',type:'TASK'};sessionStorage.setItem(`devflow:pending-child-work-item:${JSON.stringify(['issuer','alice','t','p','child'])}`,JSON.stringify(pending))
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:false,status:403}));render(WorkItemHierarchy,{props:{...props,accessToken:token('alice'),selection:selected}});await screen.findByRole('alert');expect(screen.queryByDisplayValue('私有草稿')).not.toBeInTheDocument()
+})
+it('does not expose another identity’s pending child request',async()=>{
+ const token=(sub:string)=>`header.${btoa(JSON.stringify({iss:'issuer',sub}))}.signature`;const selected={...props.selection,permissions:['VIEW','UPDATE_WORK_ITEM','CREATE_WORK_ITEM']};const pending={requestId:crypto.randomUUID(),childId:crypto.randomUUID(),expectedParentRevision:2,title:'Alice 的草稿',type:'TASK'};sessionStorage.setItem(`devflow:pending-child-work-item:${JSON.stringify(['issuer','alice','t','p','child'])}`,JSON.stringify(pending))
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})));render(WorkItemHierarchy,{props:{...props,accessToken:token('bob'),selection:selected}});await waitFor(()=>expect(screen.getByRole('button',{name:'新建子工作项'})).toBeEnabled());expect(screen.queryByDisplayValue('Alice 的草稿')).not.toBeInTheDocument()
+})
+it('does not restore a pending request when creation permission is absent',async()=>{
+ const token=`header.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.signature`;sessionStorage.setItem(`devflow:pending-child-work-item:${JSON.stringify(['issuer','alice','t','p','child'])}`,JSON.stringify({requestId:crypto.randomUUID(),childId:crypto.randomUUID(),expectedParentRevision:2,title:'待核对的任务',type:'TASK'}))
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})));render(WorkItemHierarchy,{props:{...props,accessToken:token,selection:{...props.selection,permissions:['VIEW']}}});await screen.findByText('暂无子工作项');expect(screen.queryByDisplayValue('待核对的任务')).not.toBeInTheDocument()
+})
+it('warns when a pending child request cannot be saved in the browser session',async()=>{
+ const token=`header.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.signature`;const selected={...props.selection,permissions:['VIEW','UPDATE_WORK_ITEM','CREATE_WORK_ITEM']};vi.stubGlobal('sessionStorage',{getItem:()=>null,setItem:()=>{throw new Error('unavailable')},removeItem:()=>{}})
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockRejectedValueOnce(new Error('offline')));render(WorkItemHierarchy,{props:{...props,accessToken:token,selection:selected}});await waitFor(()=>expect(screen.getByRole('button',{name:'新建子工作项'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'新建子工作项'}));await fireEvent.update(screen.getByLabelText('子工作项标题'),'待恢复任务');await fireEvent.click(screen.getByRole('button',{name:'创建子工作项'}));expect(await screen.findByText(/无法保存重试信息/)).toBeVisible()
 })
