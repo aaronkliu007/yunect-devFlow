@@ -18,6 +18,27 @@ function stubFetch(mock: (...args: any[]) => any): void {
   }))
 }
 describe('personal-first navigation', () => {
+ it('opens assigned work from the project overview',async()=>{
+  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+  const item={id:{value:'i1'},title:'项目中的任务',status:'TODO',type:'TASK',version:1}
+  vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{
+   if(url==='/api/v1/my/recent-projects' && options?.method==='POST')return ok(true)
+   if(url==='/api/v1/my/recent-projects')return ok({items:[{project:{tenantId:{value:'t'},localId:'p'},name:'项目'}],incomplete:false})
+   if(url.endsWith('/my-permissions'))return ok(['VIEW'])
+   if(url.endsWith('/summary'))return ok({name:'项目'})
+   if(url.endsWith('/work-items/mine'))return ok({items:[item],nextCursor:null})
+   if(url.endsWith('/work-items/i1/details'))return ok({version:1,details:{description:'',reproduction:'',expected:'',actual:''}})
+   if(url.endsWith('/work-items/i1'))return ok(item)
+   if(url.endsWith('/work-items'))return ok([])
+   throw new Error(`unexpected ${url}`)
+  }))
+  render(ProductShell,{props:{...base,capabilities:[...base.capabilities,'personal-recent-projects']}})
+  await fireEvent.click(await screen.findByRole('button',{name:'进入项目 项目'}))
+  await fireEvent.click(await screen.findByRole('link',{name:'概览'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'处理 项目中的任务'}))
+  expect(await screen.findByRole('dialog',{name:'项目中的任务'})).toBeVisible()
+  expect(location.hash).toBe('#/work-items')
+ })
  it('revalidates a recent project before opening it',async()=>{const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const fetcher=vi.fn(async(url:string,options?:RequestInit)=>{if(url==='/api/v1/my/recent-projects' && options?.method==='POST')return ok(true);if(url==='/api/v1/my/recent-projects')return ok({items:[{project:{tenantId:{value:'t'},localId:'p'},name:'旧名称'}],incomplete:false});if(url.endsWith('/my-permissions'))return ok(['VIEW']);if(url.endsWith('/summary'))return ok({name:'当前名称'});if(url.endsWith('/work-items'))return ok([]);if(url.endsWith('/work-items/mine'))return ok({items:[],nextCursor:null});throw new Error(`unexpected ${url}`)});vi.stubGlobal('fetch',fetcher);render(ProductShell,{props:{...base,capabilities:[...base.capabilities,'personal-recent-projects']}});await fireEvent.click(await screen.findByRole('button',{name:'进入项目 旧名称'}));await waitFor(()=>expect(location.hash).toBe('#/work-items'));expect(screen.getAllByText('当前名称').length).toBeGreaterThan(0);expect(fetcher).toHaveBeenCalledWith('/api/v1/tenants/t/projects/p/my-permissions',expect.anything())})
  it('does not open a recently revoked project',async()=>{const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(url:string)=>url==='/api/v1/my/recent-projects'?ok({items:[{project:{tenantId:{value:'t'},localId:'p'},name:'旧项目'}],incomplete:false}):{ok:false,status:403}));render(ProductShell,{props:{...base,capabilities:[...base.capabilities,'personal-recent-projects']}});await fireEvent.click(await screen.findByRole('button',{name:'进入项目 旧项目'}));expect(await screen.findByRole('alert')).toHaveTextContent('项目访问权限已变化');expect(location.hash).not.toBe('#/work-items')})
  it('opens the project even if recording its visit fails',async()=>{const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{if(url==='/api/v1/my/recent-projects' && options?.method==='POST')return {ok:false,status:500};if(url==='/api/v1/my/recent-projects')return ok({items:[{project:{tenantId:{value:'t'},localId:'p'},name:'项目'}],incomplete:false});if(url.endsWith('/my-permissions'))return ok(['VIEW']);if(url.endsWith('/summary'))return ok({name:'项目'});if(url.endsWith('/work-items'))return ok([]);if(url.endsWith('/work-items/mine'))return ok({items:[],nextCursor:null});throw new Error(`unexpected ${url}`)}));render(ProductShell,{props:{...base,capabilities:[...base.capabilities,'personal-recent-projects']}});await fireEvent.click(await screen.findByRole('button',{name:'进入项目 项目'}));await waitFor(()=>expect(location.hash).toBe('#/work-items'));await fireEvent.click(within(screen.getByRole('navigation',{name:'全局导航'})).getByRole('link',{name:'我的工作'}));expect(await screen.findByText('最近一次访问未能记录，不影响项目使用。')).toBeVisible()})
