@@ -2,6 +2,9 @@ import { fireEvent, render, screen } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalWork from '../src/components/PersonalWork.vue'
 afterEach(() => vi.unstubAllGlobals())
+it('shows an unknown type in the legacy project-scoped work list',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[{id:{value:'1'},title:'旧数据',status:'TODO'}],nextCursor:null}})}));render(PersonalWork,{props:{accessToken:'token',enabled:true,selection:{tenant:'t',project:'p',name:'项目'}}});await screen.findByText('旧数据');expect(screen.getByText('类型未知')).toBeVisible()
+})
 it('shows an honest project scope and loads the current user work', async () => {
   const request = vi.fn().mockResolvedValue({ ok:true, json:async()=>({success:true,result:{items:[{id:{value:'1'},title:'实现接口',status:'IN_PROGRESS',version:2,type:'TASK'}],nextCursor:null}}) }); vi.stubGlobal('fetch',request)
   const view = render(PersonalWork, { props: { accessToken:'token', enabled:true, selection:{tenant:'t',project:'p',name:'交付项目'} } })
