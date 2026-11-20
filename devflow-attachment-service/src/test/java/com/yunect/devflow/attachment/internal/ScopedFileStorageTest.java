@@ -11,6 +11,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ScopedFileStorageTest {
  @TempDir Path root;
+ @Test void storesOfficeAttachmentsInBothBusinessScopesAndRejectsIncorrectMime() throws Exception {
+  var project=new ProjectRef(new TenantId("tenant"),"project");
+  String[][] types={{"docx","application/vnd.openxmlformats-officedocument.wordprocessingml.document","word/document.xml"},{"pptx","application/vnd.openxmlformats-officedocument.presentationml.presentation","ppt/presentation.xml"}};
+  for(var namespace:new String[]{"requirements","test-evidence"}) for(var type:types){
+   var bytes=new java.io.ByteArrayOutputStream();try(var zip=new java.util.zip.ZipOutputStream(bytes)){for(var name:new String[]{"[Content_Types].xml",type[2]}){zip.putNextEntry(new java.util.zip.ZipEntry(name));zip.write("content".getBytes(java.nio.charset.StandardCharsets.UTF_8));zip.closeEntry();}}
+   var storage=namespace.equals("requirements")?new ScopedFileStorage(root,4096):new ScopedFileStorage(root,4096,namespace);var id=UUID.randomUUID();var upload=FileUpload.fromBytes("sample."+type[0],type[1],bytes.toByteArray());var ref=storage.store(project,id,upload);
+   try(var in=storage.open(project,id,ref)){assertArrayEquals(bytes.toByteArray(),in.readAllBytes());}
+   assertThrows(RuntimeException.class,()->storage.store(project,UUID.randomUUID(),FileUpload.fromBytes("sample."+type[0],"text/plain",bytes.toByteArray())));
+  }
+ }
  @Test void isolatesEvidenceFromRequirementFilesEvenWhenIdentifiersMatch() throws Exception {
   var project=new ProjectRef(new TenantId("tenant"),"project");var id=UUID.randomUUID();var upload=FileUpload.fromBytes("notes.txt","text/plain","hello".getBytes(java.nio.charset.StandardCharsets.UTF_8));
   var requirements=new ScopedFileStorage(root,1024);var evidence=new ScopedFileStorage(root,1024,"test-evidence");var ref=requirements.store(project,id,upload);var evidenceRef=evidence.store(project,id,upload);
