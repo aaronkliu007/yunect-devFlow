@@ -756,6 +756,10 @@ class SecureWorkflowTest {
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
                     mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(batch))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
+                    jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?", tenant.value(), "p", ISSUER, "alice", "CREATE_WORK_ITEM");
+                    mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(batch))
+                            .andExpect(status().isForbidden());
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "CREATE_WORK_ITEM");
                     mvc.perform(get(path + "/" + childId + "/requirement-link").header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.link.requirementVersion").value(2));
                     mvc.perform(get(requirements + "/" + requirementId + "/work-items").header("Authorization", "Bearer " + signedToken()))
