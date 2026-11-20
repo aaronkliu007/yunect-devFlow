@@ -13,6 +13,38 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class ManualDecompositionTest {
+    @Test void stopsBeforeNextCandidateIfSourceChangesAfterCreateFailure() {
+        var commands=mock(IdempotentWorkItemCommandService.class);var links=mock(WorkItemRequirementLinkService.class);var requirements=mock(RequirementReadPort.class);
+        var project=new ProjectRef(new TenantId("tenant"),"project");var actor=new TrustedRequestContext(new SubjectRef("issuer","user",true),project.tenantId(),"request");var requirement=UUID.randomUUID();var first=new WorkItemId(UUID.randomUUID());var second=new WorkItemId(UUID.randomUUID());
+        when(requirements.getCurrent(actor,project,requirement)).thenReturn(new RequirementVersion(requirement,project,1,"需求","旧"),new RequirementVersion(requirement,project,2,"需求","新"));
+        when(commands.create(eq(actor),eq(first),any())).thenThrow(new IllegalStateException("outcome uncertain"));
+        var result=new ManualDecomposition(requirements,commands,links).create(actor,project,requirement,1,List.of(new ManualDecomposition.Candidate(first.value(),"一"),new ManualDecomposition.Candidate(second.value(),"二")));
+        assertEquals(ManualDecomposition.Outcome.CREATE_FAILED,result.getFirst().outcome());assertEquals(ManualDecomposition.Outcome.SOURCE_CHANGED,result.getLast().outcome());verify(commands,never()).create(eq(actor),eq(second),any());
+    }
+
+    @Test void stopsBeforeNextCandidateIfSourceCannotBeCheckedAfterLinkFailure() {
+        var commands=mock(IdempotentWorkItemCommandService.class);var links=mock(WorkItemRequirementLinkService.class);var requirements=mock(RequirementReadPort.class);
+        var project=new ProjectRef(new TenantId("tenant"),"project");var actor=new TrustedRequestContext(new SubjectRef("issuer","user",true),project.tenantId(),"request");var requirement=UUID.randomUUID();var first=new WorkItemId(UUID.randomUUID());var second=new WorkItemId(UUID.randomUUID());
+        when(requirements.getCurrent(actor,project,requirement)).thenReturn(new RequirementVersion(requirement,project,1,"需求","旧")).thenThrow(new IllegalStateException("unavailable"));
+        when(commands.create(eq(actor),eq(first),any())).thenReturn(new WorkItemView(first,project,"一"));when(links.requirementLink(actor,project,first)).thenThrow(new IllegalStateException("outcome uncertain"));
+        var result=new ManualDecomposition(requirements,commands,links).create(actor,project,requirement,1,List.of(new ManualDecomposition.Candidate(first.value(),"一"),new ManualDecomposition.Candidate(second.value(),"二")));
+        assertEquals(ManualDecomposition.Outcome.LINK_PENDING,result.getFirst().outcome());assertEquals(ManualDecomposition.Outcome.SOURCE_UNVERIFIED,result.getLast().outcome());verify(commands,never()).create(eq(actor),eq(second),any());
+    }
+
+    @Test void revokedRequirementAccessStopsFurtherCreation() {
+        var commands=mock(IdempotentWorkItemCommandService.class);var links=mock(WorkItemRequirementLinkService.class);var requirements=mock(RequirementReadPort.class);
+        var project=new ProjectRef(new TenantId("tenant"),"project");var actor=new TrustedRequestContext(new SubjectRef("issuer","user",true),project.tenantId(),"request");var requirement=UUID.randomUUID();var first=new WorkItemId(UUID.randomUUID());var second=new WorkItemId(UUID.randomUUID());
+        when(requirements.getCurrent(actor,project,requirement)).thenReturn(new RequirementVersion(requirement,project,1,"需求","旧")).thenThrow(new SecurityException("revoked"));when(commands.create(eq(actor),eq(first),any())).thenThrow(new IllegalStateException("outcome uncertain"));
+        var service=new ManualDecomposition(requirements,commands,links);assertThrows(SecurityException.class,()->service.create(actor,project,requirement,1,List.of(new ManualDecomposition.Candidate(first.value(),"一"),new ManualDecomposition.Candidate(second.value(),"二"))));verify(commands,never()).create(eq(actor),eq(second),any());
+    }
+
+    @Test void rechecksBetweenSuccessfulCandidates() {
+        var commands=mock(IdempotentWorkItemCommandService.class);var links=mock(WorkItemRequirementLinkService.class);var requirements=mock(RequirementReadPort.class);
+        var project=new ProjectRef(new TenantId("tenant"),"project");var actor=new TrustedRequestContext(new SubjectRef("issuer","user",true),project.tenantId(),"request");var requirement=UUID.randomUUID();var first=new WorkItemId(UUID.randomUUID());var second=new WorkItemId(UUID.randomUUID());
+        var old=new RequirementVersion(requirement,project,1,"需求","旧");when(requirements.getCurrent(actor,project,requirement)).thenReturn(old,old,new RequirementVersion(requirement,project,2,"需求","新"));when(commands.create(eq(actor),eq(first),any())).thenReturn(new WorkItemView(first,project,"一"));
+        var result=new ManualDecomposition(requirements,commands,links).create(actor,project,requirement,1,List.of(new ManualDecomposition.Candidate(first.value(),"一"),new ManualDecomposition.Candidate(second.value(),"二")));
+        assertEquals(ManualDecomposition.Outcome.LINKED,result.getFirst().outcome());assertEquals(ManualDecomposition.Outcome.SOURCE_CHANGED,result.getLast().outcome());verify(commands,never()).create(eq(actor),eq(second),any());
+    }
     @Test void stopsWhenTheRequirementCannotBeRecheckedAfterWriting() {
         var commands = mock(IdempotentWorkItemCommandService.class); var links = mock(WorkItemRequirementLinkService.class);
         var requirements = mock(RequirementReadPort.class); var project = new ProjectRef(new TenantId("tenant"), "project");

@@ -31,8 +31,17 @@ final class ManualDecomposition {
         if (requirements.getCurrent(actor, project, requirement).version() != version) throw new RequirementVersionChangedException();
         var results = new ArrayList<ItemResult>();
         Outcome stop = null;
+        boolean firstCandidate = true;
         for (var candidate : candidates) {
             if (stop != null) { results.add(new ItemResult(candidate.id(), stop)); continue; }
+            if (!firstCandidate) {
+                try {
+                    if (requirements.getCurrent(actor, project, requirement).version() != version) stop = Outcome.SOURCE_CHANGED;
+                } catch (ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied) { throw denied; }
+                catch (RuntimeException unavailable) { stop = Outcome.SOURCE_UNVERIFIED; }
+                if (stop != null) { results.add(new ItemResult(candidate.id(), stop)); continue; }
+            }
+            firstCandidate = false;
             var id = new WorkItemId(candidate.id()); WorkItemView item;
             try { item = commands.create(actor, id, new CreateWorkItemCommand(project, candidate.title())); }
             catch (ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied) { throw denied; }
