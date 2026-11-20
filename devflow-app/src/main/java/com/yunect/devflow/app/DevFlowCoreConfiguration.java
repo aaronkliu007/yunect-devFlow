@@ -78,7 +78,7 @@ public class DevFlowCoreConfiguration {
         var capabilities = new java.util.ArrayList<String>();
         if (environment.getProperty("devflow.api.enabled", Boolean.class, false)) capabilities.add("ai-workflow");
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("work-item-api"); capabilities.add("work-item-status-summary"); capabilities.add("project-status-activity"); capabilities.add("personal-unfinished-work-page"); capabilities.add("personal-unfinished-work-plan-page"); capabilities.add("work-item-estimate"); capabilities.add("defect-verification"); capabilities.add("work-item-hierarchy"); }
-        if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("project-directory");capabilities.add("project-versions");}
+        if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("project-directory");capabilities.add("project-versions");capabilities.add("project-iterations");}
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("personal-portfolio"); capabilities.add("personal-portfolio-server"); }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) || environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) || environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false) || environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false))) capabilities.add("personal-search");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) { capabilities.add("requirement-api"); capabilities.add("requirement-hierarchy"); capabilities.add("requirement-lifecycle"); capabilities.add("requirement-status-summary"); capabilities.add("requirement-status-activity"); capabilities.add("requirement-unknown-filter"); capabilities.add("requirement-acceptance-criteria"); capabilities.add("requirement-acceptance-owner"); capabilities.add("requirement-excel-import"); }
@@ -133,6 +133,9 @@ public class DevFlowCoreConfiguration {
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
         com.yunect.devflow.project.internal.JdbcProjectReleaseVersion projectReleaseVersions(DataSource dataSource,JdbcProjectAccessService access){return new com.yunect.devflow.project.internal.JdbcProjectReleaseVersion(dataSource,access);}
+        @Bean
+        @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
+        com.yunect.devflow.project.api.ProjectIterationService projectIterations(DataSource dataSource,JdbcProjectAccessService access){return new com.yunect.devflow.project.internal.JdbcProjectIteration(dataSource,access);}
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
         JdbcProjectInvitationService projectInvitations(DataSource dataSource, JdbcProjectAccessService access, JdbcTenantRegistryRepository registry,

@@ -46,6 +46,23 @@ describe('personal-first navigation', () => {
   expect(location.hash).toBe('#/projects')
   expect(await screen.findByText('项目',{selector:'.selected-project strong'})).toBeVisible()
  })
+ it('opens iterations when only project management is enabled',async()=>{
+  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+   if(url==='/api/v1/my/tenants')return ok(orgs)
+   if(url.includes('/projects/page?'))return ok({items:[{project:{localId:'p'},name:'项目'}],nextCursor:null})
+   if(url.endsWith('/my-permissions'))return ok(['VIEW'])
+   if(url.endsWith('/iterations'))return ok({items:[],nextCursor:null})
+   throw new Error(`unexpected ${url}`)
+  }))
+  render(ProductShell,{props:{...base,modules:['project'],capabilities:['project-directory','project-iterations']}})
+  await fireEvent.click(within(screen.getByRole('navigation',{name:'工作空间导航'})).getByRole('link',{name:'项目'}))
+  await waitFor(()=>expect(screen.getByLabelText('选择所属组织')).toHaveValue('t'))
+  await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'选择 项目'}))
+  await waitFor(()=>expect(location.hash).toBe('#/iterations'))
+  expect(await screen.findByText('暂无迭代。')).toBeVisible()
+ })
  it('opens assigned work from the project overview',async()=>{
   const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
   const item={id:{value:'i1'},title:'项目中的任务',status:'TODO',type:'TASK',version:1}
@@ -165,6 +182,24 @@ describe('personal-first navigation', () => {
  it('opens project versions from the selected project navigation',async()=>{
   const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url==='/api/v1/my/tenants')return ok(orgs);if(url.endsWith('/my-permissions'))return ok(['VIEW','MANAGE_PROJECT']);if(url.includes('/projects/page?'))return ok({items:[{project:{localId:'p'},name:'项目'}],nextCursor:null});if(url.endsWith('/work-items/mine'))return ok({items:[],nextCursor:null});if(url.endsWith('/work-items'))return ok([]);if(url.endsWith('/versions'))return ok({items:[{id:'v1',name:'V1.0',status:'PLANNED',revision:1}],nextCursor:null});throw new Error(`unexpected ${url}`)}));render(ProductShell,{props:{...base,capabilities:[...base.capabilities,'project-versions']}})
   await fireEvent.click(within(screen.getByRole('navigation',{name:'工作空间导航'})).getByRole('link',{name:'项目'}));await waitFor(()=>expect(screen.getByLabelText('选择所属组织')).toHaveValue('t'));await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}));await fireEvent.click(await screen.findByRole('button',{name:'选择 项目'}));await waitFor(()=>expect(location.hash).toBe('#/project-overview'));await fireEvent.click(screen.getByRole('link',{name:'工作项'}));await fireEvent.click(await screen.findByRole('link',{name:'版本'}));expect(await screen.findByText('V1.0')).toBeVisible();expect(location.hash).toBe('#/versions')
+ })
+ it('opens iterations and protects an unfinished iteration when switching projects',async()=>{
+  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+  vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{
+   if(url==='/api/v1/my/recent-projects' && options?.method==='POST')return ok(true)
+   if(url==='/api/v1/my/recent-projects')return ok({items:['p1','p2'].map(id=>({project:{tenantId:{value:'t'},localId:id},name:id})),incomplete:false})
+   if(url.endsWith('/my-permissions'))return ok(['VIEW','MANAGE_PROJECT'])
+   if(url.endsWith('/summary'))return ok({name:'p1'})
+   if(url.endsWith('/iterations'))return ok({items:[],nextCursor:null})
+   if(url.endsWith('/work-items/mine'))return ok({items:[],nextCursor:null})
+   if(url.endsWith('/work-items'))return ok([])
+   throw new Error(`unexpected ${url}`)
+  }))
+  render(ProductShell,{props:{...base,capabilities:[...base.capabilities,'personal-recent-projects','project-iterations']}})
+  await fireEvent.click(await screen.findByRole('button',{name:'进入项目 p1'}));await fireEvent.click(await screen.findByRole('link',{name:'迭代'}))
+  await waitFor(()=>expect(screen.getByRole('button',{name:'新建迭代'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'新建迭代'}));await fireEvent.update(screen.getByLabelText('迭代名称'),'未保存迭代')
+  await fireEvent.click(within(screen.getByRole('navigation',{name:'全局导航'})).getByRole('link',{name:'我的工作'}));await fireEvent.click(await screen.findByRole('button',{name:'进入项目 p2'}))
+  expect(screen.getByRole('alert')).toHaveTextContent('当前内容尚未保存');await fireEvent.click(screen.getByRole('link',{name:'需求'}));await fireEvent.click(screen.getByRole('link',{name:'迭代'}));expect(screen.getByLabelText('迭代名称')).toHaveValue('未保存迭代')
  })
  it('opens a version-linked requirement in its detail view',async()=>{
   const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const requirement={id:'r1',title:'用户登录',version:2,description:'登录说明'}

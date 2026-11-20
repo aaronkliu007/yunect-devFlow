@@ -430,6 +430,16 @@ class SecureWorkflowTest {
                     String versionTransition="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRevision\":1,\"target\":\"RELEASED\"}";
                     mvc.perform(post(versionPath+"/"+versionId+"/transition").header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(versionTransition)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("RELEASED"));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/versions").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    String iterations="/api/v1/tenants/work-only/projects/p/iterations",iterationId=UUID.randomUUID().toString();
+                    String iterationBody="{\"id\":\""+iterationId+"\",\"name\":\"第一迭代\",\"startDate\":\"2026-12-01\",\"endDate\":\"2026-12-14\"}";
+                    mvc.perform(get(iterations)).andExpect(status().isUnauthorized());
+                    mvc.perform(post(iterations).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(iterationBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(iterations).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(iterationBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("PLANNED"));
+                    mvc.perform(get(iterations).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(iterationId));
+                    mvc.perform(get("/api/v1/tenants/work-only/projects/other/iterations").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    String iterationStart="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRevision\":1,\"target\":\"ACTIVE\"}";
+                    mvc.perform(post(iterations+"/"+iterationId+"/transition").header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(iterationStart)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("ACTIVE"));
+                    mvc.perform(post(iterations+"/"+iterationId+"/transition").header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(iterationStart)).andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(2));
                     mvc.perform(get("/api/v1/my/tenants").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value("work-only"));
                     mvc.perform(get("/api/v1/my/tenants").param("subject", "alice").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1)).andExpect(jsonPath("$.result.items[0].id.value").value("work-only"));
                     String path = "/api/v1/tenants/work-only/projects/p/work-items";

@@ -1,0 +1,49 @@
+import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
+import {afterEach,expect,it,vi} from 'vitest'
+import ProjectIterations from '../src/components/ProjectIterations.vue'
+const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+const selection={tenant:'t',project:'p',name:'项目',permissions:['VIEW','MANAGE_PROJECT']}
+afterEach(()=>vi.unstubAllGlobals())
+it('creates an iteration with dates and shows it in the list',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce(ok(row)).mockResolvedValueOnce(ok({items:[row],nextCursor:null}))
+ vi.stubGlobal('fetch',fetcher);render(ProjectIterations,{props:{accessToken:'token',selection,active:true}})
+ await waitFor(()=>expect(screen.getByRole('button',{name:'新建迭代'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'新建迭代'}))
+ await fireEvent.update(screen.getByLabelText('迭代名称'),'迭代一');await fireEvent.update(screen.getByLabelText('开始日期'),'2026-12-01');await fireEvent.update(screen.getByLabelText('结束日期'),'2026-12-14')
+ await fireEvent.click(screen.getByRole('button',{name:'保存迭代'}))
+ expect(await screen.findByText('迭代一')).toBeVisible();expect(fetcher.mock.calls[1]![1].method).toBe('POST')
+})
+it('does not show editing actions without management permission',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({items:[{id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}],nextCursor:null})))
+ render(ProjectIterations,{props:{accessToken:'token',selection:{...selection,permissions:['VIEW']},active:true}})
+ await screen.findByText('迭代一');expect(screen.queryByRole('button',{name:'新建迭代'})).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'开始迭代一'})).not.toBeInTheDocument()
+})
+it('clears data and preserves a draft for copying on access denial',async()=>{
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce({ok:false,status:403})
+ vi.stubGlobal('fetch',fetcher);const view=render(ProjectIterations,{props:{accessToken:'token',selection,active:true}})
+ await waitFor(()=>expect(screen.getByRole('button',{name:'新建迭代'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'新建迭代'}));await fireEvent.update(screen.getByLabelText('迭代名称'),'草稿');await fireEvent.update(screen.getByLabelText('开始日期'),'2026-12-01');await fireEvent.update(screen.getByLabelText('结束日期'),'2026-12-14');await fireEvent.click(screen.getByRole('button',{name:'保存迭代'}))
+ await waitFor(()=>expect(view.emitted('access-denied')).toHaveLength(1));const event=view.emitted('access-denied')![0] as [number,string];expect(event[0]).toBe(403);expect(event[1]).toContain('草稿')
+})
+it('retries an uncertain creation with the same identifier and payload',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce(ok(row)).mockResolvedValueOnce(ok({items:[row],nextCursor:null}))
+ vi.stubGlobal('fetch',fetcher);render(ProjectIterations,{props:{accessToken:'token',selection,active:true}})
+ await waitFor(()=>expect(screen.getByRole('button',{name:'新建迭代'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'新建迭代'}));await fireEvent.update(screen.getByLabelText('迭代名称'),'迭代一');await fireEvent.update(screen.getByLabelText('开始日期'),'2026-12-01');await fireEvent.update(screen.getByLabelText('结束日期'),'2026-12-14');await fireEvent.click(screen.getByRole('button',{name:'保存迭代'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'重试保存'}));await screen.findByText('迭代一')
+ expect(fetcher.mock.calls[1]![1].body).toBe(fetcher.mock.calls[2]![1].body)
+})
+it('confirms a transition and refreshes the project iteration list',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({...row,status:'ACTIVE',revision:2})).mockResolvedValueOnce(ok({items:[{...row,status:'ACTIVE',revision:2}],nextCursor:null}))
+ vi.stubGlobal('fetch',fetcher);render(ProjectIterations,{props:{accessToken:'token',selection,active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'开始迭代一'}));await fireEvent.click(screen.getByRole('button',{name:'确认'}));expect(await screen.findByText('进行中')).toBeVisible()
+ expect(JSON.parse(fetcher.mock.calls[1]![1].body).target).toBe('ACTIVE')
+})
+it('shows the operation and dates in the iteration history',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
+ const event={requestId:'r1',action:'CREATED',...row,actorSubject:'张三',occurredAt:'2026-11-20T08:00:00Z'}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({items:[event],nextCursor:null})))
+ render(ProjectIterations,{props:{accessToken:'token',selection,active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一历史'}))
+ expect(await screen.findByText(/创建 · 迭代一 · 计划中 · 2026-12-01 至 2026-12-14 · 张三/)).toBeVisible()
+})

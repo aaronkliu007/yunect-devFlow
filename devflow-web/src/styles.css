@@ -673,6 +673,12 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .personal-table.overview-work-table th:nth-child(3) { width: 11%; }
 .personal-table.overview-work-table th:nth-child(4) { width: 17%; }
 .personal-table.overview-work-table th:last-child { width: 11%; }
+.personal-table.iterations-table th:first-child { width: 36%; }
+.personal-table.iterations-table th:nth-child(2) { width: 12%; }
+.personal-table.iterations-table th:nth-child(3), .personal-table.iterations-table th:nth-child(4) { width: 15%; }
+.personal-table.iterations-table th:last-child { width: 22%; }
+.iterations .section-heading { align-items: center; }
+.iterations-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .product-shell .project-mode .overview-activity { margin-top: 32px; }
 .overview-activity .section-heading { align-items: center; }
 .overview-activity .section-heading h2 { margin: 0; font-size: 1rem; }
