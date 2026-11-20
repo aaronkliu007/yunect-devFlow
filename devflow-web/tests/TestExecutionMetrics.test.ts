@@ -15,3 +15,28 @@ it('hides unsupported drilldown for an older server',async()=>{vi.stubGlobal('fe
 it('clears previously loaded records when access is lost during pagination',async()=>{const row={id:'run1',caseId:'case1',caseVersion:1,caseTitle:'登录测试',result:'FAIL',executedAt:'2026-11-20T10:00:00'};vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({FAIL:2})).mockResolvedValueOnce(ok({items:[row],nextCursor:'cursor'})).mockResolvedValueOnce({ok:false,status:403}));const view=render(TestExecutionMetrics,{props:{...props,pageEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看失败执行记录'}));await screen.findByRole('button',{name:'查看测试执行 登录测试'});await fireEvent.click(screen.getByRole('button',{name:'加载更多'}));await waitFor(()=>expect(view.emitted()['scope-denied']).toBeTruthy());expect(screen.queryByText('登录测试 · 第 1 版')).not.toBeInTheDocument()})
 
 it('does not restore a previous project execution page after switching projects',async()=>{let finish!:(v:unknown)=>void;const pending=new Promise(resolve=>{finish=resolve});const row={id:'run1',caseId:'case1',caseVersion:1,caseTitle:'旧项目测试',result:'FAIL',executedAt:'2026-11-20T10:00:00'};vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({FAIL:1})).mockReturnValueOnce(pending).mockResolvedValueOnce(ok({})));const view=render(TestExecutionMetrics,{props:{...props,pageEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看失败执行记录'}));await view.rerender({selection:{...props.selection,project:'other'}});finish(ok({items:[row],nextCursor:null}));await waitFor(()=>expect(screen.getByTestId('test-execution-total')).toHaveTextContent('0'));expect(screen.queryByText('旧项目测试 · 第 1 版')).not.toBeInTheDocument()})
+
+it('invalidates an in-flight execution page when the summary is refreshed',async()=>{
+ let finish!:(v:unknown)=>void;const pending=new Promise(resolve=>{finish=resolve})
+ const row={id:'run1',caseId:'case1',caseVersion:1,caseTitle:'过期执行记录',result:'FAIL',executedAt:'2026-11-20T10:00:00'}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({FAIL:1})).mockReturnValueOnce(pending).mockResolvedValueOnce(ok({})))
+ render(TestExecutionMetrics,{props:{...props,pageEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看失败执行记录'}))
+ await fireEvent.click(screen.getByRole('button',{name:'刷新'}))
+ await waitFor(()=>expect(screen.getByTestId('test-execution-total')).toHaveTextContent('0'))
+ finish(ok({items:[row],nextCursor:null}))
+ await waitFor(()=>expect(screen.queryByText('正在加载执行记录…')).not.toBeInTheDocument())
+ expect(screen.queryByText('过期执行记录 · 第 1 版')).not.toBeInTheDocument()
+})
+
+it('removes previously loaded records and pagination on refresh',async()=>{
+ const row={id:'run1',caseId:'case1',caseVersion:1,caseTitle:'已加载的记录',result:'FAIL',executedAt:'2026-11-20T10:00:00'}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({FAIL:2})).mockResolvedValueOnce(ok({items:[row],nextCursor:'cursor'})).mockResolvedValueOnce(ok({})))
+ render(TestExecutionMetrics,{props:{...props,pageEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看失败执行记录'}))
+ await screen.findByText('已加载的记录 · 第 1 版')
+ await fireEvent.click(screen.getByRole('button',{name:'刷新'}))
+ await waitFor(()=>expect(screen.getByTestId('test-execution-total')).toHaveTextContent('0'))
+ expect(screen.queryByText('已加载的记录 · 第 1 版')).not.toBeInTheDocument()
+ expect(screen.queryByRole('button',{name:'加载更多'})).not.toBeInTheDocument()
+})
