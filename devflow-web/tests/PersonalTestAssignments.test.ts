@@ -2,6 +2,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalTestAssignments from '../src/components/PersonalTestAssignments.vue'
 afterEach(() => vi.unstubAllGlobals())
+it('shows current blocked test work and filters it without guessing from invalid data',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},entry=(id:string,title:string,outcome:unknown,blockReason?:string)=>({project,assignment:{id,caseId:id,caseVersion:1,title,dueDate:null,status:'PENDING',outcome,blockReason}});vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[entry('1','环境阻塞','BLOCKED','测试环境不可用'),entry('2','未开始',null),entry('3','异常记录','FAIL')],incomplete:false}})}));render(PersonalTestAssignments,{props:{accessToken:'token',active:true}})
+ expect((await screen.findByText('环境阻塞')).closest('tr')).toHaveTextContent('已阻塞');expect(screen.getByText('环境阻塞').closest('tr')).toHaveTextContent('测试环境不可用');expect(screen.getByText('异常记录').closest('tr')).toHaveTextContent('状态异常');await fireEvent.update(screen.getByLabelText('测试状态筛选'),'blocked');expect(screen.getByText('环境阻塞')).toBeVisible();expect(screen.queryByText('未开始')).not.toBeInTheDocument();expect(screen.queryByText('异常记录')).not.toBeInTheDocument()
+})
+it('does not label an execution with a missing result as ready',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},assignment={id:'1',caseId:'c',caseVersion:1,title:'结果缺失',status:'PENDING',dueDate:null,executionId:'run',outcome:null};vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[{project,assignment}],incomplete:false}})}));render(PersonalTestAssignments,{props:{accessToken:'token',active:true}});expect((await screen.findByText('结果缺失')).closest('tr')).toHaveTextContent('状态异常');await fireEvent.update(screen.getByLabelText('测试状态筛选'),'ready');expect(screen.queryByText('结果缺失')).not.toBeInTheDocument()
+})
 it('shows assigned test work and opens the authorized project entry', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok:true, json:async()=>({ success:true, result:{ items:[{ project:{ project:{ tenantId:{value:'a'},localId:'p' },name:'项目' }, assignment:{id:'t1',caseId:'c1',caseVersion:2,title:'登录验证',dueDate:'2026-11-25',status:'PENDING'} }], incomplete:false } }) }))
   const view=render(PersonalTestAssignments,{props:{accessToken:'token',active:true}})
@@ -37,6 +44,7 @@ it('filters test assignments by due date using the local calendar',async()=>{
  await screen.findByText('逾期用例');expect(screen.getByText('逾期用例').closest('tr')).toHaveTextContent('已逾期');expect(screen.getByText('今日用例').closest('tr')).toHaveTextContent('今天到期')
  await fireEvent.update(screen.getByLabelText('测试完成日期筛选'),'overdue');expect(screen.getByText('逾期用例')).toBeVisible();expect(screen.queryByText('今日用例')).not.toBeInTheDocument();expect(screen.queryByText('异常日期')).not.toBeInTheDocument()
  await fireEvent.update(screen.getByLabelText('测试完成日期筛选'),'unscheduled');expect(screen.getByText('未排期用例')).toBeVisible();expect(screen.queryByText('异常日期')).not.toBeInTheDocument()
+ await fireEvent.update(screen.getByLabelText('测试完成日期筛选'),'invalid');expect(screen.getByText('异常日期').closest('tr')).toHaveTextContent('日期无效');expect(screen.queryByText('未排期用例')).not.toBeInTheDocument()
 })
 it('filters by project identity and case title without mixing same-named projects',async()=>{
  const rows=['a','b'].map((tenant,index)=>({project:{project:{tenantId:{value:tenant},localId:'p'},name:'同名项目'},assignment:{id:`a${index}`,caseId:`c${index}`,caseVersion:1,title:index?'接口测试':'登录测试',dueDate:null,status:'PENDING'}}))

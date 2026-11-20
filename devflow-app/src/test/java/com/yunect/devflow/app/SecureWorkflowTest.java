@@ -898,6 +898,8 @@ class SecureWorkflowTest {
                     mvc.perform(get(testCases + "/" + testId + "/assignments/page").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].status").value("PENDING"));
                     mvc.perform(get(testCases + "/" + testId + "/assignments/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     String assignmentRun = testCases + "/assignments/" + assignmentId + "/execute";
+                    mvc.perform(post(assignmentRun).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+UUID.randomUUID()+"\",\"result\":\"BLOCKED\",\"notes\":\"环境等待恢复\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.blockReason").value("环境等待恢复"));
+                    mvc.perform(get("/api/v1/my/test-assignments").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].assignment.blockReason").value("环境等待恢复"));
                     String assignedRunBody = "{\"id\":\"" + UUID.randomUUID() + "\",\"result\":\"FAIL\",\"notes\":\"实际失败\"}";
                     mvc.perform(post(assignmentRun).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(assignedRunBody)).andExpect(status().isForbidden());
                     mvc.perform(post(assignmentRun).header("Authorization", "Bearer " + signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(assignedRunBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("COMPLETED"));

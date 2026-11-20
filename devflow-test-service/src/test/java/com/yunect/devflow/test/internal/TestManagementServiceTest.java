@@ -190,21 +190,25 @@ class TestManagementServiceTest {
         assertEquals("PENDING", blocked.status());
         assertEquals("BLOCKED", blocked.outcome());
         assertEquals(blockedRun, blocked.executionId());
+        assertEquals("环境不可用",service.myAssignmentsPage(testerContext,project,null,100).items().stream().filter(row->row.id().equals(blockedId)).findFirst().orElseThrow().blockReason());
         assertEquals(blocked, service.executeAssignment(testerContext, project, blockedId, blockedRun, "BLOCKED", "环境不可用"));
         assertEquals(1, service.myAssignments(testerContext, project).size());
         var secondBlockedRun = UUID.randomUUID();
         service.executeAssignment(testerContext, project, blockedId, secondBlockedRun, "BLOCKED", "依赖未就绪");
-        assertEquals(secondBlockedRun, service.executeAssignment(testerContext, project, blockedId, blockedRun, "BLOCKED", "环境不可用").executionId());
+        assertEquals("依赖未就绪",service.myAssignmentsPage(testerContext,project,null,100).items().stream().filter(row->row.id().equals(blockedId)).findFirst().orElseThrow().blockReason());
+        var longNote="环境不可用".repeat(110);var longRun=UUID.randomUUID();service.executeAssignment(testerContext,project,blockedId,longRun,"BLOCKED",longNote);var summaryReason=service.myAssignmentsPage(testerContext,project,null,100).items().stream().filter(row->row.id().equals(blockedId)).findFirst().orElseThrow().blockReason();assertTrue(summaryReason.endsWith("…（完整说明请查看执行详情）"));assertEquals(longNote,service.getExecution(testerContext,project,id,longRun).notes());
+        assertEquals(longRun, service.executeAssignment(testerContext, project, blockedId, blockedRun, "BLOCKED", "环境不可用").executionId());
         assertEquals("COMPLETED", service.executeAssignment(testerContext, project, blockedId, UUID.randomUUID(), "PASS", "实际通过").status());
         assertEquals("COMPLETED", service.executeAssignment(testerContext, project, blockedId, blockedRun, "BLOCKED", "环境不可用").status());
         var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
-        assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM test_assignment_execution_links WHERE assignment_id=?", Integer.class, blockedId.toString()));
+        assertEquals(4, jdbc.queryForObject("SELECT COUNT(*) FROM test_assignment_execution_links WHERE assignment_id=?", Integer.class, blockedId.toString()));
         var standalone = UUID.randomUUID(); service.execute(testerContext, project, id, standalone, 2, "PASS", "原有执行");
         var anotherAssignment=UUID.randomUUID(); service.assign(managerContext, project, id, anotherAssignment, 2, tester, null);
         assertThrows(TestManagementConflictException.class, () -> service.executeAssignment(testerContext, project, anotherAssignment, standalone, "PASS", "原有执行"));
         assertThrows(IllegalArgumentException.class, () -> service.assign(managerContext, project, id, UUID.randomUUID(), 1, new SubjectRef("issuer", "not-tester", true), null));
         access.revoke(tester, project);
         assertThrows(ProjectAccessDeniedException.class, () -> service.myAssignments(testerContext, project));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.myAssignmentsPage(testerContext, project,null,100));
     }
 
     @Test void pagesCasesWithoutDuplicatesAndEnforcesProjectAccess() {
