@@ -113,9 +113,9 @@ public final class WorkItemController {
     @GetMapping("/page") public ApiResponse<WorkItemPage> page(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
             @RequestParam(required = false) WorkItemType type, @RequestParam(required = false) WorkItemStatus status,
             @RequestParam(required = false) String assigneeIssuer, @RequestParam(required = false) String assigneeSubject, @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) UUID before, @RequestParam(defaultValue = "50") int limit) {
+            @RequestParam(required = false) UUID before, @RequestParam(defaultValue = "50") int limit, @RequestParam(required = false) UUID iterationId) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
-        return ApiResponse.success(queries.searchWorkItems(contexts.forProject(auth, project), project, new WorkItemFilter(type, status, assigneeIssuer, assigneeSubject, keyword), before, limit));
+        return ApiResponse.success(queries.searchWorkItems(contexts.forProject(auth, project), project, new WorkItemFilter(type, status, assigneeIssuer, assigneeSubject, keyword, iterationId), before, limit));
     }
     @GetMapping("/{id}") public ApiResponse<WorkItemView> get(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);

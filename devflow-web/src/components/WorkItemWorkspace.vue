@@ -45,14 +45,15 @@ const project = ref('')
 const title = ref('')
 const itemType = ref<ItemType>('TASK'); const typeFilter = ref<'ALL' | ItemType>('ALL')
 const appliedFilter = ref<'ALL' | ItemType>('ALL')
-type ItemFilters = { type: 'ALL' | ItemType; status: 'ALL' | Status; issuer: string; subject: string; keyword: string }
+type ItemFilters = { type: 'ALL' | ItemType; status: 'ALL' | Status; issuer: string; subject: string; keyword: string; iteration: string }
 type ProjectMember = { issuer: string; subject: string }
+const iterationFilter=ref(''); const iterationChoices=ref<{id:string;name:string}[]|null>(null); const iterationChoiceCursor=ref<string|null>(null); const iterationLoading=ref(false)
 const statusFilter = ref<'ALL' | Status>('ALL'); const issuerFilter = ref(''); const subjectFilter = ref(''); const keywordFilter = ref('')
-const appliedCriteria = ref<ItemFilters>({ type: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '' })
+const appliedCriteria = ref<ItemFilters>({ type: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '', iteration: '' })
 const memberQuery = ref(''); const memberChoices = ref<ProjectMember[] | null>(null); const membersIncomplete = ref(false)
 const assignmentMemberQuery = ref(''); const assignmentMemberChoices = ref<ProjectMember[] | null>(null); const assignmentMembersIncomplete = ref(false)
 const blockingId = ref<string | null>(null); const blockReason = ref('')
-const filtersPending = computed(() => statusFilter.value !== appliedCriteria.value.status || issuerFilter.value.trim() !== appliedCriteria.value.issuer || subjectFilter.value.trim() !== appliedCriteria.value.subject || keywordFilter.value.trim() !== appliedCriteria.value.keyword || typeFilter.value !== appliedCriteria.value.type)
+const filtersPending = computed(() => statusFilter.value !== appliedCriteria.value.status || issuerFilter.value.trim() !== appliedCriteria.value.issuer || subjectFilter.value.trim() !== appliedCriteria.value.subject || keywordFilter.value.trim() !== appliedCriteria.value.keyword || iterationFilter.value !== appliedCriteria.value.iteration || typeFilter.value !== appliedCriteria.value.type)
 const requestId = ref<string | null>(null)
 const items = ref<Item[] | null>(null)
 const itemCursor = ref<string | null>(null)
@@ -140,8 +141,8 @@ async function openAssigned(id: string, timeEdit?: PersonalTimeEdit): Promise<bo
       items.value = [...(items.value ?? []).filter(entry=>entry.id.value!==id),item]
       detailsId.value = null
     } else {
-      typeFilter.value = 'ALL'; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''
-      appliedFilter.value = 'ALL'; appliedCriteria.value = { type: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '' }
+      typeFilter.value = 'ALL'; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''; iterationFilter.value = ''
+      appliedFilter.value = 'ALL'; appliedCriteria.value = { type: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '', iteration: '' }
       items.value = [item]; itemCursor.value = null; detailsId.value = null
     }
     busy.value = false; await openDetails(item)
@@ -159,7 +160,7 @@ function openProjectTime(range:{from:string;to:string}):boolean {
 }
 function showSummary(type: ItemType, status: 'ALL' | Status): boolean {
   if (!canSwitchProject() || !canQuery.value) return false
-  closeDetails(); viewMode.value='list'; typeFilter.value=type; statusFilter.value=status; issuerFilter.value=''; subjectFilter.value=''; keywordFilter.value=''; memberQuery.value=''; memberChoices.value=null; membersIncomplete.value=false; items.value=null; itemCursor.value=null
+  closeDetails(); viewMode.value='list'; typeFilter.value=type; statusFilter.value=status; issuerFilter.value=''; subjectFilter.value=''; keywordFilter.value=''; iterationFilter.value=''; memberQuery.value=''; memberChoices.value=null; membersIncomplete.value=false; items.value=null; itemCursor.value=null
   void refresh(); return true
 }
 defineExpose({ canSwitchProject, notifyExternalTasks, openAssigned, showSummary, openProjectTime, wasOpenDenied: () => lastOpenDenied })
@@ -214,9 +215,11 @@ function targetVersionDenied(status: number, copy: string): void {
 function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && cause.status === 403) lastOpenDenied = true
   if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) {
+    queryScopeGeneration++
     const draft = snapshotDraft()
     if (Object.keys(draft).length) recoveredDraft.value = JSON.stringify(draft, null, 2)
     requirementChoices.value = []; requirementChoiceCursor.value = null
+    iterationChoices.value = null; iterationChoiceCursor.value = null; iterationFilter.value = ''; iterationLoading.value = false
     if (cause.status === 401 && !recoveredDraft.value) { emit('session-expired'); return }
     if (cause.status === 401) reauthenticationRequired.value = true
   }
@@ -224,7 +227,7 @@ function failed(cause: unknown): void {
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
 let queryScopeGeneration=0
-watch(()=>[props.accessToken,path.value],()=>{queryScopeGeneration++},{flush:'sync'})
+watch(()=>[props.accessToken,path.value],()=>{queryScopeGeneration++;iterationChoices.value=null;iterationChoiceCursor.value=null;iterationFilter.value='';iterationLoading.value=false}, {flush:'sync'})
 async function refresh(): Promise<void> {
   if (!canQuery.value || requestId.value || assigningId.value || linkingId.value || blockingId.value || detailsDirty.value || planDirty.value || commentDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value) return
   busy.value = true; error.value = ''; notice.value = ''
@@ -235,9 +238,14 @@ async function refresh(): Promise<void> {
 }
 function clearFilters(): void {
   if (!canQuery.value || requestId.value || assigningId.value || linkingId.value || blockingId.value || detailsDirty.value || planDirty.value || commentDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value) return
-  typeFilter.value = 'ALL'; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''
+  typeFilter.value = 'ALL'; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''; iterationFilter.value = ''
   memberQuery.value = ''; memberChoices.value = null; membersIncomplete.value = false
   void refresh()
+}
+async function loadIterationChoices(more=false):Promise<void>{
+ if(!props.iterationEnabled || !canQuery.value || !canSwitchProject() || iterationLoading.value || (more&&!iterationChoiceCursor.value) || (!more&&iterationChoices.value!==null))return
+ const token=props.accessToken,requestPath=path.value,scope=queryScopeGeneration;iterationLoading.value=true;error.value=''
+ try{const base=requestPath.slice(0,-'/work-items'.length);const page=await workflowRequest<{items:{id:string;name:string}[];nextCursor:string|null}>(token,`${base}/iterations${more?`?after=${encodeURIComponent(iterationChoiceCursor.value!)}`:''}`);if(scope!==queryScopeGeneration||token!==props.accessToken||requestPath!==path.value)return;iterationChoices.value=more?[...(iterationChoices.value??[]),...page.items]:page.items;iterationChoiceCursor.value=page.nextCursor}catch(cause){if(scope===queryScopeGeneration)failed(cause)}finally{if(scope===queryScopeGeneration)iterationLoading.value=false}
 }
 async function searchMembers(): Promise<void> {
   if (!canQuery.value || blockingId.value) return
@@ -264,9 +272,9 @@ function chooseFilterMember(member: ProjectMember): void {
   issuerFilter.value = member.issuer; subjectFilter.value = member.subject; memberChoices.value = null
 }
 async function loadFirstItems(token=props.accessToken, requestPath=path.value, scope=queryScopeGeneration): Promise<boolean> {
-  const criteria: ItemFilters = { type: typeFilter.value, status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), keyword: keywordFilter.value.trim() }
+  const criteria: ItemFilters = { type: typeFilter.value, status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), keyword: keywordFilter.value.trim(), iteration: iterationFilter.value }
   if (!!criteria.issuer !== !!criteria.subject) throw new Error('筛选负责人时，请同时填写身份签发方和账号标识。')
-  if (criteria.type === 'ALL' && criteria.status === 'ALL' && !criteria.issuer && !criteria.keyword) {
+  if (criteria.type === 'ALL' && criteria.status === 'ALL' && !criteria.issuer && !criteria.keyword && !criteria.iteration) {
     const rows = await workflowRequest<Item[]>(token, requestPath)
     if (scope!==queryScopeGeneration || props.accessToken!==token || path.value!==requestPath) return false
     items.value = rows; itemCursor.value = rows.length === 100 ? rows[rows.length - 1]!.id.value : null
@@ -285,6 +293,7 @@ function itemFilterParams(criteria: ItemFilters): string {
   if (criteria.status !== 'ALL') query.set('status', criteria.status)
   if (criteria.issuer) { query.set('assigneeIssuer', criteria.issuer); query.set('assigneeSubject', criteria.subject) }
   if (criteria.keyword) query.set('keyword', criteria.keyword)
+  if (criteria.iteration) query.set('iterationId',criteria.iteration)
   return query.toString()
 }
 let automaticAttempt = ''
@@ -314,11 +323,11 @@ async function loadOnEntry(): Promise<void> {
   const key = JSON.stringify([requestPath, token])
   if (automaticAttempt === key) return
   automaticAttempt = key
-  const criteria: ItemFilters = { type: typeFilter.value, status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), keyword: keywordFilter.value.trim() }
+  const criteria: ItemFilters = { type: typeFilter.value, status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), keyword: keywordFilter.value.trim(), iteration: iterationFilter.value }
   busy.value = true; error.value = ''
   try {
     if (!!criteria.issuer !== !!criteria.subject) throw new Error('筛选负责人时，请同时填写身份签发方和账号标识。')
-    const unfiltered = criteria.type === 'ALL' && criteria.status === 'ALL' && !criteria.issuer && !criteria.keyword
+    const unfiltered = criteria.type === 'ALL' && criteria.status === 'ALL' && !criteria.issuer && !criteria.keyword && !criteria.iteration
     const result = unfiltered
       ? await workflowRequest<Item[]>(token, requestPath)
       : await workflowRequest<ItemPage>(token, `${requestPath}/page?${itemFilterParams(criteria)}`)
@@ -694,6 +703,7 @@ async function showPlanHistory(item: Item): Promise<void> {
     <div v-if="items" v-show="viewMode==='list' || !!detailsId" class="workspace-history" aria-label="工作项列表">
       <p v-if="!compact">工作项（按创建时间从新到旧）</p>
       <div class="workspace-form" :class="{ 'compact-filters': compact }">
+      <label v-if="iterationEnabled">迭代 <select v-model="iterationFilter" aria-label="迭代筛选" :disabled="!canQuery || !canSwitchProject()" @focus="loadIterationChoices()"><option value="">全部迭代</option><option v-for="choice in iterationChoices" :key="choice.id" :value="choice.id">{{choice.name}}</option></select></label><span v-if="iterationLoading" role="status">加载迭代…</span><button v-if="iterationEnabled && iterationChoiceCursor" class="button button-secondary" type="button" :disabled="!canQuery || !canSwitchProject() || iterationLoading" @click="loadIterationChoices(true)">更多迭代</button>
       <label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
       <div class="workspace-row"><label>状态<select v-model="statusFilter" aria-label="工作项状态筛选" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty"><option value="ALL">全部状态</option><option value="TODO">待处理</option><option value="IN_PROGRESS">进行中</option><option value="BLOCKED">已阻塞</option><option value="READY_FOR_TEST">待复测</option><option value="DONE">已完成</option></select></label><label>关键字<input v-model="keywordFilter" aria-label="工作项关键字" maxlength="120" @keydown.enter.prevent="refresh" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" /></label></div>
       <div v-if="!compact" class="workspace-row"><label>筛选：身份签发方<input v-model="issuerFilter" aria-label="负责人身份签发方筛选" maxlength="255" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" /></label><label>筛选：负责人账号<input v-model="subjectFilter" aria-label="负责人账号筛选" maxlength="255" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" /></label></div>

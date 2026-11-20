@@ -1,6 +1,7 @@
 package com.yunect.devflow.workitem.api;
 
-public record WorkItemFilter(WorkItemType type, WorkItemStatus status, String assigneeIssuer, String assigneeSubject, String keyword) {
+public record WorkItemFilter(WorkItemType type, WorkItemStatus status, String assigneeIssuer, String assigneeSubject, String keyword, java.util.UUID iterationId) {
+    public WorkItemFilter(WorkItemType type, WorkItemStatus status, String assigneeIssuer, String assigneeSubject, String keyword) { this(type,status,assigneeIssuer,assigneeSubject,keyword,null); }
     public WorkItemFilter {
         assigneeIssuer = clean(assigneeIssuer); assigneeSubject = clean(assigneeSubject); keyword = clean(keyword);
         if ((assigneeIssuer == null) != (assigneeSubject == null)) throw new IllegalArgumentException("complete assignee identity required");

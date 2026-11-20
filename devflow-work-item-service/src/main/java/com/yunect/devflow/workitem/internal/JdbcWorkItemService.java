@@ -108,6 +108,7 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         if (criteria.status() != null) { filter.append(" AND status=?"); args.add(criteria.status().name()); }
         if (criteria.assigneeIssuer() != null) { filter.append(" AND BINARY assignee_issuer=BINARY ? AND BINARY assignee_subject=BINARY ?"); args.add(criteria.assigneeIssuer()); args.add(criteria.assigneeSubject()); }
         if (criteria.keyword() != null) { filter.append(" AND title LIKE ? ESCAPE '!'"); args.add("%" + criteria.keyword().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"); }
+        if (criteria.iterationId() != null) { filter.append(" AND EXISTS (SELECT 1 FROM work_item_iteration_heads iter WHERE iter.tenant_id=work_items.tenant_id AND iter.project_id=work_items.project_id AND iter.item_id=work_items.id AND iter.target_id=?)"); args.add(criteria.iterationId().toString()); }
         if (before != null) {
             var anchorArgs = new java.util.ArrayList<Object>(args); anchorArgs.add(before.toString());
             Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?" + filter + " AND id=?", Integer.class, anchorArgs.toArray());
