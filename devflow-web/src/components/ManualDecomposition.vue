@@ -7,12 +7,12 @@ const emit = defineEmits<{ close: []; 'session-expired': []; 'login-requested': 
 type Planning = { assigneeIssuer: string | null; assigneeSubject: string | null; startDate: string | null; dueDate: string | null }
 type Task = { id: string; title: string; planning?: Planning }
 type Member = { issuer:string;subject:string }
-type Result = { id: string; outcome: 'LINKED' | 'LINK_PENDING' | 'LINK_CONFLICT' | 'CREATE_FAILED' | 'LINKED_SOURCE_CHANGED' | 'SOURCE_CHANGED' | 'LINKED_SOURCE_UNVERIFIED' | 'SOURCE_UNVERIFIED' }
+type Result = { id: string; outcome: 'LINKED' | 'LINK_PENDING' | 'LINK_CONFLICT' | 'CREATE_FAILED' | 'CREATE_CONFLICT' | 'CREATE_REJECTED' | 'LINKED_SOURCE_CHANGED' | 'SOURCE_CHANGED' | 'LINKED_SOURCE_UNVERIFIED' | 'SOURCE_UNVERIFIED' }
 const text = ref(''); const candidates = ref<Task[]>([]); const results = ref<Result[] | null>(null)
 const frozen = ref(false); const busy = ref(false); const error = ref(''); const expired = ref(false); const stale = ref(false); const storageWarning = ref(false)
 const selecting=ref<string|null>(null), memberQuery=ref(''), members=ref<Member[]|null>(null), membersIncomplete=ref(false)
 const savedVersion = ref(props.requirement.version); let generation = 0
-const outcomes = new Set(['LINKED', 'LINK_PENDING', 'LINK_CONFLICT', 'CREATE_FAILED', 'LINKED_SOURCE_CHANGED', 'SOURCE_CHANGED', 'LINKED_SOURCE_UNVERIFIED', 'SOURCE_UNVERIFIED'])
+const outcomes = new Set(['LINKED', 'LINK_PENDING', 'LINK_CONFLICT', 'CREATE_FAILED', 'CREATE_CONFLICT', 'CREATE_REJECTED', 'LINKED_SOURCE_CHANGED', 'SOURCE_CHANGED', 'LINKED_SOURCE_UNVERIFIED', 'SOURCE_UNVERIFIED'])
 function validPlanning(value:unknown):boolean{if(value===undefined)return true;if(!value || typeof value!=='object')return false;const p=value as Record<string,unknown>;const identity=(x:unknown)=>typeof x==='string' && !!x.trim() && x.length<=255;const date=(x:unknown)=>x===null || (typeof x==='string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && x>='1000-01-01' && !Number.isNaN(Date.parse(`${x}T00:00:00Z`)) && new Date(`${x}T00:00:00Z`).toISOString().slice(0,10)===x);return ((p.assigneeIssuer===null && p.assigneeSubject===null) || (identity(p.assigneeIssuer) && identity(p.assigneeSubject))) && date(p.startDate) && date(p.dueDate) && (!(typeof p.startDate==='string' && typeof p.dueDate==='string') || p.startDate<=p.dueDate)}
 function storageKey(): string | null {
   try { const part=props.accessToken.split('.')[1]; if(!part)return null; const bytes=Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0)); const identity=JSON.parse(new TextDecoder().decode(bytes)); if(typeof identity.iss!=='string' || !identity.iss || typeof identity.sub!=='string' || !identity.sub)return null; return `devflow:manual-tasks:${JSON.stringify([identity.iss,identity.sub,props.tenant,props.project,props.requirement.id])}` } catch { return null }
@@ -29,7 +29,7 @@ watch(()=>[props.accessToken,props.tenant,props.project,props.requirement.id,pro
 onBeforeUnmount(()=>{generation++})
 const canSwitch = computed(() => !busy.value && !frozen.value && !text.value.trim())
 defineExpose({ canSwitch: () => canSwitch.value })
-const outcomeLabel = (outcome: Result['outcome']): string => ({ LINKED: '已创建并关联', LINK_PENDING: '已创建，关联待重试', LINK_CONFLICT: '关联冲突，请检查现有工作项', CREATE_FAILED: '创建未确认，请检查后重试', LINKED_SOURCE_CHANGED: '已创建并关联，但需求版本已变化', SOURCE_CHANGED: '本次未处理：需求版本已变化，请核对已有任务', LINKED_SOURCE_UNVERIFIED: '已创建并关联，需求版本核验待重试', SOURCE_UNVERIFIED: '本次未处理：需求版本暂无法核验，请核对已有任务' })[outcome]
+const outcomeLabel = (outcome: Result['outcome']): string => ({ LINKED: '已创建并关联', LINK_PENDING: '已创建，关联待重试', LINK_CONFLICT: '关联冲突，请检查现有工作项', CREATE_FAILED: '创建未确认，请检查后重试', CREATE_CONFLICT: '任务编号或创建内容冲突，请核对现有工作项', CREATE_REJECTED: '任务信息或负责人不可用，请核对后重新分解', LINKED_SOURCE_CHANGED: '已创建并关联，但需求版本已变化', SOURCE_CHANGED: '本次未处理：需求版本已变化，请核对已有任务', LINKED_SOURCE_UNVERIFIED: '已创建并关联，需求版本核验待重试', SOURCE_UNVERIFIED: '本次未处理：需求版本暂无法核验，请核对已有任务' })[outcome]
 function preview(): void {
   if (busy.value || frozen.value) return
   const lines = text.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean)

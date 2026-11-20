@@ -12,7 +12,7 @@ import java.util.*;
 
 /** Coordinates independently committed public module calls; retries use stable task identifiers. */
 final class ManualDecomposition {
-    enum Outcome { LINKED, LINK_PENDING, LINK_CONFLICT, CREATE_FAILED, LINKED_SOURCE_CHANGED, SOURCE_CHANGED, LINKED_SOURCE_UNVERIFIED, SOURCE_UNVERIFIED }
+    enum Outcome { LINKED, LINK_PENDING, LINK_CONFLICT, CREATE_FAILED, CREATE_CONFLICT, CREATE_REJECTED, LINKED_SOURCE_CHANGED, SOURCE_CHANGED, LINKED_SOURCE_UNVERIFIED, SOURCE_UNVERIFIED }
     record Candidate(UUID id, String title, SubjectRef assignee, LocalDate startDate, LocalDate dueDate, boolean planned) {
         Candidate(UUID id, String title) { this(id, title, null, null, null, false); }
     }
@@ -57,6 +57,8 @@ final class ManualDecomposition {
             var id = new WorkItemId(candidate.id()); WorkItemView item;
             try { var command = new CreateWorkItemCommand(project, candidate.title()); item = candidate.planned() ? initial.createWithInitialPlan(actor, id, new InitialWorkItemPlan(command, candidate.assignee(), candidate.startDate(), candidate.dueDate(), requirement, version)) : commands.create(actor, id, command); }
             catch (ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied) { throw denied; }
+            catch (WorkItemOperationConflictException conflict) { results.add(new ItemResult(candidate.id(), Outcome.CREATE_CONFLICT)); continue; }
+            catch (WorkItemCreationRejectedException rejected) { results.add(new ItemResult(candidate.id(), Outcome.CREATE_REJECTED)); continue; }
             catch (RuntimeException failure) { results.add(new ItemResult(candidate.id(), Outcome.CREATE_FAILED)); continue; }
             try {
                 var existing = links.requirementLink(actor, project, id);

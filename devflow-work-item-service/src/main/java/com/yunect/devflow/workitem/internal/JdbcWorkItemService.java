@@ -42,14 +42,14 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         access.requireAccess(context, project, ProjectAction.CREATE_WORK_ITEM);
         access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
         if (command.title().length() > 255 || command.title().getBytes(StandardCharsets.UTF_8).length > 1020) throw new IllegalArgumentException("title too long");
-        if (assignee != null && !eligibility.canView(assignee, project)) throw new IllegalArgumentException("assignee unavailable");
+        if (assignee != null && !eligibility.canView(assignee, project)) throw new WorkItemCreationRejectedException();
         String tenant = project.tenantId().value(), projectId = project.localId(), itemId = id.value().toString();
         String issuer = assignee == null ? null : assignee.issuer(), subject = assignee == null ? null : assignee.subject();
         try {
             transactions.executeWithoutResult(tx -> {
                 access.requireAccess(context, project, ProjectAction.CREATE_WORK_ITEM);
                 access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
-                if (assignee != null && !eligibility.canView(assignee, project)) throw new IllegalArgumentException("assignee unavailable");
+                if (assignee != null && !eligibility.canView(assignee, project)) throw new WorkItemCreationRejectedException();
                 jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,original_title,creator_issuer,creator_subject,item_type,assignee_issuer,assignee_subject,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", itemId, tenant, projectId, command.title(), command.title(), context.subject().issuer(), context.subject().subject(), command.type().name(), issuer, subject);
                 jdbc.update("INSERT INTO work_item_initial_plans (item_id,tenant_id,project_id,actor_issuer,actor_subject,assignee_issuer,assignee_subject,start_date,due_date,source_requirement,source_version) VALUES (?,?,?,?,?,?,?,?,?,?,?)", itemId, tenant, projectId, context.subject().issuer(), context.subject().subject(), issuer, subject, initial.startDate(), initial.dueDate(), initial.sourceRequirement().toString(), initial.sourceVersion());
                 if (assignee != null) jdbc.update("INSERT INTO work_item_assignment_history VALUES (?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", tenant, projectId, itemId, 1, null, null, issuer, subject, context.subject().issuer(), context.subject().subject());
