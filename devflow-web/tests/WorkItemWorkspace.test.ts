@@ -1241,3 +1241,8 @@ it('protects and recovers a code reference draft when access is revoked',async()
  expect(screen.getByRole('button',{name:'关闭详情'})).toBeDisabled();expect(screen.getByLabelText('工作说明')).toBeDisabled();await fireEvent.click(screen.getByRole('button',{name:'保存关联'}));
  expect((await screen.findByLabelText('未保存草稿') as HTMLTextAreaElement).value).toContain('git.example.com');expect(screen.queryByText('接口任务')).not.toBeInTheDocument();expect(screen.queryByDisplayValue('项目机密')).not.toBeInTheDocument();
 })
+
+it('does not display a delayed filtered list from a previous identity',async()=>{
+ const item={id:{value:'i'},title:'当前任务',status:'TODO',version:1,type:'TASK'};const secret={id:{value:'s'},title:'旧身份敏感任务',status:'BLOCKED',version:1,type:'TASK'};const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});let finish!:(value:unknown)=>void;const pending=new Promise(resolve=>{finish=resolve});const fetcher=vi.fn().mockResolvedValueOnce(ok([item])).mockReturnValueOnce(pending).mockResolvedValue(ok([]));vi.stubGlobal('fetch',fetcher)
+ const view=render(WorkItemWorkspace,{props:{accessToken:'old',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true}});await screen.findByRole('button',{name:'查看详情 当前任务'});await fireEvent.update(screen.getByRole('combobox',{name:'工作项状态筛选'}),'BLOCKED');await fireEvent.click(screen.getByRole('button',{name:'应用筛选'}));await view.rerender({accessToken:'new'});finish(ok({items:[secret],nextCursor:null}));await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(3));expect(screen.queryByText('旧身份敏感任务')).not.toBeInTheDocument()
+})

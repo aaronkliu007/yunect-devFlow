@@ -1,4 +1,4 @@
-import {render,screen,waitFor} from '@testing-library/vue'
+import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import ProjectMetrics from '../src/components/ProjectMetrics.vue'
 const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
@@ -16,3 +16,5 @@ it('does not display a previous identity response after the token changes',async
 
 it('uses the single-query summary when the server advertises it',async()=>{const fetcher=vi.fn().mockResolvedValue(ok([{type:'TASK',status:'TODO',count:12001},{type:'DEFECT',status:'BLOCKED',count:2}]));vi.stubGlobal('fetch',fetcher);render(ProjectMetrics,{props:{...props,summaryEnabled:true}});expect(await screen.findByTestId('project-task-total')).toHaveTextContent('12001');expect(screen.getByTestId('project-defect-blocked')).toHaveTextContent('2');expect(fetcher).toHaveBeenCalledTimes(1);expect(fetcher.mock.calls[0]![0]).toContain('/work-items/summary/status')})
 it('rejects malformed summary or duplicate groups without showing totals',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok([{type:'TASK',status:'TODO',count:1},{type:'TASK',status:'TODO',count:2}])));render(ProjectMetrics,{props:{...props,summaryEnabled:true}});expect(await screen.findByRole('alert')).toHaveTextContent('不完整');expect(screen.queryByTestId('project-task-total')).not.toBeInTheDocument()})
+
+it('requests matching type and status when a metric is selected',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok([{type:'DEFECT',status:'BLOCKED',count:2}])));const view=render(ProjectMetrics,{props:{...props,summaryEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看已阻塞缺陷'}));expect(view.emitted()['open-items']?.[0]).toEqual(['DEFECT','BLOCKED']);await fireEvent.click(screen.getByRole('button',{name:'查看全部缺陷'}));expect(view.emitted()['open-items']?.[1]).toEqual(['DEFECT','ALL'])})

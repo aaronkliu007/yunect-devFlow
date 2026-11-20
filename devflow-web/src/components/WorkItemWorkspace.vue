@@ -150,7 +150,12 @@ async function openAssigned(id: string, timeEdit?: PersonalTimeEdit): Promise<bo
     return false
   } catch (cause) { if (props.accessToken === token && path.value === requestPath) failed(cause); return false } finally { busy.value = false }
 }
-defineExpose({ canSwitchProject, notifyExternalTasks, openAssigned, wasOpenDenied: () => lastOpenDenied })
+function showSummary(type: ItemType, status: 'ALL' | Status): boolean {
+  if (!canSwitchProject() || !canQuery.value) return false
+  closeDetails(); viewMode.value='list'; typeFilter.value=type; statusFilter.value=status; issuerFilter.value=''; subjectFilter.value=''; keywordFilter.value=''; memberQuery.value=''; memberChoices.value=null; membersIncomplete.value=false; items.value=null; itemCursor.value=null
+  void refresh(); return true
+}
+defineExpose({ canSwitchProject, notifyExternalTasks, openAssigned, showSummary, wasOpenDenied: () => lastOpenDenied })
 watch([tenant, project], () => { externalTaskGeneration++; externalTasksChanged.value = false; timeItem.value = null; projectTimeOpen.value = false })
 watch([tenant, project], () => { items.value = null; itemCursor.value = null; requirementChoices.value = []; requirementChoiceCursor.value = null; memberChoices.value = null; membersIncomplete.value = false; memberQuery.value = ''; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
@@ -205,12 +210,14 @@ function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && cause.status === 403) { items.value = null; blockingId.value = null; blockReason.value = ''; memberChoices.value = null; historyId.value = null; events.value = []; assigningId.value = null; assignmentHistoryId.value = null; assignmentEvents.value = []; linkingId.value = null; links.value = {}; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; planCache.value = {}; editPlan.value = null; originalPlan.value = null; verificationDirty.value = false; verificationDraft.value = null; handoffId.value = null; handoffDirty.value = false; handoffDraft.value = null }
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
+let queryScopeGeneration=0
+watch(()=>[props.accessToken,path.value],()=>{queryScopeGeneration++},{flush:'sync'})
 async function refresh(): Promise<void> {
   if (!canQuery.value || requestId.value || assigningId.value || linkingId.value || blockingId.value || detailsDirty.value || planDirty.value || commentDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value) return
   busy.value = true; error.value = ''; notice.value = ''
-  const startedGeneration = externalTaskGeneration
-  try { await loadFirstItems(); if (externalTaskGeneration === startedGeneration) externalTasksChanged.value = false; links.value = {}; linkHistoryId.value = null; planCache.value = {}; planId.value = null; editPlan.value = null; originalPlan.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; commentsId.value = null }
-  catch (cause) { typeFilter.value = appliedFilter.value; failed(cause) }
+  const startedGeneration = externalTaskGeneration; const token=props.accessToken; const requestPath=path.value; const scope=queryScopeGeneration
+  try { if (!await loadFirstItems(token,requestPath,scope)) return; if (externalTaskGeneration === startedGeneration) externalTasksChanged.value = false; links.value = {}; linkHistoryId.value = null; planCache.value = {}; planId.value = null; editPlan.value = null; originalPlan.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; commentsId.value = null }
+  catch (cause) { if (scope===queryScopeGeneration && props.accessToken===token && path.value===requestPath) { typeFilter.value = appliedFilter.value; failed(cause) } }
   finally { busy.value = false }
 }
 function clearFilters(): void {
@@ -243,18 +250,21 @@ function chooseAssignee(member: ProjectMember): void {
 function chooseFilterMember(member: ProjectMember): void {
   issuerFilter.value = member.issuer; subjectFilter.value = member.subject; memberChoices.value = null
 }
-async function loadFirstItems(): Promise<void> {
+async function loadFirstItems(token=props.accessToken, requestPath=path.value, scope=queryScopeGeneration): Promise<boolean> {
   const criteria: ItemFilters = { type: typeFilter.value, status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), keyword: keywordFilter.value.trim() }
   if (!!criteria.issuer !== !!criteria.subject) throw new Error('筛选负责人时，请同时填写身份签发方和账号标识。')
   if (criteria.type === 'ALL' && criteria.status === 'ALL' && !criteria.issuer && !criteria.keyword) {
-    const rows = await workflowRequest<Item[]>(props.accessToken, path.value)
+    const rows = await workflowRequest<Item[]>(token, requestPath)
+    if (scope!==queryScopeGeneration || props.accessToken!==token || path.value!==requestPath) return false
     items.value = rows; itemCursor.value = rows.length === 100 ? rows[rows.length - 1]!.id.value : null
   } else {
-    const page = await workflowRequest<ItemPage>(props.accessToken, `${path.value}/page?${itemFilterParams(criteria)}`)
+    const page = await workflowRequest<ItemPage>(token, `${requestPath}/page?${itemFilterParams(criteria)}`)
+    if (scope!==queryScopeGeneration || props.accessToken!==token || path.value!==requestPath) return false
     items.value = page.items; itemCursor.value = page.nextCursor
   }
   appliedFilter.value = typeFilter.value
   appliedCriteria.value = criteria
+  return true
 }
 function itemFilterParams(criteria: ItemFilters): string {
   const query = new URLSearchParams()

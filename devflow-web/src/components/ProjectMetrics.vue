@@ -8,7 +8,7 @@ type Item={id:{value:string};type:Kind;status:Status}
 type Page={items:Item[];nextCursor:string|null}
 type Count={type:Kind;status:Status;count:number}
 const props=defineProps<{accessToken:string;active:boolean;selection:ProjectSelection;summaryEnabled?:boolean}>()
-const emit=defineEmits<{'session-expired':[];'scope-denied':[]}>()
+const emit=defineEmits<{'session-expired':[];'scope-denied':[];'open-items':[type:Kind,status:Status|'ALL']}>()
 const statuses:Status[]=['TODO','IN_PROGRESS','BLOCKED','READY_FOR_TEST','DONE']
 const labels:Record<Status,string>={TODO:'待处理',IN_PROGRESS:'进行中',BLOCKED:'已阻塞',READY_FOR_TEST:'待复测',DONE:'已完成'}
 const data=ref<Count[]|null>(null),busy=ref(false),error=ref('');let generation=0
@@ -45,6 +45,6 @@ watch(()=>[props.active,props.accessToken,path.value,props.summaryEnabled],()=>{
   <div class="section-heading"><h2>工作项状态</h2><button class="button button-secondary" type="button" :disabled="busy" @click="load">刷新</button></div>
   <p class="workspace-meta">{{ summaryEnabled ? '当前项目工作项，按查询时状态统计。' : '当前项目全部工作项；数据在读取期间可能变化。' }}</p>
   <p v-if="busy" role="status">正在加载统计…</p><p v-if="error" class="workspace-alert" role="alert">{{error}}</p>
-  <div v-if="data" class="personal-table-wrap"><table class="personal-table project-metrics-table"><thead><tr><th scope="col">类型</th><th scope="col">全部</th><th v-for="status in statuses" :key="status" scope="col">{{labels[status]}}</th></tr></thead><tbody><tr v-for="type in (['TASK','DEFECT'] as const)" :key="type"><th scope="row">{{type==='TASK'?'任务':'缺陷'}}</th><td :data-testid="type==='TASK'?'project-task-total':'project-defect-total'">{{count(type)}}</td><td v-for="status in statuses" :key="status" :data-testid="`project-${type.toLowerCase()}-${status.toLowerCase()}`">{{count(type,status)}}</td></tr></tbody></table></div>
+  <div v-if="data" class="personal-table-wrap"><table class="personal-table project-metrics-table"><thead><tr><th scope="col">类型</th><th scope="col">全部</th><th v-for="status in statuses" :key="status" scope="col">{{labels[status]}}</th></tr></thead><tbody><tr v-for="type in (['TASK','DEFECT'] as const)" :key="type"><th scope="row">{{type==='TASK'?'任务':'缺陷'}}</th><td :data-testid="type==='TASK'?'project-task-total':'project-defect-total'"><button class="project-metric-link" type="button" :aria-label="`查看全部${type==='TASK'?'任务':'缺陷'}`" @click="emit('open-items',type,'ALL')">{{count(type)}}</button></td><td v-for="status in statuses" :key="status" :data-testid="`project-${type.toLowerCase()}-${status.toLowerCase()}`"><button class="project-metric-link" type="button" :aria-label="`查看${labels[status]}${type==='TASK'?'任务':'缺陷'}`" @click="emit('open-items',type,status)">{{count(type,status)}}</button></td></tr></tbody></table></div>
  </section>
 </template>
