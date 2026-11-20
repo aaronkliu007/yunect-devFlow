@@ -1,0 +1,31 @@
+package com.yunect.devflow.personal.internal;
+
+import com.yunect.devflow.personal.api.PersonalSavedViewsPort.*;
+import com.yunect.devflow.personal.api.PersonalSavedViewsConflictException;
+import com.yunect.devflow.security.api.SubjectRef;
+import java.util.*;
+import java.util.concurrent.*;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import static org.junit.jupiter.api.Assertions.*;
+
+@Testcontainers class PersonalSavedViewsServiceTest {
+ @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.13").withDatabaseName("saved_views").withUsername("personal").withPassword("test_password");
+ @Test void savesDeletesAndSafelyReplaysWithoutCrossUserAccess(){
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());PersonalSchemaMigrator.migrate(ds);var service=new PersonalSavedViewsService(ds);var alice=new SubjectRef("issuer","alice",true);var bob=new SubjectRef("issuer","bob",true);var id=UUID.randomUUID();var request=UUID.randomUUID();var filters=new Filters("unfinished","t","p","TASK","HIGH","today","due","登录");var view=new View(id,"今天的任务",filters);
+  assertEquals(0,service.list(alice).revision());assertEquals(1,service.put(alice,0,request,view));assertEquals(List.of(view),service.list(alice).items());assertTrue(service.list(bob).items().isEmpty());assertThrows(PersonalSavedViewsConflictException.class,()->service.put(bob,0,request,view));
+  assertEquals(2,service.delete(alice,1,UUID.randomUUID(),id));assertTrue(service.list(alice).items().isEmpty());assertEquals(1,service.put(alice,0,request,view));assertTrue(service.list(alice).items().isEmpty());assertThrows(PersonalSavedViewsConflictException.class,()->service.put(alice,0,UUID.randomUUID(),view));assertThrows(PersonalSavedViewsConflictException.class,()->service.put(alice,0,request,new View(id,"不同名称",filters)));assertThrows(SecurityException.class,()->service.list(new SubjectRef("issuer","alice",false)));
+ }
+ @Test void validatesFiltersAndEnforcesLimit(){
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());PersonalSchemaMigrator.migrate(ds);var service=new PersonalSavedViewsService(ds);var user=new SubjectRef("issuer","limit-user",true);var good=new Filters("all",null,null,"ALL","ALL","all","original","");
+  assertThrows(IllegalArgumentException.class,()->service.put(user,0,UUID.randomUUID(),new View(UUID.randomUUID(),"",good)));assertThrows(IllegalArgumentException.class,()->service.put(user,0,UUID.randomUUID(),new View(UUID.randomUUID(),"bad",new Filters("all","t",null,"ALL","ALL","all","original",""))));assertThrows(IllegalArgumentException.class,()->service.put(user,0,UUID.randomUUID(),new View(UUID.randomUUID(),"bad",new Filters("all",null,null,"BAD","ALL","all","original",""))));
+  for(int i=0;i<20;i++)assertEquals(i+1,service.put(user,i,UUID.randomUUID(),new View(UUID.randomUUID(),"view "+i,good)));assertThrows(IllegalArgumentException.class,()->service.put(user,20,UUID.randomUUID(),new View(UUID.randomUUID(),"excess",good)));assertEquals(20,service.list(user).items().size());
+ }
+ @Test void concurrentRetryCommitsOnce() throws Exception {
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());PersonalSchemaMigrator.migrate(ds);var service=new PersonalSavedViewsService(ds);var user=new SubjectRef("issuer","parallel-views",true);var request=UUID.randomUUID();var view=new View(UUID.randomUUID(),"常用",new Filters("all",null,null,"ALL","ALL","all","original",""));var gate=new CountDownLatch(1);var pool=Executors.newFixedThreadPool(2);try{Callable<Long> operation=()->{gate.await();return service.put(user,0,request,view);};var a=pool.submit(operation);var b=pool.submit(operation);gate.countDown();assertEquals(1,a.get(10,TimeUnit.SECONDS));assertEquals(1,b.get(10,TimeUnit.SECONDS));assertEquals(List.of(view),service.list(user).items());}finally{pool.shutdownNow();}
+ }
+
+}
