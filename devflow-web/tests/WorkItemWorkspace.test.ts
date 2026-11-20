@@ -4,6 +4,7 @@ import { defineComponent, h, nextTick } from 'vue'
 import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
+it('shows primary work item actions inline with the list',async()=>{const item={id:{value:'i1'},title:'接口任务',status:'TODO',version:1,type:'TASK'};vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:[item]})}));render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},compact:true,active:true}});await screen.findByRole('button',{name:'查看详情 接口任务'});expect(screen.getByRole('button',{name:'开始处理 接口任务'})).toBeVisible();expect(screen.getByRole('button',{name:'分派负责人 接口任务'})).toBeVisible();expect(screen.getByRole('button',{name:'更多操作 接口任务'})).toBeVisible()})
 it('opens a work item from the shared tree view',async()=>{
  const parent={id:{value:'p1'},title:'父任务',status:'TODO',version:1,type:'TASK'},child={id:{value:'c1'},title:'子缺陷',status:'TODO',version:1,type:'DEFECT'};const details={version:1,details:{description:'子项说明',reproduction:'',expected:'',actual:''}};const respond=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(respond([parent])).mockResolvedValueOnce(respond({items:[parent],nextCursor:null})).mockResolvedValueOnce(respond({items:[child],nextCursor:null})).mockResolvedValueOnce(respond(child)).mockResolvedValueOnce(respond(details)).mockResolvedValueOnce(respond({revision:0,parentId:null})).mockResolvedValueOnce(respond({items:[],nextCursor:null})))
  render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,hierarchyEnabled:true}});await screen.findByRole('button',{name:'查看详情 父任务'});await fireEvent.click(screen.getByRole('button',{name:'工作项树'}));await fireEvent.click(await screen.findByRole('button',{name:'展开 父任务'}));await fireEvent.click(await screen.findByRole('button',{name:'子缺陷'}));expect(await screen.findByRole('dialog',{name:'子缺陷'})).toBeVisible()
@@ -218,9 +219,11 @@ it('keeps secondary work-item actions behind a disclosure in the project view', 
   expect(await screen.findByRole('button', { name: '查看详情 接口任务' })).toBeVisible()
   expect(screen.getByRole('table', { name: '项目工作项' })).toBeVisible()
   expect(screen.getByRole('columnheader', { name: '负责人' })).toBeVisible()
-  expect(screen.queryByRole('button', { name: '开始处理 接口任务' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '标记阻塞 接口任务' })).not.toBeInTheDocument()
   await fireEvent.click(screen.getByRole('button', { name: '更多操作 接口任务' }))
-  expect(screen.getByRole('button', { name: '开始处理 接口任务' })).toBeVisible()
+  const block=screen.getByRole('button', { name: '标记阻塞 接口任务' });expect(block).toBeVisible()
+  block.focus();await fireEvent.keyDown(block,{key:'Escape'});expect(screen.queryByRole('button',{name:'标记阻塞 接口任务'})).not.toBeInTheDocument();expect(screen.getByRole('button',{name:'更多操作 接口任务'})).toHaveFocus()
+  await fireEvent.click(screen.getByRole('button',{name:'更多操作 接口任务'}));await fireEvent.click(screen.getByRole('button',{name:'标记阻塞 接口任务'}));expect(screen.getByLabelText('阻塞原因')).toBeVisible();expect(screen.getByRole('button',{name:'更多操作 接口任务'})).toHaveAttribute('aria-expanded','false')
 })
 
 it('opens a project item in a detail panel and protects unsaved edits', async () => {

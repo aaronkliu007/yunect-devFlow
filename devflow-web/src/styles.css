@@ -428,9 +428,11 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .product-shell .compact-filters input, .product-shell .compact-filters select { min-height: 34px; padding: .4rem .55rem; }
 .product-shell .compact-filters .review-actions { margin: 0; }
 .product-shell .compact-filters .workspace-history { flex: 1 0 100%; }
+.product-shell .project-mode #requirement-workspace > .workspace-form { margin-top: .5rem; gap: .25rem; }
+.product-shell .project-mode .requirement-list-filters input, .product-shell .project-mode .requirement-list-filters select { min-height: 34px; padding: .4rem .55rem; }
 .product-shell .project-mode #requirement-workspace .record-list { padding: 0; border: 0; background: #fff; }
 .record-head, .record-summary { display: grid; align-items: center; gap: .75rem; min-width: 0; }
-.record-work { grid-template-columns: minmax(180px, 3fr) minmax(85px, .8fr) minmax(110px, 1fr) minmax(100px, auto); }
+.record-work { grid-template-columns: minmax(180px, 3fr) minmax(85px, .8fr) minmax(110px, 1fr) minmax(230px, auto); }
 .record-versions { grid-template-columns: minmax(180px,1fr) 110px 150px 320px; }
 @media (max-width: 800px) { .record-versions { grid-template-columns: minmax(150px,1fr) 90px 115px 200px; } }
 .project-versions .record-summary.record-versions { display:grid; padding:.7rem .65rem; border-bottom:1px solid #edf0f4; }
@@ -455,6 +457,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .record-title-button:hover { color: #286be5; }
 .record-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: .4rem; }
 .record-list .work-item-buttons { position: relative; margin: 0; }
+.record-list .work-item-buttons > .button { white-space: nowrap; }
 .record-list .work-item-more { position: absolute; z-index: 3; right: 0; top: calc(100% + 4px); display: flex; flex-direction: column; align-items: stretch; gap: .25rem; width: 180px; max-height: 55vh; overflow-y: auto; padding: .4rem; border: 1px solid #dce3eb; border-radius: 4px; background: #fff; box-shadow: 0 6px 18px #1c355022; }
 .record-list .work-item-more .button { justify-content: flex-start; border-color: transparent; }
 .record-list .work-item-more .button:hover { background: #edf4ff; }
