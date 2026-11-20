@@ -15,7 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-public final class TestManagementService implements TestAssignmentQueryPort, TestReviewQueryPort, TestExecutionReadPort {
+public final class TestManagementService implements TestAssignmentQueryPort, TestReviewQueryPort, TestExecutionReadPort, TestCaseSearchPort {
     @FunctionalInterface public interface RequirementValidator { void validate(TrustedRequestContext actor, ProjectRef project, UUID id, long version); }
     private final JdbcTemplate jdbc; private final TransactionTemplate tx; private final ProjectAccessPort access; private final RequirementValidator requirements; private final ProjectSubjectEligibilityPort eligibility;
     public TestManagementService(DataSource ds, ProjectAccessPort access, RequirementValidator requirements) {
@@ -68,6 +68,11 @@ public final class TestManagementService implements TestAssignmentQueryPort, Tes
         boolean more = rows.size() > limit;
         var items = more ? rows.subList(0, limit) : rows;
         return new TestCasePage(items, more ? items.getLast().id() : null);
+    }
+    @Override public TestCaseSearchPort.Page searchCases(TrustedRequestContext actor,ProjectRef project,UUID after,int limit,String keyword) {
+        authorize(actor,project,ProjectAction.VIEW);if(limit<1 || limit>100 || keyword==null || keyword.isBlank() || keyword.strip().length()>120)throw new IllegalArgumentException("invalid search");var query=keyword.strip();
+        var rows=jdbc.query("SELECT h.id,h.current_version,v.title FROM test_case_heads h JOIN test_case_versions v ON v.case_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR h.id>?) AND INSTR(v.title,?)>0 ORDER BY h.id LIMIT ?",(rs,n)->new TestCaseSearchPort.Hit(UUID.fromString(rs.getString(1)),rs.getLong(2),rs.getString(3)),project.tenantId().value(),project.localId(),after==null?null:after.toString(),after==null?null:after.toString(),query,limit+1);
+        boolean more=rows.size()>limit;var items=more?rows.subList(0,limit):rows;return new TestCaseSearchPort.Page(items,more?items.getLast().id():null);
     }
     public TestExecution execute(TrustedRequestContext actor, ProjectRef project, UUID id, UUID executionId, long version, String result, String notes) {
         authorize(actor, project, ProjectAction.EXECUTE_TESTS); Objects.requireNonNull(executionId);
