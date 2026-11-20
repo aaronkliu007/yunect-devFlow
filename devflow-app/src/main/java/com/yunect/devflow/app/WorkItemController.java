@@ -79,6 +79,10 @@ public final class WorkItemController {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(queries.list(contexts.forProject(auth, project), project));
     }
+    @GetMapping("/summary/status") public ApiResponse<List<WorkItemStatusCount>> statusSummary(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(queries.statusSummary(contexts.forProject(auth, project), project));
+    }
     @GetMapping("/mine") public ApiResponse<WorkItemPage> mine(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
             @RequestParam(required = false) UUID before, @RequestParam(defaultValue = "50") int limit) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);

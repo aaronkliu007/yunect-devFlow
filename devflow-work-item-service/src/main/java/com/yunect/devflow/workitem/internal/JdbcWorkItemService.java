@@ -60,6 +60,11 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         return jdbc.query("SELECT id,title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? ORDER BY created_at DESC,id DESC LIMIT 100",
                 (rs, n) -> new WorkItemView(new WorkItemId(UUID.fromString(rs.getString(1))), project, rs.getString(2), WorkItemStatus.valueOf(rs.getString(3)), rs.getLong(4), rs.getString(5), rs.getString(6), WorkItemType.valueOf(rs.getString(7))), project.tenantId().value(), project.localId());
     }
+    @Override public List<WorkItemStatusCount> statusSummary(TrustedRequestContext context, ProjectRef project) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return jdbc.query("SELECT item_type,status,COUNT(*) FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? GROUP BY item_type,status",
+                (rs,n) -> new WorkItemStatusCount(WorkItemType.valueOf(rs.getString(1)),WorkItemStatus.valueOf(rs.getString(2)),rs.getLong(3)), project.tenantId().value(),project.localId());
+    }
     @Override public WorkItemPage workItemPage(TrustedRequestContext context, ProjectRef project, WorkItemType type, UUID before, int limit) {
         return searchWorkItems(context, project, new WorkItemFilter(type, null, null, null, null), before, limit);
     }

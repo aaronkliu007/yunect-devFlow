@@ -17,6 +17,19 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void statusSummaryUsesProjectScopeAndRechecksPermission() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard()); var user = new SubjectRef("issuer", "summary", true); var tenant = new TenantId("summary");
+        var project = new ProjectRef(tenant, "p"); var other = new ProjectRef(tenant, "other"); var context = new TrustedRequestContext(user, tenant, "r");
+        access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM)); access.grant(user,other,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM));
+        var service = new JdbcWorkItemService(ds,access); var task=service.create(context,new CreateWorkItemCommand(project,"任务",WorkItemType.TASK));
+        var defect=service.create(context,new CreateWorkItemCommand(project,"缺陷",WorkItemType.DEFECT)); service.transition(context,project,defect.id(),1,WorkItemStatus.BLOCKED,"等待修复");
+        service.create(context,new CreateWorkItemCommand(other,"不属于本项目",WorkItemType.TASK));
+        var result=service.statusSummary(context,project); assertEquals(2,result.stream().mapToLong(WorkItemStatusCount::count).sum());
+        assertTrue(result.contains(new WorkItemStatusCount(WorkItemType.TASK,WorkItemStatus.TODO,1))); assertTrue(result.contains(new WorkItemStatusCount(WorkItemType.DEFECT,WorkItemStatus.BLOCKED,1)));
+        access.revoke(user,project); assertThrows(ProjectAccessDeniedException.class,()->service.statusSummary(context,project));
+    }
+
     @Test void personalWorkPageReturnsActualPlansAndRechecksAccess() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);
