@@ -6,6 +6,7 @@ import ProjectWorkspace from './ProjectWorkspace.vue'
 import RequirementWorkspace from './RequirementWorkspace.vue'
 import PersonalWork from './PersonalWork.vue'
 import PersonalPortfolio from './PersonalPortfolio.vue'
+import PersonalSearch, { type SearchOpen } from './PersonalSearch.vue'
 import RecentProjects from './RecentProjects.vue'
 import PersonalTime from './PersonalTime.vue'
 import PersonalMetrics from './PersonalMetrics.vue'
@@ -31,6 +32,7 @@ const aiWorkspace = ref<InstanceType<typeof AiWorkspace> | null>(null)
 const workItemWorkspace = ref<InstanceType<typeof WorkItemWorkspace> | null>(null)
 const requirementWorkspace = ref<InstanceType<typeof RequirementWorkspace> | null>(null)
 const personalPortfolio = ref<InstanceType<typeof PersonalPortfolio> | null>(null)
+const personalSearch = ref<InstanceType<typeof PersonalSearch> | null>(null)
 const personalTime = ref<InstanceType<typeof PersonalTime> | null>(null)
 const personalTests = ref<InstanceType<typeof PersonalTestAssignments> | null>(null)
 const personalReviews = ref<InstanceType<typeof PersonalTestReviews> | null>(null)
@@ -140,15 +142,22 @@ async function openPortfolioItem(item: Pick<PortfolioItem, 'id' | 'project'> & {
     if (props.accessToken !== token) return
     if (opened) navigate('work-items')
     else if (workItemWorkspace.value?.wasOpenDenied()) {
-      personalPortfolio.value?.invalidateProject(item.project.tenant, item.project.project); personalTime.value?.invalidateProject(item.project.tenant, item.project.project)
+      personalPortfolio.value?.invalidateProject(item.project.tenant, item.project.project); personalTime.value?.invalidateProject(item.project.tenant, item.project.project); personalSearch.value?.invalidateProject(item.project.tenant, item.project.project)
       selectedProject.value = null; scopeEpoch.value++
       scopeError.value = '项目访问权限已变化，请刷新工作台。'
     } else scopeError.value = '工作项未能打开，请刷新工作台后重试。'
   } catch (cause) {
     if (props.accessToken !== token) return
     if (cause instanceof WorkflowError && cause.status === 401) emit('session-expired')
-    else { if (cause instanceof WorkflowError && cause.status === 403) { personalPortfolio.value?.invalidateProject(item.project.tenant, item.project.project); personalTime.value?.invalidateProject(item.project.tenant, item.project.project) } scopeError.value = cause instanceof Error ? cause.message : '工作项暂时无法打开。' }
+    else { if (cause instanceof WorkflowError && cause.status === 403) { personalPortfolio.value?.invalidateProject(item.project.tenant, item.project.project); personalTime.value?.invalidateProject(item.project.tenant, item.project.project); personalSearch.value?.invalidateProject(item.project.tenant, item.project.project) } scopeError.value = cause instanceof Error ? cause.message : '工作项暂时无法打开。' }
   } finally { portfolioOpening.value = false }
+}
+async function openSearchResult(item:SearchOpen):Promise<void>{
+ if(item.type!=='REQUIREMENT'){await openPortfolioItem({id:{value:item.id},project:item.project});return}
+ if(portfolioOpening.value)return
+ if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再切换项目。';return}
+ const token=props.accessToken ?? '',previous=selectedProject.value,scope=`/api/v1/tenants/${encodeURIComponent(item.project.tenant)}/projects/${encodeURIComponent(item.project.project)}`;portfolioOpening.value=true;scopeError.value=''
+ try{const permissions=await workflowRequest<string[]>(token,`${scope}/my-permissions`);if(props.accessToken!==token || selectedProject.value!==previous)return;if(!permissions.includes('VIEW'))throw new WorkflowError(403);const summary=await workflowRequest<{name:string}>(token,`${scope}/summary`);if(props.accessToken!==token || selectedProject.value!==previous)return;if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再切换项目。';return}selectedProject.value={...item.project,name:summary.name,permissions};await nextTick();const project=selectedProject.value;const opened=await requirementWorkspace.value?.openReferenced({id:item.id,version:item.version,title:item.title});if(props.accessToken!==token || selectedProject.value!==project)return;if(opened)navigate('requirements');else scopeError.value='需求未能打开，请刷新搜索结果后重试。'}catch(e){if(props.accessToken!==token)return;if(e instanceof WorkflowError && e.status===401)emit('session-expired');else{if(e instanceof WorkflowError && e.status===403)personalSearch.value?.invalidateProject(item.project.tenant,item.project.project);scopeError.value=e instanceof WorkflowError && e.status===403?'项目权限已变化，请重新搜索。':'需求暂时无法打开，请稍后重试。'}}finally{portfolioOpening.value=false}
 }
 async function openPersonalAcceptance(entry:{project:Pick<ProjectSelection,'tenant'|'project'|'name'>;requirement:{id:string;version:number;title:string}}):Promise<void>{
  if(portfolioOpening.value)return
@@ -225,6 +234,7 @@ async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
         <p v-if="scopeError" class="workspace-alert" role="alert">{{ scopeError }}</p>
         <div v-if="scopeDraft" class="workspace-form"><label>未保存的版本内容<textarea :value="scopeDraft" aria-label="未保存的版本草稿" readonly rows="4" /></label><button class="button button-secondary" @click="scopeDraft=''">清除草稿</button></div>
         <div v-show="route === 'my-work'" class="personal-heading"><h1>工作台</h1><button v-if="!hasPortfolio && selectedProject && renderedWidgets.includes('work-items')" class="button button-secondary" @click="navigate('projects')">切换项目</button></div>
+        <PersonalSearch ref="personalSearch" v-if="capabilities.has('personal-search')" v-show="route === 'my-work'" :access-token="accessToken ?? ''" :active="route === 'my-work'" :opening="portfolioOpening" @open="openSearchResult" @session-expired="emit('session-expired')" />
         <WorkbenchCustomizer v-if="capabilities.has('personal-workbench-settings')" v-show="route === 'my-work'" ref="workbenchCustomizer" :access-token="accessToken ?? ''" :active="route === 'my-work'" :available="availableWorkbenchWidgets" :allow-save="businessCanSwitchProject" @change="workbenchLayout=$event" @edit-change="customizerEditing=$event" @session-expired="emit('session-expired')" />
         <div v-show="route === 'my-work'" :inert="customizerEditing || undefined" class="personal-widgets">
           <template v-for="widget in renderedWidgets" :key="widget">

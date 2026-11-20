@@ -589,6 +589,13 @@ class SecureWorkflowTest {
                     String initial = "{\"id\":\"" + requirementId + "\",\"title\":\"人工需求\",\"description\":\"无 AI 也可使用\"}";
                     mvc.perform(post(requirements).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(initial))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(1));
+                    mvc.perform(get("/api/v1/my/search").param("keyword","人工").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString(requirementId))).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("无 AI 也可使用"))));
+                    mvc.perform(get("/api/v1/my/search").param("keyword","无需 AI").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString(itemId)));
+                    mvc.perform(get("/api/v1/my/search").param("keyword"," ").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isBadRequest());
+                    jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?",tenant.value(),"p",ISSUER,"bob","VIEW");
+                    mvc.perform(get("/api/v1/my/search").param("keyword","人工").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(requirementId))));
+                    mvc.perform(get("/api/v1/my/search/project").param("tenant","work-only").param("project","p").param("kind","REQUIREMENT").param("keyword","人工").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)",tenant.value(),"p",ISSUER,"bob","VIEW");
                     String lifecycle=requirements+"/"+requirementId+"/lifecycle";
                     mvc.perform(get(lifecycle).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("PLANNED"));
                     String startLifecycle="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRequirementVersion\":1,\"expectedRevision\":0,\"target\":\"IN_PROGRESS\",\"note\":\"\"}";

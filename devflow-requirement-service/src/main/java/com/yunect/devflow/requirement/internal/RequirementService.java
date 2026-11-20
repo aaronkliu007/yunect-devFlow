@@ -57,7 +57,7 @@ public final class RequirementService implements RequirementReadPort {
     public RequirementPage listPage(TrustedRequestContext context, ProjectRef project, String after, int limit) {
         return searchPage(context, project, after, limit, "");
     }
-    public RequirementPage searchPage(TrustedRequestContext context, ProjectRef project, String after, int limit, String keyword) {
+    @Override public RequirementPage searchPage(TrustedRequestContext context, ProjectRef project, String after, int limit, String keyword) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("limit must be between 1 and 100");
         var query = keyword == null ? "" : keyword.trim();
