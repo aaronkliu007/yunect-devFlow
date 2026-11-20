@@ -631,7 +631,9 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .test-execution-reference > span { color: #75849a; font-size: .875rem; overflow-wrap: anywhere; }
 .personal-metrics { display: grid; gap: 1rem; }
 .personal-metric-grid { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: .75rem; }
-.personal-metric-grid > div { min-width: 0; padding: .8rem 1rem; border: 1px solid #e4eaf2; border-radius: 4px; }
+.personal-metric-grid > button { min-width: 0; padding: .8rem 1rem; border: 1px solid #e4eaf2; border-radius: 4px; background: #fff; text-align: left; cursor: pointer; }
+.personal-metric-grid > button:hover { border-color: #7caaff; background: #f7faff; }
+.personal-metric-grid > button:focus-visible { outline: 2px solid #246bfe; outline-offset: 2px; }
 .personal-metric-grid span,.personal-metric-total span { display: block; color: #78899f; font-size: .82rem; }
 .personal-metric-grid strong,.personal-metric-total strong { display: block; margin-top: .35rem; color: #253858; font-size: 1.35rem; }
 .personal-metric-total { padding: .8rem 0; }

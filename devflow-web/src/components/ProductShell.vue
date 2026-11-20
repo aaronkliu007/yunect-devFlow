@@ -64,7 +64,8 @@ const availableWorkbenchWidgets=computed(()=>[
  {id:'test-reviews',label:'我的测试评审',available:hasTests.value && capabilities.value.has('personal-test-reviews')},
  {id:'design-reviews',label:'我的成果评审',available:moduleSet.value.has('design-artifact') && capabilities.value.has('personal-design-reviews')}
  ].filter(item=>item.available).map(({id,label})=>({id,label})))
-const renderedWidgets=computed(()=>{const available=new Set(availableWorkbenchWidgets.value.map(item=>item.id));return [...workbenchLayout.value.order,...defaultWidgets.filter(id=>!workbenchLayout.value.order.includes(id))].filter((id,index,all)=>all.indexOf(id)===index && available.has(id) && !workbenchLayout.value.hidden.includes(id))})
+const showWorkFromMetrics=ref(false)
+const renderedWidgets=computed(()=>{const available=new Set(availableWorkbenchWidgets.value.map(item=>item.id));return [...workbenchLayout.value.order,...defaultWidgets.filter(id=>!workbenchLayout.value.order.includes(id))].filter((id,index,all)=>all.indexOf(id)===index && available.has(id) && (!workbenchLayout.value.hidden.includes(id) || (id==='work-items' && showWorkFromMetrics.value)))})
 const moduleSet = computed(() => new Set(props.modules)); const capabilities = computed(() => new Set(props.capabilities ?? []))
 const hasProjectApi = computed(() => moduleSet.value.has('project') && capabilities.value.has('project-directory'))
 const hasWorkItemApi = computed(() => moduleSet.value.has('work-item') && capabilities.value.has('work-item-api'))
@@ -78,15 +79,16 @@ const routes: Route[] = ['my-work','my-time','my-metrics','projects','requiremen
 function routeFromHash(): Route { const value = window.location.hash.replace(/^#\//,'') as Route; return routes.includes(value) ? value : 'my-work' }
 const route = ref<Route>(routeFromHash())
 const isProjectRoute = computed(() => ['requirements', 'work-items', 'test-cases', 'versions', 'ai'].includes(route.value))
-watch(route,value=>{if(value!=='my-work')designPreview.value=null})
+watch(route,value=>{if(value!=='my-work'){designPreview.value=null;showWorkFromMetrics.value=false}})
 function onHashChange(): void { route.value = routeFromHash() }
 onMounted(() => window.addEventListener('hashchange', onHashChange))
 onBeforeUnmount(() => window.removeEventListener('hashchange', onHashChange))
 function navigate(next: Route): void { route.value = next; if (window.location.hash !== `#/${next}`) window.location.hash = `/${next}` }
+async function openWorkFromMetrics(status:'all'|'TODO'|'IN_PROGRESS'|'BLOCKED'|'READY_FOR_TEST'|'DONE'):Promise<void>{if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再切换。';return}const token=props.accessToken;scopeError.value='';showWorkFromMetrics.value=true;navigate('my-work');await nextTick();if(props.accessToken===token && route.value==='my-work')personalPortfolio.value?.showStatus(status)}
 function openTimeFromMetrics(range:{from:string;to:string}|null):void{if(range)personalTime.value?.setRange(range.from,range.to);navigate('my-time')}
 watch(() => props.accessToken, (token, previous) => {
   designPreview.value=null
-  if (token && token !== previous) { selectedProject.value = null; scopeEpoch.value++; scopeError.value = ''; scopeDraft.value=''; navigate('my-work') }
+  if (token && token !== previous) { showWorkFromMetrics.value=false; selectedProject.value = null; scopeEpoch.value++; scopeError.value = ''; scopeDraft.value=''; navigate('my-work') }
 })
 function follow(event: MouseEvent, next: Route): void { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(next) } }
 function selectProject(value: ProjectSelection): void { scopeError.value = ''; selectedProject.value = value; navigate('my-work') }
@@ -256,7 +258,7 @@ async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
           </template>
         </div>
         <PersonalTime v-if="hasPersonalTime" v-show="route === 'my-time'" ref="personalTime" :access-token="accessToken ?? ''" :active="route === 'my-time'" :opening="portfolioOpening" :can-open="hasWorkItemApi" :can-edit="capabilities.has('time-entry-api')" @open="openPortfolioItem" @session-expired="emit('session-expired')" />
-        <PersonalMetrics v-if="hasPersonalMetrics" v-show="route === 'my-metrics'" :access-token="accessToken ?? ''" :active="route === 'my-metrics'" :work-enabled="hasPortfolio" :time-enabled="hasPersonalTime" :server-aggregation="capabilities.has('personal-portfolio-server')" @navigate="navigate($event)" @open-time="openTimeFromMetrics" @session-expired="emit('session-expired')" />
+        <PersonalMetrics v-if="hasPersonalMetrics" v-show="route === 'my-metrics'" :access-token="accessToken ?? ''" :active="route === 'my-metrics'" :work-enabled="hasPortfolio" :time-enabled="hasPersonalTime" :server-aggregation="capabilities.has('personal-portfolio-server')" @navigate="navigate($event)" @open-work="openWorkFromMetrics" @open-time="openTimeFromMetrics" @session-expired="emit('session-expired')" />
         <ProjectWorkspace v-if="hasProjectApi" v-show="route === 'projects'" :key="scopeEpoch" :access-token="accessToken ?? ''" :allow-selection="canSwitchProject" :active="route === 'projects'" discover-tenants @select="selectProject" @session-expired="emit('session-expired')" />
         <RequirementWorkspace v-if="hasRequirementApi" v-show="route === 'requirements' && !!selectedProject" :key="scopeEpoch" ref="requirementWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :hierarchy-enabled="capabilities.has('requirement-hierarchy')" :excel-import-enabled="capabilities.has('requirement-excel-import')" :manual-decomposition-enabled="hasWorkItemApi && capabilities.has('requirement-work-item-link')" :design-enabled="capabilities.has('design-artifact-api')" :attachments-enabled="capabilities.has('requirement-attachments')" :target-version-enabled="capabilities.has('requirement-target-version')" :lifecycle-enabled="capabilities.has('requirement-lifecycle')" :criteria-enabled="capabilities.has('requirement-acceptance-criteria')" :acceptance-owner-enabled="capabilities.has('requirement-acceptance-owner')" :active="route === 'requirements' && !!selectedProject" compact @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @tasks-may-have-changed="workItemWorkspace?.notifyExternalTasks($event)" @open-work-item="openRequirementWorkItem" />
         <WorkItemWorkspace v-if="hasWorkItemApi" v-show="route === 'work-items' && !!selectedProject" :key="scopeEpoch" ref="workItemWorkspace" :access-token="accessToken ?? ''" :selection="selectedProject" :hierarchy-enabled="capabilities.has('work-item-hierarchy')" :code-reference-enabled="capabilities.has('code-reference-api')" :target-version-enabled="capabilities.has('work-item-target-version')" :requirement-links-enabled="capabilities.has('requirement-work-item-link')" :time-enabled="capabilities.has('time-entry-api')" :estimate-enabled="capabilities.has('work-item-estimate')" :defect-verification-enabled="capabilities.has('defect-verification')" :test-references-enabled="hasTests && capabilities.has('test-execution-defect-links')" :active="route === 'work-items' && !!selectedProject" compact @open-test-execution="openDefectTestExecution" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" />

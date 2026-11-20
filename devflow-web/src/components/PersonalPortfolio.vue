@@ -94,7 +94,8 @@ function invalidateProject(tenant: string, project: string): void {
   items.value = items.value?.filter(item => item.project.tenant !== tenant || item.project.project !== project) ?? null
   incomplete.value = true
 }
-defineExpose({ invalidateProject })
+async function showStatus(status: 'all' | PortfolioItem['status']): Promise<void> { clearFilters(); statusFilter.value = status; await nextTick(); if(props.active) portfolioRoot.value?.querySelector<HTMLButtonElement>('.portfolio-filters button[aria-pressed="true"]')?.focus() }
+defineExpose({ invalidateProject, showStatus })
 watch(() => [props.accessToken,props.deferEnabled,props.orderEnabled], () => {generation++;items.value=null;error.value='';loading.value=false;markBusy.value=false;markUncertain.value=false;markPending.value=null;markStorageWarning.value=false;deferredIncomplete.value=false;orderBusy.value=false;orderUncertain.value=false;orderPending.value=null;orderStorageWarning.value=false;orderIncomplete.value=false;orderRevision.value=null;orderConflict.value=false;if(props.deferEnabled)restoreMark();else if(statusFilter.value==='later')statusFilter.value='unfinished';if(props.orderEnabled)restoreOrderPending();else if(sortOrder.value==='manual')sortOrder.value='original';if(props.active && props.accessToken)void load()},{immediate:true})
 watch(()=>props.active,()=>{generation++;items.value=null;error.value='';loading.value=false;markBusy.value=false;orderBusy.value=false;if(markPending.value)markUncertain.value=true;if(orderPending.value)orderUncertain.value=true;if(props.active && props.accessToken)void load()})
 watch(() => props.accessToken, () => { clearFilters() })
