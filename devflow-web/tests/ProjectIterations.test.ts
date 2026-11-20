@@ -65,3 +65,30 @@ it('shows current work item counts by type and status',async()=>{
  render(ProjectIterations,{props:{accessToken:'token',selection,active:true,workItemReferencesEnabled:true}})
  await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联工作项'}));expect(await screen.findByText('任务 · 进行中')).toBeVisible();expect(screen.getByText('缺陷 · 已阻塞')).toBeVisible();expect(screen.getByText('3')).toBeVisible();expect(screen.getByText('2')).toBeVisible()
 })
+
+it('shows requirement counts for the whole iteration when supported',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({items:[{id:'r1',title:'客户登记',version:2}],nextCursor:'r1'})).mockResolvedValueOnce(ok({PLANNED:3,STALE:1})))
+ render(ProjectIterations,{props:{accessToken:'token',selection,active:true,requirementReferencesEnabled:true,requirementSummaryEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联需求'}));expect(await screen.findByText('规划中')).toBeVisible();expect(screen.getByText('需重新验收')).toBeVisible();expect(screen.getByText('3')).toBeVisible()
+})
+
+it('keeps the requirement list usable when the summary is unavailable',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({items:[{id:'r1',title:'客户登记',version:2}],nextCursor:null})).mockRejectedValueOnce(new Error('network')))
+ render(ProjectIterations,{props:{accessToken:'token',selection,active:true,requirementReferencesEnabled:true,requirementSummaryEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联需求'}));expect(await screen.findByText('需求状态统计暂不可用。')).toBeVisible();expect(screen.getByRole('button',{name:'客户登记'})).toBeVisible()
+})
+it('clears iteration details if summary access is denied',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({items:[{id:'r1',title:'客户登记',version:2}],nextCursor:null})).mockResolvedValueOnce({ok:false,status:403}))
+ const view=render(ProjectIterations,{props:{accessToken:'token',selection,active:true,requirementReferencesEnabled:true,requirementSummaryEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联需求'}));await waitFor(()=>expect(view.emitted('access-denied')).toHaveLength(1));expect(screen.queryByText('客户登记')).not.toBeInTheDocument()
+})
+
+it('does not display malformed summary counts as reliable data',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({items:[{id:'r1',title:'客户登记',version:2}],nextCursor:null})).mockResolvedValueOnce(ok({PLANNED:-1})))
+ render(ProjectIterations,{props:{accessToken:'token',selection,active:true,requirementReferencesEnabled:true,requirementSummaryEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联需求'}));expect(await screen.findByText('需求状态统计暂不可用。')).toBeVisible();expect(screen.queryByText('-1')).not.toBeInTheDocument()
+})

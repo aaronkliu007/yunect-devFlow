@@ -15,4 +15,5 @@ public final class RequirementIterationReferencesController {
  private final ProjectContextFactory contexts;private final RequirementIterationService targets;
  public RequirementIterationReferencesController(ProjectContextFactory contexts,RequirementIterationService targets){this.contexts=contexts;this.targets=targets;}
  @GetMapping public ApiResponse<RequirementTargetItemsPage> list(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID versionId,@RequestParam(required=false) UUID after,@RequestParam(defaultValue="50") int limit){var p=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(targets.references(contexts.forProject(auth,p),p,versionId,after,limit));}
+ @GetMapping("/summary") public ApiResponse<java.util.Map<String,Long>> summary(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID versionId){var p=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(targets.statusCounts(contexts.forProject(auth,p),p,versionId));}
 }
