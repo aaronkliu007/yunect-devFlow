@@ -2,6 +2,7 @@ package com.yunect.devflow.app;
 
 import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.personal.api.DeferredWorkPort;
+import com.yunect.devflow.personal.api.PersonalWorkOrderPort;
 import com.yunect.devflow.security.oidc.OidcContextFactory;
 import com.yunect.devflow.tenant.api.TenantMembershipDirectoryPort;
 import com.yunect.devflow.workitem.api.*;
@@ -27,13 +28,14 @@ public final class PersonalPortfolioController {
     private final ProjectInvitationPort invitations;
     private final WorkItemQueryService workItems;
     private final Optional<DeferredWorkPort> deferred;
+    private final Optional<PersonalWorkOrderPort> orders;
     public PersonalPortfolioController(OidcContextFactory identities, ProjectContextFactory contexts, TenantMembershipDirectoryPort memberships,
-            ProjectDirectoryPort projects, ProjectInvitationPort invitations, WorkItemQueryService workItems, Optional<DeferredWorkPort> deferred) {
+            ProjectDirectoryPort projects, ProjectInvitationPort invitations, WorkItemQueryService workItems, Optional<DeferredWorkPort> deferred, Optional<PersonalWorkOrderPort> orders) {
         this.identities = identities; this.contexts = contexts; this.memberships = memberships;
-        this.projects = projects; this.invitations = invitations; this.workItems = workItems; this.deferred=deferred;
+        this.projects = projects; this.invitations = invitations; this.workItems = workItems; this.deferred=deferred;this.orders=orders;
     }
-    public record Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred) {}
-    public record Result(List<Entry> items, boolean incomplete, boolean deferredIncomplete) { public Result { items = List.copyOf(items); } }
+    public record Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank) {}
+    public record Result(List<Entry> items, boolean incomplete, boolean deferredIncomplete, Long orderRevision, boolean orderIncomplete) { public Result { items = List.copyOf(items); } }
     @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth) { return ApiResponse.success(collect(auth)); }
     Result collect(JwtAuthenticationToken auth) {
         var actor = identities.authenticatedSubject(auth);
@@ -60,11 +62,13 @@ public final class PersonalPortfolioController {
                 if(marksAvailable){try{for(int start=0;start<projectRows.size();start+=100){var ids=projectRows.subList(start,Math.min(start+100,projectRows.size())).stream().map(item->item.item().id().value()).toList();marked.addAll(deferred.orElseThrow().find(actor,project.tenantId().value(),project.localId(),ids));}}catch(RuntimeException failure){marksAvailable=false;deferredIncomplete=true;LOG.warn("Personal work marks unavailable: {}",failure.getClass().getSimpleName());}}
                 for (var item : projectRows) {
                     if (result.size() >= MAX_ITEMS) { incomplete = true; break; }
-                    result.add(new Entry(summary, item.item(), item.priority(), item.dueDate(), marksAvailable?marked.contains(item.item().id().value()):null));
+                    result.add(new Entry(summary, item.item(), item.priority(), item.dueDate(), marksAvailable?marked.contains(item.item().id().value()):null,null));
                 }
                 if (result.size() >= MAX_ITEMS) { incomplete = true; break; }
             } catch (RuntimeException failure) { LOG.warn("Personal portfolio project read failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
         }
-        return new Result(result, incomplete, deferredIncomplete);
+        Long orderRevision=null;boolean orderIncomplete=false;
+        if(orders.isPresent()){try{var order=orders.orElseThrow().get(actor);orderRevision=order.revision();var visible=new HashSet<PersonalWorkOrderPort.WorkKey>();for(var row:result)visible.add(new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value()));var ranks=new HashMap<PersonalWorkOrderPort.WorkKey,Integer>();for(var key:order.items())if(visible.contains(key))ranks.put(key,ranks.size());for(int i=0;i<result.size();i++){var row=result.get(i);var key=new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value());result.set(i,new Entry(row.project(),row.item(),row.priority(),row.dueDate(),row.deferred(),ranks.get(key)));}}catch(RuntimeException failure){orderIncomplete=true;LOG.warn("Personal work order unavailable: {}",failure.getClass().getSimpleName());}}
+        return new Result(result, incomplete, deferredIncomplete,orderRevision,orderIncomplete);
     }
 }

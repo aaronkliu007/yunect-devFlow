@@ -492,6 +492,13 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .portfolio-table.has-deferred th:nth-child(3), .portfolio-table.has-deferred th:nth-child(4) { width: 9%; }
 .portfolio-table.has-deferred th:nth-child(5) { width: 13%; }
 .portfolio-table.has-deferred th:last-child { width: 19%; }
+.portfolio-table.has-manual { min-width: 980px; }
+.portfolio-table.has-manual th:first-child { width: 27%; }
+.portfolio-table.has-manual th:nth-child(2) { width: 18%; }
+.portfolio-table.has-manual th:nth-child(3), .portfolio-table.has-manual th:nth-child(4) { width: 8%; }
+.portfolio-table.has-manual th:nth-child(5) { width: 13%; }
+.portfolio-table.has-manual th:last-child { width: 26%; }
+.personal-time-actions .personal-order-move { min-width: 34px; padding-inline: 7px; }
 .personal-time-table { min-width: 1080px; }
 .personal-time-table th:nth-child(1) { width: 12%; }
 .personal-time-table th:nth-child(2) { width: 18%; }
