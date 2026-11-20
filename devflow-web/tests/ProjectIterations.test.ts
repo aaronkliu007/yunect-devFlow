@@ -47,3 +47,9 @@ it('shows the operation and dates in the iteration history',async()=>{
  await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一历史'}))
  expect(await screen.findByText(/创建 · 迭代一 · 计划中 · 2026-12-01 至 2026-12-14 · 张三/)).toBeVisible()
 })
+it('opens a requirement linked to the iteration',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({items:[{id:'r1',title:'客户登记',version:2}],nextCursor:null})))
+ const view=render(ProjectIterations,{props:{accessToken:'token',selection,active:true,requirementReferencesEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联需求'}));await fireEvent.click(await screen.findByRole('button',{name:'客户登记'}));expect((view.emitted('open-requirement')?.[0] as unknown[])?.[0]).toMatchObject({id:'r1',version:2})
+})

@@ -91,7 +91,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) capabilities.add("personal-time-portfolio");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) capabilities.add("requirement-work-item-link");
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && "database".equals(environment.getProperty("devflow.authorization.mode"))) capabilities.add("manual-task-initial-planning");
-        if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("requirement-target-version");capabilities.add("requirement-version-references");}
+        if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("requirement-target-version");capabilities.add("requirement-version-references");capabilities.add("requirement-iteration");}
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-requirement-acceptance");
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("work-item-target-version");capabilities.add("work-item-version-references");}
         return new AssemblyStatus("1.0.0-SNAPSHOT", plan.startupOrder(), capabilities);
@@ -236,6 +236,9 @@ public class DevFlowCoreConfiguration {
     @Bean
     @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
     com.yunect.devflow.requirement.internal.RequirementTargetVersionService requirementTargetVersions(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements,com.yunect.devflow.project.api.ProjectReleaseVersionReadPort versions){return new com.yunect.devflow.requirement.internal.RequirementTargetVersionService(dataSource,access,requirements,versions);}
+    @Bean
+    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    com.yunect.devflow.requirement.internal.RequirementIterationService requirementIterations(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements,com.yunect.devflow.project.api.ProjectIterationService iterations){return new com.yunect.devflow.requirement.internal.RequirementIterationService(dataSource,access,requirements,iterations);}
     @Bean
     @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
     com.yunect.devflow.requirement.internal.RequirementHierarchyService requirementHierarchy(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements){return new com.yunect.devflow.requirement.internal.RequirementHierarchyService(dataSource,access,requirements);}

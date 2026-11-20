@@ -6,6 +6,7 @@ import ManualDecomposition from './ManualDecomposition.vue'
 import DesignArtifacts from './DesignArtifacts.vue'
 import RequirementAttachments from './RequirementAttachments.vue'
 import RequirementTargetVersion from './RequirementTargetVersion.vue'
+import RequirementIteration from './RequirementIteration.vue'
 import RequirementLifecycle from './RequirementLifecycle.vue'
 import RequirementCriteria from './RequirementCriteria.vue'
 import RequirementAcceptanceOwner from './RequirementAcceptanceOwner.vue'
@@ -13,13 +14,14 @@ import RequirementHierarchy from './RequirementHierarchy.vue'
 import RequirementTree from './RequirementTree.vue'
 import RequirementExcelImport from './RequirementExcelImport.vue'
 
-const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean; manualPlanningEnabled?: boolean; designEnabled?: boolean; attachmentsEnabled?: boolean; targetVersionEnabled?: boolean; lifecycleEnabled?: boolean; unknownFilterEnabled?: boolean; criteriaEnabled?: boolean; acceptanceOwnerEnabled?: boolean; hierarchyEnabled?: boolean; excelImportEnabled?: boolean; compact?: boolean; active?: boolean }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; manualDecompositionEnabled?: boolean; manualPlanningEnabled?: boolean; designEnabled?: boolean; attachmentsEnabled?: boolean; targetVersionEnabled?: boolean; iterationEnabled?: boolean; lifecycleEnabled?: boolean; unknownFilterEnabled?: boolean; criteriaEnabled?: boolean; acceptanceOwnerEnabled?: boolean; hierarchyEnabled?: boolean; excelImportEnabled?: boolean; compact?: boolean; active?: boolean }>()
 const createOpen = ref(false)
 const importOpen=ref(false);const importView=ref<InstanceType<typeof RequirementExcelImport>|null>(null)
 const detail = ref<Requirement | null>(null)
 const designView=ref<InstanceType<typeof DesignArtifacts>|null>(null); const detailNotice=ref(''); const designRecovery=ref(false)
 const attachmentView=ref<InstanceType<typeof RequirementAttachments>|null>(null)
 const targetVersionView=ref<InstanceType<typeof RequirementTargetVersion>|null>(null)
+const iterationView=ref<InstanceType<typeof RequirementIteration>|null>(null)
 const lifecycleView=ref<InstanceType<typeof RequirementLifecycle>|null>(null)
 const criteriaView=ref<InstanceType<typeof RequirementCriteria>|null>(null);const criteriaDirty=ref(false);const criteriaRefreshPending=ref<number|null>(null);const criteriaRefreshError=ref('')
 const acceptanceOwnerView=ref<InstanceType<typeof RequirementAcceptanceOwner>|null>(null)
@@ -93,7 +95,7 @@ const canEdit = computed(() => !props.selection?.permissions || props.selection.
 const canDecompose = computed(() => !!props.manualDecompositionEnabled && (!props.selection?.permissions || (props.selection.permissions.includes('CREATE_WORK_ITEM') && props.selection.permissions.includes('UPDATE_WORK_ITEM'))))
 const dirty = computed(() => !!requestId.value || !!editing.value || !!decomposing.value || !!title.value.trim() || !!description.value.trim())
 const changed = computed(() => !!editing.value && (conclusionMode.value ? !!conclusion.value.trim() : (title.value !== editing.value.title || description.value !== editing.value.description)))
-function canSwitchProject():boolean { return !busy.value && !dirty.value && !recoveredDraft.value && (importView.value?.canClose() ?? true) && (designView.value?.canClose() ?? true) && (attachmentView.value?.canClose() ?? true) && (targetVersionView.value?.canClose() ?? true) && (lifecycleView.value?.canClose() ?? true) && (criteriaView.value?.canClose() ?? true) && (acceptanceOwnerView.value?.canClose() ?? true) && (hierarchyView.value?.canClose() ?? true) }
+function canSwitchProject():boolean { return !busy.value && !dirty.value && !recoveredDraft.value && (importView.value?.canClose() ?? true) && (designView.value?.canClose() ?? true) && (attachmentView.value?.canClose() ?? true) && (targetVersionView.value?.canClose() ?? true) && (iterationView.value?.canClose() ?? true) && (lifecycleView.value?.canClose() ?? true) && (criteriaView.value?.canClose() ?? true) && (acceptanceOwnerView.value?.canClose() ?? true) && (hierarchyView.value?.canClose() ?? true) }
 function showSummary(status:string):boolean {
  if(!props.lifecycleEnabled || !canQuery.value || !canSwitchProject() || !['ALL','PLANNED','IN_PROGRESS','READY_FOR_ACCEPTANCE','ACCEPTED','REJECTED','STALE','UNKNOWN'].includes(status) || (status==='UNKNOWN' && !props.unknownFilterEnabled))return false
  closeDetail(); viewMode.value='list'; keyword.value=''; statusFilter.value=status; items.value=null; nextCursor.value=null; void load(); return true
@@ -279,7 +281,7 @@ async function showConclusions(item: Requirement, more = false): Promise<void> {
 }
 async function showDetail(item: Requirement, opener: HTMLElement): Promise<boolean> {
   referenceOpenDenied = false
-  if (!canQuery.value || dirty.value || !(hierarchyView.value?.canClose() ?? true) || !(designView.value?.canClose() ?? true) || !(attachmentView.value?.canClose() ?? true) || !(targetVersionView.value?.canClose() ?? true) || !(lifecycleView.value?.canClose() ?? true) || !(criteriaView.value?.canClose() ?? true) || !(acceptanceOwnerView.value?.canClose() ?? true)) return false
+  if (!canQuery.value || dirty.value || !(hierarchyView.value?.canClose() ?? true) || !(designView.value?.canClose() ?? true) || !(attachmentView.value?.canClose() ?? true) || !(targetVersionView.value?.canClose() ?? true) || !(iterationView.value?.canClose() ?? true) || !(lifecycleView.value?.canClose() ?? true) || !(criteriaView.value?.canClose() ?? true) || !(acceptanceOwnerView.value?.canClose() ?? true)) return false
   const token = props.accessToken; const requestPath = path.value
   busy.value = true; error.value = ''
   try {
@@ -315,7 +317,7 @@ function closeDetail(): void {
   if (!(hierarchyView.value?.canClose() ?? true)) { detailNotice.value='请先处理尚未完成的需求关系操作。'; return }
   if (!(designView.value?.canClose() ?? true)) { detailNotice.value='请先保存或取消设计成果的修改。'; return }
   if (!(attachmentView.value?.canClose() ?? true)) { detailNotice.value='请先处理尚未完成的附件操作。'; return }
-  if (!(targetVersionView.value?.canClose() ?? true)) { detailNotice.value='请先处理尚未完成的目标版本操作。'; return }
+  if (!(targetVersionView.value?.canClose() ?? true) || !(iterationView.value?.canClose() ?? true)) { detailNotice.value='请先处理尚未完成的版本或迭代操作。'; return }
   if (!(lifecycleView.value?.canClose() ?? true)) { detailNotice.value='请先处理尚未完成的需求验收操作。'; return }
   if (!(criteriaView.value?.canClose() ?? true)) { detailNotice.value='请先保存或取消验收条件。'; return }
   if (!(acceptanceOwnerView.value?.canClose() ?? true)) { detailNotice.value='请先处理验收负责人设置。'; return }
@@ -373,14 +375,15 @@ function trapDetailFocus(event: KeyboardEvent): void {
         <section class="workspace-form detail-panel requirement-detail" role="dialog" aria-modal="true" :aria-label="detail.title">
           <div class="detail-panel-header"><div><span class="workspace-meta">需求 · 第 {{ detail.version }} 版</span><h2>{{ detail.title }}</h2></div><button class="detail-close" type="button" aria-label="关闭需求详情" @click="closeDetail">×</button></div>
           <div><strong>需求描述</strong><p class="requirement-detail-description">{{ detail.description || '暂无描述' }}</p></div>
-          <p v-if="detailNotice && (!(designView?.canClose() ?? true) || !(attachmentView?.canClose() ?? true) || !(targetVersionView?.canClose() ?? true) || !(lifecycleView?.canClose() ?? true) || !(criteriaView?.canClose() ?? true) || !(acceptanceOwnerView?.canClose() ?? true) || !(hierarchyView?.canClose() ?? true))" class="workspace-alert" role="alert">{{ detailNotice }}</p>
+          <p v-if="detailNotice && (!(designView?.canClose() ?? true) || !(attachmentView?.canClose() ?? true) || (!(targetVersionView?.canClose() ?? true) || !(iterationView?.canClose() ?? true)) || !(lifecycleView?.canClose() ?? true) || !(criteriaView?.canClose() ?? true) || !(acceptanceOwnerView?.canClose() ?? true) || !(hierarchyView?.canClose() ?? true))" class="workspace-alert" role="alert">{{ detailNotice }}</p>
           <p v-if="criteriaRefreshError" class="workspace-alert" role="alert">{{ criteriaRefreshError }} <button class="button button-secondary" :disabled="busy" @click="refreshCriteriaResult">重试加载</button></p>
-          <RequirementCriteria v-if="criteriaEnabled && selection" ref="criteriaView" :access-token="accessToken" :selection="selection" :requirement="detail" :blocked="criteriaRefreshPending!==null || !(acceptanceOwnerView?.canClose() ?? true) || !(hierarchyView?.canClose() ?? true) || !(lifecycleView?.canClose() ?? true) || !(targetVersionView?.canClose() ?? true) || !(designView?.canClose() ?? true) || !(attachmentView?.canClose() ?? true)" @dirty-change="criteriaDirty=$event" @changed="criteriaChanged" @access-denied="designDenied" />
+          <RequirementCriteria v-if="criteriaEnabled && selection" ref="criteriaView" :access-token="accessToken" :selection="selection" :requirement="detail" :blocked="criteriaRefreshPending!==null || !(acceptanceOwnerView?.canClose() ?? true) || !(hierarchyView?.canClose() ?? true) || !(lifecycleView?.canClose() ?? true) || (!(targetVersionView?.canClose() ?? true) || !(iterationView?.canClose() ?? true)) || !(designView?.canClose() ?? true) || !(attachmentView?.canClose() ?? true)" @dirty-change="criteriaDirty=$event" @changed="criteriaChanged" @access-denied="designDenied" />
           <div :inert="(criteriaDirty || criteriaRefreshPending!==null) || undefined">
           <RequirementHierarchy v-if="hierarchyEnabled && selection" ref="hierarchyView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" @open="openRelated" @changed="treeNeedsRefresh=true" />
           <RequirementAcceptanceOwner v-if="acceptanceOwnerEnabled && selection" ref="acceptanceOwnerView" :access-token="accessToken" :selection="selection" :requirement="detail" @changed="lifecycleChanged" @access-denied="designDenied" />
           <RequirementLifecycle v-if="lifecycleEnabled && selection" ref="lifecycleView" :access-token="accessToken" :selection="selection" :requirement="detail" @changed="lifecycleChanged" @access-denied="designDenied" />
-          <RequirementTargetVersion v-if="targetVersionEnabled && selection" ref="targetVersionView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" />
+          <RequirementTargetVersion v-if="targetVersionEnabled && selection" ref="targetVersionView" :access-token="accessToken" :selection="selection" :requirement="detail" :blocked="!(iterationView?.canClose() ?? true)" @access-denied="designDenied" />
+          <RequirementIteration v-if="iterationEnabled && selection" ref="iterationView" :access-token="accessToken" :selection="selection" :requirement="detail" :blocked="!(targetVersionView?.canClose() ?? true)" @access-denied="designDenied" />
           <DesignArtifacts v-if="designEnabled && selection" ref="designView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" />
           <RequirementAttachments v-if="attachmentsEnabled && selection" ref="attachmentView" :access-token="accessToken" :selection="selection" :requirement="detail" @access-denied="designDenied" />
           <section v-if="manualDecompositionEnabled" class="requirement-linked" aria-label="关联工作项"><div class="section-heading"><strong>关联工作项</strong><button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLinkedItems()">{{ linkedItems ? '刷新关联工作项' : '查看关联工作项' }}</button></div><p v-if="linkedItems && !linkedItems.length">暂无关联工作项。</p><ul v-if="linkedItems?.length" class="requirement-linked-list"><li v-for="entry in linkedItems" :key="entry.item.id.value"><button class="record-title-button" type="button" :aria-label="`打开工作项 ${entry.item.title}`" :title="entry.item.title" :disabled="busy" @click="emit('open-work-item', entry.item.id.value)">{{ entry.item.title }}</button><span>{{ linkedStatus[entry.item.status] }} · 关联需求第 {{ entry.requirementVersion }} 版</span></li></ul><button v-if="linkedCursor" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadLinkedItems(true)">加载更多关联工作项</button></section>
