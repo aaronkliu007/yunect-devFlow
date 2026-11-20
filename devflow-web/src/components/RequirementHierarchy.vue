@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
+import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import type {ProjectSelection} from '../types'
 type Parent={revision:number;parentId:string|null}
@@ -19,6 +19,7 @@ function persistChild():void{try{const key=childStorageKey();if(!key||!childRequ
 function clearStoredChild():void{try{const key=childStorageKey();if(key)sessionStorage.removeItem(key)}catch{/* storage unavailable */}}
 function restoreChild():void{if(!canEdit.value)return;try{const key=childStorageKey(),raw=key?sessionStorage.getItem(key):null;if(!raw)return;const v=JSON.parse(raw),uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;if(typeof v.requestId!=='string'||!uuid.test(v.requestId)||typeof v.childId!=='string'||!uuid.test(v.childId)||!Number.isSafeInteger(v.expectedParentRevision)||v.expectedParentRevision<1||typeof v.title!=='string'||!v.title.trim()||v.title.length>255||typeof v.description!=='string'||new TextEncoder().encode(v.description).length>262144)return;childRequest.value=v;childTitle.value=v.title;childDescription.value=v.description;creating.value=true;restoredChild.value=true}catch{storageWarning.value=true}}
 const dirty=computed(()=>editing.value || !!request.value || creating.value || !!childRequest.value);let generation=0
+onBeforeUnmount(()=>{generation++})
 function draft():string{return dirty.value?JSON.stringify({parentId:selected.value?.id ?? null,requestId:request.value,child:childRequest.value ?? (creating.value?{title:childTitle.value,description:childDescription.value}:null)},null,2):''}
 defineExpose({canClose:()=>!busy.value && !dirty.value,draftSnapshot:draft})
 function fail(e:unknown){if(e instanceof WorkflowError && [401,403].includes(e.status)){const copy=draft();parent.value=null;parentItem.value=null;children.value=null;choices.value=null;history.value=null;editing.value=false;request.value=null;creating.value=false;childTitle.value='';childDescription.value='';childRequest.value=null;emit('access-denied',e.status,copy)}error.value=e instanceof Error?e.message:'需求关系暂不可用。'}

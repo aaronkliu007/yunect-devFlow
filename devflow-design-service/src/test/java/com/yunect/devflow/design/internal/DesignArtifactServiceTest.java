@@ -46,7 +46,7 @@ import static org.junit.jupiter.api.Assertions.*;
   assertThrows(IllegalArgumentException.class,()->service.submitReview(reviewerContext,project,reviewId,UUID.randomUUID(),"CHANGES_REQUESTED",""));
   var request=UUID.randomUUID();var completed=service.submitReview(reviewerContext,project,reviewId,request,"CHANGES_REQUESTED","请调整流程");assertEquals("COMPLETED",completed.status());assertEquals(completed,service.submitReview(reviewerContext,project,reviewId,request,"CHANGES_REQUESTED","请调整流程"));
   assertThrows(DesignArtifactConflictException.class,()->service.submitReview(reviewerContext,project,reviewId,request,"APPROVED",""));assertTrue(service.myReviews(reviewerContext,project,null,10).items().isEmpty());assertEquals("请调整流程",service.reviewHistory(actor,project,artifact,null,10).items().getFirst().notes());
-  access.revoke(reviewer,project);assertThrows(ProjectAccessDeniedException.class,()->service.myReviews(reviewerContext,project,null,10));
+  access.revoke(reviewer,project);assertThrows(ProjectAccessDeniedException.class,()->service.myReviews(reviewerContext,project,null,10));assertThrows(ProjectAccessDeniedException.class,()->service.submitReview(reviewerContext,project,reviewId,request,"CHANGES_REQUESTED","请调整流程"));
  }
  @Test void managersCanCancelOrTransferPendingReviewsWithAuditAndIdempotency() {
   var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());DesignArtifactSchemaMigrator.migrate(ds);

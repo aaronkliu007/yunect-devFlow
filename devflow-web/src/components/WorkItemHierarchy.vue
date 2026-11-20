@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
+import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import type {ProjectSelection} from '../types'
 type Item={id:{value:string};title:string;version:number;status:string;type:string}
@@ -18,6 +18,7 @@ function clearStoredChild():void{try{const key=childStorageKey();if(key)sessionS
 function restoreChild():void{if(!canCreate.value)return;try{const key=childStorageKey(),raw=key?sessionStorage.getItem(key):null;if(!raw)return;const v=JSON.parse(raw),uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;if(typeof v.requestId!=='string'||!uuid.test(v.requestId)||typeof v.childId!=='string'||!uuid.test(v.childId)||!Number.isSafeInteger(v.expectedParentRevision)||v.expectedParentRevision<1||typeof v.title!=='string'||!v.title.trim()||v.title.length>255||!['TASK','DEFECT'].includes(v.type))return;childRequest.value=v;childTitle.value=v.title;childType.value=v.type;creating.value=true;restoredChild.value=true}catch{storageWarning.value=true}}
 const canCreate=computed(()=>canEdit.value && !!props.selection.permissions?.includes('CREATE_WORK_ITEM'))
 const dirty=computed(()=>editing.value || !!request.value || creating.value || !!childRequest.value);let generation=0
+onBeforeUnmount(()=>{generation++})
 function draft(){return dirty.value?JSON.stringify({parentId:selected.value?.id.value ?? null,requestId:request.value,child:childRequest.value ?? (creating.value?{title:childTitle.value,type:childType.value}:null)},null,2):''}
 watch(dirty,value=>emit('dirty-change',value),{flush:'sync'});watch([dirty,selected,request,childTitle,childType,childRequest],()=>emit('draft-change',draft() || null),{flush:'sync'})
 defineExpose({canClose:()=>!busy.value && !dirty.value})
