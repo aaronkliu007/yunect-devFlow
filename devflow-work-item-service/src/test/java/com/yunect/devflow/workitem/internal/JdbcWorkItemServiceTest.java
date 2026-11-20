@@ -23,9 +23,10 @@ class JdbcWorkItemServiceTest {
         var project = new ProjectRef(tenant, "p"); var context = new TrustedRequestContext(user, tenant, "r");
         access.grant(user, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
         var service = new JdbcWorkItemService(ds, access, (subject, scope) -> true);
-        var pending=service.create(context,new CreateWorkItemCommand(project,"待办"));service.assign(context,project,pending.id(),1,user);
+        var pending=service.create(context,new CreateWorkItemCommand(project,"待办"));service.assign(context,project,pending.id(),1,user);service.updatePlan(context,project,pending.id(),2,new WorkItemPlan("待办",WorkItemPriority.HIGH,null,java.time.LocalDate.of(2026,12,4)));
         var completed=service.create(context,new CreateWorkItemCommand(project,"已完成"));service.assign(context,project,completed.id(),1,user);service.transition(context,project,completed.id(),2,WorkItemStatus.IN_PROGRESS);service.transition(context,project,completed.id(),3,WorkItemStatus.DONE);
         var page=service.unfinishedPersonalWork(context,project,null,1);assertEquals(1,page.items().size());assertEquals(pending.id(),page.items().getFirst().id());assertNull(page.nextCursor());
+        var planned=service.unfinishedPersonalWorkWithPlans(context,project,null,1);assertEquals(pending.id(),planned.items().getFirst().item().id());assertEquals(WorkItemPriority.HIGH,planned.items().getFirst().priority());assertEquals(java.time.LocalDate.of(2026,12,4),planned.items().getFirst().dueDate());
         var otherIdentity=new SubjectRef("other-issuer","todo-reader",true);access.grant(otherIdentity,project,Set.of(ProjectAction.VIEW));
         assertTrue(service.unfinishedPersonalWork(new TrustedRequestContext(otherIdentity,tenant,"other"),project,null,10).items().isEmpty());
         var otherProject=new ProjectRef(tenant,"other");access.grant(user,otherProject,Set.of(ProjectAction.VIEW));assertTrue(service.unfinishedPersonalWork(context,otherProject,null,10).items().isEmpty());

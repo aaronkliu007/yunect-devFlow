@@ -2,15 +2,17 @@
 import { computed, ref, watch } from 'vue'
 import { workflowRequest, WorkflowError } from '../api/workflow'
 import type { ProjectSelection } from '../types'
-const props = withDefaults(defineProps<{ accessToken: string; selection?: ProjectSelection | null; enabled: boolean; canChooseProject?: boolean; hideHeading?: boolean; overview?: boolean; active?: boolean; serverUnfinishedEnabled?:boolean }>(), { active: true })
+const props = withDefaults(defineProps<{ accessToken: string; selection?: ProjectSelection | null; enabled: boolean; canChooseProject?: boolean; hideHeading?: boolean; overview?: boolean; active?: boolean; serverUnfinishedEnabled?:boolean; serverUnfinishedPlansEnabled?:boolean }>(), { active: true })
 const emit = defineEmits<{ 'session-expired': []; 'scope-denied': []; 'choose-project': []; open: [id: string] }>()
-type Item = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'; type?: 'TASK' | 'DEFECT' }
+type Item = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'; type?: 'TASK' | 'DEFECT'; priority?:string; dueDate?:string|null; blockReason?:string|null }
 type Page = { items: Item[]; nextCursor: string | null }
+type PlanPage = {items:{item:Item;priority:string;dueDate:string|null;blockReason:string|null}[];nextCursor:string|null}
 const items = ref<Item[] | null>(null); const cursor = ref<string | null>(null); const loading = ref(false); const error = ref('')
 const overviewFilter=ref<'unfinished'|'all'>('unfinished')
 const visibleItems=computed(()=>props.overview && overviewFilter.value==='unfinished' ? (items.value??[]).filter(item=>item.status!=='DONE') : items.value??[])
 let generation = 0
 const labels: Record<Item['status'], string> = { TODO:'待处理', IN_PROGRESS:'进行中', BLOCKED:'已阻塞', READY_FOR_TEST:'待复测', DONE:'已完成' }
+const priorities:Record<string,string>={LOW:'低',NORMAL:'普通',HIGH:'高',URGENT:'紧急'}
 async function load(more = false): Promise<void> {
   const s = props.selection; const token = props.accessToken; const current = generation
   if (!s || !token || !props.enabled || props.active === false || loading.value || (more && !cursor.value)) return
@@ -18,8 +20,10 @@ async function load(more = false): Promise<void> {
   try {
     const suffix = more && cursor.value ? `?before=${encodeURIComponent(cursor.value)}` : ''
     const unfinished=props.overview && props.serverUnfinishedEnabled && overviewFilter.value==='unfinished'
-    const page = await workflowRequest<Page>(token, `/api/v1/tenants/${encodeURIComponent(s.tenant)}/projects/${encodeURIComponent(s.project)}/work-items/mine${unfinished?'/unfinished':''}${suffix}`)
+    const planned=props.overview && props.serverUnfinishedEnabled && props.serverUnfinishedPlansEnabled
+    const response = await workflowRequest<Page|PlanPage>(token, `/api/v1/tenants/${encodeURIComponent(s.tenant)}/projects/${encodeURIComponent(s.project)}/work-items/mine${unfinished?'/unfinished':''}${planned?'/planned':''}${suffix}`)
     if (current !== generation) return
+    const page:Page=planned ? {items:(response as PlanPage).items.map(row=>({...row.item,priority:row.priority,dueDate:row.dueDate,blockReason:row.blockReason})),nextCursor:response.nextCursor} : response as Page
     const seen = new Set(more ? (items.value ?? []).map(item => item.id.value) : [])
     items.value = [...(more ? items.value ?? [] : []), ...page.items.filter(item => !seen.has(item.id.value))]; cursor.value = page.nextCursor
   } catch (cause) {
@@ -28,7 +32,7 @@ async function load(more = false): Promise<void> {
     error.value = cause instanceof Error ? cause.message : '加载失败，请重试。'
   } finally { if (current === generation) loading.value = false }
 }
-watch(() => [props.selection?.tenant, props.selection?.project, props.accessToken, props.enabled, props.active, props.serverUnfinishedEnabled, props.overview && props.serverUnfinishedEnabled ? overviewFilter.value : null], () => { generation++; items.value = null; cursor.value = null; loading.value = false; error.value = ''; void load() }, { immediate: true })
+watch(() => [props.selection?.tenant, props.selection?.project, props.accessToken, props.enabled, props.active, props.serverUnfinishedEnabled,props.serverUnfinishedPlansEnabled, props.overview && props.serverUnfinishedEnabled ? overviewFilter.value : null], () => { generation++; items.value = null; cursor.value = null; loading.value = false; error.value = ''; void load() }, { immediate: true })
 watch(() => [props.selection?.tenant,props.selection?.project,props.accessToken],()=>{overviewFilter.value='unfinished'})
 </script>
 <template>
@@ -41,7 +45,7 @@ watch(() => [props.selection?.tenant,props.selection?.project,props.accessToken]
       <p v-if="loading && !items" role="status">正在加载工作项…</p><p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
       <div v-if="overview" class="overview-work-filter" role="group" aria-label="工作项范围"><button class="button button-secondary" type="button" :aria-pressed="overviewFilter==='unfinished'" aria-label="未完成工作项" @click="overviewFilter='unfinished'">未完成</button><button class="button button-secondary" type="button" :aria-pressed="overviewFilter==='all'" aria-label="全部工作项" @click="overviewFilter='all'">全部</button></div>
       <p v-if="items && !visibleItems.length && !loading">{{overview && overviewFilter==='unfinished' && (items.length || cursor || serverUnfinishedEnabled) ? (cursor && !serverUnfinishedEnabled ? '已加载的记录中没有未完成工作项。' : '当前项目没有未完成工作项。') : '当前项目没有分配给你的工作项。'}}</p>
-      <div v-if="visibleItems.length" class="personal-table-wrap"><table class="personal-table" aria-label="分配给我的工作项"><thead><tr><th scope="col">工作项</th><th scope="col">状态</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="item in visibleItems" :key="item.id.value"><td><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : item.type === 'TASK' ? '任务' : '类型未知' }}</span> <strong :title="item.title">{{ item.title }}</strong></td><td><span class="personal-status">{{ labels[item.status] }}</span></td><td><button class="button button-secondary" type="button" :aria-label="`处理 ${item.title}`" @click="emit('open', item.id.value)">处理</button></td></tr></tbody></table></div>
+      <div v-if="visibleItems.length" class="personal-table-wrap"><table class="personal-table" :class="{'overview-work-table':overview}" aria-label="分配给我的工作项"><thead><tr><th scope="col">工作项</th><th scope="col">状态</th><th v-if="overview" scope="col">优先级</th><th v-if="overview" scope="col">计划完成</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="item in visibleItems" :key="item.id.value"><td><span class="personal-type">{{ item.type === 'DEFECT' ? '缺陷' : item.type === 'TASK' ? '任务' : '类型未知' }}</span> <strong :title="item.title">{{ item.title }}</strong><span v-if="item.blockReason" class="personal-block-reason" :title="item.blockReason">{{item.blockReason}}</span></td><td><span class="personal-status">{{ labels[item.status] }}</span></td><td v-if="overview">{{item.priority ? priorities[item.priority] ?? '未知' : '未知'}}</td><td v-if="overview">{{item.dueDate === undefined ? '未知' : item.dueDate || '—'}}</td><td><button class="button button-secondary" type="button" :aria-label="`处理 ${item.title}`" @click="emit('open', item.id.value)">处理</button></td></tr></tbody></table></div>
       <button v-if="cursor" class="button button-secondary" type="button" :disabled="loading" @click="load(true)">{{ loading ? '加载中…' : '加载更多' }}</button>
       <p v-if="!overview" class="personal-scope">目前显示所选项目中分配给你的工作；跨项目待办正在完善。</p>
     </section>

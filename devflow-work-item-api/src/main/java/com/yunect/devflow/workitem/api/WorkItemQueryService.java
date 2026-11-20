@@ -13,4 +13,5 @@ public interface WorkItemQueryService {
     WorkItemPage searchWorkItems(TrustedRequestContext context, ProjectRef project, WorkItemFilter filter, UUID before, int limit);
     PersonalWorkPage personalWorkPage(TrustedRequestContext context, ProjectRef project, UUID before, int limit);
     WorkItemPage unfinishedPersonalWork(TrustedRequestContext context, ProjectRef project, UUID before, int limit);
+    PersonalWorkPage unfinishedPersonalWorkWithPlans(TrustedRequestContext context, ProjectRef project, UUID before, int limit);
 }

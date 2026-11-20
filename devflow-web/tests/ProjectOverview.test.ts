@@ -66,3 +66,11 @@ it('ignores a late unfinished response after switching to all work',async()=>{
  await waitFor(()=>expect(screen.queryByText('过期请求')).not.toBeInTheDocument())
  expect(screen.getByText('全部记录')).toBeVisible()
 })
+it('shows actual priority and planned completion for unfinished work',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({items:[{item:{id:{value:'a'},title:'接口任务',status:'TODO',type:'TASK'},priority:'HIGH',dueDate:'2026-12-04',blockReason:null}],nextCursor:null})))
+ render(PersonalWork,{props:{accessToken:'token',selection,enabled:true,hideHeading:true,overview:true,active:true,serverUnfinishedEnabled:true,serverUnfinishedPlansEnabled:true}})
+ expect(await screen.findByText('接口任务')).toBeVisible();expect(screen.getByText('高')).toBeVisible();expect(screen.getByText('2026-12-04')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'全部工作项'}))
+ expect(await screen.findByText('接口任务')).toBeVisible()
+ expect(String(vi.mocked(fetch).mock.calls[1]![0])).toMatch(/\/work-items\/mine\/planned$/)
+})

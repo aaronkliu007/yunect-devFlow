@@ -100,6 +100,16 @@ public final class WorkItemController {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(queries.unfinishedPersonalWork(contexts.forProject(auth, project), project, before, limit));
     }
+    @GetMapping("/mine/unfinished/planned") public ApiResponse<PersonalWorkPage> unfinishedMineWithPlans(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
+            @RequestParam(required = false) UUID before, @RequestParam(defaultValue = "50") int limit) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(queries.unfinishedPersonalWorkWithPlans(contexts.forProject(auth, project), project, before, limit));
+    }
+    @GetMapping("/mine/planned") public ApiResponse<PersonalWorkPage> mineWithPlans(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
+            @RequestParam(required = false) UUID before, @RequestParam(defaultValue = "50") int limit) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(queries.personalWorkPage(contexts.forProject(auth, project), project, before, limit));
+    }
     @GetMapping("/page") public ApiResponse<WorkItemPage> page(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
             @RequestParam(required = false) WorkItemType type, @RequestParam(required = false) WorkItemStatus status,
             @RequestParam(required = false) String assigneeIssuer, @RequestParam(required = false) String assigneeSubject, @RequestParam(required = false) String keyword,

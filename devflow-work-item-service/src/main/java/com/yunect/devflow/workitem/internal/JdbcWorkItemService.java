@@ -125,6 +125,10 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         return new WorkItemPage(selected, rows.size() > limit ? selected.getLast().id().value() : null);
     }
     @Override public WorkItemPage unfinishedPersonalWork(TrustedRequestContext context, ProjectRef project, UUID before, int limit) {
+        var result=unfinishedPersonalWorkWithPlans(context,project,before,limit);
+        return new WorkItemPage(result.items().stream().map(PersonalWorkPage.Entry::item).toList(),result.nextCursor());
+    }
+    @Override public PersonalWorkPage unfinishedPersonalWorkWithPlans(TrustedRequestContext context, ProjectRef project, UUID before, int limit) {
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid page size");
         access.requireAccess(context, project, ProjectAction.VIEW);
         var actor=context.subject();
@@ -135,12 +139,12 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         if(before!=null){
             Integer found=jdbc.queryForObject("SELECT COUNT(*) FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY assignee_issuer=BINARY ? AND BINARY assignee_subject=BINARY ? AND id=?",Integer.class,tenant,projectId,actor.issuer(),actor.subject(),before.toString());
             if(found==null || found!=1)throw new IllegalArgumentException("invalid cursor");
-            position=" AND (created_at,id) < (SELECT created_at,id FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?)";
+            position=" AND (w.created_at,w.id) < (SELECT created_at,id FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?)";
             args.add(tenant);args.add(projectId);args.add(before.toString());
         }
         args.add(limit+1);
-        var rows=jdbc.query("SELECT id,title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY assignee_issuer=BINARY ? AND BINARY assignee_subject=BINARY ? AND status<>'DONE'"+position+" ORDER BY created_at DESC,id DESC LIMIT ?",(rs,n)->new WorkItemView(new WorkItemId(UUID.fromString(rs.getString(1))),project,rs.getString(2),WorkItemStatus.valueOf(rs.getString(3)),rs.getLong(4),rs.getString(5),rs.getString(6),WorkItemType.valueOf(rs.getString(7))),args.toArray());
-        var selected=rows.subList(0,Math.min(limit,rows.size()));return new WorkItemPage(selected,rows.size()>limit?selected.getLast().id().value():null);
+        var rows=jdbc.query("SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,p.priority,p.due_date,CASE WHEN w.status='BLOCKED' THEN (SELECT h.reason FROM work_item_history h WHERE h.tenant_id=w.tenant_id AND h.project_id=w.project_id AND h.item_id=w.id AND h.new_status='BLOCKED' ORDER BY h.version DESC LIMIT 1) ELSE NULL END FROM work_items w LEFT JOIN work_item_plans p ON p.tenant_id=w.tenant_id AND p.project_id=w.project_id AND p.item_id=w.id WHERE BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ? AND BINARY w.assignee_issuer=BINARY ? AND BINARY w.assignee_subject=BINARY ? AND w.status<>'DONE'"+position+" ORDER BY w.created_at DESC,w.id DESC LIMIT ?",(rs,n)->new PersonalWorkPage.Entry(new WorkItemView(new WorkItemId(UUID.fromString(rs.getString(1))),project,rs.getString(2),WorkItemStatus.valueOf(rs.getString(3)),rs.getLong(4),rs.getString(5),rs.getString(6),WorkItemType.valueOf(rs.getString(7))),rs.getString(8)==null?WorkItemPriority.NORMAL:WorkItemPriority.valueOf(rs.getString(8)),rs.getObject(9,java.time.LocalDate.class),rs.getString(10)),args.toArray());
+        var selected=rows.subList(0,Math.min(limit,rows.size()));return new PersonalWorkPage(selected,rows.size()>limit?selected.getLast().item().id().value():null);
     }
     @Override public PersonalWorkPage personalWorkPage(TrustedRequestContext context, ProjectRef project, UUID before, int limit) {
         access.requireAccess(context, project, ProjectAction.VIEW);

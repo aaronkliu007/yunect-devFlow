@@ -206,6 +206,10 @@ class SecureWorkflowTest {
             mvc.perform(get(invitedProject + "/work-items/mine/unfinished")).andExpect(status().isUnauthorized());
             mvc.perform(get(invitedProject + "/work-items/mine/unfinished").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id.value").value(guestItem));
+            mvc.perform(get(invitedProject + "/work-items/mine/unfinished/planned").header("Authorization", "Bearer " + guestToken))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(guestItem)).andExpect(jsonPath("$.result.items[0].priority").value("NORMAL"));
+            mvc.perform(get(invitedProject + "/work-items/mine/planned").header("Authorization", "Bearer " + guestToken))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(guestItem));
             mvc.perform(get("/api/v1/my/work-items")).andExpect(status().isUnauthorized());
             mvc.perform(get("/api/v1/my/work-items").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(guestItem))
@@ -227,6 +231,8 @@ class SecureWorkflowTest {
             mvc.perform(get(invitedProject + "/summary").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get(invitedProject + "/work-items/mine").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get(invitedProject + "/work-items/mine/unfinished").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
+            mvc.perform(get(invitedProject + "/work-items/mine/unfinished/planned").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
+            mvc.perform(get(invitedProject + "/work-items/mine/planned").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get(invitedProject + "/my-permissions").header("Authorization", "Bearer " + guestToken)).andExpect(status().isForbidden());
             mvc.perform(get("/api/v1/tenants/guest-home/invitations/page").header("Authorization", "Bearer " + guestToken))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
