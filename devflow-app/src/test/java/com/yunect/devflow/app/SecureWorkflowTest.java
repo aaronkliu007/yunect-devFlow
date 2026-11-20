@@ -848,6 +848,12 @@ class SecureWorkflowTest {
                     mvc.perform(post(testCases+"/plans/"+batchPlan+"/dispatch-batch").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(batchBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(4));
                     mvc.perform(post(testCases+"/plans/"+batchPlan+"/dispatch-batch").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(batchBody)).andExpect(status().isOk());
                     mvc.perform(get(testCases+"/plans/"+batchPlan+"/assignments/page").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(2));
+                    String caseBatch=testCases+"/"+testId+"/assignments/batch",caseBatchBody="{\"requestId\":\""+UUID.randomUUID()+"\",\"caseVersion\":1,\"assignees\":[{\"issuer\":\""+ISSUER+"\",\"subject\":\"alice\"},{\"issuer\":\""+ISSUER+"\",\"subject\":\"bob\"}]}";
+                    mvc.perform(post(caseBatch).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(caseBatchBody)).andExpect(status().isForbidden());
+                    mvc.perform(post(caseBatch).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(caseBatchBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
+                    mvc.perform(post(caseBatch).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(caseBatchBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
+                    mvc.perform(post(caseBatch).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(caseBatchBody.replace("\"bob\"","\"alice\""))).andExpect(status().isBadRequest());
+                    mvc.perform(post("/api/v1/tenants/work-only/projects/other/test-cases/"+testId+"/assignments/batch").header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(caseBatchBody)).andExpect(status().isForbidden());
 
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/test-cases").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     String link = path + "/" + itemId + "/requirement-link";
