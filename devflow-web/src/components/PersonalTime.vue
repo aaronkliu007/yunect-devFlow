@@ -53,7 +53,8 @@ function invalidateProject(tenant: string, project: string): void {
   generation++; busy.value = false; incomplete.value = true
   rows.value = rows.value?.filter(row => row.project.project.tenantId.value !== tenant || row.project.project.localId !== project) ?? null
 }
-defineExpose({ invalidateProject })
+function setRange(start:string,end:string):void{from.value=start;to.value=end}
+defineExpose({ invalidateProject,setRange })
 watch(() => props.accessToken, () => { from.value = ''; to.value = ''; applied.value = '' })
 watch(() => [props.active, props.accessToken], () => { generation++; rows.value = null; busy.value = false; incomplete.value = false; error.value = ''; notice.value = ''; if (props.active && props.accessToken) void load() }, { immediate: true })
 </script>
