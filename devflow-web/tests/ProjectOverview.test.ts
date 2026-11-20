@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalWork from '../src/components/PersonalWork.vue'
 
 const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
 const selection = { tenant: 't', project: 'p', name: '交付项目' }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 it('loads the selected project only while its overview is active and opens a work item', async () => {
   const fetcher = vi.fn().mockResolvedValue(ok({ items: [{ id: { value: 'i1' }, title: '完成接口', status: 'TODO', type: 'TASK' }], nextCursor: null }))
@@ -73,4 +73,18 @@ it('shows actual priority and planned completion for unfinished work',async()=>{
  await fireEvent.click(screen.getByRole('button',{name:'全部工作项'}))
  expect(await screen.findByText('接口任务')).toBeVisible()
  expect(String(vi.mocked(fetch).mock.calls[1]![0])).toMatch(/\/work-items\/mine\/planned$/)
+})
+it('marks overdue and today using local dates and updates when the page becomes visible',async()=>{
+ const clock=vi.spyOn(Date,'now').mockReturnValue(new Date(2026,10,20,12).getTime())
+ const entry=(id:string,title:string,status:string,dueDate:string|null)=>({item:{id:{value:id},title,status,type:'TASK'},priority:'NORMAL',dueDate,blockReason:null})
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({items:[entry('1','逾期任务','TODO','2026-11-19'),entry('2','明日任务','IN_PROGRESS','2026-11-21'),entry('3','异常日期','TODO','2026-02-30'),entry('4','已完成任务','DONE','2026-11-19'),entry('5','无日期','TODO',null)],nextCursor:null})))
+ render(PersonalWork,{props:{accessToken:'token',selection,enabled:true,hideHeading:true,overview:true,active:true,serverUnfinishedEnabled:true,serverUnfinishedPlansEnabled:true}})
+ expect(await screen.findByText('逾期任务')).toBeVisible()
+ expect(within(screen.getByText('逾期任务').closest('tr')!).getByText('已逾期')).toBeVisible()
+ expect(within(screen.getByText('异常日期').closest('tr')!).getByText('日期无效')).toBeVisible()
+ clock.mockReturnValue(new Date(2026,10,21,12).getTime());await fireEvent(document,new Event('visibilitychange'))
+ expect(await within(screen.getByText('明日任务').closest('tr')!).findByText('今天到期')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'全部工作项'}))
+ expect(within((await screen.findByText('已完成任务')).closest('tr')!).queryByText('已逾期')).not.toBeInTheDocument()
+ clock.mockRestore()
 })

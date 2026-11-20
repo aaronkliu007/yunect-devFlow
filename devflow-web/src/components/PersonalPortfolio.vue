@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { loadPersonalPortfolio, type PortfolioItem } from '../api/personalPortfolio'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import PersonalSavedViews, { type SavedFilters } from './PersonalSavedViews.vue'
+import { localDate, validDueDate } from '../planDates'
 const props = defineProps<{ accessToken: string; active: boolean; opening?: boolean; serverAggregation?: boolean; hideHeading?: boolean; deferEnabled?:boolean; orderEnabled?:boolean; savedViewsEnabled?:boolean }>()
 const emit = defineEmits<{ 'session-expired': []; open: [item: PortfolioItem] }>()
 const portfolioRoot = ref<HTMLElement | null>(null)
@@ -26,9 +27,8 @@ const clock=ref(Date.now());let clockTimer:ReturnType<typeof setInterval>|undefi
 function updateClock():void{clock.value=Date.now()}
 onMounted(()=>{clockTimer=setInterval(updateClock,60000);document.addEventListener('visibilitychange',updateClock)})
 onBeforeUnmount(()=>{if(clockTimer)clearInterval(clockTimer);document.removeEventListener('visibilitychange',updateClock)})
-const today=computed(()=>{const d=new Date(clock.value);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`})
+const today=computed(()=>localDate(clock.value))
 const deadlineFilter=ref<'all'|'overdue'|'today'|'unscheduled'>('all')
-function validDueDate(value:string|null|undefined):value is string {if(!value)return false;const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value);if(!match)return false;const year=Number(match[1]),month=Number(match[2]),day=Number(match[3]);const date=new Date(year,month-1,day);return date.getFullYear()===year && date.getMonth()===month-1 && date.getDate()===day}
 function deadline(item:PortfolioItem):'overdue'|'today'|'unscheduled'|'none'{const value=item.dueDate;if(!value)return 'unscheduled';if(!validDueDate(value) || item.status==='DONE')return 'none';return value<today.value?'overdue':value===today.value?'today':'none'}
 const priorityFilter = ref<'ALL' | 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT' | 'UNKNOWN'>('ALL')
 const sortOrder = ref<'original' | 'due' | 'priority' | 'focus' | 'manual'>('original')
