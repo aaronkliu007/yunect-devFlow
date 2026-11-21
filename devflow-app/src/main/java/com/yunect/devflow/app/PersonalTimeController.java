@@ -29,11 +29,13 @@ public final class PersonalTimeController {
     }
     public record Row(ProjectSummary project, TimeEntryView entry) {}
     public record Result(List<Row> items, boolean incomplete) { public Result { items = List.copyOf(items); } }
-    @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth, @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to) {
-        return ApiResponse.success(collect(auth, from, to));
+    public ApiResponse<Result> list(JwtAuthenticationToken auth, LocalDate from, LocalDate to) { return list(auth,from,to,"all"); }
+    @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth, @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to, @RequestParam(defaultValue = "all") String status) {
+        return ApiResponse.success(collect(auth, from, to, status));
     }
-    @GetMapping("/export") public ResponseEntity<String> export(JwtAuthenticationToken auth, @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to) {
-        var result = collect(auth, from, to);
+    public ResponseEntity<String> export(JwtAuthenticationToken auth, LocalDate from, LocalDate to) { return export(auth,from,to,"all"); }
+    @GetMapping("/export") public ResponseEntity<String> export(JwtAuthenticationToken auth, @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to, @RequestParam(defaultValue = "all") String status) {
+        var result = collect(auth, from, to, status);
         if (result.incomplete()) throw new IllegalArgumentException("incomplete export; narrow date range or retry");
         var csv = new StringBuilder("\uFEFF组织标识,项目标识,项目,登记编号,工作项编号,工作日期,小时,工作类型,工作内容,状态,版本\r\n");
         for (var row : result.items()) {
@@ -46,7 +48,8 @@ public final class PersonalTimeController {
         }
         return TimeEntryController.csv(csv.toString());
     }
-    private Result collect(JwtAuthenticationToken auth, LocalDate from, LocalDate to) {
+    private Result collect(JwtAuthenticationToken auth, LocalDate from, LocalDate to, String status) {
+        if (!Set.of("all", "active", "voided").contains(status)) throw new IllegalArgumentException("invalid status");
         var filter = new TimeEntryFilter(from, to, null, null, null);
         var discovery = PersonalProjectDiscovery.discover(auth, identities, memberships, projects, invitations);
         boolean incomplete = discovery.incomplete(); var result = new ArrayList<Row>();
@@ -62,7 +65,7 @@ public final class PersonalTimeController {
                     cursor = page.nextCursor();
                 }
                 projects.get(contexts.forProject(auth, project), project);
-                for (var entry : projectRows) { if (result.size() >= MAX_ENTRIES) { incomplete = true; break; } result.add(new Row(summary, entry)); }
+                for (var entry : projectRows) { if (!"all".equals(status) && entry.voided() != "voided".equals(status)) continue; if (result.size() >= MAX_ENTRIES) { incomplete = true; break; } result.add(new Row(summary, entry)); }
                 if (result.size() >= MAX_ENTRIES) { incomplete = true; break; }
             } catch (RuntimeException failure) { LOG.warn("Personal time project read failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
         }
