@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
+import { localDate } from '../planDates'
 import type { PersonalTimeEntry, PersonalTimeEdit, ProjectSelection } from '../types'
 const props = withDefaults(defineProps<{ accessToken: string; active: boolean; opening?: boolean; canOpen?: boolean; canEdit?: boolean }>(), { canOpen: true, canEdit: true })
 const emit = defineEmits<{ 'session-expired': []; open: [target: { id: { value: string }; project: ProjectSelection; timeEdit?: PersonalTimeEdit }] }>()
@@ -46,6 +47,16 @@ async function load(): Promise<void> {
     if (!(cause instanceof WorkflowError && cause.status === 401)) error.value = cause instanceof Error ? cause.message : '工时暂时无法查询。'
   } finally { if (generation === request) busy.value = false }
 }
+function queryWeek(previous: boolean): void {
+  if (busy.value || !props.active || !props.accessToken) return
+  const start = new Date()
+  start.setHours(12, 0, 0, 0)
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7) - (previous ? 7 : 0))
+  const end = new Date(start.getTime())
+  end.setDate(end.getDate() + 6)
+  from.value = localDate(start.getTime()); to.value = localDate(end.getTime())
+  void load()
+}
 async function exportCsv(): Promise<void> {
   if (!props.active || !props.accessToken || busy.value || !rows.value?.length || incomplete.value || filters.value !== applied.value) return
   const token = props.accessToken; const request = ++generation; const query = applied.value
@@ -76,7 +87,7 @@ watch(() => [props.active, props.accessToken], () => { generation++; rows.value 
 </script>
 <template>
   <section class="personal-work" aria-labelledby="personal-time-heading"><div class="personal-heading"><h1 id="personal-time-heading">我的工时</h1></div>
-    <section class="content-panel personal-list"><div class="portfolio-criteria"><label>开始日期<input v-model="from" aria-label="开始日期" type="date" :disabled="busy" /></label><label>结束日期<input v-model="to" aria-label="结束日期" type="date" :disabled="busy" /></label><button class="button button-secondary" type="button" :disabled="busy" @click="load">查询</button><button class="button button-secondary" type="button" :disabled="busy || !rows?.length || incomplete || filters !== applied" @click="exportCsv">导出工时</button></div>
+    <section class="content-panel personal-list"><div class="portfolio-criteria"><div class="personal-time-week" role="group" aria-label="快捷日期"><button class="button button-secondary" type="button" :disabled="busy" @click="queryWeek(false)">本周</button><button class="button button-secondary" type="button" :disabled="busy" @click="queryWeek(true)">上周</button></div><label>开始日期<input v-model="from" aria-label="开始日期" type="date" :disabled="busy" /></label><label>结束日期<input v-model="to" aria-label="结束日期" type="date" :disabled="busy" /></label><button class="button button-secondary" type="button" :disabled="busy" @click="load">查询</button><button class="button button-secondary" type="button" :disabled="busy || !rows?.length || incomplete || filters !== applied" @click="exportCsv">导出工时</button></div>
       <p v-if="busy" role="status">正在处理工时…</p><p v-if="notice" role="status">{{ notice }}</p><p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="incomplete" class="workspace-alert" role="status">部分项目未能查询或记录数量达到上限，当前结果可能不完整。</p>
       <p v-if="rows" class="workspace-meta" aria-live="polite">{{ effectiveHours === null ? '工时数据异常，无法计算合计。' : `${incomplete ? '已加载有效工时' : '有效工时'} ${effectiveHours} 小时` }}</p>
       <p v-if="rows && filters !== applied" class="workspace-meta">日期条件已修改，当前列表仍是上次查询结果。</p>
@@ -85,3 +96,7 @@ watch(() => [props.active, props.accessToken], () => { generation++; rows.value 
     </section>
   </section>
 </template>
+
+<style scoped>
+.personal-time-week { display: flex; flex-wrap: wrap; gap: .4rem; }
+</style>
