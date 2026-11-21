@@ -97,3 +97,10 @@ it('clears previous records when access is denied and ignores a previous identit
   expect(await screen.findByText('该时间范围没有工时记录。')).toBeVisible()
   expect(screen.queryByText('旧工时')).not.toBeInTheDocument()
 })
+
+it('summarizes only valid non-voided entries using exact hundredths',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'};const entry=(id:string,hours:number,voided:boolean)=>({project,entry:{id,workItemId:{value:id},workDate:'2026-11-19',hours,activity:'研发',description:'',voided}});vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[entry('a',0.1,false),entry('b',0.2,false),entry('c',5,true)],incomplete:false}})}));render(PersonalTime,{props:{accessToken:'token',active:true}});expect(await screen.findByText('有效工时 0.30 小时')).toBeVisible();await fireEvent.update(screen.getByLabelText('开始日期'),'2026-11-01');expect(screen.getByText('日期条件已修改，当前列表仍是上次查询结果。')).toBeVisible()
+})
+it('identifies partial totals and refuses to calculate malformed hours',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'};const entry=(hours:unknown)=>({project,entry:{id:'a',workItemId:{value:'a'},workDate:'2026-11-19',hours,activity:'研发',description:'',voided:false}});const ok=(items:unknown[],incomplete:boolean)=>({ok:true,json:async()=>({success:true,result:{items,incomplete}})});vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([entry(1.25)],true)).mockResolvedValueOnce(ok([entry('bad')],false)));render(PersonalTime,{props:{accessToken:'token',active:true}});expect(await screen.findByText('已加载有效工时 1.25 小时')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'查询'}));expect(await screen.findByText('工时数据异常，无法计算合计。')).toBeVisible();expect(screen.queryByText('有效工时 0.00 小时')).not.toBeInTheDocument()
+})
