@@ -2,6 +2,7 @@ package com.yunect.devflow.app;
 
 import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.security.oidc.OidcContextFactory;
+import com.yunect.devflow.security.api.TenantAccessDeniedException;
 import com.yunect.devflow.tenant.api.TenantMembershipDirectoryPort;
 import com.yunect.devflow.time.api.*;
 import java.time.LocalDate;
@@ -26,6 +27,12 @@ public final class PersonalTimeController {
     public PersonalTimeController(OidcContextFactory identities, ProjectContextFactory contexts, TenantMembershipDirectoryPort memberships,
             ProjectDirectoryPort projects, ProjectInvitationPort invitations, TimeEntryService entries) {
         this.identities = identities; this.contexts = contexts; this.memberships = memberships; this.projects = projects; this.invitations = invitations; this.entries = entries;
+    }
+    public record ProjectChoices(List<ProjectSummary> items, boolean incomplete) { public ProjectChoices { items=List.copyOf(items); } }
+    @GetMapping("/projects") public ApiResponse<ProjectChoices> projectChoices(JwtAuthenticationToken auth) {
+        var discovery=PersonalProjectDiscovery.discover(auth,identities,memberships,projects,invitations);var found=new ArrayList<ProjectSummary>();boolean incomplete=discovery.incomplete();
+        for(var project:discovery.projects()) { try { found.add(projects.get(contexts.forProject(auth,project),project)); } catch(ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied) { /* no longer visible */ } catch(RuntimeException failure) { incomplete=true;LOG.warn("Personal time project choices unavailable: {}",failure.getClass().getSimpleName()); } }
+        return ApiResponse.success(new ProjectChoices(found,incomplete));
     }
     public record Row(ProjectSummary project, TimeEntryView entry) {}
     public record Result(List<Row> items, boolean incomplete) { public Result { items = List.copyOf(items); } }
