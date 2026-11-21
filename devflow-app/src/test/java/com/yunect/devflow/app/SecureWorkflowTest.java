@@ -396,7 +396,7 @@ class SecureWorkflowTest {
                         "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true", "devflow.requirement.api.enabled=true", "devflow.modules.requirement.enabled=true", "devflow.modules.personal-workbench.enabled=true", "devflow.modules.time.enabled=true", "devflow.modules.test-management.enabled=true", "devflow.modules.design-artifact.enabled=true", "devflow.modules.code-reference.enabled=true", "devflow.modules.attachments.enabled=true", "devflow.attachments.local-root="+attachmentRoot.toString())
                 .run(context -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "requirement-unknown-filter", "personal-portfolio", "test-management-api", "test-execution-summary", "test-execution-project-page", "test-execution-date-filter", "design-artifact-api", "manual-task-initial-planning", "work-item-acknowledgement", "personal-portfolio-acknowledgement", "personal-saved-views-acknowledgement").doesNotContain("ai-workflow");
+                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).contains("work-item-api", "requirement-api", "requirement-unknown-filter", "personal-portfolio", "test-management-api", "test-execution-summary", "test-execution-project-page", "test-execution-date-filter", "design-artifact-api", "manual-task-initial-planning", "work-item-acknowledgement", "work-item-acknowledgement-history", "personal-portfolio-acknowledgement", "personal-saved-views-acknowledgement").doesNotContain("ai-workflow");
                     var tenant = new TenantId("work-only");
                     context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "测试中心"));
                     var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
@@ -604,6 +604,8 @@ class SecureWorkflowTest {
                     mvc.perform(post(ackPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(ackBody)).andExpect(status().isForbidden());
                     mvc.perform(get("/api/v1/my/work-items").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[?(@.item.id.value == '"+itemId+"')].acknowledged",org.hamcrest.Matchers.hasItem(false)));
                     mvc.perform(post(ackPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(ackBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.acknowledged").value(true));
+                    mvc.perform(get(ackPath+"/history")).andExpect(status().isUnauthorized());
+                    mvc.perform(get(ackPath+"/history").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].actorSubject").value("bob")).andExpect(jsonPath("$.result.items[0].assignmentVersion").value(2));
                     mvc.perform(get("/api/v1/my/work-items").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[?(@.item.id.value == '"+itemId+"')].acknowledged",org.hamcrest.Matchers.hasItem(true)));
                     mvc.perform(post(ackPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(ackBody)).andExpect(status().isOk());
                     mvc.perform(get(path + "/mine").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
@@ -633,6 +635,7 @@ class SecureWorkflowTest {
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/mine").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?", tenant.value(), "p", ISSUER, "bob", "VIEW");
                     mvc.perform(get(ackPath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(get(ackPath+"/history").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(post(ackPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(ackBody)).andExpect(status().isForbidden());
                     mvc.perform(get(savedViewsPath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0)).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("我的项目筛选"))));
                     mvc.perform(put(savedViewsPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(savedViewBody)).andExpect(status().isForbidden());
