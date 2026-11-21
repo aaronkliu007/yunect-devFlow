@@ -30,6 +30,7 @@ function openRow(row: Row, mode?: PersonalTimeEdit['mode']): void {
   emit('open', { id: row.entry.workItemId, project: { tenant: row.project.project.tenantId.value, project: row.project.project.localId, name: row.project.name }, ...(mode ? { timeEdit: { entry: row.entry, mode } } : {}) })
 }
 const choicesBusy=ref(false),choicesIncomplete=ref(false),choicesError=ref('');let choicesGeneration=0
+function clearProjectChoicesOnDenied():void{choicesGeneration++;choicesBusy.value=false;choicesIncomplete.value=false;choicesError.value=props.projectChoicesEnabled && props.projectFilterEnabled ? '项目列表需要重新加载。' : '';knownProjects.value=[];projectFilter.value=''}
 async function loadProjectChoices():Promise<void>{
   if(!props.active || !props.accessToken || !props.projectFilterEnabled || !props.projectChoicesEnabled || choicesBusy.value)return
   const current=++choicesGeneration,token=props.accessToken;choicesBusy.value=true;choicesError.value='';knownProjects.value=[]
@@ -50,7 +51,7 @@ async function load(): Promise<void> {
     rows.value = result.items; if (!props.projectChoicesEnabled && !new URLSearchParams(filter).has('projectId')) { const found=new Map<string,ProjectSelection>(); for(const row of result.items){const p=row.project;const key=JSON.stringify([p.project.tenantId.value,p.project.localId]);found.set(key,{tenant:p.project.tenantId.value,project:p.project.localId,name:p.name})}knownProjects.value=[...found.values()] } visibleLimit.value = 50; incomplete.value = result.incomplete; applied.value = filter
   } catch (cause) {
     if (generation !== request || props.accessToken !== token) return
-    if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) { rows.value = null; incomplete.value = false; if (cause.status === 401) emit('session-expired') }
+    if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) { rows.value = null; incomplete.value = false; clearProjectChoicesOnDenied(); if (cause.status === 401) emit('session-expired') }
     if (!(cause instanceof WorkflowError && cause.status === 401)) error.value = cause instanceof Error ? cause.message : '工时暂时无法查询。'
   } finally { if (generation === request) busy.value = false }
 }
@@ -79,7 +80,7 @@ async function exportCsv(): Promise<void> {
     notice.value = '工时已导出。'
   } catch (cause) {
     if (generation !== request || props.accessToken !== token) return
-    if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) { rows.value = null; incomplete.value = false; if (cause.status === 401) emit('session-expired') }
+    if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) { rows.value = null; incomplete.value = false; clearProjectChoicesOnDenied(); if (cause.status === 401) emit('session-expired') }
     if (!(cause instanceof WorkflowError && cause.status === 401)) error.value = cause instanceof Error ? cause.message : '工时导出失败。'
   } finally { if (generation === request) busy.value = false }
 }
@@ -104,7 +105,7 @@ onBeforeUnmount(()=>{generation++;choicesGeneration++})
       <p v-if="busy" role="status">正在处理工时…</p><p v-if="notice" role="status">{{ notice }}</p><p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="incomplete" class="workspace-alert" role="status">部分项目未能查询或记录数量达到上限，当前结果可能不完整。</p>
       <p v-if="rows" class="workspace-meta" aria-live="polite">{{ effectiveHours === null ? '工时数据异常，无法计算合计。' : `${incomplete ? '已加载有效工时' : '有效工时'} ${effectiveHours} 小时` }}</p>
       <p v-if="rows && filters !== applied" class="workspace-meta">筛选条件已修改，当前列表仍是上次查询结果。</p>
-      <p v-if="rows && !rows.length && !incomplete">当前筛选条件下没有工时记录。</p>
+      <p v-if="rows && !rows.length && !incomplete && filters === applied">当前筛选条件下没有工时记录。</p>
       <div v-if="rows?.length" class="personal-table-wrap"><table class="personal-table personal-time-table" aria-label="我的工时记录"><thead><tr><th>日期</th><th>项目</th><th>类型</th><th>工时（小时）</th><th>说明</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="row in shownRows" :key="JSON.stringify([row.project.project.tenantId.value, row.project.project.localId, row.entry.id])"><td>{{ row.entry.workDate }}</td><td :title="row.project.name">{{ row.project.name }}</td><td>{{ row.entry.activity }}</td><td>{{ row.entry.hours }}</td><td :title="row.entry.description">{{ row.entry.description || '—' }}</td><td>{{ row.entry.voided ? '已作废' : '有效' }}</td><td><div class="personal-time-actions" v-if="canOpen !== false"><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`查看工作项 ${row.entry.workItemId.value}`" @click="openRow(row)">工作项</button><template v-if="canEdit && !row.entry.voided && Number.isInteger(row.entry.version)"><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`更正工时 ${row.entry.id}`" @click="openRow(row, 'correct')">更正</button><button class="button button-secondary" type="button" :disabled="opening" :aria-label="`作废工时 ${row.entry.id}`" @click="openRow(row, 'void')">作废</button></template></div></td></tr></tbody></table></div><button v-if="rows && shownRows.length < rows.length" class="button button-secondary" type="button" @click="visibleLimit += 50">显示更多</button>
     </section>
   </section>
