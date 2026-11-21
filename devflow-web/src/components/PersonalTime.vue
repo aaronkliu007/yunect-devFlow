@@ -3,11 +3,11 @@ import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import { localDate } from '../planDates'
 import type { PersonalTimeEntry, PersonalTimeEdit, ProjectSelection } from '../types'
-const props = withDefaults(defineProps<{ accessToken: string; active: boolean; opening?: boolean; canOpen?: boolean; canEdit?: boolean; statusFilterEnabled?: boolean }>(), { canOpen: true, canEdit: true })
+const props = withDefaults(defineProps<{ accessToken: string; active: boolean; opening?: boolean; canOpen?: boolean; canEdit?: boolean; statusFilterEnabled?: boolean; projectFilterEnabled?: boolean }>(), { canOpen: true, canEdit: true })
 const emit = defineEmits<{ 'session-expired': []; open: [target: { id: { value: string }; project: ProjectSelection; timeEdit?: PersonalTimeEdit }] }>()
 type Row = { project: { project: { tenantId: { value: string }; localId: string }; name: string }; entry: PersonalTimeEntry }
 const rows = ref<Row[] | null>(null); const incomplete = ref(false); const busy = ref(false); const error = ref(''); const notice = ref('')
-const from = ref(''); const to = ref(''); const applied = ref(''); const statusFilter = ref<'all'|'active'|'voided'>('all')
+const from = ref(''); const to = ref(''); const applied = ref(''); const projectFilter=ref(''); const knownProjects=ref<ProjectSelection[]>([]); const statusFilter = ref<'all'|'active'|'voided'>('all')
 // Count only valid, non-voided records returned for the applied query.
 const effectiveHours = computed<string | null>(() => {
   if (!rows.value) return null
@@ -29,7 +29,8 @@ const shownRows = computed(() => rows.value?.slice(0, visibleLimit.value) ?? [])
 function openRow(row: Row, mode?: PersonalTimeEdit['mode']): void {
   emit('open', { id: row.entry.workItemId, project: { tenant: row.project.project.tenantId.value, project: row.project.project.localId, name: row.project.name }, ...(mode ? { timeEdit: { entry: row.entry, mode } } : {}) })
 }
-const filters = computed(() => { const query = new URLSearchParams(); if (from.value) query.set('from', from.value); if (to.value) query.set('to', to.value); if (props.statusFilterEnabled && statusFilter.value !== 'all') query.set('status', statusFilter.value); return query.toString() })
+const projectOptions=computed(()=>{const counts=new Map<string,number>();for(const p of knownProjects.value)counts.set(p.name,(counts.get(p.name)??0)+1);return knownProjects.value.map(p=>({key:JSON.stringify([p.tenant,p.project]),label:(counts.get(p.name)??0)>1?`${p.name} · ${p.tenant}/${p.project}`:p.name})).sort((a,b)=>a.label.localeCompare(b.label,'zh-CN'))})
+const filters = computed(() => { const query = new URLSearchParams(); if (from.value) query.set('from', from.value); if (to.value) query.set('to', to.value); if (props.statusFilterEnabled && statusFilter.value !== 'all') query.set('status', statusFilter.value); if (props.projectFilterEnabled && projectFilter.value) { const [tenant, project] = JSON.parse(projectFilter.value) as [string,string]; query.set('projectTenant',tenant); query.set('projectId',project) } return query.toString() })
 let generation = 0
 async function load(): Promise<void> {
   if (!props.active || !props.accessToken || busy.value) return
@@ -38,7 +39,7 @@ async function load(): Promise<void> {
   try {
     const result = await workflowRequest<{ items: Row[]; incomplete: boolean }>(token, `/api/v1/my/time-entries${filter ? `?${filter}` : ''}`)
     if (generation !== request || props.accessToken !== token) return
-    rows.value = result.items; visibleLimit.value = 50; incomplete.value = result.incomplete; applied.value = filter
+    rows.value = result.items; if (!new URLSearchParams(filter).has('projectId')) { const found=new Map<string,ProjectSelection>(); for(const row of result.items){const p=row.project;const key=JSON.stringify([p.project.tenantId.value,p.project.localId]);found.set(key,{tenant:p.project.tenantId.value,project:p.project.localId,name:p.name})}knownProjects.value=[...found.values()] } visibleLimit.value = 50; incomplete.value = result.incomplete; applied.value = filter
   } catch (cause) {
     if (generation !== request || props.accessToken !== token) return
     if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) { rows.value = null; incomplete.value = false; if (cause.status === 401) emit('session-expired') }
@@ -76,17 +77,19 @@ async function exportCsv(): Promise<void> {
 }
 function invalidateProject(tenant: string, project: string): void {
   generation++; busy.value = false; incomplete.value = true
+  knownProjects.value=knownProjects.value.filter(p=>p.tenant!==tenant || p.project!==project);if(projectFilter.value===JSON.stringify([tenant,project]))projectFilter.value=''
   rows.value = rows.value?.filter(row => row.project.project.tenantId.value !== tenant || row.project.project.localId !== project) ?? null
 }
 function setRange(start:string,end:string):void{from.value=start;to.value=end}
 defineExpose({ invalidateProject,setRange })
-watch(() => props.accessToken, () => { from.value = ''; to.value = ''; applied.value = ''; statusFilter.value='all' })
+watch(() => props.accessToken, () => { from.value = ''; to.value = ''; applied.value = ''; statusFilter.value='all'; projectFilter.value=''; knownProjects.value=[] })
 watch(() => props.statusFilterEnabled, enabled => { if (!enabled) statusFilter.value='all' })
+watch(() => props.projectFilterEnabled, enabled => { if (!enabled) projectFilter.value='' })
 watch(() => [props.active, props.accessToken], () => { generation++; rows.value = null; busy.value = false; incomplete.value = false; error.value = ''; notice.value = ''; if (props.active && props.accessToken) void load() }, { immediate: true })
 </script>
 <template>
   <section class="personal-work" aria-labelledby="personal-time-heading"><div class="personal-heading"><h1 id="personal-time-heading">我的工时</h1></div>
-    <section class="content-panel personal-list"><div class="portfolio-criteria"><div class="personal-time-week" role="group" aria-label="快捷日期"><button class="button button-secondary" type="button" :disabled="busy" @click="queryWeek(false)">本周</button><button class="button button-secondary" type="button" :disabled="busy" @click="queryWeek(true)">上周</button></div><label>开始日期<input v-model="from" aria-label="开始日期" type="date" :disabled="busy" /></label><label>结束日期<input v-model="to" aria-label="结束日期" type="date" :disabled="busy" /></label><label v-if="statusFilterEnabled">状态<select v-model="statusFilter" aria-label="工时状态筛选" :disabled="busy"><option value="all">全部状态</option><option value="active">有效</option><option value="voided">已作废</option></select></label><button class="button button-secondary" type="button" :disabled="busy" @click="load">查询</button><button class="button button-secondary" type="button" :disabled="busy || !rows?.length || incomplete || filters !== applied" @click="exportCsv">导出工时</button></div>
+    <section class="content-panel personal-list"><div class="portfolio-criteria"><div class="personal-time-week" role="group" aria-label="快捷日期"><button class="button button-secondary" type="button" :disabled="busy" @click="queryWeek(false)">本周</button><button class="button button-secondary" type="button" :disabled="busy" @click="queryWeek(true)">上周</button></div><label>开始日期<input v-model="from" aria-label="开始日期" type="date" :disabled="busy" /></label><label>结束日期<input v-model="to" aria-label="结束日期" type="date" :disabled="busy" /></label><label v-if="projectFilterEnabled">项目<select v-model="projectFilter" aria-label="工时项目筛选" :disabled="busy" title="可选项目来自最近一次未按项目筛选的结果"><option value="">全部项目</option><option v-for="project in projectOptions" :key="project.key" :value="project.key">{{project.label}}</option></select></label><label v-if="statusFilterEnabled">状态<select v-model="statusFilter" aria-label="工时状态筛选" :disabled="busy"><option value="all">全部状态</option><option value="active">有效</option><option value="voided">已作废</option></select></label><button class="button button-secondary" type="button" :disabled="busy" @click="load">查询</button><button class="button button-secondary" type="button" :disabled="busy || !rows?.length || incomplete || filters !== applied" @click="exportCsv">导出工时</button></div>
       <p v-if="busy" role="status">正在处理工时…</p><p v-if="notice" role="status">{{ notice }}</p><p v-if="error" class="workspace-alert" role="alert">{{ error }}</p><p v-if="incomplete" class="workspace-alert" role="status">部分项目未能查询或记录数量达到上限，当前结果可能不完整。</p>
       <p v-if="rows" class="workspace-meta" aria-live="polite">{{ effectiveHours === null ? '工时数据异常，无法计算合计。' : `${incomplete ? '已加载有效工时' : '有效工时'} ${effectiveHours} 小时` }}</p>
       <p v-if="rows && filters !== applied" class="workspace-meta">筛选条件已修改，当前列表仍是上次查询结果。</p>

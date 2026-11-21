@@ -551,6 +551,8 @@ class SecureWorkflowTest {
                             .content(timeBody.replace(timeId, secondEntry).replace(itemId, secondItem).replace("2026-11-19", "2026-11-20"))).andExpect(status().isOk());
                     mvc.perform(get("/api/v1/my/time-entries").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
                             .andExpect(jsonPath("$.result.items.length()").value(2)).andExpect(jsonPath("$.result.items[0].entry.id").value(secondEntry));
+                    mvc.perform(get("/api/v1/my/time-entries").param("projectTenant","zz-private").param("projectId","q").header("Authorization","Bearer "+signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1)).andExpect(jsonPath("$.result.items[0].entry.id").value(secondEntry));
+                    mvc.perform(get("/api/v1/my/time-entries/export").param("projectTenant","zz-private").param("projectId","q").header("Authorization","Bearer "+signedToken())).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString(secondEntry))).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(timeId))));
                     mvc.perform(get("/api/v1/my/time-entries").param("to", "2026-11-19").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
                             .andExpect(jsonPath("$.result.items.length()").value(1)).andExpect(jsonPath("$.result.items[0].entry.id").value(timeId));
                     mvc.perform(get("/api/v1/my/time-entries/export").param("to", "2026-11-19").header("Authorization", "Bearer " + signedToken()))
@@ -559,6 +561,8 @@ class SecureWorkflowTest {
                     mvc.perform(get("/api/v1/my/time-entries/export").header("Authorization", "Bearer " + signedToken("bob")))
                             .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(timeId))));
                     jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?", secondTenant.value(), "q", ISSUER, "alice", "VIEW");
+                    mvc.perform(get("/api/v1/my/time-entries").param("projectTenant","zz-private").param("projectId","q").header("Authorization","Bearer "+signedToken())).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(secondEntry))));
+                    mvc.perform(get("/api/v1/my/time-entries/export").param("projectTenant","zz-private").param("projectId","q").header("Authorization","Bearer "+signedToken())).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(secondEntry))));
                     mvc.perform(get("/api/v1/my/time-entries").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
                     mvc.perform(get("/api/v1/my/time-entries/export").header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString(timeId)))
