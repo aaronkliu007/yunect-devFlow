@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {parseObjectLink} from './objectLink'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { AssemblyError, loadAssemblyStatus } from './api/assembly'
 import ProductShell from './components/ProductShell.vue'
@@ -42,7 +43,8 @@ async function initialize(): Promise<void> {
     if (identity) {
       if (window.location.pathname === '/oidc-callback') {
         await identity.signinRedirectCallback()
-        window.history.replaceState(null, '', '/')
+        let restored='';try{const saved=sessionStorage.getItem('devflow:login-work-item-link');sessionStorage.removeItem('devflow:login-work-item-link');if(saved && parseObjectLink(saved))restored=saved}catch{}
+        window.history.replaceState(null, '', `/${restored}`)
       }
       const user = await identity.getUser()
       if (!user || user.expired || !user.access_token) { viewState.value = 'login'; return }
@@ -56,6 +58,7 @@ async function login(): Promise<void> {
   loginError.value = false
   try {
     if (!identity) throw new Error('identity unavailable')
+    try{if(parseObjectLink(window.location.hash))sessionStorage.setItem('devflow:login-work-item-link',window.location.hash);else sessionStorage.removeItem('devflow:login-work-item-link')}catch{}
     await identity.signinRedirect()
   } catch { if (viewState.value === 'ready') loginError.value = true; else viewState.value = 'error' }
 }

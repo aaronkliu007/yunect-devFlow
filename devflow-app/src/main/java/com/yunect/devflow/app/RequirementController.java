@@ -23,6 +23,9 @@ public final class RequirementController {
     public RequirementController(ProjectContextFactory contexts, RequirementService requirements) { this.contexts = contexts; this.requirements = requirements; }
     public record Input(UUID id, String title, String description) {}
     public record RevisionInput(long expectedVersion, String title, String description) {}
+    @GetMapping("/public-numbers") public ApiResponse<java.util.Map<UUID,Long>> publicNumbers(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam List<UUID> ids) {var project=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(requirements.publicNumbers(contexts.forProject(auth,project),project,ids));}
+    @GetMapping("/{id}") public ApiResponse<RequirementVersion> current(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID id) {var project=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(requirements.getCurrent(contexts.forProject(auth,project),project,id));}
+    @GetMapping("/{id}/public-number") public ApiResponse<Long> publicNumber(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID id) {var project=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(requirements.publicNumber(contexts.forProject(auth,project),project,id));}
     @PostMapping public ApiResponse<RequirementVersion> create(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @RequestBody Input input) {
         if (input.title() == null || input.description() == null) throw new IllegalArgumentException("title and description required");

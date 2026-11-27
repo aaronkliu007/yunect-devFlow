@@ -1,0 +1,24 @@
+package com.yunect.devflow.capacity.internal;
+import com.yunect.devflow.capacity.api.ProjectCapacitySnapshotPolicyPort;
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.security.api.*;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.util.*;
+import javax.sql.DataSource;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+public final class JdbcCapacitySnapshotPolicy implements ProjectCapacitySnapshotPolicyPort {
+ record EnabledProject(String scope,ProjectRef project){}
+ private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;
+ public JdbcCapacitySnapshotPolicy(DataSource ds,ProjectAccessPort access){this.jdbc=new JdbcTemplate(ds);this.tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);}
+ private void authorize(TrustedRequestContext actor,ProjectRef project){access.requireAccess(actor,project,ProjectAction.VIEW);access.requireAccess(actor,project,ProjectAction.VIEW_PROJECT_TIME);access.requireAccess(actor,project,ProjectAction.MANAGE_PROJECT);}
+ private static String key(ProjectRef project){try{var tenant=project.tenantId().value();var id=project.localId();return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest((tenant.length()+":"+tenant+id.length()+":"+id).getBytes(StandardCharsets.UTF_8)));}catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}}
+ private Policy load(ProjectRef project,boolean lock){var rows=jdbc.query("SELECT enabled,revision,actor_issuer,actor_subject,changed_at FROM capacity_snapshot_policies WHERE scope_key=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?"+(lock?" FOR UPDATE":""),(r,n)->new Policy(r.getBoolean(1),r.getLong(2),r.getString(3),r.getString(4),r.getTimestamp(5).toLocalDateTime()),key(project),project.tenantId().value(),project.localId());return rows.isEmpty()?null:rows.getFirst();}
+ public Policy get(TrustedRequestContext actor,ProjectRef project){authorize(actor,project);var result=load(project,false);authorize(actor,project);return result;}
+ public Policy save(TrustedRequestContext actor,ProjectRef project,UUID requestId,long expected,boolean enabled){authorize(actor,project);if(requestId==null||expected<0)throw new IllegalArgumentException("invalid policy request");try{return tx.execute(status->{authorize(actor,project);var prior=load(project,true);var replay=jdbc.query("SELECT enabled,revision,actor_issuer,actor_subject,changed_at FROM capacity_snapshot_policy_history WHERE scope_key=? AND request_id=?",(r,n)->new Policy(r.getBoolean(1),r.getLong(2),r.getString(3),r.getString(4),r.getTimestamp(5).toLocalDateTime()),key(project),requestId.toString());if(!replay.isEmpty()){var value=replay.getFirst();if(value.revision()!=expected+1||value.enabled()!=enabled||!value.actorIssuer().equals(actor.subject().issuer())||!value.actorSubject().equals(actor.subject().subject()))throw new IllegalStateException("request conflict");return value;}if((prior==null?0:prior.revision())!=expected)throw new IllegalStateException("policy conflict");long revision=expected+1;if(prior==null)jdbc.update("INSERT INTO capacity_snapshot_policies(scope_key,tenant_id,project_id,enabled,revision,actor_issuer,actor_subject,changed_at) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",key(project),project.tenantId().value(),project.localId(),enabled,revision,actor.subject().issuer(),actor.subject().subject());else jdbc.update("UPDATE capacity_snapshot_policies SET enabled=?,revision=?,actor_issuer=?,actor_subject=?,changed_at=UTC_TIMESTAMP(6) WHERE scope_key=?",enabled,revision,actor.subject().issuer(),actor.subject().subject(),key(project));jdbc.update("INSERT INTO capacity_snapshot_policy_history(scope_key,revision,enabled,request_id,actor_issuer,actor_subject,changed_at) SELECT scope_key,revision,enabled,?,actor_issuer,actor_subject,changed_at FROM capacity_snapshot_policies WHERE scope_key=?",requestId.toString(),key(project));authorize(actor,project);return load(project,false);});}catch(DuplicateKeyException e){throw new IllegalStateException("policy conflict",e);}}
+ List<EnabledProject> enabledPage(String after,int limit){if(limit<1||limit>500)throw new IllegalArgumentException("invalid limit");return jdbc.query("SELECT scope_key,tenant_id,project_id FROM capacity_snapshot_policies WHERE enabled=TRUE AND (? IS NULL OR scope_key>?) ORDER BY scope_key LIMIT ?",(r,n)->new EnabledProject(r.getString(1),new ProjectRef(new TenantId(r.getString(2)),r.getString(3))),after,after,limit);}
+ boolean lockedEnabled(ProjectRef project){var policy=load(project,true);return policy!=null&&policy.enabled();}
+}

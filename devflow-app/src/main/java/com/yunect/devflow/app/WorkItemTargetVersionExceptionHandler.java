@@ -4,7 +4,7 @@ import com.yunect.devflow.workitem.internal.WorkItemConflictException;
 import com.yunect.devflow.security.api.TenantAccessDeniedException;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
-@RestControllerAdvice(assignableTypes={WorkItemAcknowledgementController.class,WorkItemTargetVersionController.class,WorkItemIterationController.class,WorkItemIterationReferencesController.class,WorkItemVersionReferencesController.class})
+@RestControllerAdvice(assignableTypes={WorkItemReturnController.class,WorkItemAcknowledgementController.class,WorkItemTargetVersionController.class,WorkItemIterationController.class,WorkItemIterationReferencesController.class,WorkItemVersionReferencesController.class})
 public final class WorkItemTargetVersionExceptionHandler {
  @ExceptionHandler({ProjectAccessDeniedException.class,TenantAccessDeniedException.class,SecurityException.class}) ResponseEntity<Void> denied(){return ResponseEntity.status(HttpStatus.FORBIDDEN).build();}
  @ExceptionHandler(IllegalArgumentException.class) ResponseEntity<Void> invalid(){return ResponseEntity.badRequest().build();}

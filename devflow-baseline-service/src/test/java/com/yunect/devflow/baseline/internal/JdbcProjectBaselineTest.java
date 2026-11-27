@@ -1,0 +1,18 @@
+package com.yunect.devflow.baseline.internal;
+import com.yunect.devflow.baseline.api.*;
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.project.internal.*;
+import com.yunect.devflow.security.api.*;
+import java.math.BigDecimal;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import static org.junit.jupiter.api.Assertions.*;
+@Testcontainers class JdbcProjectBaselineTest {
+ @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.13").withDatabaseName("baseline_test").withUsername("testuser").withPassword("testpass");
+ @Test void createsOnceWithExplicitPermissionAndSafeRetry(){var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());BaselineSchemaMigrator.migrate(ds);var tenant=new TenantId("t");var project=new ProjectRef(tenant,"p");var manager=new SubjectRef("iss","manager",true);var reader=new SubjectRef("iss","reader",true);var actor=new TrustedRequestContext(manager,tenant,"r");var viewer=new TrustedRequestContext(reader,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(manager,project,Set.of(ProjectAction.VIEW,ProjectAction.VIEW_PROJECT_BASELINE,ProjectAction.MANAGE_PROJECT_BASELINE));access.grant(reader,project,Set.of(ProjectAction.VIEW));var svc=new JdbcProjectBaseline(ds,access);assertNull(svc.get(actor,project));var id=UUID.randomUUID();var first=svc.create(actor,project,id,new BigDecimal("120.50"),"OA-1","");assertEquals(first,svc.create(actor,project,id,new BigDecimal("120.50"),"OA-1",""));assertThrows(ProjectBaselineConflictException.class,()->svc.create(actor,project,UUID.randomUUID(),BigDecimal.ONE,"OA-2",""));assertThrows(ProjectAccessDeniedException.class,()->svc.get(viewer,project));assertThrows(ProjectAccessDeniedException.class,()->svc.get(actor,new ProjectRef(tenant,"other")));}
+ @Test void recordsChangeOnceAndPreventsNegativeBaseline(){var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());BaselineSchemaMigrator.migrate(ds);var tenant=new TenantId("ledger");var project=new ProjectRef(tenant,"p");var manager=new SubjectRef("iss","manager",true);var actor=new TrustedRequestContext(manager,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(manager,project,Set.of(ProjectAction.VIEW,ProjectAction.VIEW_PROJECT_BASELINE,ProjectAction.MANAGE_PROJECT_BASELINE));var svc=new JdbcProjectBaseline(ds,access);svc.create(actor,project,UUID.randomUUID(),new BigDecimal("100.00"),"OA-initial","");var change=UUID.randomUUID();var entry=svc.recordConfirmedChange(actor,project,change,new BigDecimal("-20.00"),"OA-change","范围收缩");assertEquals(entry,svc.recordConfirmedChange(actor,project,change,new BigDecimal("-20.00"),"OA-change","范围收缩"));var substitute=new SubjectRef("iss","substitute",true);access.grant(substitute,project,Set.of(ProjectAction.VIEW,ProjectAction.VIEW_PROJECT_BASELINE,ProjectAction.MANAGE_PROJECT_BASELINE));assertEquals(entry,svc.recordConfirmedChange(new TrustedRequestContext(substitute,tenant,"r"),project,change,new BigDecimal("-20.00"),"OA-change","范围收缩"));assertEquals(0,new BigDecimal("80.00").compareTo(svc.ledger(actor,project,null,10).currentPersonDays()));assertEquals(1,svc.ledger(actor,project,null,10).adjustments().size());assertThrows(ProjectBaselineConflictException.class,()->svc.recordConfirmedChange(actor,project,UUID.randomUUID(),new BigDecimal("-81.00"),"OA-2","减少"));}
+}

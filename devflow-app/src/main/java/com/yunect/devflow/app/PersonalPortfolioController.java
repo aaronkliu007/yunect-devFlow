@@ -4,6 +4,7 @@ import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.personal.api.DeferredWorkPort;
 import com.yunect.devflow.personal.api.PersonalWorkOrderPort;
 import com.yunect.devflow.security.oidc.OidcContextFactory;
+import com.yunect.devflow.security.api.TenantAccessDeniedException;
 import com.yunect.devflow.tenant.api.TenantMembershipDirectoryPort;
 import com.yunect.devflow.workitem.api.*;
 import java.util.*;
@@ -31,20 +32,30 @@ public final class PersonalPortfolioController {
     private final Optional<PersonalWorkOrderPort> orders;
     private final ProjectIterationService iterations;
     private final Optional<WorkItemAcknowledgementPort> acknowledgements;
+    private final Optional<WorkItemReturnPort> returns;
+    private final Optional<WorkItemDependencyReadPort> dependencies;
     public PersonalPortfolioController(OidcContextFactory identities, ProjectContextFactory contexts, TenantMembershipDirectoryPort memberships,
             ProjectDirectoryPort projects, ProjectInvitationPort invitations, WorkItemQueryService workItems, Optional<DeferredWorkPort> deferred, Optional<PersonalWorkOrderPort> orders, ProjectIterationService iterations) {
         this(identities,contexts,memberships,projects,invitations,workItems,deferred,orders,iterations,Optional.empty());
     }
-    @org.springframework.beans.factory.annotation.Autowired
     public PersonalPortfolioController(OidcContextFactory identities, ProjectContextFactory contexts, TenantMembershipDirectoryPort memberships,
             ProjectDirectoryPort projects, ProjectInvitationPort invitations, WorkItemQueryService workItems, Optional<DeferredWorkPort> deferred, Optional<PersonalWorkOrderPort> orders, ProjectIterationService iterations, Optional<WorkItemAcknowledgementPort> acknowledgements) {
+        this(identities,contexts,memberships,projects,invitations,workItems,deferred,orders,iterations,acknowledgements,Optional.empty());
+    }
+    public PersonalPortfolioController(OidcContextFactory identities, ProjectContextFactory contexts, TenantMembershipDirectoryPort memberships,
+            ProjectDirectoryPort projects, ProjectInvitationPort invitations, WorkItemQueryService workItems, Optional<DeferredWorkPort> deferred, Optional<PersonalWorkOrderPort> orders, ProjectIterationService iterations, Optional<WorkItemAcknowledgementPort> acknowledgements, Optional<WorkItemReturnPort> returns) {
+        this(identities,contexts,memberships,projects,invitations,workItems,deferred,orders,iterations,acknowledgements,returns,Optional.empty());
+    }
+    @org.springframework.beans.factory.annotation.Autowired
+    public PersonalPortfolioController(OidcContextFactory identities, ProjectContextFactory contexts, TenantMembershipDirectoryPort memberships,
+            ProjectDirectoryPort projects, ProjectInvitationPort invitations, WorkItemQueryService workItems, Optional<DeferredWorkPort> deferred, Optional<PersonalWorkOrderPort> orders, ProjectIterationService iterations, Optional<WorkItemAcknowledgementPort> acknowledgements, Optional<WorkItemReturnPort> returns, Optional<WorkItemDependencyReadPort> dependencies) {
         this.identities = identities; this.contexts = contexts; this.memberships = memberships;
-        this.projects = projects; this.invitations = invitations; this.workItems = workItems; this.deferred=deferred;this.orders=orders;this.iterations=iterations;this.acknowledgements=acknowledgements;
+        this.projects = projects; this.invitations = invitations; this.workItems = workItems; this.deferred=deferred;this.orders=orders;this.iterations=iterations;this.acknowledgements=acknowledgements;this.returns=returns;this.dependencies=dependencies;
     }
-    public record Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank, String blockReason, UUID iterationId, String iterationName, boolean iterationAvailable, Boolean acknowledged) {
-        public Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank){this(project,item,priority,dueDate,deferred,manualRank,null,null,null,false,null);}
+    public record Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank, String blockReason, UUID iterationId, String iterationName, boolean iterationAvailable, Boolean acknowledged, java.time.LocalDate handoffExpectedBy, String handoffKind, Boolean handoffAvailable,WorkItemDependencyReadPort.Summary dependency,Long publicNumber) {
+        public Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank){this(project,item,priority,dueDate,deferred,manualRank,null,null,null,false,null,null,null,null,null,null);}
     }
-    public record Result(List<Entry> items, boolean incomplete, boolean deferredIncomplete, Long orderRevision, boolean orderIncomplete, boolean acknowledgementIncomplete) { public Result { items = List.copyOf(items); } public Result(List<Entry> items,boolean incomplete,boolean deferredIncomplete,Long orderRevision,boolean orderIncomplete){this(items,incomplete,deferredIncomplete,orderRevision,orderIncomplete,false);} }
+    public record Result(List<Entry> items, boolean incomplete, boolean deferredIncomplete, Long orderRevision, boolean orderIncomplete, boolean acknowledgementIncomplete, boolean handoffIncomplete) { public Result { items = List.copyOf(items); } public Result(List<Entry> items,boolean incomplete,boolean deferredIncomplete,Long orderRevision,boolean orderIncomplete){this(items,incomplete,deferredIncomplete,orderRevision,orderIncomplete,false,false);} }
     @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth) { return ApiResponse.success(collect(auth)); }
     Result collect(JwtAuthenticationToken auth) {
         var actor = identities.authenticatedSubject(auth);
@@ -53,6 +64,7 @@ public final class PersonalPortfolioController {
         boolean incomplete = discovery.incomplete();
         boolean deferredIncomplete = false;
         boolean acknowledgementIncomplete = false;
+        boolean handoffIncomplete = false;
         var result = new ArrayList<Entry>();
         for (var project : discovery.projects()) {
             var projectRows = new ArrayList<PersonalWorkPage.Entry>();
@@ -60,31 +72,44 @@ public final class PersonalPortfolioController {
                 var context = contexts.forProject(auth, project);
                 var summary = projects.get(context, project);
                 UUID cursor = null;
+                var seenItems = new HashSet<UUID>(); var seenCursors = new HashSet<UUID>();
                 for (int pageNo = 0; pageNo < MAX_PAGES; pageNo++) {
                     var page = workItems.personalWorkPage(context, project, cursor, PAGE_SIZE);
-                    projectRows.addAll(page.items());
+                    for (var row : page.items()) {
+                        if (!seenItems.add(row.item().id().value())) throw new IllegalStateException("duplicate work item in project pages");
+                        projectRows.add(row);
+                    }
                     if (page.nextCursor() == null) break;
-                    if (Objects.equals(cursor, page.nextCursor()) || pageNo == MAX_PAGES - 1) { incomplete = true; break; }
+                    if (page.items().isEmpty() || !seenCursors.add(page.nextCursor())) throw new IllegalStateException("invalid work item page cursor");
+                    if (pageNo == MAX_PAGES - 1) { incomplete = true; break; }
                     cursor = page.nextCursor();
                 }
+                var publicNumbers=new HashMap<UUID,Long>();
+                try{for(int start=0;start<projectRows.size();start+=100){var ids=projectRows.subList(start,Math.min(start+100,projectRows.size())).stream().map(row->row.item().id().value()).toList();var values=workItems.publicNumbers(context,project,ids);if(values!=null)publicNumbers.putAll(values);}}catch(ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied){throw denied;}catch(RuntimeException failure){publicNumbers.clear();LOG.warn("Personal work numbers unavailable: {}",failure.getClass().getSimpleName());}
                 var iterationIds=projectRows.stream().map(PersonalWorkPage.Entry::iterationId).filter(Objects::nonNull).distinct().toList();var iterationValues=new HashMap<UUID,ProjectIteration>();
-                try{for(int start=0;start<iterationIds.size();start+=100)iterationValues.putAll(iterations.batch(context,project,iterationIds.subList(start,Math.min(start+100,iterationIds.size()))));}catch(RuntimeException failure){iterationValues.clear();LOG.warn("Personal iteration lookup unavailable: {}",failure.getClass().getSimpleName());}
+                try{for(int start=0;start<iterationIds.size();start+=100)iterationValues.putAll(iterations.batch(context,project,iterationIds.subList(start,Math.min(start+100,iterationIds.size()))));}catch(ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied){throw denied;}catch(RuntimeException failure){iterationValues.clear();LOG.warn("Personal iteration lookup unavailable: {}",failure.getClass().getSimpleName());}
                 projects.get(contexts.forProject(auth, project), project);
                 Set<UUID> marked = new HashSet<>(); boolean marksAvailable=deferred.isPresent();
-                if(marksAvailable){try{for(int start=0;start<projectRows.size();start+=100){var ids=projectRows.subList(start,Math.min(start+100,projectRows.size())).stream().map(item->item.item().id().value()).toList();marked.addAll(deferred.orElseThrow().find(actor,project.tenantId().value(),project.localId(),ids));}}catch(RuntimeException failure){marksAvailable=false;deferredIncomplete=true;LOG.warn("Personal work marks unavailable: {}",failure.getClass().getSimpleName());}}
+                if(marksAvailable){try{for(int start=0;start<projectRows.size();start+=100){var ids=projectRows.subList(start,Math.min(start+100,projectRows.size())).stream().map(item->item.item().id().value()).toList();marked.addAll(deferred.orElseThrow().find(actor,project.tenantId().value(),project.localId(),ids));}}catch(ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied){throw denied;}catch(RuntimeException failure){marksAvailable=false;deferredIncomplete=true;LOG.warn("Personal work marks unavailable: {}",failure.getClass().getSimpleName());}}
                 Map<UUID,WorkItemAcknowledgement> ackStates=new HashMap<>();boolean ackAvailable=acknowledgements.isPresent();
-                if(ackAvailable){try{for(int start=0;start<projectRows.size();start+=100){var ids=projectRows.subList(start,Math.min(start+100,projectRows.size())).stream().map(row->row.item().id().value()).toList();ackStates.putAll(acknowledgements.orElseThrow().currentForAssignee(context,project,ids));}}catch(ProjectAccessDeniedException | SecurityException denied){throw denied;}catch(RuntimeException failure){ackAvailable=false;acknowledgementIncomplete=true;LOG.warn("Personal acknowledgement lookup unavailable: {}",failure.getClass().getSimpleName());}}
+                if(ackAvailable){try{for(int start=0;start<projectRows.size();start+=100){var ids=projectRows.subList(start,Math.min(start+100,projectRows.size())).stream().map(row->row.item().id().value()).toList();ackStates.putAll(acknowledgements.orElseThrow().currentForAssignee(context,project,ids));}}catch(ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied){throw denied;}catch(RuntimeException failure){ackAvailable=false;acknowledgementIncomplete=true;incomplete=true;LOG.warn("Personal acknowledgement lookup unavailable: {}",failure.getClass().getSimpleName());}}
+                // The acknowledgement lookup also verifies current assignment; without it the initial page may already be stale.
+                if (acknowledgements.isPresent() && !ackAvailable) continue;
+                Map<UUID,WorkItemReturnPort.HandoffSummary> handoffs=new HashMap<>();boolean handoffAvailable=returns.isPresent();
+                if(returns.isPresent()){try{for(int start=0;start<projectRows.size();start+=100){var ids=projectRows.subList(start,Math.min(start+100,projectRows.size())).stream().map(row->row.item().id().value()).toList();handoffs.putAll(returns.orElseThrow().currentHandoffs(context,project,ids));}}catch(ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied){throw denied;}catch(RuntimeException failure){handoffs.clear();handoffAvailable=false;handoffIncomplete=true;LOG.warn("Personal handoff lookup unavailable: {}",failure.getClass().getSimpleName());}}
+                Map<UUID,WorkItemDependencyReadPort.Summary> dependencyValues=new HashMap<>();
+                if(dependencies.isPresent()){try{var ids=new ArrayList<UUID>();for(var row:projectRows)if(!ackAvailable || ackStates.containsKey(row.item().id().value()))ids.add(row.item().id().value());for(int start=0;start<ids.size();start+=100){var batch=ids.subList(start,Math.min(start+100,ids.size()));var values=dependencies.orElseThrow().summary(context,project,batch);if(values==null||values.size()!=batch.size()||!values.keySet().containsAll(batch)||values.values().stream().anyMatch(v->v==null||v.total()<0||v.unfinished()<0||v.unknown()<0||(long)v.unfinished()+v.unknown()>v.total()))throw new IllegalStateException("invalid dependency summary");dependencyValues.putAll(values);}}catch(ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied){throw denied;}catch(RuntimeException failure){dependencyValues.clear();LOG.warn("Personal dependency lookup unavailable: {}",failure.getClass().getSimpleName());}}
                 projects.get(contexts.forProject(auth,project),project);
                 for (var item : projectRows) {
                     if(ackAvailable && !ackStates.containsKey(item.item().id().value()))continue;
                     if (result.size() >= MAX_ITEMS) { incomplete = true; break; }
-                    var currentIteration=iterationValues.get(item.iterationId());result.add(new Entry(summary, item.item(), item.priority(), item.dueDate(), marksAvailable?marked.contains(item.item().id().value()):null,null,item.blockReason(),item.iterationId(),currentIteration==null?null:currentIteration.name(),item.iterationId()==null || currentIteration!=null,ackAvailable?ackStates.get(item.item().id().value()).acknowledged():null));
+                    var currentIteration=iterationValues.get(item.iterationId());var handoff=handoffs.get(item.item().id().value());result.add(new Entry(summary, item.item(), item.priority(), item.dueDate(), marksAvailable?marked.contains(item.item().id().value()):null,null,item.blockReason(),item.iterationId(),currentIteration==null?null:currentIteration.name(),item.iterationId()==null || currentIteration!=null,ackAvailable?ackStates.get(item.item().id().value()).acknowledged():null,handoff==null?null:handoff.expectedResponseBy(),handoff==null?null:handoff.kind(),returns.isPresent()?handoffAvailable:null,dependencyValues.get(item.item().id().value()),publicNumbers.get(item.item().id().value())));
                 }
                 if (result.size() >= MAX_ITEMS) { incomplete = true; break; }
             } catch (RuntimeException failure) { LOG.warn("Personal portfolio project read failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
         }
         Long orderRevision=null;boolean orderIncomplete=false;
-        if(orders.isPresent()){try{var order=orders.orElseThrow().get(actor);orderRevision=order.revision();var visible=new HashSet<PersonalWorkOrderPort.WorkKey>();for(var row:result)visible.add(new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value()));var ranks=new HashMap<PersonalWorkOrderPort.WorkKey,Integer>();for(var key:order.items())if(visible.contains(key))ranks.put(key,ranks.size());for(int i=0;i<result.size();i++){var row=result.get(i);var key=new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value());result.set(i,new Entry(row.project(),row.item(),row.priority(),row.dueDate(),row.deferred(),ranks.get(key),row.blockReason(),row.iterationId(),row.iterationName(),row.iterationAvailable(),row.acknowledged()));}}catch(RuntimeException failure){orderIncomplete=true;LOG.warn("Personal work order unavailable: {}",failure.getClass().getSimpleName());}}
-        return new Result(result, incomplete, deferredIncomplete,orderRevision,orderIncomplete,acknowledgementIncomplete);
+        if(orders.isPresent()){try{var order=orders.orElseThrow().get(actor);orderRevision=order.revision();var visible=new HashSet<PersonalWorkOrderPort.WorkKey>();for(var row:result)visible.add(new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value()));var ranks=new HashMap<PersonalWorkOrderPort.WorkKey,Integer>();for(var key:order.items())if(visible.contains(key))ranks.put(key,ranks.size());for(int i=0;i<result.size();i++){var row=result.get(i);var key=new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value());result.set(i,new Entry(row.project(),row.item(),row.priority(),row.dueDate(),row.deferred(),ranks.get(key),row.blockReason(),row.iterationId(),row.iterationName(),row.iterationAvailable(),row.acknowledged(),row.handoffExpectedBy(),row.handoffKind(),row.handoffAvailable(),row.dependency(),row.publicNumber()));}}catch(RuntimeException failure){orderIncomplete=true;LOG.warn("Personal work order unavailable: {}",failure.getClass().getSimpleName());}}
+        return new Result(result, incomplete, deferredIncomplete,orderRevision,orderIncomplete,acknowledgementIncomplete,handoffIncomplete);
     }
 }

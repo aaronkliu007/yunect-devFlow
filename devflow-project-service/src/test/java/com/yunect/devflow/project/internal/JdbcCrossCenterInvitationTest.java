@@ -18,6 +18,14 @@ import static org.junit.jupiter.api.Assertions.*;
 @Testcontainers
 class JdbcCrossCenterInvitationTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("invite_test").withUsername("invite_test").withPassword("test_password");
+    @Test void managedInvitationsPageUsesStableCursorAndChecksProjectPermission() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());ProjectSchemaMigrator.migrate(ds);
+        var owner=new TenantId("paging-owner");var home=new TenantId("paging-home");var user=new SubjectRef("issuer","manager",true);var manager=new TrustedRequestContext(user,owner,"r");var project=new ProjectRef(owner,"p");
+        TenantRegistryPort tenants=id->Optional.of(new TenantRecord(id,"中心",TenantStatus.ACTIVE,Instant.EPOCH,Instant.EPOCH));TenantMembershipPort members=(subject,tenant)->true;var guard=new TenantBoundaryGuard();var access=new JdbcProjectAccessService(ds,guard,tenants,members);TenantAdministrationPort admins=(ctx,id)->{};new JdbcProjectDirectory(ds,access,tenants,members,admins,guard,access).create(manager,project,"项目");
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);for(int i=1;i<=3;i++)jdbc.update("INSERT INTO project_invitations VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6)+INTERVAL 1 DAY,'REVOKED',?,?,?)",owner.value(),project.localId(),String.format("00000000-0000-0000-0000-%012d",i),"iss","user"+i,home.value(),"VIEW",user.issuer(),user.subject(),java.time.LocalDateTime.of(2026,1,1,0,0));
+        var service=new JdbcProjectInvitationService(ds,access,tenants,members,guard);var first=service.managedPage(manager,project,null,2);assertEquals(2,first.items().size());assertNotNull(first.nextCursor());var second=service.managedPage(manager,project,first.nextCursor(),2);assertEquals(1,second.items().size());assertNull(second.nextCursor());assertEquals(3,java.util.stream.Stream.concat(first.items().stream(),second.items().stream()).map(ProjectInvitation::id).distinct().count());
+        var unprivileged=new TrustedRequestContext(new SubjectRef("issuer","other",true),owner,"x");assertThrows(ProjectAccessDeniedException.class,()->service.managedPage(unprivileged,project,null,2));assertThrows(IllegalArgumentException.class,()->service.managedPage(manager,project,null,101));
+    }
     @Test void acceptedInviteGrantsOnlySpecifiedProjectAndStopsOnRevocationOrHomeDeactivation() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         ProjectSchemaMigrator.migrate(ds);

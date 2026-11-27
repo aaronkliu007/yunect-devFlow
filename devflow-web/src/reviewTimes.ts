@@ -1,0 +1,3 @@
+export function requestedAt(value:unknown):number|null{if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(value))return null;const time=Date.parse(`${value}Z`);return Number.isFinite(time)&&new Date(time).toISOString().slice(0,19)===value.slice(0,19)?time:null}
+export function requestTime(value:unknown):string{const time=requestedAt(value);return time===null?'时间未知':`${new Date(time).toISOString().slice(0,16).replace('T',' ')} UTC`}
+export function compareRequestTime(a:unknown,b:unknown,order:'oldest'|'newest'):number{const x=requestedAt(a),y=requestedAt(b);if(x===null)return y===null?0:1;if(y===null)return -1;return order==='oldest'?x-y:y-x}

@@ -7,6 +7,18 @@ const task={itemId:{value:'i'},title:'修复任务',type:'TASK',version:2,from:'
 const requirement={id:'r',version:2,title:'客户登记',revision:1,from:'PLANNED',to:'IN_PROGRESS',actorSubject:'产品',occurredAt:'2026-11-20T09:00:00Z'}
 const execution={id:'e',caseId:'c',caseVersion:3,caseTitle:'登录测试',result:'PASS',executedAt:'2026-11-20T10:00:00'}
 afterEach(()=>vi.unstubAllGlobals())
+it('filters the loaded activity by type and keyword',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/requirements/')?ok([requirement]):ok([task])))
+ render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:true}})
+ await screen.findByRole('button',{name:'查看需求 客户登记'})
+ await fireEvent.update(screen.getByLabelText('动态类型'),'work')
+ expect(screen.getByRole('button',{name:'查看工作项 修复任务'})).toBeVisible()
+ expect(screen.queryByRole('button',{name:'查看需求 客户登记'})).not.toBeInTheDocument()
+ await fireEvent.update(screen.getByLabelText('搜索动态'),'不存在')
+ expect(screen.getByText('最近动态中没有符合条件的记录。')).toBeVisible()
+ await fireEvent.update(screen.getByLabelText('搜索动态'),'修复')
+ expect(screen.getByRole('button',{name:'查看工作项 修复任务'})).toBeVisible()
+})
 it('merges enabled sources by time and opens their respective details',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>ok(url.includes('/requirements/')?[requirement]:[task])))
  const view=render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:true}})
@@ -52,4 +64,36 @@ it('shows available test execution data if another source fails',async()=>{
  render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:false,testEnabled:true}})
  expect(await screen.findByRole('button',{name:'查看测试执行 登录测试'})).toBeVisible()
  expect(screen.getByRole('alert')).toHaveTextContent('工作项动态暂不可用')
+})
+it('shows available activity while another source is pending and clears it if access is revoked',async()=>{
+ let finish!:(response:unknown)=>void
+ vi.stubGlobal('fetch',vi.fn((url:string)=>url.includes('/requirements/')?new Promise(resolve=>{finish=resolve}):Promise.resolve(ok([task]))))
+ const view=render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:true}})
+ expect(await screen.findByRole('button',{name:'查看工作项 修复任务'})).toBeVisible()
+ expect(screen.getByRole('status')).toHaveTextContent('正在加载项目动态')
+ finish({ok:false,status:403})
+ await waitFor(()=>expect(view.emitted('scope-denied')).toHaveLength(1))
+ expect(screen.queryByText('修复任务')).not.toBeInTheDocument()
+})
+it('ignores a late permission failure after the activity panel is unmounted',async()=>{
+ let finish!:(response:unknown)=>void
+ vi.stubGlobal('fetch',vi.fn(()=>new Promise(resolve=>{finish=resolve})))
+ const view=render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:false}})
+ view.unmount();finish({ok:false,status:403})
+ await new Promise(resolve=>setTimeout(resolve,0))
+ expect(view.emitted('scope-denied')).toBeUndefined()
+})
+it('allows refresh while a source is stalled and ignores its late response',async()=>{
+ let finish!:(response:unknown)=>void
+ vi.stubGlobal('fetch',vi.fn().mockReturnValueOnce(new Promise(resolve=>{finish=resolve})).mockResolvedValueOnce(ok([task])))
+ render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:false}})
+ await fireEvent.click(screen.getByRole('button',{name:'刷新'}))
+ expect(await screen.findByRole('button',{name:'查看工作项 修复任务'})).toBeVisible()
+ finish({ok:false,status:403})
+ await new Promise(resolve=>setTimeout(resolve,0))
+ expect(screen.getByRole('button',{name:'查看工作项 修复任务'})).toBeVisible()
+})
+
+it('filters source data before limiting recent activity so less frequent events remain discoverable',async()=>{
+ const recent=Array.from({length:20},(_,i)=>({...task,itemId:{value:`i${i}`},title:`任务${i}`,occurredAt:'2026-11-21T08:00:00Z'}));vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/test-cases/')?ok({items:[execution],nextCursor:null}):ok(recent)));render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:false,testEnabled:true}});await screen.findByRole('button',{name:'查看工作项 任务0'});await fireEvent.update(screen.getByLabelText('动态类型'),'test');expect(screen.getByRole('button',{name:'查看测试执行 登录测试'})).toBeVisible();expect(screen.queryByText('最近动态中没有符合条件的记录。')).not.toBeInTheDocument()
 })

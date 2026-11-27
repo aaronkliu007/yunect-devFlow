@@ -74,6 +74,7 @@ class JdbcProjectDirectoryTest {
         assertEquals(0, directory.memberPermissions(ctx, project, bob).revision());
         assertThrows(ProjectAccessDeniedException.class, () -> directory.replacePermissions(bobContext, project, alice, Set.of(ProjectAction.VIEW), 0));
         directory.replacePermissions(ctx, project, bob, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM), 0);
+        var local=directory.grantedMembers(ctx,project,null,1);assertEquals(1,local.items().size());assertNotNull(local.nextCursor());assertTrue(local.items().getFirst().permissions().contains(ProjectAction.VIEW));assertTrue(local.items().getFirst().active());var next=directory.grantedMembers(ctx,project,local.nextCursor(),1);assertEquals(1,next.items().size());assertNotEquals(local.items().getFirst().subject(),next.items().getFirst().subject());assertThrows(ProjectAccessDeniedException.class,()->directory.grantedMembers(bobContext,project,null,10));
         assertEquals(java.util.Set.of("alice", "bob"), directory.searchMembers(ctx, project, "").members().stream().map(ProjectMemberChoice::subject).collect(java.util.stream.Collectors.toSet()));
         assertEquals(java.util.Set.of("alice"), directory.searchMembersForVerification(ctx, project, "").members().stream().map(ProjectMemberChoice::subject).collect(java.util.stream.Collectors.toSet()));
         assertEquals("bob", directory.searchMembers(bobContext, project, "bob").members().getFirst().subject());
@@ -90,6 +91,7 @@ class JdbcProjectDirectoryTest {
         assertEquals(Set.of(), directory.history(ctx, project).getFirst().previousPermissions());
         assertEquals(Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM), directory.history(ctx, project).getFirst().permissions());
         bobActive.set(false);
+        assertFalse(directory.grantedMembers(ctx,project,null,50).items().stream().filter(member->member.subject().equals("bob")).findFirst().orElseThrow().active());
         assertTrue(directory.searchMembers(ctx, project, "bob").members().isEmpty());
         assertThrows(TenantAccessDeniedException.class, () -> directory.list(bobContext, tenant));
         assertThrows(IllegalArgumentException.class, () -> directory.replacePermissions(ctx, project, bob, Set.of(ProjectAction.VIEW), 1));

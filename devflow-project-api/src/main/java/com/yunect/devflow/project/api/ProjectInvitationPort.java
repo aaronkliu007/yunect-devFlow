@@ -13,5 +13,6 @@ public interface ProjectInvitationPort {
     List<ProjectInvitation> incoming(TrustedRequestContext recipient, TenantId homeTenant);
     ProjectInvitationPage incomingPage(TrustedRequestContext recipient, TenantId homeTenant, ProjectInvitationCursor after, int limit);
     List<ProjectInvitation> managed(TrustedRequestContext manager, ProjectRef project);
+    ProjectManagedInvitationPage managedPage(TrustedRequestContext manager,ProjectRef project,ProjectManagedInvitationCursor after,int limit);
     List<ProjectInvitationEvent> history(TrustedRequestContext manager, ProjectRef project, UUID id);
 }

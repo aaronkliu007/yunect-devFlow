@@ -4,6 +4,21 @@ import DesignArtifacts from '../src/components/DesignArtifacts.vue'
 afterEach(()=>vi.unstubAllGlobals())
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 const props={accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},requirement:{id:'req',version:2,title:'登录'}}
+it('opens code links for a design artifact',async()=>{
+ const entry={id:'d1',version:1,requirementId:'req',requirementVersion:2,title:'登录原型',url:'https://example.com/design',notes:'',actorSubject:'designer',actorIssuer:'iss',createdAt:'2026-11-20'}
+ const fetcher=vi.fn(async(url:string)=>url.includes('/code-links/')?ok({items:[],nextCursor:null}):url.includes('/public-number')?ok(23):ok({items:[entry],nextCursor:null}))
+ vi.stubGlobal('fetch',fetcher);render(DesignArtifacts,{props:{...props,businessCodeEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'代码提交 登录原型'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'查看提交'}))
+ expect(await screen.findByDisplayValue('DESIGN-00023')).toBeVisible()
+ expect(fetcher.mock.calls.some(([url])=>url.includes('/code-links/DESIGN/d1'))).toBe(true)
+})
+it('shows the design number returned for the current project',async()=>{
+ const entry={id:'d1',version:1,requirementId:'req',requirementVersion:2,title:'登录原型',url:'https://example.com/design',notes:'',actorSubject:'designer',actorIssuer:'iss',createdAt:'2026-11-20'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/public-numbers')?ok({d1:123}):ok({items:[entry],nextCursor:null})))
+ render(DesignArtifacts,{props:{...props,publicNumberEnabled:true}})
+ expect(await screen.findByText('DESIGN-00123')).toBeVisible()
+})
 it('creates a design reference pinned to the displayed requirement version',async()=>{
  const entry={id:'d1',version:1,requirementId:'req',requirementVersion:2,title:'登录原型',url:'https://example.com/design',notes:'评审稿',actorSubject:'designer',actorIssuer:'iss',createdAt:'2026-11-20'}
  const mock=vi.fn().mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce(ok(entry)).mockResolvedValueOnce(ok({items:[entry],nextCursor:null}));vi.stubGlobal('fetch',mock);render(DesignArtifacts,{props})

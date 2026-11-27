@@ -1,0 +1,2 @@
+ALTER TABLE code_references ADD COLUMN source VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'MANUAL', ADD COLUMN source_event_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL;
+ALTER TABLE code_gitlab_link_candidates ADD COLUMN lease_token CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL, ADD COLUMN lease_until DATETIME(6) NULL, ADD COLUMN retry_after DATETIME(6) NULL, ADD COLUMN attempts INT NOT NULL DEFAULT 0, ADD COLUMN reference_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL, ADD COLUMN processed_at DATETIME(6) NULL;

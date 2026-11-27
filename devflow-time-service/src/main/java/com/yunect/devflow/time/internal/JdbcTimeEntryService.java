@@ -37,18 +37,27 @@ public final class JdbcTimeEntryService implements TimeEntryService {
         access.requireAccess(context, project, ProjectAction.LOG_TIME);
         items.get(context, project, command.workItemId());
         var key = key(context, project, command.id());
+        return transactions.execute(tx -> {
+        var policy=TimeActivityPolicy.lock(jdbc,project);
+        access.requireAccess(context,project,ProjectAction.LOG_TIME);
+        var existing = jdbc.query("SELECT entry_id,item_id,work_date,hours,activity,description,version,voided,original_work_date,original_hours,original_activity,original_description FROM time_entries WHERE entry_key=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY actor_issuer=BINARY ? AND BINARY actor_subject=BINARY ?",
+                (rs,n) -> new Object[]{view(rs), rs.getDate(9).toLocalDate(), rs.getBigDecimal(10), rs.getString(11), rs.getString(12)}, key, project.tenantId().value(), project.localId(), context.subject().issuer(), context.subject().subject());
+        if (!existing.isEmpty()) {
+            if (existing.size()!=1) throw new TimeEntryConflictException();
+            var row=existing.getFirst();var current=(TimeEntryView)row[0];
+            if (!current.id().equals(command.id()) || !current.workItemId().equals(command.workItemId()) || !row[1].equals(command.workDate()) || ((java.math.BigDecimal)row[2]).compareTo(command.hours()) != 0 || !row[3].equals(command.activity()) || !row[4].equals(command.description())) throw new TimeEntryConflictException();
+            return current;
+        }
+        JdbcTimePeriodLock.requireUnlocked(jdbc,project,command.workDate());
+        TimeActivityPolicy.validate(jdbc,project,policy,command.activity());
         try {
             jdbc.update("INSERT INTO time_entries (entry_key,tenant_id,project_id,actor_issuer,actor_subject,entry_id,item_id,work_date,hours,activity,description,original_work_date,original_hours,original_activity,original_description,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",
                 key, project.tenantId().value(), project.localId(), context.subject().issuer(), context.subject().subject(), command.id().toString(), command.workItemId().value().toString(), command.workDate(), command.hours(), command.activity(), command.description(), command.workDate(), command.hours(), command.activity(), command.description());
         } catch (DuplicateKeyException duplicate) {
-            var existing = jdbc.query("SELECT entry_id,item_id,work_date,hours,activity,description,version,voided,original_work_date,original_hours,original_activity,original_description FROM time_entries WHERE entry_key=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY actor_issuer=BINARY ? AND BINARY actor_subject=BINARY ?",
-                (rs,n) -> new Object[]{view(rs), rs.getDate(9).toLocalDate(), rs.getBigDecimal(10), rs.getString(11), rs.getString(12)}, key, project.tenantId().value(), project.localId(), context.subject().issuer(), context.subject().subject());
-            if (existing.size() != 1) throw new TimeEntryConflictException();
-            var row = existing.getFirst(); var current = (TimeEntryView) row[0];
-            if (!current.id().equals(command.id()) || !current.workItemId().equals(command.workItemId()) || !row[1].equals(command.workDate()) || ((java.math.BigDecimal)row[2]).compareTo(command.hours()) != 0 || !row[3].equals(command.activity()) || !row[4].equals(command.description())) throw new TimeEntryConflictException();
-            return current;
+            throw new TimeEntryConflictException();
         }
         return new TimeEntryView(command.id(), command.workItemId(), command.workDate(), command.hours().setScale(2), command.activity(), command.description(), 1, false);
+        });
     }
     @Override public List<TimeEntryView> mine(TrustedRequestContext context, ProjectRef project) {
         access.requireAccess(context, project, ProjectAction.VIEW);
@@ -71,17 +80,32 @@ public final class JdbcTimeEntryService implements TimeEntryService {
         if (reason == null || reason.isBlank() || reason.strip().length() > 500) throw new IllegalArgumentException("void reason required");
         return change(context, project, id, ownerIssuer, ownerSubject, expectedVersion, null, reason.strip(), true, true);
     }
+    @Override public TimeEntryView correctWithRequest(TrustedRequestContext c,ProjectRef p,UUID id,long version,TimeEntryCorrection edit,UUID requestId){return change(c,p,id,c.subject().issuer(),c.subject().subject(),version,Objects.requireNonNull(edit),edit.reason(),false,false,Objects.requireNonNull(requestId));}
+    @Override public TimeEntryView voidWithRequest(TrustedRequestContext c,ProjectRef p,UUID id,long version,String reason,UUID requestId){if(reason==null||reason.isBlank()||reason.strip().length()>500)throw new IllegalArgumentException("void reason required");return change(c,p,id,c.subject().issuer(),c.subject().subject(),version,null,reason.strip(),true,false,Objects.requireNonNull(requestId));}
+    @Override public TimeEntryView correctProjectWithRequest(TrustedRequestContext c,ProjectRef p,UUID id,String issuer,String subject,long version,TimeEntryCorrection edit,UUID requestId){return change(c,p,id,issuer,subject,version,Objects.requireNonNull(edit),edit.reason(),false,true,Objects.requireNonNull(requestId));}
+    @Override public TimeEntryView voidProjectWithRequest(TrustedRequestContext c,ProjectRef p,UUID id,String issuer,String subject,long version,String reason,UUID requestId){if(reason==null||reason.isBlank()||reason.strip().length()>500)throw new IllegalArgumentException("void reason required");return change(c,p,id,issuer,subject,version,null,reason.strip(),true,true,Objects.requireNonNull(requestId));}
     private TimeEntryView change(TrustedRequestContext context, ProjectRef project, UUID id, String ownerIssuer, String ownerSubject, long expected, TimeEntryCorrection edit, String reason, boolean cancel, boolean managed) {
+        return change(context,project,id,ownerIssuer,ownerSubject,expected,edit,reason,cancel,managed,null);
+    }
+    private TimeEntryView change(TrustedRequestContext context, ProjectRef project, UUID id, String ownerIssuer, String ownerSubject, long expected, TimeEntryCorrection edit, String reason, boolean cancel, boolean managed,UUID requestId) {
         Objects.requireNonNull(id); if (expected < 1) throw new IllegalArgumentException("version required");
         if (ownerIssuer == null || ownerIssuer.isBlank() || ownerSubject == null || ownerSubject.isBlank()) throw new IllegalArgumentException("owner required");
         access.requireAccess(context, project, managed ? ProjectAction.MANAGE_PROJECT_TIME : ProjectAction.LOG_TIME);
         if (managed) access.requireAccess(context, project, ProjectAction.VIEW_PROJECT_TIME);
         access.requireAccess(context, project, ProjectAction.VIEW);
         return transactions.execute(tx -> {
+            var policy=TimeActivityPolicy.lock(jdbc,project);
             access.requireAccess(context, project, managed ? ProjectAction.MANAGE_PROJECT_TIME : ProjectAction.LOG_TIME);
             if (managed) access.requireAccess(context, project, ProjectAction.VIEW_PROJECT_TIME);
+            String receiptKey=requestId==null?null:key(context,project,requestId);
+            String fingerprint=requestId==null?null:digest(List.of(id.toString(),ownerIssuer,ownerSubject,Long.toString(expected),Boolean.toString(cancel),Boolean.toString(managed),reason,cancel?"":edit.workDate().toString(),cancel?"":edit.hours().stripTrailingZeros().toPlainString(),cancel?"":edit.activity(),cancel?"":edit.description()));
+            if(receiptKey!=null){var receipts=jdbc.query("SELECT entry_id,item_id,work_date,hours,activity,description,version,voided,request_digest FROM time_change_receipts WHERE receipt_key=?",(rs,n)->new Object[]{view(rs),rs.getString(9)},receiptKey);if(!receipts.isEmpty()){var receipt=receipts.getFirst();if(!fingerprint.equals(receipt[1]))throw new TimeEntryConflictException();return (TimeEntryView)receipt[0];}}
             var previous = byOwner(project, id, ownerIssuer, ownerSubject, true);
             if (previous.voided() || previous.version() != expected) throw new TimeEntryConflictException();
+            JdbcTimeApproval.requireEditable(jdbc,key(project,ownerIssuer,ownerSubject,id));
+            JdbcTimePeriodLock.requireUnlocked(jdbc,project,previous.workDate());
+            if(!cancel)JdbcTimePeriodLock.requireUnlocked(jdbc,project,edit.workDate());
+            if (!cancel && !previous.activity().equals(edit.activity())) TimeActivityPolicy.validate(jdbc,project,policy,edit.activity());
             var next = cancel ? new TimeEntryView(id, previous.workItemId(), previous.workDate(), previous.hours(), previous.activity(), previous.description(), expected + 1, true)
                     : new TimeEntryView(id, previous.workItemId(), edit.workDate(), edit.hours().setScale(2), edit.activity(), edit.description(), expected + 1, false);
             var entryKey = key(project, ownerIssuer, ownerSubject, id);
@@ -90,6 +114,7 @@ public final class JdbcTimeEntryService implements TimeEntryService {
             jdbc.update("INSERT INTO time_entry_history (entry_key,version,action,actor_issuer,actor_subject,reason,previous_date,previous_hours,previous_activity,previous_description,new_work_date,current_hours,current_activity,current_description,changed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",
                     entryKey, next.version(), cancel ? "VOID" : "CORRECT", context.subject().issuer(), context.subject().subject(), reason,
                     previous.workDate(), previous.hours(), previous.activity(), previous.description(), next.workDate(), next.hours(), next.activity(), next.description());
+            if(receiptKey!=null)jdbc.update("INSERT INTO time_change_receipts (receipt_key,request_digest,entry_id,item_id,work_date,hours,activity,description,version,voided) VALUES (?,?,?,?,?,?,?,?,?,?)",receiptKey,fingerprint,id.toString(),next.workItemId().value().toString(),next.workDate(),next.hours(),next.activity(),next.description(),next.version(),next.voided());
             return next;
         });
     }
@@ -171,6 +196,9 @@ public final class JdbcTimeEntryService implements TimeEntryService {
         if (filter.to() != null) { sql.append(" AND work_date<=?"); args.add(filter.to()); }
         if (filter.workItemId() != null) { sql.append(" AND item_id=?"); args.add(filter.workItemId().toString()); }
         if (filter.actorIssuer() != null) { sql.append(" AND BINARY actor_issuer=BINARY ? AND BINARY actor_subject=BINARY ?"); args.add(filter.actorIssuer()); args.add(filter.actorSubject()); }
+        if (filter.activity() != null) { sql.append(" AND BINARY activity=BINARY ?"); args.add(filter.activity()); }
+        if (filter.activeOnly()) sql.append(" AND voided=FALSE");
+        if (filter.voidedOnly()) sql.append(" AND voided=TRUE");
         return sql.toString();
     }
     private static TimeEntryView view(java.sql.ResultSet rs) throws java.sql.SQLException {
@@ -179,10 +207,13 @@ public final class JdbcTimeEntryService implements TimeEntryService {
     private static String key(TrustedRequestContext context, ProjectRef project, UUID id) {
         return key(project, context.subject().issuer(), context.subject().subject(), id);
     }
-    private static String key(ProjectRef project, String issuer, String subject, UUID id) {
+    static String key(ProjectRef project, String issuer, String subject, UUID id) {
+        return digest(List.of(project.tenantId().value(),project.localId(),issuer,subject,id.toString()));
+    }
+    private static String digest(List<String> values) {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
-            for (String value : List.of(project.tenantId().value(), project.localId(), issuer, subject, id.toString())) {
+            for (String value : values) {
                 var bytes = value.getBytes(StandardCharsets.UTF_8); digest.update(ByteBuffer.allocate(4).putInt(bytes.length).array()); digest.update(bytes);
             }
             return HexFormat.of().formatHex(digest.digest());

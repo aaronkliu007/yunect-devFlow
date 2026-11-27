@@ -21,12 +21,17 @@ public final class ProjectController {
     public record CreateInput(String projectId, String name) {}
     public record PermissionsInput(String issuer, String subject, Set<ProjectAction> permissions, Long expectedRevision) {}
     public record MemberInput(String issuer, String subject) {}
+    @GetMapping("/{projectId}/members/granted") public ApiResponse<ProjectGrantedMemberPage> grantedMembers(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam(required=false) String afterIssuer,@RequestParam(required=false) String afterSubject,@RequestParam(defaultValue="50") int limit) {
+        if((afterIssuer==null)!=(afterSubject==null))throw new IllegalArgumentException("complete member cursor required");
+        var project=new ProjectRef(new TenantId(tenantId),projectId);var cursor=afterIssuer==null?null:new ProjectMemberCursor(afterIssuer,afterSubject);
+        return ApiResponse.success(projects.grantedMembers(projectContexts.forProject(auth,project),project,cursor,limit));
+    }
     @GetMapping("/{projectId}/members/choices") public ApiResponse<ProjectMemberChoices> members(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @RequestParam(defaultValue = "") String query, @RequestParam(required = false) String purpose) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
-        if (purpose != null && !Set.of("verification", "testing", "requirement-acceptance").contains(purpose)) throw new IllegalArgumentException("invalid member choice purpose");
+        if (purpose != null && !Set.of("verification", "testing", "requirement-acceptance", "work-item-return").contains(purpose)) throw new IllegalArgumentException("invalid member choice purpose");
         var context = projectContexts.forProject(auth, project);
-        return ApiResponse.success(purpose == null ? projects.searchMembers(context, project, query) : "testing".equals(purpose) ? projects.searchMembersForTesting(context, project, query) : "requirement-acceptance".equals(purpose) ? projects.searchMembersForRequirementAcceptance(context, project, query) : projects.searchMembersForVerification(context, project, query));
+        return ApiResponse.success("work-item-return".equals(purpose) ? projects.searchMembersForWorkItemReturn(context, project, query) : purpose == null ? projects.searchMembers(context, project, query) : "testing".equals(purpose) ? projects.searchMembersForTesting(context, project, query) : "requirement-acceptance".equals(purpose) ? projects.searchMembersForRequirementAcceptance(context, project, query) : projects.searchMembersForVerification(context, project, query));
     }
     @GetMapping("/{projectId}/my-permissions") public ApiResponse<Set<ProjectAction>> myPermissions(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);

@@ -30,4 +30,8 @@ public final class RecentProjectsService implements RecentProjectsPort {
             for(var item:excess)jdbc.update("DELETE FROM personal_recent_projects WHERE owner_id=? AND tenant_id=? AND project_id=?",owner,item.tenant(),item.project());
         });
     }
+    @Override public void remove(SubjectRef user,String tenant,String project) {
+        validate(user);checkKey(tenant);checkKey(project);
+        jdbc.update("DELETE FROM personal_recent_projects WHERE owner_id IN (SELECT id FROM personal_recent_owners WHERE issuer=? AND subject_id=?) AND tenant_id=? AND project_id=?",user.issuer(),user.subject(),tenant,project);
+    }
 }

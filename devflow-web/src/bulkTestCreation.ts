@@ -1,0 +1,8 @@
+import {bulkAssignmentKey} from './bulkTestAssignment'
+export type CreationRow={id:string;title:string;steps:string;expected:string;requirementId:string|null;requirementVersion:number|null;done:boolean}
+export type SavedCreation={batchId:string;rows:CreationRow[]}
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export function creationKey(token:string,tenant:string,project:string):string|null {return bulkAssignmentKey(token,tenant,project)?.replace('devflow:test-bulk:','devflow:test-bulk-create:')??null}
+export function readCreation(key:string|null):SavedCreation|null {try{if(!key)return null;const raw=sessionStorage.getItem(key);if(!raw || raw.length>2_000_000)return null;const v=JSON.parse(raw) as SavedCreation;if(!uuid.test(v?.batchId)||!Array.isArray(v.rows)||!v.rows.length||v.rows.length>100||v.rows.some(r=>!r||!uuid.test(r.id)||typeof r.title!=='string'||!r.title||r.title.length>255||typeof r.steps!=='string'||!r.steps||typeof r.expected!=='string'||!r.expected||typeof r.done!=='boolean'||!(r.requirementId===null||typeof r.requirementId==='string')||!(r.requirementVersion===null||Number.isSafeInteger(r.requirementVersion)&&r.requirementVersion>0)))return null;return v}catch{return null}}
+export function saveCreation(key:string|null,value:SavedCreation):boolean{try{if(!key)return false;const raw=sessionStorage.getItem(key),old=readCreation(key);if(raw && (!old || old.batchId!==value.batchId))return false;sessionStorage.setItem(key,JSON.stringify(value));return true}catch{return false}}
+export function clearCreation(key:string|null,id:string):boolean{try{if(!key||readCreation(key)?.batchId!==id)return false;sessionStorage.removeItem(key);return true}catch{return false}}

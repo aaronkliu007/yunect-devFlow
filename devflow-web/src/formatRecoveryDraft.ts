@@ -4,9 +4,10 @@ const labels: Record<string, string> = {
   newWorkItem: '新建工作项', title: '标题', type: '类型', requestId: '请求编号',
   plan: '工作计划', priority: '优先级', startDate: '开始日期', dueDate: '结束日期',
   details: '工作项详情', reproduction: '复现步骤', expected: '期望结果', actual: '实际结果',
-  assignment: '负责人调整', issuer: '身份来源', subject: '账号', requirementLink: '需求关联', selection: '所选需求',
-  comment: '评论', body: '评论内容', block: '阻塞', reason: '原因', itemId: '工作项编号',
+  assignment: '负责人调整', assignee: '负责人', issuer: '身份来源', subject: '账号', requirementLink: '需求关联', selection: '所选需求',
+  comment: '评论', body: '评论内容', block: '状态说明', reason: '原因', action: '操作', itemId: '工作项编号',
   timeEntry: '工时', estimate: '工作量估算', estimatedHours: '预计小时', verification: '缺陷复测', verificationNotes: '复测说明', handoff: '复测交接', reviewer: '复测负责人', workItemId: '工作项编号', date: '工作日期', workDate: '工作日期', hours: '小时', activity: '工作类型', description: '工作内容',
+  workItemReturn: '退回工作项', recipient: '接收人', recipientIssuer: '接收人身份来源', recipientSubject: '接收人账号', expectedVersion: '预期版本', expectation: '交接要求', expectedResponseBy: '期望接手日期',
   pending: '待核对的提交', id: '记录编号', value: '标识', correction: '工时更正', entry: '记录内容', entryId: '记录编号', mode: '操作', owner: '记录所属人', version: '版本', voided: '已作废',
 }
 

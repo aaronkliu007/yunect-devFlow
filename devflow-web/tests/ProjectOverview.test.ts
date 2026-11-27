@@ -88,3 +88,13 @@ it('marks overdue and today using local dates and updates when the page becomes 
  expect(within((await screen.findByText('已完成任务')).closest('tr')!).queryByText('已逾期')).not.toBeInTheDocument()
  clock.mockRestore()
 })
+it('does not classify unknown project work status as unfinished or overdue',async()=>{
+ const items=[{id:{value:'1'},title:'状态缺失',type:'TASK',dueDate:'2020-01-01'},{id:{value:'2'},title:'待办',type:'TASK',status:'TODO',dueDate:'2020-01-01'}]
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items,nextCursor:null}})}))
+ render(PersonalWork,{props:{accessToken:'token',selection,enabled:true,hideHeading:true,overview:true,active:true}})
+ await screen.findByText('待办');expect(screen.queryByText('状态缺失')).not.toBeInTheDocument()
+ expect(screen.getByText('部分工作项状态未知，请在“全部”中查看。')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'全部工作项'}))
+ const row=screen.getByText('状态缺失').closest('tr')!
+ expect(within(row).getByText('状态未知')).toBeVisible();expect(within(row).queryByText('已逾期')).not.toBeInTheDocument()
+})

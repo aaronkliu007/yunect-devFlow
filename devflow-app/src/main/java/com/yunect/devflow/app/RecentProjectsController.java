@@ -31,4 +31,5 @@ public final class RecentProjectsController {
  @PostMapping public ApiResponse<Boolean> visit(JwtAuthenticationToken auth,@RequestBody Input input){
   if(input==null)throw new IllegalArgumentException("project required");var project=new ProjectRef(new TenantId(input.tenant()),input.project());projects.get(contexts.forProject(auth,project),project);recent.visit(identities.authenticatedSubject(auth),input.tenant(),input.project());return ApiResponse.success(true);
  }
+ @DeleteMapping public ApiResponse<Boolean> remove(JwtAuthenticationToken auth,@RequestParam String tenant,@RequestParam String project){recent.remove(identities.authenticatedSubject(auth),tenant,project);return ApiResponse.success(true);}
 }

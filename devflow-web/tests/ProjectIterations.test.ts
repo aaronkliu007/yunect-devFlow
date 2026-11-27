@@ -4,6 +4,16 @@ import ProjectIterations from '../src/components/ProjectIterations.vue'
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 const selection={tenant:'t',project:'p',name:'项目',permissions:['VIEW','MANAGE_PROJECT']}
 afterEach(()=>vi.unstubAllGlobals())
+it('shows business numbers on linked requirements, tasks and defects',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1};vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.includes('/requirements/public-numbers'))return ok({r:123});if(url.includes('/work-items/public-numbers'))return ok({t:456,b:123456});if(url.includes('/requirements/by-iteration/'))return ok({items:[{id:'r',title:'同名事项',version:1}],nextCursor:null});if(url.includes('/work-items/by-iteration/'))return url.includes('/summary')?ok({items:[]}):ok({items:[{id:'t',title:'同名事项',type:'TASK',status:'TODO'},{id:'b',title:'同名事项',type:'DEFECT',status:'TODO'}],nextCursor:null});return ok({items:[row],nextCursor:null})}));render(ProjectIterations,{props:{accessToken:'token',selection,active:true,requirementReferencesEnabled:true,workItemReferencesEnabled:true,publicNumberEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联需求'}));expect(await screen.findByText('REQ-00123')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'查看迭代一关联工作项'}));expect(await screen.findByText('TASK-00456')).toBeVisible();expect(screen.getByText('BUG-123456')).toBeVisible()
+})
+it('clears iteration data when linked object number access is revoked',async()=>{
+ const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1};vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/requirements/public-numbers')?{ok:false,status:403}:url.includes('/requirements/by-iteration/')?ok({items:[{id:'r',title:'敏感需求',version:1}],nextCursor:null}):ok({items:[row],nextCursor:null})));const view=render(ProjectIterations,{props:{accessToken:'token',selection,active:true,requirementReferencesEnabled:true,publicNumberEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看迭代一关联需求'}));await waitFor(()=>expect(view.emitted('access-denied')?.[0]).toEqual([403,'']));expect(screen.queryByText('敏感需求')).not.toBeInTheDocument();expect(screen.queryByText('迭代一')).not.toBeInTheDocument()
+})
+it('flags unfinished iterations past the planned end date',async()=>{
+ const rows=[{id:'a',name:'未结束迭代',startDate:'1999-12-01',endDate:'2000-01-01',status:'ACTIVE',revision:1},{id:'b',name:'完成迭代',startDate:'1999-12-01',endDate:'2000-01-01',status:'COMPLETED',revision:1}];vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({items:rows,nextCursor:null})))
+ render(ProjectIterations,{props:{accessToken:'token',selection,active:true}});await screen.findByText('未结束迭代');expect(screen.getAllByText('已过计划结束',{selector:'span'})).toHaveLength(1)
+})
 it('creates an iteration with dates and shows it in the list',async()=>{
  const row={id:'i1',name:'迭代一',startDate:'2026-12-01',endDate:'2026-12-14',status:'PLANNED',revision:1}
  const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[],nextCursor:null})).mockResolvedValueOnce(ok(row)).mockResolvedValueOnce(ok({items:[row],nextCursor:null}))

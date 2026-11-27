@@ -24,6 +24,12 @@ it('keeps the selection if the target loses permission before submission', async
   expect(await screen.findByRole('alert')).toHaveTextContent('复测人员不可用')
   expect(screen.getByText(/已选择：qa/)).toBeVisible()
 })
+it('keeps the reviewer and blocks another submission when workflow rules change',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({members:[{issuer:'issuer',subject:'qa'}],incomplete:false})).mockResolvedValueOnce({ok:false,status:400}))
+ const view=render(DefectHandoff,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'i',version:2,status:'IN_PROGRESS'}})
+ await fireEvent.click(await screen.findByRole('button',{name:'选择 qa（issuer）'}));await fireEvent.click(screen.getByRole('button',{name:'确认提交复测'}));expect(await screen.findByRole('alert')).toHaveTextContent('流程规则');expect(view.emitted('workflow-stale')).toHaveLength(1)
+ await view.rerender({allowSubmit:false});expect(screen.getByRole('button',{name:'确认提交复测'})).toBeDisabled();expect(screen.getByText(/已选择：qa/)).toBeVisible()
+})
 
 it('keeps the selection on conflict and requires reviewing the latest item', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok({ members: [{ issuer: 'issuer', subject: 'qa' }], incomplete: false })).mockResolvedValueOnce({ ok: false, status: 409 }).mockResolvedValueOnce(ok({ id: { value: 'i' }, status: 'IN_PROGRESS', version: 4 })))

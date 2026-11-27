@@ -1,0 +1,26 @@
+package com.yunect.devflow.project.internal;
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.security.api.*;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import java.time.LocalDate;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+@Testcontainers class JdbcProjectMilestoneTest {
+ @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.13").withDatabaseName("milestone_test").withUsername("testuser").withPassword("testpass");
+ @Test void searchesLiteralMilestoneNamesBeforePagination(){
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());ProjectSchemaMigrator.migrate(ds);var tenant=new TenantId("search");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("iss","manager",true);var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_PROJECT));var service=new JdbcProjectMilestone(ds,access);var day=LocalDate.of(2026,1,1);service.create(actor,project,UUID.randomUUID(),"需求评审",day);service.create(actor,project,UUID.randomUUID(),"上线验收",day);var result=service.page(actor,project,null,null,1,"planned",null,"验收");assertEquals(1,result.items().size());assertEquals("上线验收",result.items().getFirst().name());assertNull(result.nextId());assertTrue(service.page(actor,project,null,null,10,"all",null,"%").items().isEmpty());
+ }
+ @Test void appliesMilestoneFilterBeforePagination(){
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());ProjectSchemaMigrator.migrate(ds);var tenant=new TenantId("filter");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("iss","manager",true);var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_PROJECT));var service=new JdbcProjectMilestone(ds,access);var old=LocalDate.of(2026,1,1);var completed=UUID.randomUUID();service.create(actor,project,completed,"已完成",old);service.update(actor,project,completed,UUID.randomUUID(),1,"已完成",old,"DONE");service.create(actor,project,UUID.randomUUID(),"逾期",old.plusDays(1));var page=service.page(actor,project,null,null,1,"overdue",LocalDate.of(2026,2,1));assertEquals("逾期",page.items().getFirst().name());assertNull(page.nextId());
+ }
+ @Test void pagesMilestonesWithinAuthorizedProject(){
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());ProjectSchemaMigrator.migrate(ds);var tenant=new TenantId("page");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("iss","user",true);var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_PROJECT));var service=new JdbcProjectMilestone(ds,access);var day=LocalDate.of(2026,12,1);service.create(actor,project,UUID.randomUUID(),"一",day);service.create(actor,project,UUID.randomUUID(),"二",day);var first=service.page(actor,project,null,null,1);assertEquals(1,first.items().size());assertNotNull(first.nextId());var second=service.page(actor,project,first.nextDate(),first.nextId(),1);assertEquals(1,second.items().size());assertNotEquals(first.items().getFirst().id(),second.items().getFirst().id());assertNull(second.nextId());assertThrows(ProjectAccessDeniedException.class,()->service.page(actor,new ProjectRef(tenant,"other"),null,null,1));
+ }
+ @Test void lifecycleAndProjectAuthorization(){
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());ProjectSchemaMigrator.migrate(ds);var tenant=new TenantId("t");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("iss","manager",true);var reader=new SubjectRef("iss","reader",true);var actor=new TrustedRequestContext(user,tenant,"r");var viewer=new TrustedRequestContext(reader,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_PROJECT));access.grant(reader,project,Set.of(ProjectAction.VIEW));var service=new JdbcProjectMilestone(ds,access);var id=UUID.randomUUID();var date=LocalDate.of(2026,12,1);var created=service.create(actor,project,id,"上线",date);assertEquals(created,service.create(actor,project,id,"上线",date));assertThrows(ProjectAccessDeniedException.class,()->service.create(viewer,project,UUID.randomUUID(),"其他",date));var request=UUID.randomUUID();var done=service.update(actor,project,id,request,1,"上线",date,"DONE");assertEquals(done,service.update(actor,project,id,request,1,"上线",date,"DONE"));assertThrows(ProjectIterationConflictException.class,()->service.update(actor,project,id,UUID.randomUUID(),1,"过期",date,"PLANNED"));assertEquals(2,service.history(viewer,project,id,null,10).items().size());assertThrows(ProjectAccessDeniedException.class,()->service.get(actor,new ProjectRef(tenant,"other"),id));
+ }
+}

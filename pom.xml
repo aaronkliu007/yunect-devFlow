@@ -21,6 +21,14 @@
         <module>devflow-work-item-service</module>
         <module>devflow-personal-api</module>
         <module>devflow-personal-service</module>
+        <module>devflow-release-api</module>
+        <module>devflow-release-service</module>
+        <module>devflow-weekly-api</module>
+        <module>devflow-weekly-service</module>
+        <module>devflow-baseline-api</module>
+        <module>devflow-baseline-service</module>
+        <module>devflow-capacity-api</module>
+        <module>devflow-capacity-service</module>
         <module>devflow-time-api</module>
         <module>devflow-time-service</module>
         <module>devflow-requirement-api</module>

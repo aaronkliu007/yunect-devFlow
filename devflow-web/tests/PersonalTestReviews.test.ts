@@ -2,11 +2,16 @@ import { fireEvent, render, screen } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalTestReviews from '../src/components/PersonalTestReviews.vue'
 afterEach(()=>vi.unstubAllGlobals())
+it('prioritizes the oldest test reviews and offers reverse ordering',async()=>{const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review=(id:string,title:string,createdAt?:string)=>({id,caseId:id,caseVersion:1,title,status:'PENDING',createdAt});vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[{project,review:review('a','新用例','2026-11-22T10:00:00')},{project,review:review('b','旧用例','2026-11-20T09:00:00')},{project,review:review('c','无时间')}],incomplete:false}})}));render(PersonalTestReviews,{props:{accessToken:'token',active:true}});await screen.findByRole('button',{name:'处理评审 新用例'});expect(screen.getAllByRole('button',{name:/处理评审/}).map(x=>x.textContent)).toEqual(['旧用例','新用例','无时间']);await fireEvent.update(screen.getByLabelText('测试评审排序'),'newest');expect(screen.getAllByRole('button',{name:/处理评审/}).map(x=>x.textContent)).toEqual(['新用例','旧用例','无时间']);expect(screen.getByText('时间未知')).toBeVisible()})
+it('warns when case number filtering cannot cover all reviews',async()=>{const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'};vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[{project,review:{id:'r',caseId:'c',caseVersion:1,title:'登录验证',status:'PENDING'}}],incomplete:false}})}));render(PersonalTestReviews,{props:{accessToken:'token',active:true}});await screen.findByText('登录验证');await fireEvent.update(screen.getByLabelText('搜索测试评审'),'123');expect(screen.getByText('部分用例编号暂不可用，编号筛选结果可能不完整。')).toBeVisible();expect(screen.queryByText('没有符合条件的测试评审。')).not.toBeInTheDocument()})
+it('shows and filters reviews by case number',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'};vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[{project,caseNumber:123,review:{id:'r',caseId:'c',caseVersion:1,title:'登录验证',status:'PENDING'}}],incomplete:false}})}));render(PersonalTestReviews,{props:{accessToken:'token',active:true}});expect(await screen.findByText('CASE-00123')).toBeVisible();await fireEvent.update(screen.getByLabelText('搜索测试评审'),'123');expect(screen.getByText('登录验证')).toBeVisible();await fireEvent.update(screen.getByLabelText('搜索测试评审'),'456');expect(screen.queryByText('登录验证')).not.toBeInTheDocument()
+})
 it('lists pending reviews across projects and opens the chosen review',async()=>{
  const review={id:'r',caseId:'c',caseVersion:2,title:'登录验证',status:'PENDING'}
  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,status:200,json:async()=>({success:true,result:{items:[{project:{project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review}],incomplete:false}})}))
  const view=render(PersonalTestReviews,{props:{accessToken:'token',active:true}})
- await fireEvent.click(await screen.findByRole('button',{name:'处理评审 登录验证'}))
+ expect(await screen.findByRole('button',{name:'处理评审 登录验证'})).toHaveTextContent('登录验证');await fireEvent.click(await screen.findByRole('button',{name:'处理评审 登录验证'}))
  expect(view.emitted('open')).toEqual([[expect.objectContaining({project:expect.objectContaining({tenant:'t',project:'p'}),review})]])
 })
 it('filters test reviews by project identity and title while keeping incompleteness visible',async()=>{

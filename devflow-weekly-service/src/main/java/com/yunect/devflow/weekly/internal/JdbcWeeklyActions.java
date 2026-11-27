@@ -1,0 +1,46 @@
+package com.yunect.devflow.weekly.internal;
+import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.security.api.TrustedRequestContext;
+import com.yunect.devflow.security.api.SubjectRef;
+import com.yunect.devflow.workitem.api.*;
+import java.time.LocalDate;
+import java.util.*;
+import javax.sql.DataSource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** Links point to work items; status and ownership remain with the work-item module. */
+public final class JdbcWeeklyActions {
+ public record Change(UUID itemId,boolean active,long version) {}
+ public record Action(UUID itemId,long version,WorkItemView item,boolean planAvailable,LocalDate dueDate) { public Action(UUID itemId,long version,WorkItemView item){this(itemId,version,item,false,null);} }
+ private record Replay(UUID itemId,boolean active,long version,long expected,String issuer,String subject) {}
+ private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;private final JdbcWeeklyPolicy policy;private final JdbcWeeklyReport reports;private final WorkItemQueryService items;private final IdempotentWorkItemCommandService commands;
+ private final StandaloneInitialWorkItemCreationService plannedCreation;
+ public JdbcWeeklyActions(DataSource ds,ProjectAccessPort access,JdbcWeeklyPolicy policy,JdbcWeeklyReport reports,WorkItemQueryService items,IdempotentWorkItemCommandService commands){this(ds,access,policy,reports,items,commands,null);}
+ public JdbcWeeklyActions(DataSource ds,ProjectAccessPort access,JdbcWeeklyPolicy policy,JdbcWeeklyReport reports,WorkItemQueryService items,IdempotentWorkItemCommandService commands,StandaloneInitialWorkItemCreationService plannedCreation){jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);this.policy=Objects.requireNonNull(policy);this.reports=Objects.requireNonNull(reports);this.items=Objects.requireNonNull(items);this.commands=Objects.requireNonNull(commands);this.plannedCreation=plannedCreation;}
+ private JdbcWeeklyReport.Report report(TrustedRequestContext actor,ProjectRef project,LocalDate week,boolean manager){var report=manager?reports.getForManager(actor,project,week):reports.get(actor,project,week);if(report==null)throw new IllegalStateException("weekly report unavailable");return report;}
+ public List<Action> list(TrustedRequestContext actor,ProjectRef project,LocalDate week,boolean manager){
+  var report=report(actor,project,week,manager);var rows=jdbc.query("SELECT item_id,version FROM weekly_report_actions WHERE report_id=? AND active=1 ORDER BY item_id",(r,n)->new Object[]{UUID.fromString(r.getString(1)),r.getLong(2)},report.id().toString());var result=new ArrayList<Action>();boolean batchSupported=true;
+  for(int start=0;start<rows.size();start+=100){var chunk=rows.subList(start,Math.min(start+100,rows.size()));Map<UUID,PlannedWorkItemPage.Entry> batch=null;
+   if(batchSupported)try{batch=items.batchWithPlans(actor,project,chunk.stream().map(row->(UUID)row[0]).toList());if(batch==null)throw new IllegalStateException("invalid batch");}catch(UnsupportedOperationException unsupported){batchSupported=false;}
+   for(var row:chunk){UUID id=(UUID)row[0];if(batchSupported){var entry=batch.get(id);var item=entry==null?null:entry.item();if(item!=null && (!item.id().value().equals(id)||!item.project().equals(project)))throw new IllegalStateException("invalid work item");result.add(new Action(id,(Long)row[1],item,item!=null,entry==null?null:entry.dueDate()));continue;}
+    WorkItemView item;try{item=items.get(actor,project,new WorkItemId(id));if(item==null || !item.id().value().equals(id) || !item.project().equals(project))throw new IllegalStateException("invalid work item");}catch(IllegalArgumentException missing){item=null;}boolean available=false;LocalDate due=null;if(item!=null && items instanceof WorkItemPlanService plans)try{var plan=plans.plan(actor,project,new WorkItemId(id));if(plan!=null && plan.plan()!=null && plan.version()==item.version()){available=true;due=plan.plan().dueDate();}}catch(ProjectAccessDeniedException|com.yunect.devflow.security.api.TenantAccessDeniedException|SecurityException denied){throw denied;}catch(RuntimeException unavailable){/* Missing or inconsistent plans are unknown. */}result.add(new Action(id,(Long)row[1],item,available,due));
+   }
+  }
+  report(actor,project,week,manager);return List.copyOf(result);
+ }
+ public Change create(TrustedRequestContext actor,ProjectRef project,LocalDate week,UUID itemId,String title,UUID request){
+  return create(actor,project,week,itemId,title,request,null,null,false);
+ }
+ public Change create(TrustedRequestContext actor,ProjectRef project,LocalDate week,UUID itemId,String title,UUID request,SubjectRef assignee,LocalDate dueDate,boolean withPlan){
+  if(itemId==null||request==null)throw new IllegalArgumentException("invalid creation");var command=new CreateWorkItemCommand(project,title,WorkItemType.TASK);var report=report(actor,project,week,false);access.requireAccess(actor,project,ProjectAction.CREATE_WORK_ITEM);
+  if(withPlan && plannedCreation==null)throw new IllegalStateException("initial planning unavailable");
+  if(withPlan){var previous=jdbc.query("SELECT item_id,active,expected_version,actor_issuer,actor_subject FROM weekly_action_history WHERE report_id=? AND request_id=?",(rs,n)->new Replay(UUID.fromString(rs.getString(1)),rs.getBoolean(2),0,rs.getLong(3),rs.getString(4),rs.getString(5)),report.id().toString(),request.toString());if(!previous.isEmpty()){var prior=previous.getFirst();if(!prior.itemId().equals(itemId)||!prior.active()||prior.expected()!=0||!prior.issuer().equals(actor.subject().issuer())||!prior.subject().equals(actor.subject().subject()))throw new IllegalStateException("request conflict");plannedCreation.createStandaloneWithInitialPlan(actor,new WorkItemId(itemId),new StandaloneInitialWorkItemPlan(command,assignee,null,dueDate));return change(actor,project,week,itemId,0,true,request);}}
+  return tx.execute(t->{policy.authorizeOwner(actor,project,true);access.requireAccess(actor,project,ProjectAction.CREATE_WORK_ITEM);if(withPlan)plannedCreation.createStandaloneWithInitialPlan(actor,new WorkItemId(itemId),new StandaloneInitialWorkItemPlan(command,assignee,null,dueDate));else commands.create(actor,new WorkItemId(itemId),command);return change(actor,project,week,itemId,0,true,request);});
+ }
+ public Change change(TrustedRequestContext actor,ProjectRef project,LocalDate week,UUID itemId,long expected,boolean active,UUID request){if(itemId==null||request==null||expected<0)throw new IllegalArgumentException("invalid action");var report=report(actor,project,week,false);return tx.execute(t->{policy.authorizeOwner(actor,project,true);jdbc.queryForObject("SELECT id FROM weekly_project_reports WHERE id=? FOR UPDATE",String.class,report.id().toString());var replays=jdbc.query("SELECT item_id,active,version,expected_version,actor_issuer,actor_subject FROM weekly_action_history WHERE report_id=? AND request_id=?",(r,n)->new Replay(UUID.fromString(r.getString(1)),r.getBoolean(2),r.getLong(3),r.getLong(4),r.getString(5),r.getString(6)),report.id().toString(),request.toString());if(!replays.isEmpty()){var replay=replays.getFirst();if(!replay.itemId().equals(itemId)||replay.active()!=active||replay.expected()!=expected||!replay.issuer().equals(actor.subject().issuer())||!replay.subject().equals(actor.subject().subject()))throw new IllegalStateException("request conflict");return new Change(itemId,active,replay.version());}
+  var existing=jdbc.query("SELECT active,version FROM weekly_report_actions WHERE report_id=? AND item_id=? FOR UPDATE",(r,n)->new Object[]{r.getBoolean(1),r.getLong(2)},report.id().toString(),itemId.toString());long actual=existing.isEmpty()?0:(Long)existing.getFirst()[1];if((actual!=expected && !(active && expected==0 && !existing.isEmpty() && !(Boolean)existing.getFirst()[0])) || (existing.isEmpty()&&!active) || (!existing.isEmpty()&&(Boolean)existing.getFirst()[0]==active))throw new IllegalStateException("action changed");
+  if(active){var work=items.get(actor,project,new WorkItemId(itemId));if(work==null||!work.id().value().equals(itemId)||!work.project().equals(project))throw new IllegalArgumentException("work item unavailable");var count=jdbc.queryForObject("SELECT COUNT(*) FROM weekly_report_actions WHERE report_id=? AND active=1",Integer.class,report.id().toString());if(count!=null&&count>=200)throw new IllegalStateException("too many actions");}
+  long version=actual+1;if(existing.isEmpty())jdbc.update("INSERT INTO weekly_report_actions VALUES (?,?,?,?)",report.id().toString(),itemId.toString(),active,version);else jdbc.update("UPDATE weekly_report_actions SET active=?,version=? WHERE report_id=? AND item_id=?",active,version,report.id().toString(),itemId.toString());jdbc.update("INSERT INTO weekly_action_history VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",report.id().toString(),itemId.toString(),version,active,expected,request.toString(),actor.subject().issuer(),actor.subject().subject());return new Change(itemId,active,version);});}
+}

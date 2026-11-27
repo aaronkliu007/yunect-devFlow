@@ -2,6 +2,34 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { waitFor } from '@testing-library/vue'
 import { loadPersonalPortfolio } from '../src/api/personalPortfolio'
 afterEach(() => vi.unstubAllGlobals())
+it('does not expose a project when its personal-work pagination repeats an item', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/api/v1/my/tenants') return ok({ items: [{ id: { value: 't' } }], incomplete: false })
+    if (path.includes('/projects/page')) return ok({ items: [{ project: { localId: 'p' }, name: '项目' }], nextCursor: null })
+    if (path.includes('/invitations/page')) return ok({ items: [], nextCursor: null })
+    if (path.endsWith('/mine')) return ok({ items: [{ id: { value: 'i' }, title: '任务', status: 'TODO' }], nextCursor: 'next' })
+    return ok({ items: [{ id: { value: 'i' }, title: '任务', status: 'DONE' }], nextCursor: null })
+  }))
+  const result = await loadPersonalPortfolio('token', () => true)
+  expect(result.incomplete).toBe(true)
+  expect(result.items).toEqual([])
+})
+it('stops and drops a project when its personal-work cursor cycles', async () => {
+  const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
+  const fetcher = vi.fn(async (path: string) => {
+    if (path === '/api/v1/my/tenants') return ok({ items: [{ id: { value: 't' } }], incomplete: false })
+    if (path.includes('/projects/page')) return ok({ items: [{ project: { localId: 'p' }, name: '项目' }], nextCursor: null })
+    if (path.includes('/invitations/page')) return ok({ items: [], nextCursor: null })
+    const next = path.endsWith('/mine') ? 'a' : path.endsWith('before=a') ? 'b' : 'a'
+    return ok({ items: [{ id: { value: path }, title: '任务', status: 'TODO' }], nextCursor: next })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const result = await loadPersonalPortfolio('token', () => true)
+  expect(result.incomplete).toBe(true)
+  expect(result.items).toEqual([])
+  expect(fetcher.mock.calls.filter(([path]) => path.includes('/work-items/mine'))).toHaveLength(3)
+})
 it('collects paged work from authorized and accepted guest projects', async () => {
   const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
   const responses: Record<string, unknown> = {

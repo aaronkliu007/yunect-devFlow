@@ -1,0 +1,1 @@
+ALTER TABLE requirement_change_records ADD COLUMN cancel_request_id CHAR(36) NULL, ADD COLUMN cancel_reason VARCHAR(4000) NULL, ADD COLUMN cancel_issuer VARCHAR(255) NULL, ADD COLUMN cancel_subject VARCHAR(255) NULL, ADD COLUMN cancelled_at DATETIME(6) NULL, ADD UNIQUE KEY ux_requirement_change_cancel_request(cancel_request_id);

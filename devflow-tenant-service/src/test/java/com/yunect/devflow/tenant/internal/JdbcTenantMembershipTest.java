@@ -14,6 +14,15 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcTenantMembershipTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("membership_test").withUsername("membership_test").withPassword("test_password");
 
+    @Test void searchesOnlyActiveMembersInTheExplicitTenantUsingLiteralText() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TenantSchemaMigrator.migrate(ds);
+        var registry=new JdbcTenantRegistryRepository(ds);var jdbc=new JdbcTemplate(ds);var tenant=new TenantId("lookup-a");var other=new TenantId("lookup-b");registry.register(new RegisterTenantCommand(tenant,"一部"));registry.register(new RegisterTenantCommand(other,"二部"));
+        jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)",tenant.value(),"issuer-a","user_01","ACTIVE");jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)",tenant.value(),"issuer-a","userX01","ACTIVE");jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)",tenant.value(),"issuer-a","user_02","SUSPENDED");jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)",other.value(),"issuer-b","user_03","ACTIVE");
+        var store=new JdbcTenantMembershipRepository(ds);var context=new TrustedRequestContext(new SubjectRef("issuer-a","manager",true),tenant,"r");
+        var found=store.searchMembers(context,tenant,"user_");assertEquals(java.util.List.of("user_01"),found.items().stream().map(TenantMemberCandidate::subject).toList());assertFalse(found.incomplete());
+        assertThrows(TenantAccessDeniedException.class,()->store.searchMembers(context,other,"user"));assertThrows(IllegalArgumentException.class,()->store.searchMembers(context,tenant," "));
+    }
+
     @Test void listsOnlyActiveTenantsOfTheExactAuthenticatedIdentity() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); TenantSchemaMigrator.migrate(ds);
         var registry = new JdbcTenantRegistryRepository(ds); var jdbc = new JdbcTemplate(ds);
@@ -37,6 +46,7 @@ class JdbcTenantMembershipTest {
         for (int i = 0; i < 101; i++) { var id = new TenantId("many-" + i); registry.register(new RegisterTenantCommand(id,"组织" + i)); jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", id.value(), actor.issuer(), actor.subject(), "ACTIVE"); }
         var choices = new JdbcTenantMembershipRepository(ds).choices(actor);
         assertEquals(100, choices.items().size()); assertTrue(choices.incomplete());
+        var store=new JdbcTenantMembershipRepository(ds);var first=store.choicesPage(actor,null,100);assertEquals(100,first.items().size());assertNotNull(first.nextCursor());var second=store.choicesPage(actor,first.nextCursor(),100);assertEquals(1,second.items().size());assertNull(second.nextCursor());assertTrue(store.choicesPage(new SubjectRef("issuer","other",true),null,100).items().isEmpty());assertTrue(store.choicesPage(new SubjectRef("issuer","many-tenants",false),null,100).items().isEmpty());
     }
 
     @Test void deniesAbsentSuspendedAndCaseMismatchedMemberships() {

@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 
-const identity = vi.hoisted(() => ({ getUser: vi.fn(), signinRedirect: vi.fn(), removeUser: vi.fn() }))
+const identity = vi.hoisted(() => ({ getUser: vi.fn(), signinRedirect: vi.fn(), signinRedirectCallback: vi.fn(), removeUser: vi.fn() }))
 vi.mock('../src/auth', () => ({ createIdentityClient: () => identity }))
 vi.mock('../src/components/ProductShell.vue', () => ({ default: defineComponent({ emits: ['login-requested'], setup: (_, { emit }) => () => h('button', { onClick: () => emit('login-requested') }, '从草稿重新登录') }) }))
 import App from '../src/App.vue'
@@ -27,3 +27,9 @@ it('keeps the workspace available when redirecting to login fails', async () => 
   expect(await screen.findByRole('alert')).toHaveTextContent('无法打开登录页面')
   expect(screen.getByRole('button', { name: '从草稿重新登录' })).toBeVisible()
 })
+
+it('restores a validated work item link after the identity callback',async()=>{
+ const hash='#/work-item?tenant=t&project=p&id=123e4567-e89b-42d3-a456-426614174000';sessionStorage.setItem('devflow:login-work-item-link',hash);history.replaceState(null,'','/oidc-callback?code=one');identity.signinRedirectCallback.mockResolvedValue(undefined);identity.getUser.mockResolvedValue({access_token:'token',expired:false});vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{productVersion:'test',modules:[],capabilities:[]}})}));render(App);await screen.findByRole('button',{name:'从草稿重新登录'});expect(location.hash).toBe(hash);expect(sessionStorage.getItem('devflow:login-work-item-link')).toBeNull();history.replaceState(null,'','/')
+})
+
+it.each(['requirement','test-case','design-artifact'] as const)('restores a %s link after identity login',async kind=>{const hash=`#/${kind}?tenant=t&project=p&id=123e4567-e89b-42d3-a456-426614174000`;sessionStorage.setItem('devflow:login-work-item-link',hash);history.replaceState(null,'','/oidc-callback?code=one');identity.signinRedirectCallback.mockResolvedValue(undefined);identity.getUser.mockResolvedValue({access_token:'token',expired:false});vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{productVersion:'test',modules:[],capabilities:[]}})}));render(App);await screen.findByRole('button',{name:'从草稿重新登录'});expect(location.hash).toBe(hash);history.replaceState(null,'','/')})

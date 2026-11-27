@@ -95,10 +95,20 @@ public final class JdbcProjectDirectory implements ProjectDirectoryPort {
     @Override public ProjectMemberChoices searchMembers(TrustedRequestContext context, ProjectRef project, String query) {
         return searchMembers(context, project, query, null);
     }
+    @Override public ProjectGrantedMemberPage grantedMembers(TrustedRequestContext context,ProjectRef project,ProjectMemberCursor after,int limit) {
+        access.requireAccess(context,project,ProjectAction.VIEW);access.requireAccess(context,project,ProjectAction.MANAGE_PROJECT);
+        if(limit<1||limit>50||(after!=null&&(after.issuer()==null||after.issuer().isBlank()||after.issuer().length()>255||after.subject()==null||after.subject().isBlank()||after.subject().length()>255)))throw new IllegalArgumentException("invalid member cursor");
+        var ids=jdbc.query("SELECT issuer,subject_id FROM project_grants WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND action='VIEW' AND (? IS NULL OR BINARY issuer>BINARY ? OR (BINARY issuer=BINARY ? AND BINARY subject_id>BINARY ?)) ORDER BY BINARY issuer,BINARY subject_id LIMIT ?",(rs,n)->new ProjectMemberCursor(rs.getString(1),rs.getString(2)),project.tenantId().value(),project.localId(),after==null?null:after.issuer(),after==null?null:after.issuer(),after==null?null:after.issuer(),after==null?null:after.subject(),limit+1);
+        var selected=ids.subList(0,Math.min(limit,ids.size()));var results=new ArrayList<ProjectGrantedMember>();
+        for(var id:selected){var target=new SubjectRef(id.issuer(),id.subject(),true);var permissions=readPermissions(project,target);if(permissions.permissions().contains(ProjectAction.VIEW))results.add(new ProjectGrantedMember(id.issuer(),id.subject(),permissions.permissions(),permissions.revision(),memberships.isAllowed(target,project.tenantId())));}
+        access.requireAccess(context,project,ProjectAction.VIEW);access.requireAccess(context,project,ProjectAction.MANAGE_PROJECT);
+        return new ProjectGrantedMemberPage(results,ids.size()>limit?selected.getLast():null);
+    }
     @Override public ProjectMemberChoices searchMembersForVerification(TrustedRequestContext context, ProjectRef project, String query) {
         return searchMembers(context, project, query, ProjectAction.VERIFY_DEFECT);
     }
     @Override public ProjectMemberChoices searchMembersForRequirementAcceptance(TrustedRequestContext context, ProjectRef project, String query) { return searchMembers(context, project, query, ProjectAction.EDIT_REQUIREMENT); }
+    @Override public ProjectMemberChoices searchMembersForWorkItemReturn(TrustedRequestContext context, ProjectRef project, String query) { return searchMembers(context, project, query, ProjectAction.UPDATE_WORK_ITEM); }
     @Override public ProjectMemberChoices searchMembersForTesting(TrustedRequestContext context, ProjectRef project, String query) { return searchMembers(context, project, query, ProjectAction.EXECUTE_TESTS); }
     private ProjectMemberChoices searchMembers(TrustedRequestContext context, ProjectRef project, String query, ProjectAction purpose) {
         access.requireAccess(context, project, ProjectAction.VIEW);

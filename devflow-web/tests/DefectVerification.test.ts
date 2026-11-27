@@ -1,8 +1,22 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import DefectVerification from '../src/components/DefectVerification.vue'
+
+it('only offers verification outcomes permitted by project workflow', () => {
+  render(DefectVerification,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'i',status:'READY_FOR_TEST',version:1,canVerify:true,canUpdate:true,allowPass:true,allowReturn:false}})
+  expect(screen.getByRole('button',{name:'复测通过'})).toBeVisible()
+  expect(screen.queryByRole('button',{name:'复测未通过'})).not.toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'撤回修复'})).not.toBeInTheDocument()
+})
 const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
 afterEach(() => vi.unstubAllGlobals())
+it('keeps verification notes and requests updated workflow rules after rejection',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce({ok:false,status:400}))
+ const view=render(DefectVerification,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'i',status:'READY_FOR_TEST',version:2,canVerify:true,canUpdate:false}})
+ await fireEvent.update(screen.getByLabelText('复测说明'),'仍有问题');await fireEvent.click(screen.getByRole('button',{name:'复测未通过'}))
+ expect(await screen.findByRole('alert')).toHaveTextContent('核对最新状态与流程规则');expect(screen.getByLabelText('复测说明')).toHaveValue('仍有问题');expect(view.emitted('workflow-stale')).toHaveLength(1)
+ await view.rerender({allowReturn:false});expect(screen.queryByRole('button',{name:'复测未通过'})).not.toBeInTheDocument();expect(screen.getByLabelText('复测说明')).toHaveValue('仍有问题')
+})
 
 it('records a verification outcome and notes using the current work item version', async () => {
   const mock = vi.fn().mockResolvedValueOnce(ok({ id: { value: 'i' }, status: 'DONE', version: 3 }))

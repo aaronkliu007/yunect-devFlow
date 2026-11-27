@@ -10,6 +10,8 @@ const labels:Record<'work'|'requirement',Record<string,string>>={work:{TODO:'待
 const testLabels:Record<string,string>={PASS:'通过',FAIL:'失败',BLOCKED:'阻塞',SKIPPED:'跳过'}
 const base=computed(()=>`/api/v1/tenants/${encodeURIComponent(props.selection.tenant)}/projects/${encodeURIComponent(props.selection.project)}`)
 const rows=ref<Event[]|null>(null),busy=ref(false),failed=ref<Source[]>([]);let generation=0
+const sourceFilter=ref<Source|'all'>('all'),keyword=ref('')
+const visibleRows=computed(()=>{const term=keyword.value.trim().toLocaleLowerCase();return (rows.value??[]).filter(row=>(sourceFilter.value==='all'||row.source===sourceFilter.value)&&(!term||`${row.title} ${row.actor}`.toLocaleLowerCase().includes(term))).slice(0,20)})
 const sourceName=(source:Source)=>source==='work'?'工作项':source==='requirement'?'需求':'测试'
 function formatDate(value:string):string {const date=new Date(value);return new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(date)}
 function normalize(source:Source,input:unknown):Event[]{
@@ -28,30 +30,41 @@ function normalize(source:Source,input:unknown):Event[]{
  })
 }
 async function load():Promise<void>{
- if(!props.active||!props.accessToken||busy.value)return
+ if(!props.active||!props.accessToken)return
  const token=props.accessToken,url=base.value,seq=++generation,sources:Source[]=[]
  if(props.workEnabled)sources.push('work');if(props.requirementEnabled)sources.push('requirement')
  if(props.testEnabled)sources.push('test')
- busy.value=true;rows.value=null;failed.value=[]
- const results=await Promise.allSettled(sources.map(async source=>normalize(source,await workflowRequest<unknown>(token,`${url}/${source==='work'?'work-items/activity/status?limit=20':source==='requirement'?'requirements/activity/status?limit=20':'test-cases/executions/project-page?result=ALL&limit=20'}`))))
- if(seq!==generation||token!==props.accessToken||url!==base.value)return
- const errors=results.filter((result):result is PromiseRejectedResult=>result.status==='rejected')
- if(errors.some(result=>result.reason instanceof WorkflowError && result.reason.status===401)){busy.value=false;emit('session-expired');return}
- if(errors.some(result=>result.reason instanceof WorkflowError && result.reason.status===403)){busy.value=false;emit('scope-denied');return}
+ busy.value=true;rows.value=[];failed.value=[]
  const combined:Event[]=[]
- results.forEach((result,index)=>{if(result.status==='fulfilled')combined.push(...result.value);else failed.value.push(sources[index]!)})
- rows.value=combined.sort((a,b)=>Date.parse(b.occurredAt)-Date.parse(a.occurredAt)||a.source.localeCompare(b.source)||a.id.localeCompare(b.id)||b.revision-a.revision).slice(0,20)
- busy.value=false
+ const current=()=>seq===generation && token===props.accessToken && url===base.value
+ await Promise.all(sources.map(async source=>{
+  try {
+   const values=normalize(source,await workflowRequest<unknown>(token,`${url}/${source==='work'?'work-items/activity/status?limit=20':source==='requirement'?'requirements/activity/status?limit=20':'test-cases/executions/project-page?result=ALL&limit=20'}`))
+   if(!current())return
+   combined.push(...values)
+   rows.value=combined.slice().sort((a,b)=>Date.parse(b.occurredAt)-Date.parse(a.occurredAt)||a.source.localeCompare(b.source)||a.id.localeCompare(b.id)||b.revision-a.revision)
+  } catch(error) {
+   if(!current())return
+   if(error instanceof WorkflowError && (error.status===401 || error.status===403)){
+    generation++;rows.value=null;failed.value=[];busy.value=false
+    if(error.status===401)emit('session-expired');else emit('scope-denied')
+   } else failed.value=[...failed.value,source].sort((a,b)=>sources.indexOf(a)-sources.indexOf(b))
+  }
+ }))
+ if(current())busy.value=false
 }
 watch(()=>[props.active,props.accessToken,base.value,props.workEnabled,props.requirementEnabled,props.testEnabled],()=>{generation++;busy.value=false;rows.value=null;failed.value=[];if(props.active&&props.accessToken)void load()},{immediate:true})
+watch(base,()=>{sourceFilter.value='all';keyword.value=''})
 function open(row:Event):void{if(row.source==='work')emit('open-work',row.id);else if(row.source==='requirement')emit('open-requirement',{id:row.id,version:row.version,title:row.title});else if(row.caseId)emit('open-test',{caseId:row.caseId,executionId:row.id})}
 </script>
 <template>
  <section class="content-panel overview-activity" aria-label="项目动态">
-  <div class="section-heading"><h2>项目动态</h2><button class="button button-secondary" type="button" :disabled="busy" @click="load">刷新</button></div>
+  <div class="section-heading"><h2>项目动态</h2><button class="button button-secondary" type="button" @click="load">刷新</button></div>
+  <div class="overview-activity-filters"><select v-model="sourceFilter" aria-label="动态类型"><option value="all">全部类型</option><option v-if="workEnabled" value="work">工作项</option><option v-if="requirementEnabled" value="requirement">需求</option><option v-if="testEnabled" value="test">测试</option></select><input v-model="keyword" aria-label="搜索动态" placeholder="搜索标题或操作人" maxlength="120"><span>最近 20 条</span></div>
   <p v-if="busy" role="status">正在加载项目动态…</p>
   <p v-if="failed.length" class="workspace-alert" role="alert">{{failed.map(sourceName).join('、')}}动态暂不可用，请刷新重试。</p>
-  <p v-if="rows && !rows.length && !failed.length">暂无动态记录。</p>
-  <ul v-if="rows?.length" class="overview-activity-list"><li v-for="row in rows" :key="`${row.source}:${row.id}:${row.revision}`"><div><span class="personal-type">{{sourceName(row.source)}}</span><button class="project-metric-link overview-activity-title" type="button" :aria-label="`查看${row.source==='test'?'测试执行':sourceName(row.source)} ${row.title}`" :title="row.title" @click="open(row)">{{row.title}}</button><span class="overview-activity-change">{{row.change}}</span></div><small :title="row.actor">{{row.actor ? `${row.actor} · ` : ''}}{{formatDate(row.occurredAt)}}</small></li></ul>
+  <p v-if="rows && !rows.length && !failed.length && !busy">暂无动态记录。</p>
+  <p v-if="rows?.length && !visibleRows.length && !busy">最近动态中没有符合条件的记录。</p>
+  <ul v-if="visibleRows.length" class="overview-activity-list"><li v-for="row in visibleRows" :key="`${row.source}:${row.id}:${row.revision}`"><div><span class="personal-type">{{sourceName(row.source)}}</span><button class="project-metric-link overview-activity-title" type="button" :aria-label="`查看${row.source==='test'?'测试执行':sourceName(row.source)} ${row.title}`" :title="row.title" @click="open(row)">{{row.title}}</button><span class="overview-activity-change">{{row.change}}</span></div><small :title="row.actor">{{row.actor ? `${row.actor} · ` : ''}}{{formatDate(row.occurredAt)}}</small></li></ul>
  </section>
 </template>

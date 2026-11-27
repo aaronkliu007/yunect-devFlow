@@ -106,6 +106,15 @@ public final class JdbcProjectInvitationService implements ProjectInvitationPort
         var last = page.isEmpty() ? null : page.getLast();
         return new ProjectInvitationPage(page, rows.size() > limit ? new ProjectInvitationCursor(last.project().tenantId().value(), last.project().localId(), last.id()) : null);
     }
+    @Override public ProjectManagedInvitationPage managedPage(TrustedRequestContext manager,ProjectRef project,ProjectManagedInvitationCursor after,int limit) {
+        if(limit<1||limit>100||(after!=null&&(after.id()==null||after.createdAt()==null||after.createdAt().getYear()<1000||after.createdAt().getYear()>9999||after.createdAt().getNano()%1000!=0)))throw new IllegalArgumentException("invalid invitation cursor");
+        access.requireAccess(manager,project,ProjectAction.VIEW);access.requireAccess(manager,project,ProjectAction.MANAGE_PROJECT);
+        record Row(ProjectInvitation invitation,LocalDateTime createdAt) {}
+        var rows=jdbc.query("SELECT id,target_issuer,target_subject,home_tenant,permissions,expires_at,status,created_at FROM project_invitations WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?)) ORDER BY created_at DESC,id DESC LIMIT ?",(rs,n)->new Row(new ProjectInvitation(project,UUID.fromString(rs.getString(1)),rs.getString(2),rs.getString(3),new TenantId(rs.getString(4)),parse(rs.getString(5)),rs.getObject(6,LocalDateTime.class).toInstant(ZoneOffset.UTC),InvitationStatus.valueOf(rs.getString(7))),rs.getObject(8,LocalDateTime.class)),project.tenantId().value(),project.localId(),after==null?null:after.createdAt(),after==null?null:after.createdAt(),after==null?null:after.createdAt(),after==null?null:after.id().toString(),limit+1);
+        access.requireAccess(manager,project,ProjectAction.VIEW);access.requireAccess(manager,project,ProjectAction.MANAGE_PROJECT);
+        var selected=rows.subList(0,Math.min(limit,rows.size()));var last=selected.isEmpty()?null:selected.getLast();
+        return new ProjectManagedInvitationPage(selected.stream().map(Row::invitation).toList(),rows.size()>limit?new ProjectManagedInvitationCursor(last.createdAt(),last.invitation().id()):null);
+    }
     @Override public List<ProjectInvitation> managed(TrustedRequestContext manager, ProjectRef project) {
         access.requireAccess(manager, project, ProjectAction.MANAGE_PROJECT);
         return jdbc.query("SELECT id,target_issuer,target_subject,home_tenant,permissions,expires_at,status FROM project_invitations WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? ORDER BY created_at DESC LIMIT 100",

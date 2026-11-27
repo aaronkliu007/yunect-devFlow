@@ -3,7 +3,7 @@ package com.yunect.devflow.app;
 import com.yunect.devflow.attachment.internal.RequirementAttachmentService;
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.security.api.TenantId;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.*;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -16,7 +16,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/requirement-attachments")
-@ConditionalOnProperty(prefix="devflow.modules.attachments",name="enabled",havingValue="true")
+@ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.requirement.api.enabled:false}' == 'true'")
 public final class RequirementAttachmentController {
  private final ProjectContextFactory contexts;private final RequirementAttachmentService files;
  public RequirementAttachmentController(ProjectContextFactory contexts,RequirementAttachmentService files){this.contexts=contexts;this.files=files;}

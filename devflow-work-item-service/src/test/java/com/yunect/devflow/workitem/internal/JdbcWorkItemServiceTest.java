@@ -10,12 +10,102 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 import java.util.Set;
+import java.util.List;
 import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Testcontainers
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
+
+    @Test void publicNumbersCoverTasksAndDefectsAndRespectProjectScope() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var actor=new SubjectRef("issuer","number-owner",true);var tenant=new TenantId("number-test");var project=new ProjectRef(tenant,"p");var other=new ProjectRef(tenant,"other");var ctx=new TrustedRequestContext(actor,tenant,"r");
+        access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM));access.grant(actor,other,Set.of(ProjectAction.VIEW));var service=new JdbcWorkItemService(ds,access);
+        var task=service.create(ctx,new CreateWorkItemCommand(project,"任务"));var bug=service.create(ctx,new CreateWorkItemCommand(project,"缺陷",WorkItemType.DEFECT));
+        long taskNumber=service.publicNumber(ctx,project,task.id()),bugNumber=service.publicNumber(ctx,project,bug.id());assertTrue(taskNumber>0);assertNotEquals(taskNumber,bugNumber);assertEquals(java.util.Map.of(task.id().value(),taskNumber,bug.id().value(),bugNumber),service.publicNumbers(ctx,project,List.of(task.id().value(),bug.id().value(),UUID.randomUUID())));assertTrue(service.publicNumbers(ctx,other,List.of(task.id().value())).isEmpty());assertEquals(task.id(),service.findByPublicNumber(ctx,project,taskNumber));assertEquals(bug.id(),service.findByPublicNumber(ctx,project,bugNumber));var code=String.format("BUG-%05d",bugNumber);assertTrue(service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,"BUG-"+bugNumber),null,10).items().stream().anyMatch(x->x.id().equals(bug.id())));assertTrue(service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,"TASK-"+taskNumber),null,10).items().stream().anyMatch(x->x.id().equals(task.id())));assertEquals(bug.id(),service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,code.substring(4)),null,10).items().stream().filter(x->x.id().equals(bug.id())).findFirst().orElseThrow().id());assertTrue(service.searchWorkItems(ctx,other,new WorkItemFilter(null,null,null,null,code),null,10).items().isEmpty());assertThrows(IllegalArgumentException.class,()->service.findByPublicNumber(ctx,other,taskNumber));
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);jdbc.update("UPDATE work_items SET public_number=123456 WHERE id=?",bug.id().value().toString());
+        assertEquals(bug.id(),service.searchWorkItems(ctx,project,new WorkItemFilter(WorkItemType.DEFECT,null,null,null,"2345"),null,10).items().getFirst().id());
+        assertEquals(bug.id(),service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,"bug-123456"),null,10).items().getFirst().id());
+        assertTrue(service.searchWorkItems(ctx,other,new WorkItemFilter(null,null,null,null,"123456"),null,10).items().isEmpty());access.revoke(actor,project);assertThrows(ProjectAccessDeniedException.class,()->service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,"2345"),null,10));assertThrows(ProjectAccessDeniedException.class,()->service.publicNumber(ctx,project,task.id()));
+    }
+
+    @Test void unfinishedFilterExcludesCompletedAndUnknownStatuses() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard()); var actor=new SubjectRef("issuer","unfinished",true); var tenant=new TenantId("unfinished"); var project=new ProjectRef(tenant,"p"); var context=new TrustedRequestContext(actor,tenant,"r");
+        access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM)); var service=new JdbcWorkItemService(ds,access);
+        var todo=service.create(context,new CreateWorkItemCommand(project,"待处理")); var done=service.create(context,new CreateWorkItemCommand(project,"完成")); var unknown=service.create(context,new CreateWorkItemCommand(project,"未知"));
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds); jdbc.update("UPDATE work_items SET status='DONE' WHERE id=?",done.id().value().toString()); jdbc.update("UPDATE work_items SET status='blocked' WHERE id=?",unknown.id().value().toString());
+        var filter=new WorkItemFilter(WorkItemType.TASK,null,null,null,null,null,null,null,null,true);
+        assertEquals(List.of(todo.id()),service.searchWorkItems(context,project,filter,null,10).items().stream().map(WorkItemView::id).toList());
+        var blocked=new WorkItemFilter(WorkItemType.TASK,WorkItemStatus.BLOCKED,null,null,null); assertTrue(service.searchWorkItems(context,project,blocked,null,10).items().isEmpty());
+        access.revoke(actor,project); assertThrows(ProjectAccessDeniedException.class,()->service.searchWorkItems(context,project,filter,null,10));
+    }
+
+    @Test void plannedDateSummaryCountsOnlyUnfinishedItemsInTheAuthorizedProject() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var actor=new SubjectRef("issuer","date-summary",true);var tenant=new TenantId("date-summary");var project=new ProjectRef(tenant,"p");var other=new ProjectRef(tenant,"other");var context=new TrustedRequestContext(actor,tenant,"r");access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));access.grant(actor,other,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM));var service=new JdbcWorkItemService(ds,access);var date=java.time.LocalDate.of(2026,11,22);
+        var late=service.create(context,new CreateWorkItemCommand(project,"逾期任务"));service.updatePlan(context,project,late.id(),1,new WorkItemPlan("逾期任务",WorkItemPriority.NORMAL,null,date.minusDays(1)));service.create(context,new CreateWorkItemCommand(project,"未安排"));var today=service.create(context,new CreateWorkItemCommand(project,"今天到期"));service.updatePlan(context,project,today.id(),1,new WorkItemPlan("今天到期",WorkItemPriority.NORMAL,null,date));service.create(context,new CreateWorkItemCommand(other,"其他项目"));
+        var completed=service.create(context,new CreateWorkItemCommand(project,"已完成"));var unknown=service.create(context,new CreateWorkItemCommand(project,"状态未知"));var defect=service.create(context,new CreateWorkItemCommand(project,"逾期缺陷",WorkItemType.DEFECT));service.updatePlan(context,project,defect.id(),1,new WorkItemPlan("逾期缺陷",WorkItemPriority.NORMAL,null,date.minusDays(1)));var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);jdbc.update("UPDATE work_items SET status='DONE' WHERE id=?",completed.id().value().toString());jdbc.update("UPDATE work_items SET status='todo' WHERE id=?",unknown.id().value().toString());jdbc.update("UPDATE work_items SET assignee_issuer=?,assignee_subject=? WHERE id=?","issuer","developer",late.id().value().toString());
+        var result=service.plannedDateSummary(context,project,date);assertEquals(date,result.asOf());var tasks=result.items().stream().filter(x->x.type()==WorkItemType.TASK).findFirst().orElseThrow();assertEquals(1,tasks.overdue());assertEquals(1,tasks.unscheduled());assertEquals(1,tasks.unknownStatus());assertEquals(1,result.items().stream().filter(x->x.type()==WorkItemType.DEFECT).findFirst().orElseThrow().overdue());
+        assertEquals(List.of(late.id()),service.plannedDateItems(context,project,date,WorkItemType.TASK,"overdue",null,10).items().stream().map(WorkItemView::id).toList());var planned=service.plannedDateItemsWithPlans(context,project,date,WorkItemType.TASK,"overdue",null,10);assertEquals(date.minusDays(1),planned.items().getFirst().dueDate());assertEquals(late.id(),planned.items().getFirst().item().id());assertEquals("developer",planned.items().getFirst().item().assigneeSubject());assertEquals(1,service.plannedDateItems(context,project,date,WorkItemType.TASK,"unscheduled",null,10).items().size());service.create(context,new CreateWorkItemCommand(project,"另一个未安排"));var first=service.plannedDateItems(context,project,date,WorkItemType.TASK,"unscheduled",null,1);assertEquals(1,first.items().size());assertNotNull(first.nextCursor());var second=service.plannedDateItems(context,project,date,WorkItemType.TASK,"unscheduled",first.nextCursor(),1);assertEquals(1,second.items().size());assertNull(second.nextCursor());assertNotEquals(first.items().getFirst().id(),second.items().getFirst().id());assertThrows(IllegalArgumentException.class,()->service.plannedDateItems(context,project,date,WorkItemType.TASK,"invalid",null,10));access.revoke(actor,project);assertThrows(ProjectAccessDeniedException.class,()->service.plannedDateSummary(context,project,date));assertThrows(ProjectAccessDeniedException.class,()->service.plannedDateItemsWithPlans(context,project,date,WorkItemType.TASK,"overdue",null,10));
+    }
+
+    @Test void batchTitlesRespectProjectScopeAndCurrentPermission() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var actor=new SubjectRef("issuer","title-reader",true);var tenant=new TenantId("title-batch");var project=new ProjectRef(tenant,"p");var other=new ProjectRef(tenant,"other");var context=new TrustedRequestContext(actor,tenant,"r");
+        access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM));access.grant(actor,other,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM));var service=new JdbcWorkItemService(ds,access);var first=service.create(context,new CreateWorkItemCommand(project,"项目内任务"));var outside=service.create(context,new CreateWorkItemCommand(other,"其他项目任务"));
+        var names=service.titles(context,project,List.of(first.id().value(),outside.id().value()));assertEquals(java.util.Map.of(first.id().value(),"项目内任务"),names);assertTrue(service.titles(context,project,List.of()).isEmpty());assertThrows(IllegalArgumentException.class,()->service.titles(context,project,java.util.Collections.nCopies(101,UUID.randomUUID())));access.revoke(actor,project);assertThrows(ProjectAccessDeniedException.class,()->service.titles(context,project,List.of(first.id().value())));
+    }
+    @Test void standaloneInitialPlanningIsAtomicAndReplayPreservesChanges() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard()); var actor=new SubjectRef("issuer","standalone-planner",true);var assignee=new SubjectRef("issuer","developer",true);
+        var tenant=new TenantId("standalone-plan");var project=new ProjectRef(tenant,"p");var context=new TrustedRequestContext(actor,tenant,"r");
+        access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));
+        var service=new JdbcWorkItemService(ds,access,(subject,scope)->subject.equals(assignee));var id=new WorkItemId(UUID.randomUUID());
+        var initial=new StandaloneInitialWorkItemPlan(new CreateWorkItemCommand(project,"接口开发",WorkItemType.TASK),assignee,java.time.LocalDate.of(2026,12,1),java.time.LocalDate.of(2026,12,4));
+        var item=service.createStandaloneWithInitialPlan(context,id,initial);assertEquals("developer",item.assigneeSubject());assertEquals(initial.dueDate(),service.plan(context,project,id).plan().dueDate());
+        assertEquals("developer",service.assignmentHistory(context,project,id).getFirst().newSubject());assertEquals(initial.dueDate(),service.planHistory(context,project,id).getFirst().current().dueDate());
+        var updated=service.updatePlan(context,project,id,1,new WorkItemPlan("接口开发",WorkItemPriority.HIGH,null,java.time.LocalDate.of(2026,12,10)));
+        assertEquals(updated.version(),service.createStandaloneWithInitialPlan(context,id,initial).version());assertEquals(java.time.LocalDate.of(2026,12,10),service.plan(context,project,id).plan().dueDate());
+        assertThrows(WorkItemConflictException.class,()->service.createStandaloneWithInitialPlan(context,id,new StandaloneInitialWorkItemPlan(initial.command(),assignee,null,null)));
+        assertThrows(WorkItemConflictException.class,()->service.create(context,id,initial.command()));
+        var legacyId=new WorkItemId(UUID.randomUUID());var legacySource=new InitialWorkItemPlan(initial.command(),assignee,initial.startDate(),initial.dueDate(),UUID.randomUUID(),1);service.createWithInitialPlan(context,legacyId,legacySource);
+        new org.springframework.jdbc.core.JdbcTemplate(ds).update("UPDATE work_item_initial_plans SET source_requirement=NULL,source_version=NULL WHERE item_id=?",legacyId.value().toString());
+        assertThrows(WorkItemConflictException.class,()->service.createStandaloneWithInitialPlan(context,legacyId,initial));
+        assertThrows(IllegalArgumentException.class,()->new StandaloneInitialWorkItemPlan(initial.command(),assignee,java.time.LocalDate.of(2026,12,5),java.time.LocalDate.of(2026,12,4)));
+        var rejected=new WorkItemId(UUID.randomUUID());assertThrows(WorkItemAssigneeUnavailableException.class,()->service.createStandaloneWithInitialPlan(context,rejected,new StandaloneInitialWorkItemPlan(initial.command(),new SubjectRef("issuer","unknown",true),null,null)));
+        assertThrows(IllegalArgumentException.class,()->service.get(context,project,rejected));access.revoke(actor,project);assertThrows(ProjectAccessDeniedException.class,()->service.createStandaloneWithInitialPlan(context,id,initial));
+    }
+
+    @Test void standaloneCreationPersistsInitialPriorityAndRejectsConflictingReplay() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard()); var actor=new SubjectRef("issuer","priority-owner",true);
+        var tenant=new TenantId("priority-plan");var project=new ProjectRef(tenant,"p");var context=new TrustedRequestContext(actor,tenant,"r");
+        access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));
+        var service=new JdbcWorkItemService(ds,access);var id=new WorkItemId(UUID.randomUUID());
+        var command=new CreateWorkItemCommand(project,"优先处理接口",WorkItemType.TASK);
+        var initial=new StandaloneInitialWorkItemPlan(command,null,null,null,WorkItemPriority.URGENT);
+        service.createStandaloneWithInitialPlan(context,id,initial);assertEquals(WorkItemPriority.URGENT,service.plan(context,project,id).plan().priority());
+        assertEquals(WorkItemPriority.URGENT,service.planHistory(context,project,id).getFirst().current().priority());
+        service.updatePlan(context,project,id,1,new WorkItemPlan(command.title(),WorkItemPriority.LOW,null,null));
+        service.createStandaloneWithInitialPlan(context,id,initial);assertEquals(WorkItemPriority.LOW,service.plan(context,project,id).plan().priority());
+        assertThrows(WorkItemConflictException.class,()->service.createStandaloneWithInitialPlan(context,id,new StandaloneInitialWorkItemPlan(command,null,null,null,WorkItemPriority.HIGH)));
+        access.revoke(actor,project);assertThrows(ProjectAccessDeniedException.class,()->service.createStandaloneWithInitialPlan(context,id,initial));
+    }
+
+    @Test void sourceBoundCreationPersistsPriorityAndRejectsConflictingReplay() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard()); var actor=new SubjectRef("issuer","source-priority-owner",true);
+        var tenant=new TenantId("source-priority");var project=new ProjectRef(tenant,"p");var context=new TrustedRequestContext(actor,tenant,"r");
+        access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));
+        var service=new JdbcWorkItemService(ds,access);var id=new WorkItemId(UUID.randomUUID());var requirement=UUID.randomUUID();
+        var command=new CreateWorkItemCommand(project,"重要任务",WorkItemType.TASK);
+        var initial=new InitialWorkItemPlan(command,null,null,null,requirement,1,WorkItemPriority.HIGH);
+        service.createWithInitialPlan(context,id,initial);assertEquals(WorkItemPriority.HIGH,service.plan(context,project,id).plan().priority());
+        service.updatePlan(context,project,id,1,new WorkItemPlan(command.title(),WorkItemPriority.LOW,null,null));
+        service.createWithInitialPlan(context,id,initial);assertEquals(WorkItemPriority.LOW,service.plan(context,project,id).plan().priority());
+        assertThrows(WorkItemConflictException.class,()->service.createWithInitialPlan(context,id,new InitialWorkItemPlan(command,null,null,null,requirement,1,WorkItemPriority.URGENT)));
+    }
 
     @Test void unfinishedPersonalPageFiltersBeforePaginationAndRechecksAccess() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
@@ -78,6 +168,16 @@ class JdbcWorkItemServiceTest {
         access.revoke(actor, project); assertThrows(ProjectAccessDeniedException.class, () -> service.createWithInitialPlan(context, id, initial));
     }
 
+    @Test void unplannedSourceBindingRejectsDifferentRequirementsAndLegacyIds() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var actor=new SubjectRef("issuer","unplanned",true);var tenant=new TenantId("source-bound");var project=new ProjectRef(tenant,"p");var context=new TrustedRequestContext(actor,tenant,"r");
+        access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));var service=new JdbcWorkItemService(ds,access,(subject,scope)->true);var id=new WorkItemId(UUID.randomUUID());var source=UUID.randomUUID();var command=new CreateWorkItemCommand(project,"接口任务");
+        var original=new InitialWorkItemPlan(command,null,null,null,source,1);assertEquals(id,service.createWithInitialPlan(context,id,original).id());assertEquals(id,service.createWithInitialPlan(context,id,original).id());
+        assertThrows(WorkItemConflictException.class,()->service.createWithInitialPlan(context,id,new InitialWorkItemPlan(command,null,null,null,UUID.randomUUID(),1)));
+        assertThrows(WorkItemConflictException.class,()->service.createWithInitialPlan(context,id,new InitialWorkItemPlan(command,null,null,null,source,2)));
+        var legacy=new WorkItemId(UUID.randomUUID());service.create(context,legacy,command);assertThrows(WorkItemConflictException.class,()->service.createWithInitialPlan(context,legacy,original));
+    }
+
     @Test void revokedAssigneeDoesNotImplyThatAnEarlierAttemptDidNotCreateTheTask() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()); WorkItemSchemaMigrator.migrate(ds);
         var access = new InMemoryProjectAccessService(new TenantBoundaryGuard()); var actor = new SubjectRef("issuer", "retry-owner", true); var assignee = new SubjectRef("issuer", "developer", true);
@@ -120,6 +220,33 @@ class JdbcWorkItemServiceTest {
         var result=service.statusSummary(context,project); assertEquals(2,result.stream().mapToLong(WorkItemStatusCount::count).sum());
         assertTrue(result.contains(new WorkItemStatusCount(WorkItemType.TASK,WorkItemStatus.TODO,1))); assertTrue(result.contains(new WorkItemStatusCount(WorkItemType.DEFECT,WorkItemStatus.BLOCKED,1)));
         access.revoke(user,project); assertThrows(ProjectAccessDeniedException.class,()->service.statusSummary(context,project));
+    }
+
+    @Test void statusSummaryV2KeepsKnownCountsAndAggregatesUnknownStatuses() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var actor=new SubjectRef("issuer","v2-reader",true);var tenant=new TenantId("status-v2");var project=new ProjectRef(tenant,"p");var context=new TrustedRequestContext(actor,tenant,"r");
+        access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM));var service=new JdbcWorkItemService(ds,access);
+        service.create(context,new CreateWorkItemCommand(project,"正常任务"));var invalid1=service.create(context,new CreateWorkItemCommand(project,"异常一"));var invalid2=service.create(context,new CreateWorkItemCommand(project,"异常二"));var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);jdbc.update("UPDATE work_items SET status='todo' WHERE id=?",invalid1.id().value().toString());jdbc.update("UPDATE work_items SET status='FUTURE' WHERE id=?",invalid2.id().value().toString());
+        var summary=service.statusSummaryV2(context,project);assertTrue(summary.contains(new WorkItemStatusSummaryEntry(WorkItemType.TASK,"TODO",1)));assertTrue(summary.contains(new WorkItemStatusSummaryEntry(WorkItemType.TASK,"UNKNOWN",2)));
+        var first=service.unknownStatusItems(context,project,WorkItemType.TASK,null,1);assertEquals(1,first.items().size());assertNotNull(first.nextCursor());var second=service.unknownStatusItems(context,project,WorkItemType.TASK,first.nextCursor(),1);assertEquals(1,second.items().size());assertNull(second.nextCursor());assertNotEquals(first.items().getFirst().id(),second.items().getFirst().id());assertEquals(Set.of("todo","FUTURE"),Set.of(first.items().getFirst().rawStatus(),second.items().getFirst().rawStatus()));
+        access.revoke(actor,project);assertThrows(ProjectAccessDeniedException.class,()->service.statusSummaryV2(context,project));assertThrows(ProjectAccessDeniedException.class,()->service.unknownStatusItems(context,project,WorkItemType.TASK,null,10));
+    }
+
+    @Test void repairsUnknownStatusWithPermissionVersionAuditAndIdempotency() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var user=new SubjectRef("issuer","repairer",true);var tenant=new TenantId("status-repair");var project=new ProjectRef(tenant,"p");var context=new TrustedRequestContext(user,tenant,"r");
+        access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));var service=new JdbcWorkItemService(ds,access);var item=service.create(context,new CreateWorkItemCommand(project,"异常任务"));new org.springframework.jdbc.core.JdbcTemplate(ds).update("UPDATE work_items SET status='todo' WHERE id=?",item.id().value().toString());var request=UUID.randomUUID();
+        assertThrows(ProjectAccessDeniedException.class,()->service.repairUnknownStatus(context,project,item.id(),1,"todo",WorkItemStatus.TODO,"根据记录核实",request));
+        access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM,ProjectAction.MANAGE_PROJECT));
+        assertThrows(RuntimeException.class,()->service.repairUnknownStatus(context,project,item.id(),2,"todo",WorkItemStatus.TODO,"根据记录核实",request));
+        var result=service.repairUnknownStatus(context,project,item.id(),1,"todo",WorkItemStatus.TODO,"根据记录核实",request);assertEquals(2,result.resultVersion());assertEquals("todo",result.oldStatus());assertEquals(WorkItemStatus.TODO,result.newStatus());assertEquals(result,service.repairUnknownStatus(context,project,item.id(),1,"todo",WorkItemStatus.TODO,"根据记录核实",request));assertThrows(RuntimeException.class,()->service.repairUnknownStatus(context,project,item.id(),1,"todo",WorkItemStatus.DONE,"根据记录核实",request));assertEquals(1,service.unknownStatusRepairHistory(context,project,item.id(),null,50).items().size());assertEquals(WorkItemStatus.TODO,service.get(context,project,item.id()).status());
+        assertThrows(RuntimeException.class,()->service.repairUnknownStatus(context,project,item.id(),2,"TODO",WorkItemStatus.DONE,"不应修改正常状态",UUID.randomUUID()));new org.springframework.jdbc.core.JdbcTemplate(ds).update("UPDATE work_items SET status='stale' WHERE id=?",item.id().value().toString());service.repairUnknownStatus(context,project,item.id(),2,"stale",WorkItemStatus.DONE,"再次核对",UUID.randomUUID());var first=service.unknownStatusRepairHistory(context,project,item.id(),null,1);assertEquals(3,first.items().getFirst().resultVersion());assertEquals(3,first.nextBefore());var second=service.unknownStatusRepairHistory(context,project,item.id(),first.nextBefore(),1);assertEquals(2,second.items().getFirst().resultVersion());assertNull(second.nextBefore());assertEquals(result,service.repairUnknownStatus(context,project,item.id(),1,"todo",WorkItemStatus.TODO,"根据记录核实",request));access.revoke(user,project);assertThrows(ProjectAccessDeniedException.class,()->service.unknownStatusRepairHistory(context,project,item.id(),null,50));
+    }
+
+    @Test void concurrentUnknownStatusRepairsHaveExactlyOneWinner() throws Exception {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);var tenant=new TenantId("status-repair-race");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("issuer","repairer",true);var context=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM,ProjectAction.MANAGE_PROJECT));var service=new JdbcWorkItemService(ds,access);var item=service.create(context,new CreateWorkItemCommand(project,"并发修复"));new org.springframework.jdbc.core.JdbcTemplate(ds).update("UPDATE work_items SET status='broken' WHERE id=?",item.id().value().toString());var gate=new java.util.concurrent.CountDownLatch(1);
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {var jobs=List.of(WorkItemStatus.TODO,WorkItemStatus.IN_PROGRESS).stream().map(target->pool.submit(()->{gate.await();try{service.repairUnknownStatus(context,project,item.id(),1,"broken",target,"人工核对",UUID.randomUUID());return true;}catch(WorkItemOperationConflictException expected){return false;}})).toList();gate.countDown();assertEquals(1,jobs.stream().filter(job->{try{return job.get();}catch(Exception e){throw new RuntimeException(e);}}).count());}
+        assertEquals(1,service.unknownStatusRepairHistory(context,project,item.id(),null,50).items().size());assertEquals(2,service.get(context,project,item.id()).version());
     }
 
     @Test void personalWorkPageReturnsActualPlansAndRechecksAccess() {
@@ -190,6 +317,15 @@ class JdbcWorkItemServiceTest {
         assertThrows(ProjectAccessDeniedException.class, () -> service.linkedWorkItems(context, project, requirement, first.nextCursor(), 2));
     }
 
+    @Test void retriesStatusRequestsWithoutDuplicatingHistoryOrCrossingIdentity() throws Exception {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var actor=new SubjectRef("issuer","retry",true);var other=new SubjectRef("issuer","other",true);var tenant=new TenantId("status-retry");var project=new ProjectRef(tenant,"p");var context=new TrustedRequestContext(actor,tenant,"r");var otherContext=new TrustedRequestContext(other,tenant,"r");access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));access.grant(other,project,Set.of(ProjectAction.VIEW,ProjectAction.UPDATE_WORK_ITEM));var service=new JdbcWorkItemService(ds,access);var item=service.create(context,new CreateWorkItemCommand(project,"等待接口"));var request=UUID.randomUUID();
+        var gate=new java.util.concurrent.CountDownLatch(1);var pool=java.util.concurrent.Executors.newFixedThreadPool(2);try{var first=pool.submit(()->{gate.await();return service.transition(context,project,item.id(),1,WorkItemStatus.BLOCKED,"等待接口",request);});var second=pool.submit(()->{gate.await();return service.transition(context,project,item.id(),1,WorkItemStatus.BLOCKED,"等待接口",request);});gate.countDown();assertEquals(first.get(),second.get());}finally{pool.shutdownNow();}
+        assertEquals(1,service.history(context,project,item.id()).size());assertThrows(WorkItemConflictException.class,()->service.transition(context,project,item.id(),1,WorkItemStatus.BLOCKED,"不同原因",request));assertThrows(WorkItemConflictException.class,()->service.transition(otherContext,project,item.id(),1,WorkItemStatus.BLOCKED,"等待接口",request));var otherItem=service.create(context,new CreateWorkItemCommand(project,"另一个任务"));assertThrows(WorkItemConflictException.class,()->service.transition(context,project,otherItem.id(),1,WorkItemStatus.BLOCKED,"等待接口",request));assertTrue(service.history(context,project,otherItem.id()).isEmpty());assertEquals(WorkItemStatus.TODO,service.get(context,project,otherItem.id()).status());service.transition(context,project,item.id(),2,WorkItemStatus.IN_PROGRESS);var receipt=service.transition(context,project,item.id(),1,WorkItemStatus.BLOCKED,"等待接口",request);assertEquals(2,receipt.version());assertEquals(WorkItemStatus.BLOCKED,receipt.status());assertEquals(2,service.history(context,project,item.id()).size());access.revoke(actor,project);assertThrows(ProjectAccessDeniedException.class,()->service.transition(context,project,item.id(),1,WorkItemStatus.BLOCKED,"等待接口",request));
+    }
+    @Test void recordsAnOptionalResolutionWhenResumingABlockedItem() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var actor=new SubjectRef("issuer","resolver",true);var tenant=new TenantId("resolution");var project=new ProjectRef(tenant,"p");var context=new TrustedRequestContext(actor,tenant,"r");access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));var service=new JdbcWorkItemService(ds,access);var item=service.create(context,new CreateWorkItemCommand(project,"等待接口"));
+        service.transition(context,project,item.id(),1,WorkItemStatus.BLOCKED,"接口未开放");assertThrows(WorkItemConflictException.class,()->service.transition(context,project,item.id(),1,WorkItemStatus.IN_PROGRESS,"接口已开放"));var resumed=service.transition(context,project,item.id(),2,WorkItemStatus.IN_PROGRESS,"  接口已开放并验证  ");assertEquals(3,resumed.version());assertEquals("接口已开放并验证",service.history(context,project,item.id()).getLast().reason());assertThrows(IllegalArgumentException.class,()->service.transition(context,project,item.id(),3,WorkItemStatus.DONE,"普通完成不接受恢复说明"));access.revoke(actor,project);assertThrows(ProjectAccessDeniedException.class,()->service.transition(context,project,item.id(),3,WorkItemStatus.BLOCKED,"再次阻塞"));
+    }
     @Test void blockingRequiresAReasonAndKeepsAnAuditableHistory() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         WorkItemSchemaMigrator.migrate(ds);
@@ -222,15 +358,26 @@ class JdbcWorkItemServiceTest {
         var service = new JdbcWorkItemService(ds, access, (subject, scope) -> true);
         var wanted = service.create(context, new CreateWorkItemCommand(project, "修复 100% 保存", WorkItemType.DEFECT));
         service.assign(context, project, wanted.id(), 1, new SubjectRef("issuer-a", "alex", true));
+        service.updatePlan(context,project,wanted.id(),2,new WorkItemPlan("修复 100% 保存",WorkItemPriority.HIGH,null,java.time.LocalDate.of(2026,12,10)));
         var other = service.create(context, new CreateWorkItemCommand(project, "修复 100x 保存", WorkItemType.DEFECT));
         service.assign(context, project, other.id(), 1, new SubjectRef("issuer-b", "alex", true));
         var filter = new WorkItemFilter(WorkItemType.DEFECT, WorkItemStatus.TODO, "issuer-a", "alex", "100%");
+        var plannedPage=service.searchWorkItemsWithPlans(context,project,filter,null,50);assertEquals(wanted.id(),plannedPage.items().getFirst().item().id());assertEquals(WorkItemPriority.HIGH,plannedPage.items().getFirst().priority());assertEquals(java.time.LocalDate.of(2026,12,10),plannedPage.items().getFirst().dueDate());
+        var unplanned=service.searchWorkItemsWithPlans(context,project,new WorkItemFilter(null,null,"issuer-b","alex",null),null,50).items().getFirst();assertEquals(other.id(),unplanned.item().id());assertEquals(WorkItemPriority.NORMAL,unplanned.priority());assertNull(unplanned.dueDate());
+        var high=service.searchWorkItemsWithPlans(context,project,new WorkItemFilter(null,null,null,null,null,null,WorkItemPriority.HIGH),null,1);assertEquals(wanted.id(),high.items().getFirst().item().id());assertNull(high.nextCursor());var normal=service.searchWorkItemsWithPlans(context,project,new WorkItemFilter(null,null,null,null,null,null,WorkItemPriority.NORMAL),null,1);assertEquals(other.id(),normal.items().getFirst().item().id());
+        var date = java.time.LocalDate.of(2026, 12, 10);
+        var dateFilter = new WorkItemFilter(null,null,null,null,null,null,WorkItemPriority.HIGH,date,date);
+        assertEquals(java.util.List.of(wanted.id()), service.searchWorkItems(context,project,dateFilter,null,1).items().stream().map(WorkItemView::id).toList());
+        assertTrue(service.searchWorkItems(context,project,new WorkItemFilter(null,null,null,null,null,null,null,date.plusDays(1),null),null,50).items().isEmpty());
+        assertTrue(service.searchWorkItems(context,project,new WorkItemFilter(null,null,null,null,null,null,null,null,date.minusDays(1)),null,50).items().isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> new WorkItemFilter(null,null,null,null,null,null,null,date,date.minusDays(1)));
         assertEquals(java.util.List.of(wanted.id()), service.searchWorkItems(context, project, filter, null, 50).items().stream().map(WorkItemView::id).toList());
         assertTrue(service.searchWorkItems(context, project, new WorkItemFilter(null, WorkItemStatus.DONE, null, null, null), null, 50).items().isEmpty());
         assertThrows(IllegalArgumentException.class, () -> new WorkItemFilter(null, null, null, "alex", null));
         assertThrows(IllegalArgumentException.class, () -> new WorkItemFilter(null, null, null, null, "x".repeat(121)));
         access.revoke(actor, project);
         assertThrows(ProjectAccessDeniedException.class, () -> service.searchWorkItems(context, project, filter, null, 50));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.searchWorkItemsWithPlans(context, project, filter, null, 50));
     }
 
     @Test void workItemPagesFilterAcrossWholeProjectAndAreStable() {
@@ -529,18 +676,26 @@ class JdbcWorkItemServiceTest {
         access.grant(actor, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
         UUID requirement = UUID.randomUUID();
         var service = new JdbcWorkItemService(ds, access, (person, scope) -> false,
-                (who, scope, id, version) -> { if (!scope.equals(project) || !id.equals(requirement) || version != 1) throw new IllegalArgumentException("unavailable"); });
+                (who, scope, id, version) -> { if (!scope.equals(project) || !id.equals(requirement) || (version != 1 && version != 2)) throw new IllegalArgumentException("unavailable"); });
         var item = service.create(context, new CreateWorkItemCommand(project, "实施事项", WorkItemType.DEFECT));
         assertThrows(IllegalArgumentException.class, () -> service.linkRequirement(context, project, item.id(), 1, UUID.randomUUID(), 1));
         var linked = service.linkRequirement(context, project, item.id(), 1, requirement, 1);
         assertEquals(2, linked.version());
         assertEquals(WorkItemType.DEFECT, linked.type());
         assertEquals(requirement, service.requirementLink(context, project, item.id()).requirementId());
-        assertThrows(WorkItemConflictException.class, () -> service.unlinkRequirement(context, project, item.id(), 1));
-        var unlinked = service.unlinkRequirement(context, project, item.id(), 2);
-        assertEquals(3, unlinked.version());
+        assertThrows(WorkItemConflictException.class, () -> service.linkRequirement(context, project, item.id(), 1, requirement, 2));
+        var upgraded = service.linkRequirement(context, project, item.id(), 2, requirement, 2);
+        assertEquals(3, upgraded.version());
+        assertEquals(2, service.requirementLink(context, project, item.id()).requirementVersion());
+        var events = service.requirementLinkHistory(context, project, item.id());
+        assertEquals(2, events.size());
+        assertEquals(1L, events.get(1).oldRequirementVersion());
+        assertEquals(2L, events.get(1).newRequirementVersion());
+        assertThrows(WorkItemConflictException.class, () -> service.unlinkRequirement(context, project, item.id(), 2));
+        var unlinked = service.unlinkRequirement(context, project, item.id(), 3);
+        assertEquals(4, unlinked.version());
         assertNull(service.requirementLink(context, project, item.id()));
-        assertEquals(2, service.requirementLinkHistory(context, project, item.id()).size());
+        assertEquals(3, service.requirementLinkHistory(context, project, item.id()).size());
         access.revoke(actor, project);
         assertThrows(ProjectAccessDeniedException.class, () -> service.requirementLink(context, project, item.id()));
     }

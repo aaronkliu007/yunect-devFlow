@@ -1,0 +1,1 @@
+ALTER TABLE requirement_change_records ADD COLUMN complete_request_id CHAR(36) NULL, ADD COLUMN complete_note VARCHAR(4000) NULL, ADD COLUMN complete_issuer VARCHAR(255) NULL, ADD COLUMN complete_subject VARCHAR(255) NULL, ADD COLUMN completed_at DATETIME(6) NULL, ADD UNIQUE KEY ux_requirement_change_complete_request(complete_request_id);

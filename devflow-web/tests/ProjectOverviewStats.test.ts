@@ -5,6 +5,12 @@ const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ s
 const selection = { tenant: 't', project: 'p', name: '项目' }
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps known counts but blocks unsafe drilldown when statuses are unknown', async () => {
+ const fetcher=vi.fn().mockResolvedValue(ok([{type:'TASK',status:'IN_PROGRESS',count:2},{type:'TASK',status:'UNKNOWN',count:1}]));vi.stubGlobal('fetch',fetcher)
+ render(ProjectOverviewStats,{props:{accessToken:'token',selection,active:true,unknownStatusEnabled:true}})
+ expect(await screen.findByText(/部分工作项状态未知/)).toBeVisible();expect(screen.getByRole('button',{name:'进行中任务 2'})).toBeDisabled();expect(screen.getByRole('button',{name:'进行中缺陷 0'})).toBeEnabled();expect(fetcher.mock.calls[0]![0]).toContain('status-v2')
+})
+
 it('summarizes actual statuses and opens the chosen filtered list', async () => {
  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok([{type:'TASK',status:'IN_PROGRESS',count:3},{type:'DEFECT',status:'READY_FOR_TEST',count:2}])))
  const view=render(ProjectOverviewStats,{props:{accessToken:'token',selection,active:true}})

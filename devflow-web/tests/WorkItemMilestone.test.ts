@@ -1,0 +1,14 @@
+import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
+import {afterEach,expect,it,vi} from 'vitest'
+import WorkItemMilestone from '../src/components/WorkItemMilestone.vue'
+const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+afterEach(()=>vi.unstubAllGlobals())
+it('links a work item to a planned milestone using both revisions',async()=>{
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({revision:0,targetId:null,targetRevision:null,targetName:null})).mockResolvedValueOnce(ok([{id:'m1',name:'上线',status:'PLANNED',revision:2}])).mockResolvedValueOnce(ok({revision:1,targetId:'m1',targetRevision:2,targetName:'上线'})).mockResolvedValueOnce(ok({revision:1,targetId:'m1',targetRevision:2,targetName:'上线'})).mockResolvedValueOnce(ok({id:'m1',name:'上线',status:'PLANNED',revision:2}));vi.stubGlobal('fetch',fetcher)
+ render(WorkItemMilestone,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},requirement:{id:'w1',version:3},kind:'work-item'}});await waitFor(()=>expect(screen.getByRole('button',{name:'设置所属里程碑'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'设置所属里程碑'}));await waitFor(()=>expect(screen.getByLabelText('所属里程碑')).toBeEnabled());await fireEvent.update(screen.getByLabelText('所属里程碑'),'m1');await fireEvent.click(screen.getByRole('button',{name:'保存所属里程碑'}));expect(await screen.findByText('所属里程碑已更新。')).toBeVisible();expect(JSON.parse(fetcher.mock.calls[2]![1].body as string)).toMatchObject({expectedItemRevision:3,expectedLinkRevision:0,targetId:'m1',targetRevision:2})
+})
+
+it('links a requirement to a milestone with its requirement revision',async()=>{
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({revision:0,targetId:null,targetRevision:null,targetName:null})).mockResolvedValueOnce(ok([{id:'m1',name:'上线',status:'PLANNED',revision:2}])).mockResolvedValueOnce(ok({revision:1,targetId:'m1',targetRevision:2,targetName:'上线'})).mockResolvedValueOnce(ok({revision:1,targetId:'m1',targetRevision:2,targetName:'上线'})).mockResolvedValueOnce(ok({id:'m1',name:'上线',status:'PLANNED',revision:2}));vi.stubGlobal('fetch',fetcher)
+ render(WorkItemMilestone,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},requirement:{id:'r1',version:4}}});await waitFor(()=>expect(screen.getByRole('button',{name:'设置所属里程碑'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'设置所属里程碑'}));await waitFor(()=>expect(screen.getByLabelText('所属里程碑')).toBeEnabled());await fireEvent.update(screen.getByLabelText('所属里程碑'),'m1');await fireEvent.click(screen.getByRole('button',{name:'保存所属里程碑'}));await screen.findByText('所属里程碑已更新。');expect(String(fetcher.mock.calls[2]![0])).toContain('/requirements/r1/milestone');expect(JSON.parse(fetcher.mock.calls[2]![1].body as string)).toMatchObject({expectedRequirementRevision:4,expectedLinkRevision:0,targetId:'m1',targetRevision:2})
+})

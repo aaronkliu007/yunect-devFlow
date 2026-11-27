@@ -13,31 +13,28 @@ import java.util.*;
 /** Coordinates independently committed public module calls; retries use stable task identifiers. */
 final class ManualDecomposition {
     enum Outcome { LINKED, LINK_PENDING, LINK_CONFLICT, CREATE_FAILED, CREATE_CONFLICT, CREATE_REJECTED, ASSIGNEE_UNAVAILABLE, LINKED_SOURCE_CHANGED, SOURCE_CHANGED, LINKED_SOURCE_UNVERIFIED, SOURCE_UNVERIFIED }
-    record Candidate(UUID id, String title, SubjectRef assignee, LocalDate startDate, LocalDate dueDate, boolean planned) {
-        Candidate(UUID id, String title) { this(id, title, null, null, null, false); }
+    record Candidate(UUID id, String title, SubjectRef assignee, LocalDate startDate, LocalDate dueDate, boolean planned, WorkItemPriority priority) {
+        Candidate(UUID id, String title) { this(id, title, null, null, null, false, WorkItemPriority.NORMAL); }
+        Candidate(UUID id, String title, SubjectRef assignee, LocalDate startDate, LocalDate dueDate, boolean planned) { this(id,title,assignee,startDate,dueDate,planned,WorkItemPriority.NORMAL); }
     }
     record ItemResult(UUID id, Outcome outcome) {}
     private final RequirementReadPort requirements;
-    private final IdempotentWorkItemCommandService commands;
     private final WorkItemRequirementLinkService links;
     private final InitialWorkItemCreationService initial;
 
-    ManualDecomposition(RequirementReadPort requirements, IdempotentWorkItemCommandService commands, WorkItemRequirementLinkService links) {
-        this(requirements, commands, links, null);
-    }
-    ManualDecomposition(RequirementReadPort requirements, IdempotentWorkItemCommandService commands, WorkItemRequirementLinkService links, InitialWorkItemCreationService initial) {
-        this.requirements = Objects.requireNonNull(requirements); this.commands = Objects.requireNonNull(commands); this.links = Objects.requireNonNull(links); this.initial = initial;
+    ManualDecomposition(RequirementReadPort requirements, WorkItemRequirementLinkService links, InitialWorkItemCreationService initial) {
+        this.requirements = Objects.requireNonNull(requirements); this.links = Objects.requireNonNull(links); this.initial = initial;
     }
     List<ItemResult> create(TrustedRequestContext actor, ProjectRef project, UUID requirement, long version, List<Candidate> candidates) {
         Objects.requireNonNull(actor); Objects.requireNonNull(project); Objects.requireNonNull(requirement);
+        if (initial == null) throw new IllegalStateException("source-bound task creation is unavailable");
         if (version < 1 || candidates == null || candidates.isEmpty() || candidates.size() > 50) throw new IllegalArgumentException("invalid requirement version or candidate count");
         var ids = new HashSet<UUID>();
         for (var candidate : candidates) {
             if (candidate == null || candidate.id() == null || !ids.add(candidate.id()) || candidate.title() == null || candidate.title().isBlank() || candidate.title().strip().length() > 255)
                 throw new IllegalArgumentException("invalid or duplicate candidate");
             if (candidate.planned()) {
-                if (initial == null) throw new IllegalArgumentException("initial planning unavailable");
-                new InitialWorkItemPlan(new CreateWorkItemCommand(project, candidate.title()), candidate.assignee(), candidate.startDate(), candidate.dueDate(), requirement, version);
+                new InitialWorkItemPlan(new CreateWorkItemCommand(project, candidate.title()), candidate.assignee(), candidate.startDate(), candidate.dueDate(), requirement, version, candidate.priority());
             }
         }
         if (requirements.getCurrent(actor, project, requirement).version() != version) throw new RequirementVersionChangedException();
@@ -55,7 +52,7 @@ final class ManualDecomposition {
             }
             firstCandidate = false;
             var id = new WorkItemId(candidate.id()); WorkItemView item;
-            try { var command = new CreateWorkItemCommand(project, candidate.title()); item = candidate.planned() ? initial.createWithInitialPlan(actor, id, new InitialWorkItemPlan(command, candidate.assignee(), candidate.startDate(), candidate.dueDate(), requirement, version)) : commands.create(actor, id, command); }
+            try { var command = new CreateWorkItemCommand(project, candidate.title()); item = initial.createWithInitialPlan(actor, id, new InitialWorkItemPlan(command, candidate.assignee(), candidate.startDate(), candidate.dueDate(), requirement, version, candidate.priority())); }
             catch (ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied) { throw denied; }
             catch (WorkItemOperationConflictException conflict) { results.add(new ItemResult(candidate.id(), Outcome.CREATE_CONFLICT)); continue; }
             catch (WorkItemCreationRejectedException rejected) { results.add(new ItemResult(candidate.id(), Outcome.CREATE_REJECTED)); continue; }
@@ -77,6 +74,7 @@ final class ManualDecomposition {
                     links.linkRequirement(actor, project, id, item.version(), requirement, version);
                 }
             } catch (ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied) { throw denied; }
+            catch (WorkItemOperationConflictException conflict) { results.add(new ItemResult(candidate.id(), Outcome.LINK_CONFLICT)); continue; }
             catch (RuntimeException failure) { results.add(new ItemResult(candidate.id(), Outcome.LINK_PENDING)); continue; }
             try {
                 if (requirements.getCurrent(actor, project, requirement).version() != version) {

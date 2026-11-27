@@ -7,4 +7,5 @@ public interface RecentProjectsPort {
     record ProjectKey(String tenant, String project) {}
     List<ProjectKey> list(SubjectRef subject);
     void visit(SubjectRef subject, String tenant, String project);
+    void remove(SubjectRef subject, String tenant, String project);
 }

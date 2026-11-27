@@ -2,6 +2,7 @@ package com.yunect.devflow.app;
 
 import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.security.oidc.OidcContextFactory;
+import com.yunect.devflow.security.api.TenantId;
 import com.yunect.devflow.tenant.api.TenantMembershipDirectoryPort;
 import java.util.*;
 import org.slf4j.Logger;
@@ -14,11 +15,15 @@ final class PersonalProjectDiscovery {
     record Result(List<ProjectRef> projects, boolean incomplete) {}
     static Result discover(JwtAuthenticationToken auth, OidcContextFactory identities, TenantMembershipDirectoryPort memberships,
             ProjectDirectoryPort projects, ProjectInvitationPort invitations) {
+        return discover(auth,identities,memberships,projects,invitations,null);
+    }
+    static Result discover(JwtAuthenticationToken auth, OidcContextFactory identities, TenantMembershipDirectoryPort memberships,
+            ProjectDirectoryPort projects, ProjectInvitationPort invitations, TenantId scope) {
         var tenants = memberships.choices(identities.authenticatedSubject(auth));
         boolean incomplete = tenants.incomplete();
         var discovered = new LinkedHashMap<ProjectRef, ProjectSummary>();
         for (var tenant : tenants.items()) {
-            try {
+            if (scope==null || scope.equals(tenant.id())) try {
                 var context = identities.create(auth, tenant.id(), UUID.randomUUID().toString());
                 String cursor = null;
                 for (int pageNo = 0; pageNo < MAX_PAGES; pageNo++) {
@@ -38,7 +43,7 @@ final class PersonalProjectDiscovery {
                 for (int pageNo = 0; pageNo < MAX_PAGES; pageNo++) {
                     var page = invitations.incomingPage(context, tenant.id(), cursor, PAGE_SIZE);
                     for (var invitation : page.items()) {
-                        if (invitation.status() != InvitationStatus.ACCEPTED) continue;
+                        if (invitation.status() != InvitationStatus.ACCEPTED || scope!=null && !scope.equals(invitation.project().tenantId())) continue;
                         if (!discovered.containsKey(invitation.project()) && discovered.size() >= MAX_PROJECTS) { incomplete = true; break; }
                         discovered.putIfAbsent(invitation.project(), new ProjectSummary(invitation.project(), ""));
                     }

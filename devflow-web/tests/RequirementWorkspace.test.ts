@@ -3,13 +3,44 @@ import { afterEach, expect, it, vi } from 'vitest'
 import RequirementWorkspace from '../src/components/RequirementWorkspace.vue'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); sessionStorage.clear() })
+it('clears the underlying requirement tree when a detail component loses access',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})}),item={id:'r1',version:1,title:'保密根需求',description:'保密正文'};let rejectDetailNumber!:(value:unknown)=>void;const pending=new Promise(resolve=>{rejectDetailNumber=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/r1/public-number')?pending:url.includes('/public-numbers?')?ok({r1:1}):url.includes('/tree/roots')?ok({items:[item],nextCursor:null}):url.endsWith('/versions/1')?ok(item):ok([item])))
+ render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,hierarchyEnabled:true,publicNumberEnabled:true}})
+ await screen.findByRole('button',{name:'查看详情 保密根需求'});await fireEvent.click(screen.getByRole('button',{name:'需求树'}));await fireEvent.click(await screen.findByRole('button',{name:'保密根需求'}));await screen.findByRole('dialog',{name:'保密根需求'});rejectDetailNumber({ok:false,status:403});await waitFor(()=>expect(screen.queryByRole('dialog',{name:'保密根需求'})).not.toBeInTheDocument());expect(screen.queryByRole('button',{name:'保密根需求',hidden:true})).not.toBeInTheDocument()
+})
+it('does not open a late requirement detail after project access is revoked',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})}),item={id:'r1',version:1,title:'保密需求详情',description:'保密正文'};let deny!:(value:unknown)=>void,finish!:(value:unknown)=>void;const numbers=new Promise(resolve=>{deny=resolve}),detail=new Promise(resolve=>{finish=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/public-numbers?')?numbers:url.endsWith('/versions/1')?detail:ok([item])))
+ render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,publicNumberEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 保密需求详情'}));deny({ok:false,status:403});await waitFor(()=>expect(screen.queryByText('保密需求详情')).not.toBeInTheDocument());finish(ok(item));await detail;await new Promise(resolve=>setTimeout(resolve,0));expect(screen.queryByRole('dialog',{name:'保密需求详情'})).not.toBeInTheDocument();expect(screen.queryByText('保密正文')).not.toBeInTheDocument()
+})
+it('retains a copy of an edited requirement when access is lost during save',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})}),item={id:'r1',version:1,title:'原需求',description:'原内容'};let rejectNumber!:(value:unknown)=>void,finishSave!:(value:unknown)=>void;const numbers=new Promise(resolve=>{rejectNumber=resolve}),save=new Promise(resolve=>{finishSave=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>url.includes('/public-numbers?')?numbers:init?.method==='PUT'?save:ok([item])))
+ render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},compact:true,active:true,publicNumberEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'编辑 原需求'}));await fireEvent.update(screen.getByLabelText('需求管理内容'),'需要保留的修改');await fireEvent.click(screen.getByRole('button',{name:'预览修改'}));await fireEvent.click(screen.getByRole('button',{name:'确认保存修改'}));rejectNumber({ok:false,status:403})
+ expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('需要保留的修改');expect(screen.queryByRole('button',{name:'编辑 原需求'})).not.toBeInTheDocument();finishSave(ok({...item,version:2,description:'需要保留的修改'}));await save;await new Promise(resolve=>setTimeout(resolve,0));expect((screen.getByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('需要保留的修改');expect(screen.queryByText('需求已保存')).not.toBeInTheDocument()
+})
+it('clears the requirement tree when a number lookup loses project access',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})}),item={id:'r1',version:1,title:'保密需求树',description:''};let rejectNumber!:(value:unknown)=>void;const pending=new Promise(resolve=>{rejectNumber=resolve})
+ let numberCalls=0;vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/public-numbers?')?(++numberCalls===1?pending:ok({r1:1})):url.includes('/tree/roots')?ok({items:[item],nextCursor:null}):ok([item])))
+ render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,hierarchyEnabled:true,publicNumberEnabled:true}})
+ await screen.findByRole('button',{name:'查看详情 保密需求树'});await fireEvent.click(screen.getByRole('button',{name:'需求树'}));await screen.findByRole('button',{name:'保密需求树'});await waitFor(()=>expect(numberCalls).toBeGreaterThan(1));rejectNumber({ok:false,status:403});await waitFor(()=>expect(screen.queryByRole('button',{name:'保密需求树',hidden:true})).not.toBeInTheDocument())
+})
+it('does not restore a late requirement list after another request loses access',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})}),item={id:'r1',version:1,title:'保密需求列表',description:''};let rejectNumber!:(value:unknown)=>void,finishList!:(value:unknown)=>void;const numbers=new Promise(resolve=>{rejectNumber=resolve}),list=new Promise(resolve=>{finishList=resolve});let calls=0,numberCalls=0
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/public-numbers?')?(++numberCalls===1?numbers:ok({r1:1})):++calls===1?ok([item]):list))
+ render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,publicNumberEnabled:true}})
+ await screen.findByRole('button',{name:'查看详情 保密需求列表'});await fireEvent.click(screen.getByRole('button',{name:'刷新列表'}));await waitFor(()=>expect(calls).toBe(2));rejectNumber({ok:false,status:403});await waitFor(()=>expect(screen.queryByText('保密需求列表')).not.toBeInTheDocument());finishList(ok([item]));await list;await new Promise(resolve=>setTimeout(resolve,0));expect(screen.queryByText('保密需求列表')).not.toBeInTheDocument()
+})
 it('refreshes the applied iteration filter after changing a requirement iteration',async()=>{
  const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});const item={id:'r1',version:1,title:'需求一',description:''};let linked=true;const urls:string[]=[];const mock=vi.fn(async(url:string,init?:RequestInit)=>{urls.push(url);if(url.endsWith('/r1/iteration')&&init?.method==='PUT'){linked=false;return ok({revision:2,targetId:null,targetRevision:null,targetName:null})}if(url.endsWith('/r1/iteration'))return ok(linked?{revision:1,targetId:'it1',targetRevision:1,targetName:'迭代一'}:{revision:2,targetId:null,targetRevision:null,targetName:null});if(url.endsWith('/iterations/it1'))return ok({id:'it1',name:'迭代一',revision:1,status:'ACTIVE'});if(url.endsWith('/iterations'))return ok({items:[{id:'it1',name:'迭代一',revision:1,status:'ACTIVE'}],nextCursor:null});if(url.includes('/lifecycle/page'))return ok({items:linked?[item]:[],nextCursor:null});if(url.endsWith('/r1/versions/1'))return ok(item);return ok([item])});vi.stubGlobal('fetch',mock)
  render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},compact:true,active:true,iterationEnabled:true}});await screen.findByRole('button',{name:'查看详情 需求一'});await fireEvent.focus(screen.getByLabelText('需求迭代筛选'));await screen.findByRole('option',{name:'迭代一'});await fireEvent.update(screen.getByLabelText('需求迭代筛选'),'it1');await fireEvent.click(screen.getByRole('button',{name:'搜索需求'}));await waitFor(()=>expect(screen.getByRole('button',{name:'查看详情 需求一'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'查看详情 需求一'}));await waitFor(()=>expect(screen.getByRole('button',{name:'设置所属迭代'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'设置所属迭代'}));await waitFor(()=>expect(screen.getByLabelText('所属迭代')).toBeEnabled());await fireEvent.update(screen.getByLabelText('所属迭代'),'');await fireEvent.click(screen.getByRole('button',{name:'保存所属迭代'}));await waitFor(()=>expect(screen.getByRole('button',{name:'设置所属迭代'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'关闭需求详情'}));await waitFor(()=>expect(screen.queryByRole('button',{name:'查看详情 需求一'})).not.toBeInTheDocument());expect(urls.filter(x=>x.includes('/lifecycle/page')&&x.includes('iterationId=it1'))).toHaveLength(2)
 })
 it('filters requirements by iteration with status and keyword on the server',async()=>{
  const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});const item={id:'r1',version:1,title:'身份核验',description:''};const mock=vi.fn(async(url:string)=>{if(url.includes('/iterations'))return ok({items:[{id:'it1',name:'第一迭代'}],nextCursor:null});if(url.includes('/lifecycle/page'))return ok({items:[item],nextCursor:null});if(url.includes('/lifecycle/batch'))return ok({});return ok([item])});vi.stubGlobal('fetch',mock)
- render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,iterationEnabled:true,lifecycleEnabled:true}});await screen.findByRole('button',{name:'查看详情 身份核验'});await fireEvent.focus(screen.getByLabelText('需求迭代筛选'));await screen.findByRole('option',{name:'第一迭代'});await fireEvent.update(screen.getByLabelText('需求迭代筛选'),'it1');await fireEvent.update(screen.getByLabelText('需求状态筛选'),'PLANNED');await fireEvent.update(screen.getByLabelText('需求标题筛选'),'身份');await fireEvent.click(screen.getByRole('button',{name:'搜索需求'}));await waitFor(()=>expect(mock.mock.calls.some(([url])=>String(url).includes('/lifecycle/page') && String(url).includes('iterationId=it1') && String(url).includes('status=PLANNED') && String(url).includes('keyword='))).toBe(true))
+ render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,iterationEnabled:true,lifecycleEnabled:true}});await screen.findByRole('button',{name:'查看详情 身份核验'});await fireEvent.focus(screen.getByLabelText('需求迭代筛选'));await screen.findByRole('option',{name:'第一迭代'});await fireEvent.update(screen.getByLabelText('需求迭代筛选'),'it1');await fireEvent.update(screen.getByLabelText('需求状态筛选'),'PLANNED');await fireEvent.update(screen.getByLabelText('需求标题或编号筛选'),'身份');await fireEvent.click(screen.getByRole('button',{name:'搜索需求'}));await waitFor(()=>expect(mock.mock.calls.some(([url])=>String(url).includes('/lifecycle/page') && String(url).includes('iterationId=it1') && String(url).includes('status=PLANNED') && String(url).includes('keyword='))).toBe(true))
 })
 it('retains the applied iteration when loading another requirement page',async()=>{
  const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});const a={id:'r1',version:1,title:'需求一',description:''},b={id:'r2',version:1,title:'需求二',description:''};const mock=vi.fn(async(url:string)=>{if(url.includes('/iterations'))return ok({items:[{id:'it1',name:'第一迭代'}],nextCursor:null});if(url.includes('/lifecycle/page'))return url.includes('after=r1')?ok({items:[b],nextCursor:null}):ok({items:[a],nextCursor:'r1'});return ok([a])});vi.stubGlobal('fetch',mock)
@@ -39,19 +70,29 @@ it('opens a child requirement and protects an unfinished parent selection',async
  await fireEvent.click(await screen.findByRole('button',{name:'查看详情 主需求'}));await waitFor(()=>expect(screen.getByRole('button',{name:'设置上级需求'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'设置上级需求'}));await screen.findByRole('button',{name:'选择上级需求 子需求'});await fireEvent.click(screen.getByRole('button',{name:'关闭需求详情'}));expect(await screen.findByText(/请先处理尚未完成的需求关系操作/)).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'取消'}));await waitFor(()=>expect(screen.getByRole('button',{name:'子需求'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'子需求'}));expect(await screen.findByRole('dialog',{name:'子需求'})).toBeVisible()
 })
 
+it('shows the public number of linked work items',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})}),requirement={id:'r1',version:3,title:'身份核验',description:'说明'},linked={item:{id:{value:'i1'},title:'核验接口',status:'TODO',type:'TASK'},requirementVersion:3}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/work-items/public-numbers')?ok({i1:123}):url.includes('/requirements/public-numbers')?ok({r1:1}):url.endsWith('/public-number')?ok(1):url.includes('/requirements/r1/work-items')?ok({items:[linked],nextCursor:null}):url.includes('/versions/3')?ok(requirement):ok([requirement])))
+ render(RequirementWorkspace,{props:{accessToken:'token',publicNumberEnabled:true,manualDecompositionEnabled:true,manualSourceBoundEnabled:true,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 身份核验'}));await fireEvent.click(await screen.findByRole('button',{name:'查看关联工作项'}));expect(await screen.findByText('TASK-00123')).toBeVisible()
+})
 it('shows linked work items with their pinned requirement version and opens a selected item', async () => {
   const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const requirement = { id: 'r1', version: 3, title: '身份核验', description: '验收条件' }
   const linked = { item: { id: { value: 'i1' }, title: '实现核验接口', status: 'IN_PROGRESS', type: 'TASK' }, requirementVersion: 2 }
   const fetchMock = vi.fn().mockResolvedValueOnce(ok([requirement])).mockResolvedValueOnce(ok(requirement)).mockResolvedValueOnce(ok({ items: [linked], nextCursor: null }))
   vi.stubGlobal('fetch', fetchMock)
-  const view = render(RequirementWorkspace, { props: { accessToken: 'token', manualDecompositionEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW'] }, compact: true, active: true } })
+  const view = render(RequirementWorkspace, { props: { accessToken: 'token', manualDecompositionEnabled: true, manualSourceBoundEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW'] }, compact: true, active: true } })
   await fireEvent.click(await screen.findByRole('button', { name: '查看详情 身份核验' }))
   await fireEvent.click(await screen.findByRole('button', { name: '查看关联工作项' }))
   expect(await screen.findByText(/关联需求第 2 版/)).toBeVisible()
   await fireEvent.click(screen.getByRole('button', { name: '打开工作项 实现核验接口' }))
   expect(view.emitted()['open-work-item']?.[0]).toEqual(['i1'])
   expect(fetchMock.mock.calls[2]?.[0]).toContain('/requirements/r1/work-items')
+})
+
+it('distinguishes links older and newer than the requirement version being viewed',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});const requirement={id:'r1',version:3,title:'身份核验',description:''};const link=(id:string,version:number)=>({item:{id:{value:id},title:`任务 ${id}`,status:'TODO',type:'TASK'},requirementVersion:version});vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([requirement])).mockResolvedValueOnce(ok(requirement)).mockResolvedValueOnce(ok({items:[link('old',2),link('same',3),link('new',4)],nextCursor:null})));render(RequirementWorkspace,{props:{accessToken:'token',manualDecompositionEnabled:true,manualSourceBoundEnabled:true,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看详情 身份核验'}));await fireEvent.click(await screen.findByRole('button',{name:'查看关联工作项'}));const old=(await screen.findByRole('button',{name:'打开工作项 任务 old'})).closest('li')!;expect(old).toHaveTextContent('关联版本早于当前查看版本，请核对');expect(screen.getAllByText('关联版本早于当前查看版本，请核对')).toHaveLength(1);expect(screen.getByRole('button',{name:'打开工作项 任务 new'}).closest('li')).toHaveTextContent('关联版本晚于当前查看版本，请核对')
 })
 
 it('loads linked work items page by page and removes them on permission revocation', async () => {
@@ -61,7 +102,7 @@ it('loads linked work items page by page and removes them on permission revocati
   const fetchMock = vi.fn().mockResolvedValueOnce(ok([requirement])).mockResolvedValueOnce(ok(requirement))
     .mockResolvedValueOnce(ok({ items: [linked('i1')], nextCursor: 'i1' })).mockResolvedValueOnce(ok({ items: [linked('i2')], nextCursor: 'i2' })).mockResolvedValueOnce({ ok: false, status: 403 })
   vi.stubGlobal('fetch', fetchMock)
-  render(RequirementWorkspace, { props: { accessToken: 'token', manualDecompositionEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
+  render(RequirementWorkspace, { props: { accessToken: 'token', manualDecompositionEnabled: true, manualSourceBoundEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
   await fireEvent.click(await screen.findByRole('button', { name: '查看详情 身份核验' }))
   await fireEvent.click(await screen.findByRole('button', { name: '查看关联工作项' }))
   await fireEvent.click(await screen.findByRole('button', { name: '加载更多关联工作项' }))
@@ -81,11 +122,11 @@ it('searches the full requirement list and keeps the applied keyword while pagin
   vi.stubGlobal('fetch', fetchMock)
   render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
   await screen.findByText('其他需求')
-  await fireEvent.update(screen.getByLabelText('需求标题筛选'), '授权')
+  await fireEvent.update(screen.getByLabelText('需求标题或编号筛选'), '授权')
   await fireEvent.click(screen.getByRole('button', { name: '搜索需求' }))
   expect(await screen.findByText('授权需求')).toBeVisible()
   expect(screen.queryByText('其他需求')).not.toBeInTheDocument()
-  await fireEvent.update(screen.getByLabelText('需求标题筛选'), '未应用')
+  await fireEvent.update(screen.getByLabelText('需求标题或编号筛选'), '未应用')
   await fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
   expect(await screen.findByText('授权核验')).toBeVisible()
   const query = new URL(String(fetchMock.mock.calls[2]?.[0]), 'http://localhost').searchParams
@@ -103,7 +144,7 @@ it('keeps prior results after a failed search and clears them after access is re
     .mockResolvedValueOnce({ ok: false, status: 500 }).mockResolvedValueOnce({ ok: false, status: 403 }))
   render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
   await screen.findByText('原需求')
-  await fireEvent.update(screen.getByLabelText('需求标题筛选'), '授权')
+  await fireEvent.update(screen.getByLabelText('需求标题或编号筛选'), '授权')
   await fireEvent.click(screen.getByRole('button', { name: '搜索需求' }))
   expect(await screen.findByRole('alert')).toBeVisible()
   expect(screen.getByText('原需求')).toBeVisible()
@@ -119,7 +160,7 @@ it('keeps the applied search when saving a requirement', async () => {
   vi.stubGlobal('fetch', fetchMock)
   render(RequirementWorkspace, { props: { accessToken: 'token', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
   await screen.findByText('授权需求')
-  await fireEvent.update(screen.getByLabelText('需求标题筛选'), '授权')
+  await fireEvent.update(screen.getByLabelText('需求标题或编号筛选'), '授权')
   await fireEvent.click(screen.getByRole('button', { name: '搜索需求' }))
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
   await fireEvent.click(screen.getByRole('button', { name: '编辑 授权需求' }))
@@ -138,13 +179,13 @@ it('ignores a search result from a previous identity', async () => {
     .mockReturnValueOnce(delayed).mockResolvedValueOnce(ok([{ id: 'new', version: 1, title: '新需求', description: '' }])))
   const view = render(RequirementWorkspace, { props: { accessToken: 'old', selection: { tenant: 'a', project: 'p', name: '项目' }, compact: true, active: true } })
   await screen.findByText('旧需求')
-  await fireEvent.update(screen.getByLabelText('需求标题筛选'), '秘密')
+  await fireEvent.update(screen.getByLabelText('需求标题或编号筛选'), '秘密')
   await fireEvent.click(screen.getByRole('button', { name: '搜索需求' }))
   await view.rerender({ accessToken: 'new' })
   finish(ok({ items: [{ id: 'secret', version: 1, title: '旧账号搜索结果', description: '' }], nextCursor: null }))
   expect(await screen.findByText('新需求')).toBeVisible()
   expect(screen.queryByText('旧账号搜索结果')).not.toBeInTheDocument()
-  expect(screen.getByLabelText('需求标题筛选')).toHaveValue('')
+  expect(screen.getByLabelText('需求标题或编号筛选')).toHaveValue('')
 })
 
 it('does not expose a saved-list response after an identity switch', async () => {
@@ -324,10 +365,15 @@ it('does not offer a new version when no requirement fields have changed', async
   expect(screen.getByRole('button', { name: '预览修改' })).toBeEnabled()
 })
 
+it('closes the completed decomposition before opening the created work item',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});let id='';vi.stubGlobal('fetch',vi.fn(async(_url:string,options?:RequestInit)=>{if(options?.method==='POST'){id=JSON.parse(options.body as string).tasks[0].id;return ok([{id,outcome:'LINKED'}])}return ok([{id:'r1',version:2,title:'需求',description:''}])}));
+ const view=render(RequirementWorkspace,{props:{accessToken:'token',manualDecompositionEnabled:true,manualSourceBoundEnabled:true,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']}}});await fireEvent.click(screen.getByRole('button',{name:'查看需求'}));await fireEvent.click(await screen.findByRole('button',{name:'分解任务 需求'}));await fireEvent.update(screen.getByLabelText('候选任务'),'接口任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));await fireEvent.click(await screen.findByRole('button',{name:'打开任务 接口任务'}));await waitFor(()=>expect(view.emitted('open-work-item')?.[0]).toEqual([id]));expect(screen.queryByLabelText('需求任务分解')).not.toBeInTheDocument();expect((view.container as HTMLElement).querySelector('[aria-label="需求任务分解"]')).toBeNull()
+})
+
 it('opens manual decomposition only with task permissions and protects the unfinished draft', async () => {
   const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok([{ id: 'r1', version: 2, title: '身份核验', description: '范围' }])))
-  const view = render(RequirementWorkspace, { props: { accessToken: 'token', manualDecompositionEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'CREATE_WORK_ITEM', 'UPDATE_WORK_ITEM'] } } })
+  const view = render(RequirementWorkspace, { props: { accessToken: 'token', manualDecompositionEnabled: true, manualSourceBoundEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'CREATE_WORK_ITEM', 'UPDATE_WORK_ITEM'] } } })
   await fireEvent.click(screen.getByRole('button', { name: '查看需求' }))
   await fireEvent.click(await screen.findByRole('button', { name: '分解任务 身份核验' }))
   await fireEvent.update(screen.getByLabelText('候选任务'), '接口开发')
@@ -335,12 +381,44 @@ it('opens manual decomposition only with task permissions and protects the unfin
   expect(view.getByRole('button', { name: '查看需求' })).toBeDisabled()
 })
 
+it('hides decomposition without source-bound creation while retaining linked work items',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});const requirement={id:'r1',version:2,title:'需求',description:''};vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([requirement])).mockResolvedValueOnce(ok(requirement)).mockResolvedValueOnce(ok({items:[],nextCursor:null})));render(RequirementWorkspace,{props:{accessToken:'token',manualDecompositionEnabled:true,manualSourceBoundEnabled:false,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']},compact:true,active:true}});await screen.findByRole('button',{name:'查看详情 需求'});expect(screen.queryByRole('button',{name:'分解任务 需求'})).not.toBeInTheDocument();await fireEvent.click(screen.getByRole('button',{name:'查看详情 需求'}));await fireEvent.click(await screen.findByRole('button',{name:'查看关联工作项'}));expect(await screen.findByText('暂无关联工作项。')).toBeVisible()
+})
+
+it('preserves an unfinished decomposition when source-bound creation is disabled',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok([{id:'r1',version:2,title:'需求',description:''}])));const view=render(RequirementWorkspace,{props:{accessToken:'token',manualDecompositionEnabled:true,manualSourceBoundEnabled:true,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']}}});await fireEvent.click(screen.getByRole('button',{name:'查看需求'}));await fireEvent.click(await screen.findByRole('button',{name:'分解任务 需求'}));await fireEvent.update(screen.getByLabelText('候选任务'),'编辑中的任务');await view.rerender({manualSourceBoundEnabled:false});expect(screen.queryByLabelText('需求任务分解')).not.toBeInTheDocument();expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('编辑中的任务');expect(screen.queryByRole('button',{name:'分解任务 需求'})).not.toBeInTheDocument()
+})
+
+it('invalidates an in-flight decomposition response when creation is disabled',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});let finish!:(response:unknown)=>void;const waiting=new Promise(resolve=>{finish=resolve});vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([{id:'r1',version:2,title:'需求',description:''}])).mockReturnValueOnce(waiting));const view=render(RequirementWorkspace,{props:{accessToken:'token',manualDecompositionEnabled:true,manualSourceBoundEnabled:true,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']}}});await fireEvent.click(screen.getByRole('button',{name:'查看需求'}));await fireEvent.click(await screen.findByRole('button',{name:'分解任务 需求'}));await fireEvent.update(screen.getByLabelText('候选任务'),'待确认任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));await view.rerender({manualSourceBoundEnabled:false});expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('待确认任务');expect(view.emitted('tasks-may-have-changed')?.[0]).toEqual([{tenant:'a',project:'p'}]);finish(ok([]));await new Promise(resolve=>setTimeout(resolve,0));expect(screen.queryByLabelText('需求任务分解')).not.toBeInTheDocument();expect((screen.getByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('待确认任务')
+})
+
+it('clears the requirement list and preserves the decomposition draft when member access is revoked',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([{id:'r1',version:2,title:'身份核验',description:'范围'}])).mockResolvedValueOnce({ok:false,status:403}));render(RequirementWorkspace,{props:{accessToken:'token',manualDecompositionEnabled:true,manualSourceBoundEnabled:true,manualPlanningEnabled:true,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']}}});await fireEvent.click(screen.getByRole('button',{name:'查看需求'}));await fireEvent.click(await screen.findByRole('button',{name:'分解任务 身份核验'}));await fireEvent.update(screen.getByLabelText('候选任务'),'我的任务草稿');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'为 我的任务草稿 选择负责人'}));await fireEvent.click(screen.getByRole('button',{name:'搜索任务负责人'}));const backup=await screen.findByLabelText('未保存草稿');expect((backup as HTMLTextAreaElement).value).toContain('我的任务草稿');expect(screen.queryByRole('button',{name:'分解任务 身份核验'})).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'搜索任务负责人'})).not.toBeInTheDocument()
+})
+
+it('preserves an unfinished decomposition for copying on logout and hides it from the next identity',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok([{id:'r1',version:2,title:'旧账号需求',description:''}])));const view=render(RequirementWorkspace,{props:{accessToken:'old',manualDecompositionEnabled:true,manualSourceBoundEnabled:true,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']}}});await fireEvent.click(screen.getByRole('button',{name:'查看需求'}));await fireEvent.click(await screen.findByRole('button',{name:'分解任务 旧账号需求'}));await fireEvent.update(screen.getByLabelText('候选任务'),'需要保留的草稿');await view.rerender({accessToken:''});expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('需要保留的草稿');expect(screen.queryByLabelText('需求任务分解')).not.toBeInTheDocument();await view.rerender({accessToken:'other'});expect(screen.queryByLabelText('未保存需求草稿')).not.toBeInTheDocument();expect(screen.queryByLabelText('需求任务分解')).not.toBeInTheDocument()
+})
+
+it('closes the previous identity decomposition on a direct account switch',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok([{id:'r1',version:2,title:'旧账号需求',description:''}])));const view=render(RequirementWorkspace,{props:{accessToken:'old',manualDecompositionEnabled:true,manualSourceBoundEnabled:true,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']}}});await fireEvent.click(screen.getByRole('button',{name:'查看需求'}));await fireEvent.click(await screen.findByRole('button',{name:'分解任务 旧账号需求'}));await fireEvent.update(screen.getByLabelText('候选任务'),'旧账号草稿');await view.rerender({accessToken:'other'});expect(screen.queryByLabelText('需求任务分解')).not.toBeInTheDocument();expect(screen.queryByText('旧账号草稿')).not.toBeInTheDocument();expect(screen.queryByLabelText('未保存需求草稿')).not.toBeInTheDocument()
+})
+
+it('keeps an unfinished decomposition copy when the same identity refreshes its token',async()=>{
+ const token=(signature:string)=>`x.${btoa(JSON.stringify({iss:'identity',sub:'alice'}))}.${signature}`;const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok([{id:'r1',version:2,title:'需求',description:''}])));const view=render(RequirementWorkspace,{props:{accessToken:token('old'),manualDecompositionEnabled:true,manualSourceBoundEnabled:true,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']}}});await fireEvent.click(screen.getByRole('button',{name:'查看需求'}));await fireEvent.click(await screen.findByRole('button',{name:'分解任务 需求'}));await fireEvent.update(screen.getByLabelText('候选任务'),'令牌刷新前的草稿');await view.rerender({accessToken:token('new')});expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('令牌刷新前的草稿');expect(screen.queryByLabelText('需求任务分解')).not.toBeInTheDocument()
+})
+
+it('retains a decomposition copy after the same identity signs in again',async()=>{
+ const token=(sub:string,signature:string)=>`x.${btoa(JSON.stringify({iss:'identity',sub}))}.${signature}`;const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok([{id:'r1',version:2,title:'需求',description:''}])));const view=render(RequirementWorkspace,{props:{accessToken:token('alice','old'),manualDecompositionEnabled:true,manualSourceBoundEnabled:true,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']}}});await fireEvent.click(screen.getByRole('button',{name:'查看需求'}));await fireEvent.click(await screen.findByRole('button',{name:'分解任务 需求'}));await fireEvent.update(screen.getByLabelText('候选任务'),'重新登录前的草稿');await view.rerender({accessToken:''});await screen.findByLabelText('未保存需求草稿');await view.rerender({accessToken:token('alice','new')});expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('重新登录前的草稿');expect(screen.queryByRole('button',{name:'重新登录'})).not.toBeInTheDocument();await view.rerender({accessToken:token('bob','new')});expect(screen.queryByLabelText('未保存需求草稿')).not.toBeInTheDocument()
+})
+
 it('forwards the project scope when a decomposition request may change work items', async () => {
   const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const fetchMock = vi.fn().mockResolvedValueOnce(ok([{ id: 'r1', version: 2, title: '需求', description: '范围' }]))
     .mockImplementationOnce(async (_url, options) => ok(JSON.parse(options.body as string).tasks.map((task: { id: string }) => ({ id: task.id, outcome: 'LINKED' }))))
   vi.stubGlobal('fetch', fetchMock)
-  const view = render(RequirementWorkspace, { props: { accessToken: 'token', manualDecompositionEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'CREATE_WORK_ITEM', 'UPDATE_WORK_ITEM'] } } })
+  const view = render(RequirementWorkspace, { props: { accessToken: 'token', manualDecompositionEnabled: true, manualSourceBoundEnabled: true, selection: { tenant: 'a', project: 'p', name: '项目', permissions: ['VIEW', 'CREATE_WORK_ITEM', 'UPDATE_WORK_ITEM'] } } })
   await fireEvent.click(screen.getByRole('button', { name: '查看需求' }))
   await fireEvent.click(await screen.findByRole('button', { name: '分解任务 需求' }))
   await fireEvent.update(screen.getByLabelText('候选任务'), '实现接口')
@@ -669,6 +747,17 @@ it('only discards an uncertain local retry after explicit confirmation', async (
 })
 
 const designOk=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+it('closes its attachment preview when leaving the requirement workspace',async()=>{
+ const item={id:'r1',version:2,title:'身份核验',description:'内容'};vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(designOk([item])).mockResolvedValueOnce(designOk(item)).mockResolvedValueOnce(designOk({items:[{id:'a',filename:'说明.txt',length:5,requirementVersion:2}],nextCursor:null})).mockResolvedValueOnce({ok:true,status:200,blob:async()=>new Blob(['预览内容'])}));const view=render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,attachmentsEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看详情 身份核验'}));await fireEvent.click(await screen.findByRole('button',{name:'预览附件 说明.txt'}));await screen.findByText('预览内容');await view.rerender({active:false});expect(screen.queryByRole('dialog',{name:'预览 说明.txt'})).not.toBeInTheDocument()
+})
+it('preserves attachment upload details on permission revocation while hiding the requirement',async()=>{
+ const item={id:'r1',version:2,title:'身份核验',description:'秘密需求内容'};const mock=vi.fn().mockResolvedValueOnce(designOk([item])).mockResolvedValueOnce(designOk(item)).mockResolvedValueOnce(designOk({items:[],nextCursor:null})).mockResolvedValue({ok:false,status:403});vi.stubGlobal('fetch',mock)
+ render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},compact:true,active:true,attachmentsEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看详情 身份核验'}));const input=await screen.findByLabelText('选择附件');await waitFor(()=>expect(input).toBeEnabled());await fireEvent.change(input,{target:{files:[new File(['hello'],'需求材料.txt',{type:'text/plain'})]}});await fireEvent.click(screen.getByRole('button',{name:'上传附件'}));expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('需求材料.txt');expect(screen.queryByText('秘密需求内容')).not.toBeInTheDocument()
+})
+it('preserves selected attachment identification when the session expires',async()=>{
+ const item={id:'r1',version:2,title:'身份核验',description:'秘密需求内容'};const mock=vi.fn().mockResolvedValueOnce(designOk([item])).mockResolvedValueOnce(designOk(item)).mockResolvedValueOnce(designOk({items:[],nextCursor:null}));vi.stubGlobal('fetch',mock)
+ const view=render(RequirementWorkspace,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},compact:true,active:true,attachmentsEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看详情 身份核验'}));const input=await screen.findByLabelText('选择附件');await waitFor(()=>expect(input).toBeEnabled());await fireEvent.change(input,{target:{files:[new File(['hello'],'待上传.txt',{type:'text/plain'})]}});await view.rerender({accessToken:''});expect((await screen.findByLabelText('未保存需求草稿') as HTMLTextAreaElement).value).toContain('待上传.txt');expect(screen.queryByText('秘密需求内容')).not.toBeInTheDocument()
+})
 it('keeps a design draft inside the requirement detail until it is saved or cancelled',async()=>{
  const item={id:'r1',version:2,title:'身份核验',description:'内容'}
  const mock=vi.fn().mockResolvedValueOnce(designOk([item])).mockResolvedValueOnce(designOk(item)).mockResolvedValueOnce(designOk({items:[],nextCursor:null}))

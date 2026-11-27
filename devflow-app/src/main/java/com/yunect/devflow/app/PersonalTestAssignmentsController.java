@@ -20,7 +20,9 @@ public final class PersonalTestAssignmentsController {
     private final OidcContextFactory identities; private final ProjectContextFactory contexts; private final TenantMembershipDirectoryPort memberships;
     private final ProjectDirectoryPort projects; private final ProjectInvitationPort invitations; private final ProjectAccessPort access; private final TestAssignmentQueryPort tests;
     public PersonalTestAssignmentsController(OidcContextFactory identities, ProjectContextFactory contexts, TenantMembershipDirectoryPort memberships, ProjectDirectoryPort projects, ProjectInvitationPort invitations, ProjectAccessPort access, TestAssignmentQueryPort tests) { this.identities=identities; this.contexts=contexts; this.memberships=memberships; this.projects=projects; this.invitations=invitations; this.access=access; this.tests=tests; }
-    public record Entry(ProjectSummary project, TestAssignment assignment) {}
+    private TestCaseSearchPort caseNumbers;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) void setCaseNumbers(TestCaseSearchPort service){this.caseNumbers=service;}
+    public record Entry(ProjectSummary project, TestAssignment assignment,Long caseNumber) { public Entry(ProjectSummary project,TestAssignment assignment){this(project,assignment,null);} }
     public record Result(List<Entry> items, boolean incomplete) { public Result { items=List.copyOf(items); } }
     @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth) {
         var discovery=PersonalProjectDiscovery.discover(auth,identities,memberships,projects,invitations); var result=new ArrayList<Entry>(); boolean incomplete=discovery.incomplete();
@@ -37,6 +39,7 @@ public final class PersonalTestAssignmentsController {
                     cursor=next; pages++;
                     if (cursor != null && (pages >= 100 || result.size()+pending.size() >= 10000)) { incomplete=true; break; }
                 } while (cursor != null);
+                if(caseNumbers!=null){try{var ids=pending.stream().map(row->row.assignment().caseId()).distinct().toList();var numbers=new HashMap<UUID,Long>();for(int start=0;start<ids.size();start+=100)numbers.putAll(caseNumbers.publicNumbers(context,project,ids.subList(start,Math.min(start+100,ids.size()))));for(int i=0;i<pending.size();i++){var row=pending.get(i);pending.set(i,new Entry(row.project(),row.assignment(),numbers.get(row.assignment().caseId())));}}catch(ProjectAccessDeniedException | com.yunect.devflow.security.api.TenantAccessDeniedException | SecurityException denied){throw denied;}catch(RuntimeException failure){incomplete=true;LOG.warn("Test assignment numbers unavailable: {}",failure.getClass().getSimpleName());}}
                 projects.get(contexts.forProject(auth,project),project); access.requireAccess(contexts.forProject(auth,project),project,ProjectAction.EXECUTE_TESTS);
                 result.addAll(pending);
                 if (result.size()>=10000) { incomplete=true; break; }

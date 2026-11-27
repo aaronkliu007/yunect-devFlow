@@ -6,6 +6,7 @@ import com.yunect.devflow.requirement.api.RequirementConclusion;
 import com.yunect.devflow.security.api.SubjectRef;
 import java.util.UUID;
 import java.util.List;
+import java.util.Objects;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.DuplicateKeyException;
@@ -19,9 +20,12 @@ public final class JdbcRequirementStore {
         jdbc = new JdbcTemplate(dataSource);
         transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
+    public long publicNumber(ProjectRef p,UUID id){var rows=jdbc.query("SELECT public_number FROM requirement_heads WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?",(r,n)->r.getLong(1),id.toString(),p.tenantId().value(),p.localId());if(rows.size()!=1)throw new IllegalArgumentException("requirement not found");return rows.getFirst();}
+    public java.util.Map<UUID,Long> publicNumbers(ProjectRef p,List<UUID> ids){Objects.requireNonNull(ids);if(ids.size()>100||ids.stream().anyMatch(Objects::isNull))throw new IllegalArgumentException("invalid ids");if(ids.isEmpty())return java.util.Map.of();var args=new java.util.ArrayList<Object>();args.add(p.tenantId().value());args.add(p.localId());ids.forEach(id->args.add(id.toString()));var slots=String.join(",",java.util.Collections.nCopies(ids.size(),"?"));var rows=jdbc.query("SELECT id,public_number FROM requirement_heads WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id IN ("+slots+")",(r,n)->java.util.Map.entry(UUID.fromString(r.getString(1)),r.getLong(2)),args.toArray());var result=new java.util.HashMap<UUID,Long>();rows.forEach(e->result.put(e.getKey(),e.getValue()));return java.util.Map.copyOf(result);}
+    public UUID findByPublicNumber(ProjectRef p,long number){if(number<1)throw new IllegalArgumentException("invalid number");var rows=jdbc.query("SELECT id FROM requirement_heads WHERE public_number=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?",(r,n)->UUID.fromString(r.getString(1)),number,p.tenantId().value(),p.localId());if(rows.size()!=1)throw new IllegalArgumentException("requirement not found");return rows.getFirst();}
     public RequirementVersion create(RequirementVersion value) {
         return transactions.execute(status -> {
-            jdbc.update("INSERT INTO requirement_heads VALUES (?,?,?,?)", value.id().toString(), value.project().tenantId().value(), value.project().localId(), value.version());
+            jdbc.update("INSERT INTO requirement_heads (id,tenant_id,project_id,current_version) VALUES (?,?,?,?)", value.id().toString(), value.project().tenantId().value(), value.project().localId(), value.version());
             insertVersion(value);
             return value;
         });
@@ -74,9 +78,13 @@ public final class JdbcRequirementStore {
         return jdbc.query("SELECT h.id,h.current_version,v.title,v.description FROM requirement_heads h JOIN requirement_versions v ON v.requirement_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY h.id LIMIT 100",
                 (rs,n) -> new RequirementVersion(UUID.fromString(rs.getString(1)), project, rs.getLong(2), rs.getString(3), rs.getString(4)), project.tenantId().value(), project.localId());
     }
+    static String expandedCode(String keyword) {
+        if (!keyword.matches("(?i)REQ-[0-9]{1,4}")) return keyword;
+        var digits=keyword.substring(4); return "REQ-" + "0".repeat(5-digits.length()) + digits;
+    }
     public List<RequirementVersion> listPage(ProjectRef project, UUID after, int limit, String keyword) {
-        return jdbc.query("SELECT h.id,h.current_version,v.title,v.description FROM requirement_heads h JOIN requirement_versions v ON v.requirement_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR h.id > ?) AND (? = '' OR INSTR(v.title, ?) > 0) ORDER BY h.id LIMIT ?",
-                (rs,n) -> new RequirementVersion(UUID.fromString(rs.getString(1)), project, rs.getLong(2), rs.getString(3), rs.getString(4)), project.tenantId().value(), project.localId(), after == null ? null : after.toString(), after == null ? null : after.toString(), keyword, keyword, limit);
+        return jdbc.query("SELECT h.id,h.current_version,v.title,v.description FROM requirement_heads h JOIN requirement_versions v ON v.requirement_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR h.id > ?) AND (? = '' OR INSTR(v.title, ?) > 0 OR INSTR(CONCAT('REQ-',LPAD(CAST(h.public_number AS CHAR),GREATEST(5,CHAR_LENGTH(CAST(h.public_number AS CHAR))),'0')),UPPER(?)) > 0 OR INSTR(CONCAT('REQ-',LPAD(CAST(h.public_number AS CHAR),GREATEST(5,CHAR_LENGTH(CAST(h.public_number AS CHAR))),'0')),UPPER(?)) > 0) ORDER BY h.id LIMIT ?",
+                (rs,n) -> new RequirementVersion(UUID.fromString(rs.getString(1)), project, rs.getLong(2), rs.getString(3), rs.getString(4)), project.tenantId().value(), project.localId(), after == null ? null : after.toString(), after == null ? null : after.toString(), keyword, keyword, keyword, expandedCode(keyword), limit);
     }
     public List<RequirementVersion> history(ProjectRef project, UUID id) {
         return jdbc.query("SELECT v.version,v.title,v.description FROM requirement_versions v JOIN requirement_heads h ON h.id=v.requirement_id WHERE h.id=? AND BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY v.version DESC LIMIT 100",

@@ -3,7 +3,7 @@ import type { ApiResponse } from '../types'
 export class WorkflowError extends Error {
   constructor(readonly status: number) {
     super(status === 401 ? '登录已失效，请重新登录。' : status === 403 ? '当前账号无权访问该项目或资料。' :
-      status === 409 ? '内容已被更新或确认，请重新打开后再操作。' :
+      status === 409 ? '内容已被更新或确认，请重新打开后再操作。' : status === 423 ? '工时周期已锁定，请联系项目工时管理人员。' :
       '服务暂不可用，请稍后再试。')
   }
 }

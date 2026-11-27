@@ -34,6 +34,9 @@ public final class ProjectInvitationController {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(invitations.managed(contexts.forProject(auth, project), project));
     }
+    @GetMapping("/{tenantId}/projects/{projectId}/invitations/managed-page") public ApiResponse<ProjectManagedInvitationPage> managedPage(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam(required=false) java.time.LocalDateTime beforeCreated,@RequestParam(required=false) UUID beforeId,@RequestParam(defaultValue="50") int limit) {
+        if((beforeCreated==null)!=(beforeId==null))throw new IllegalArgumentException("complete invitation cursor required");var project=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(invitations.managedPage(contexts.forProject(auth,project),project,beforeCreated==null?null:new ProjectManagedInvitationCursor(beforeCreated,beforeId),limit));
+    }
     @PostMapping("/{tenantId}/projects/{projectId}/invitations/{id}/revoke") public ApiResponse<Boolean> revoke(JwtAuthenticationToken auth,
             @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);

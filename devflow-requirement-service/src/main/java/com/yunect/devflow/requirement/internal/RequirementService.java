@@ -14,6 +14,9 @@ public final class RequirementService implements RequirementReadPort {
     public RequirementService(ProjectAccessPort access, JdbcRequirementStore store) {
         this.access = Objects.requireNonNull(access); this.store = Objects.requireNonNull(store);
     }
+    @Override public long publicNumber(TrustedRequestContext actor,ProjectRef project,UUID id){access.requireAccess(actor,project,ProjectAction.VIEW);long result=store.publicNumber(project,id);access.requireAccess(actor,project,ProjectAction.VIEW);return result;}
+    @Override public java.util.Map<UUID,Long> publicNumbers(TrustedRequestContext actor,ProjectRef project,List<UUID> ids){access.requireAccess(actor,project,ProjectAction.VIEW);var result=store.publicNumbers(project,ids);access.requireAccess(actor,project,ProjectAction.VIEW);return result;}
+    @Override public UUID findByPublicNumber(TrustedRequestContext actor,ProjectRef project,long number){access.requireAccess(actor,project,ProjectAction.VIEW);var result=store.findByPublicNumber(project,number);access.requireAccess(actor,project,ProjectAction.VIEW);return result;}
     public RequirementVersion create(TrustedRequestContext context, UUID id, ProjectRef project, String title, String description) {
         access.requireAccess(context, project, ProjectAction.EDIT_REQUIREMENT);
         var requested = new RequirementVersion(id, project, 1, title, description);

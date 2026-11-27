@@ -10,6 +10,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.*;
 import org.yunect.foundation.web.ApiResponse;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import java.nio.charset.StandardCharsets;
 
 @RestController
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/work-items")
@@ -27,7 +31,8 @@ public final class WorkItemController {
         this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses; this.assignments = assignments; this.details = details; this.plans = plans; this.comments = comments;
     }
     public record CreateInput(UUID id, String title, WorkItemType type) {}
-    public record TransitionInput(long expectedVersion, WorkItemStatus status, String reason) {}
+    public record TransitionInput(long expectedVersion, WorkItemStatus status, String reason, UUID requestId) {}
+    public record StatusRepairInput(long expectedVersion, String expectedRawStatus, WorkItemStatus status, String reason, UUID requestId) {}
     public record AssignmentInput(long expectedVersion, String issuer, String subject) {}
     public record DetailInput(long expectedVersion, String description, String reproduction, String expected, String actual) {}
     public record PlanInput(long expectedVersion, String title, WorkItemPriority priority, java.time.LocalDate startDate, java.time.LocalDate dueDate) {}
@@ -35,6 +40,30 @@ public final class WorkItemController {
     public record VerificationInput(long expectedVersion, DefectVerificationResult result, String notes) {}
     public record SubmitVerificationInput(long expectedVersion, String reviewerIssuer, String reviewerSubject) {}
     public record CommentInput(UUID id, String body) {}
+    public record ItemSummary(String title, String code) {}
+    @GetMapping("/summaries") public ApiResponse<java.util.Map<UUID,ItemSummary>> summaries(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam List<UUID> ids) {
+        if(ids==null || ids.size()>100 || ids.stream().anyMatch(java.util.Objects::isNull))throw new IllegalArgumentException("invalid ids");
+        var project=new ProjectRef(new TenantId(tenantId),projectId);var context=contexts.forProject(auth,project);
+        var rows=queries.batchWithPlans(context,project,ids);var numbers=queries.publicNumbers(context,project,ids);var result=new java.util.HashMap<UUID,ItemSummary>();
+        for(var id:ids){var row=rows.get(id);var number=numbers.get(id);if(row==null || row.item()==null || number==null || number<1)continue;var item=row.item();var prefix=item.type()==WorkItemType.DEFECT?"BUG":"TASK";result.put(id,new ItemSummary(item.title(),prefix+"-"+String.format(java.util.Locale.ROOT,"%05d",number)));}
+        return ApiResponse.success(java.util.Map.copyOf(result));
+    }
+    @GetMapping("/public-numbers") public ApiResponse<java.util.Map<UUID,Long>> publicNumbers(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam List<UUID> ids) {var project=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(queries.publicNumbers(contexts.forProject(auth,project),project,ids));}
+    @GetMapping("/{id}/public-number") public ApiResponse<Long> publicNumber(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID id) {
+        var project=new ProjectRef(new TenantId(tenantId),projectId);
+        return ApiResponse.success(queries.publicNumber(contexts.forProject(auth,project),project,new WorkItemId(id)));
+    }
+    @GetMapping("/titles") public ApiResponse<java.util.Map<UUID,String>> titles(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @RequestParam List<UUID> ids) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(queries.titles(contexts.forProject(auth, project), project, ids));
+    }
+    @PostMapping("/{id}/status-repairs") public ApiResponse<UnknownStatusRepair> repairUnknownStatus(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID id,@RequestBody StatusRepairInput input) {
+        if(input==null || input.status()==null || input.requestId()==null || input.expectedRawStatus()==null)throw new IllegalArgumentException("repair parameters required");
+        var project=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(statuses.repairUnknownStatus(contexts.forProject(auth,project),project,new WorkItemId(id),input.expectedVersion(),input.expectedRawStatus(),input.status(),input.reason(),input.requestId()));
+    }
+    @GetMapping("/{id}/status-repairs") public ApiResponse<UnknownStatusRepairPage> unknownStatusRepairs(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID id,@RequestParam(required=false) Long before,@RequestParam(defaultValue="50") int limit) {
+        var project=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(statuses.unknownStatusRepairHistory(contexts.forProject(auth,project),project,new WorkItemId(id),before,limit));
+    }
     @PostMapping("/{id}/submit-verification") public ApiResponse<WorkItemView> submitDefectForVerification(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID id, @RequestBody SubmitVerificationInput input) {
         if (input.reviewerIssuer() == null || input.reviewerSubject() == null) throw new IllegalArgumentException("reviewer required");
@@ -83,6 +112,26 @@ public final class WorkItemController {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(queries.statusSummary(contexts.forProject(auth, project), project));
     }
+    @GetMapping("/summary/status-v2") public ApiResponse<List<WorkItemStatusSummaryEntry>> statusSummaryV2(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
+        var project = new ProjectRef(new TenantId(tenantId), projectId);
+        return ApiResponse.success(queries.statusSummaryV2(contexts.forProject(auth, project), project));
+    }
+    @GetMapping("/summary/status-v2/unknown") public ApiResponse<UnknownStatusPage> unknownStatusItems(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @RequestParam WorkItemType type, @RequestParam(required=false) UUID after, @RequestParam(defaultValue="50") int limit) {
+        var project=new ProjectRef(new TenantId(tenantId),projectId);
+        return ApiResponse.success(queries.unknownStatusItems(contexts.forProject(auth,project),project,type,after,limit));
+    }
+    @GetMapping("/summary/planned-date") public ApiResponse<WorkItemPlannedDateSummary> plannedDateSummary(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @RequestParam java.time.LocalDate asOf) {
+        var project=new ProjectRef(new TenantId(tenantId),projectId);
+        return ApiResponse.success(queries.plannedDateSummary(contexts.forProject(auth,project),project,asOf));
+    }
+    @GetMapping("/summary/planned-date/items") public ApiResponse<WorkItemPage> plannedDateItems(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @RequestParam java.time.LocalDate asOf, @RequestParam WorkItemType type, @RequestParam String category, @RequestParam(required=false) UUID after, @RequestParam(defaultValue="50") int limit) {
+        var project=new ProjectRef(new TenantId(tenantId),projectId);
+        return ApiResponse.success(queries.plannedDateItems(contexts.forProject(auth,project),project,asOf,type,category,after,limit));
+    }
+    @GetMapping("/summary/planned-date/items/planned") public ApiResponse<PlannedWorkItemPage> plannedDateItemsWithPlans(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @RequestParam java.time.LocalDate asOf, @RequestParam WorkItemType type, @RequestParam String category, @RequestParam(required=false) UUID after, @RequestParam(defaultValue="50") int limit) {
+        var project=new ProjectRef(new TenantId(tenantId),projectId);
+        return ApiResponse.success(queries.plannedDateItemsWithPlans(contexts.forProject(auth,project),project,asOf,type,category,after,limit));
+    }
     @GetMapping("/activity/status") public ApiResponse<List<WorkItemStatusActivity>> statusActivity(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @RequestParam(defaultValue = "20") int limit) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(statuses.recentStatusChanges(contexts.forProject(auth, project), project, limit));
@@ -113,9 +162,18 @@ public final class WorkItemController {
     @GetMapping("/page") public ApiResponse<WorkItemPage> page(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId,
             @RequestParam(required = false) WorkItemType type, @RequestParam(required = false) WorkItemStatus status,
             @RequestParam(required = false) String assigneeIssuer, @RequestParam(required = false) String assigneeSubject, @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) UUID before, @RequestParam(defaultValue = "50") int limit, @RequestParam(required = false) UUID iterationId) {
+            @RequestParam(required = false) UUID before, @RequestParam(defaultValue = "50") int limit, @RequestParam(required = false) UUID iterationId, @RequestParam(defaultValue = "false") boolean unfinished) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
-        return ApiResponse.success(queries.searchWorkItems(contexts.forProject(auth, project), project, new WorkItemFilter(type, status, assigneeIssuer, assigneeSubject, keyword, iterationId), before, limit));
+        return ApiResponse.success(queries.searchWorkItems(contexts.forProject(auth, project), project, new WorkItemFilter(type, status, assigneeIssuer, assigneeSubject, keyword, iterationId, null, null, null, unfinished), before, limit));
+    }
+    @GetMapping("/planned-page") public ApiResponse<PlannedWorkItemPage> plannedPage(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam(required=false) WorkItemType type,@RequestParam(required=false) WorkItemStatus status,@RequestParam(required=false) String assigneeIssuer,@RequestParam(required=false) String assigneeSubject,@RequestParam(required=false) String keyword,@RequestParam(required=false) UUID before,@RequestParam(defaultValue="50") int limit,@RequestParam(required=false) UUID iterationId,@RequestParam(required=false) WorkItemPriority priority,@RequestParam(required=false) java.time.LocalDate dueFrom,@RequestParam(required=false) java.time.LocalDate dueTo,@RequestParam(defaultValue="false") boolean unfinished) {
+        var project=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(queries.searchWorkItemsWithPlans(contexts.forProject(auth,project),project,new WorkItemFilter(type,status,assigneeIssuer,assigneeSubject,keyword,iterationId,priority,dueFrom,dueTo,unfinished),before,limit));
+    }
+    @GetMapping("/export.csv") public ResponseEntity<byte[]> export(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam(required=false) WorkItemType type,@RequestParam(required=false) WorkItemStatus status,@RequestParam(required=false) String assigneeIssuer,@RequestParam(required=false) String assigneeSubject,@RequestParam(required=false) String keyword,@RequestParam(required=false) UUID iterationId,@RequestParam(required=false) WorkItemPriority priority,@RequestParam(required=false) java.time.LocalDate dueFrom,@RequestParam(required=false) java.time.LocalDate dueTo,@RequestParam(defaultValue="false") boolean unfinished){
+        var project=new ProjectRef(new TenantId(tenantId),projectId);var context=contexts.forProject(auth,project);var filter=new WorkItemFilter(type,status,assigneeIssuer,assigneeSubject,keyword,iterationId,priority,dueFrom,dueTo,unfinished);
+        var csv=new StringBuilder("\uFEFF编号,内部标识,标题,类型,状态,负责人身份来源,负责人,优先级,计划开始,计划完成,版本\r\n");var seen=new java.util.HashSet<UUID>();var cursors=new java.util.HashSet<UUID>();UUID before=null;int count=0;
+        do{var page=queries.searchWorkItemsWithPlans(context,project,filter,before,100);var ids=page.items().stream().map(row->row.item().id().value()).toList();var numbers=ids.isEmpty()?java.util.Map.<UUID,Long>of():queries.publicNumbers(context,project,ids);for(var row:page.items()){var item=row.item();if(++count>10000||!seen.add(item.id().value()))throw new IllegalArgumentException("export incomplete; narrow filters");csv.append(TimeEntryCsvExport.cell(PublicObjectCode.format(item.type()==WorkItemType.DEFECT?"BUG":"TASK",numbers,item.id().value()))).append(',').append(TimeEntryCsvExport.cell(item.id().value().toString())).append(',').append(TimeEntryCsvExport.cell(item.title())).append(',').append(TimeEntryCsvExport.cell(item.type()==WorkItemType.DEFECT?"缺陷":"任务")).append(',').append(TimeEntryCsvExport.cell(switch(item.status()){case TODO->"待处理";case IN_PROGRESS->"进行中";case BLOCKED->"已阻塞";case READY_FOR_TEST->"待复测";case DONE->"已完成";})).append(',').append(TimeEntryCsvExport.cell(item.assigneeIssuer())).append(',').append(TimeEntryCsvExport.cell(item.assigneeSubject())).append(',').append(TimeEntryCsvExport.cell(switch(row.priority()){case LOW->"低";case NORMAL->"普通";case HIGH->"高";case URGENT->"紧急";})).append(',').append(TimeEntryCsvExport.cell(row.startDate()==null?null:row.startDate().toString())).append(',').append(TimeEntryCsvExport.cell(row.dueDate()==null?null:row.dueDate().toString())).append(',').append(item.version()).append("\r\n");}var next=page.nextCursor();if(next!=null&&(page.items().isEmpty()||count>=10000||!cursors.add(next)))throw new IllegalArgumentException("export too large or invalid cursor; narrow filters");before=next;}while(before!=null);
+        return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=work-items.csv").contentType(new MediaType("text","csv",StandardCharsets.UTF_8)).body(csv.toString().getBytes(StandardCharsets.UTF_8));
     }
     @GetMapping("/{id}") public ApiResponse<WorkItemView> get(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
@@ -125,8 +183,8 @@ public final class WorkItemController {
             @PathVariable String projectId, @PathVariable UUID id, @RequestBody TransitionInput input) {
         if (input.status() == null) throw new IllegalArgumentException("status required");
         var project = new ProjectRef(new TenantId(tenantId), projectId);
-        return ApiResponse.success(statuses.transition(contexts.forProject(auth, project),
-                project, new WorkItemId(id), input.expectedVersion(), input.status(), input.reason()));
+        var context=contexts.forProject(auth,project);var item=new WorkItemId(id);
+        return ApiResponse.success(input.requestId()==null ? statuses.transition(context,project,item,input.expectedVersion(),input.status(),input.reason()) : statuses.transition(context,project,item,input.expectedVersion(),input.status(),input.reason(),input.requestId()));
     }
     @GetMapping("/{id}/history") public ApiResponse<List<WorkItemHistoryEntry>> history(JwtAuthenticationToken auth,
             @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {

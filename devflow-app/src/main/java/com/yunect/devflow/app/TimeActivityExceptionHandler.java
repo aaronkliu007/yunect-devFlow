@@ -1,0 +1,16 @@
+package com.yunect.devflow.app;
+
+import com.yunect.devflow.project.api.ProjectAccessDeniedException;
+import com.yunect.devflow.security.api.TenantAccessDeniedException;
+import com.yunect.devflow.time.api.TimeActivityConflictException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+@RestControllerAdvice(assignableTypes=TimeActivityController.class)
+public final class TimeActivityExceptionHandler {
+    @ExceptionHandler({ProjectAccessDeniedException.class,TenantAccessDeniedException.class,SecurityException.class}) ResponseEntity<Void> denied(){return ResponseEntity.status(HttpStatus.FORBIDDEN).build();}
+    @ExceptionHandler(IllegalArgumentException.class) ResponseEntity<Void> invalid(){return ResponseEntity.badRequest().build();}
+    @ExceptionHandler(TimeActivityConflictException.class) ResponseEntity<Void> conflict(){return ResponseEntity.status(HttpStatus.CONFLICT).build();}
+}

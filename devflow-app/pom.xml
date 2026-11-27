@@ -16,6 +16,10 @@
         <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-design-service</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-test-service</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-personal-service</artifactId><version>${project.version}</version></dependency>
+        <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-baseline-service</artifactId><version>${project.version}</version></dependency>
+        <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-capacity-service</artifactId><version>${project.version}</version></dependency>
+        <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-release-service</artifactId><version>${project.version}</version></dependency>
+        <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-weekly-service</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.yunect.devflow</groupId><artifactId>devflow-time-service</artifactId><version>${project.version}</version></dependency>
         <dependency>
             <groupId>com.yunect.devflow</groupId>

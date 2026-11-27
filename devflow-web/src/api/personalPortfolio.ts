@@ -1,7 +1,8 @@
 import { WorkflowError, workflowRequest } from './workflow'
 import type { ProjectSelection } from '../types'
 
-export type PortfolioItem = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'; type?: 'TASK' | 'DEFECT'; priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'; dueDate?: string | null; deferred?: boolean | null; manualRank?:number|null; blockReason?:string|null; iterationId?:string|null; iterationName?:string|null; iterationAvailable?:boolean; acknowledged?:boolean|null; project: ProjectSelection }
+export type DependencySummary = {total:number;unfinished:number;unknown:number}
+export type PortfolioItem = { id: { value: string }; title: string; status: 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'READY_FOR_TEST' | 'DONE'; type?: 'TASK' | 'DEFECT'; publicNumber?:number|null; priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'; dueDate?: string | null; deferred?: boolean | null; manualRank?:number|null; blockReason?:string|null; iterationId?:string|null; iterationName?:string|null; iterationAvailable?:boolean; acknowledged?:boolean|null; handoffExpectedBy?:string|null; handoffKind?:string|null; handoffAvailable?:boolean|null; dependency?:DependencySummary|null; project: ProjectSelection }
 type Page<T, C> = { items: T[]; nextCursor: C | null }
 type TenantChoices = { items: { id: { value: string } }[]; incomplete: boolean }
 type ProjectSummary = { project: { localId: string }; name: string }
@@ -12,12 +13,12 @@ const maxPages = 20
 const maxProjects = 200
 
 /** Discovers sources through their public APIs; incomplete sources are never reported as a complete portfolio. */
-export async function loadPersonalPortfolio(token: string, current: () => boolean, serverAggregation = false): Promise<{ items: PortfolioItem[]; incomplete: boolean; deferredIncomplete?:boolean; orderRevision?:number|null; orderIncomplete?:boolean; acknowledgementIncomplete?:boolean }> {
+export async function loadPersonalPortfolio(token: string, current: () => boolean, serverAggregation = false): Promise<{ items: PortfolioItem[]; incomplete: boolean; deferredIncomplete?:boolean; orderRevision?:number|null; orderIncomplete?:boolean; acknowledgementIncomplete?:boolean; handoffIncomplete?:boolean }> {
   if (serverAggregation) {
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
-    const result = await workflowRequest<{ items: { project: { project: { tenantId: { value: string }; localId: string }; name: string }; item: WorkItem; priority?: PortfolioItem['priority']; dueDate?: string | null; deferred?:boolean|null;manualRank?:number|null; blockReason?:string|null;iterationId?:string|null;iterationName?:string|null;iterationAvailable?:boolean;acknowledged?:boolean|null }[]; incomplete: boolean; deferredIncomplete?:boolean;orderRevision?:number|null;orderIncomplete?:boolean; acknowledgementIncomplete?:boolean }>(token, '/api/v1/my/work-items')
+    const result = await workflowRequest<{ items: { project: { project: { tenantId: { value: string }; localId: string }; name: string }; item: WorkItem; priority?: PortfolioItem['priority']; dueDate?: string | null; deferred?:boolean|null;manualRank?:number|null; blockReason?:string|null;iterationId?:string|null;iterationName?:string|null;iterationAvailable?:boolean;acknowledged?:boolean|null;handoffExpectedBy?:string|null;handoffKind?:string|null;handoffAvailable?:boolean|null;dependency?:DependencySummary|null;publicNumber?:number|null }[]; incomplete: boolean; deferredIncomplete?:boolean;orderRevision?:number|null;orderIncomplete?:boolean; acknowledgementIncomplete?:boolean;handoffIncomplete?:boolean }>(token, '/api/v1/my/work-items')
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
-    return { items: result.items.map(entry => ({ ...entry.item, priority: entry.priority, dueDate: entry.dueDate, deferred:entry.deferred,manualRank:entry.manualRank,blockReason:entry.blockReason,iterationId:entry.iterationId,iterationName:entry.iterationName,iterationAvailable:entry.iterationAvailable,acknowledged:entry.acknowledged, project: { tenant: entry.project.project.tenantId.value, project: entry.project.project.localId, name: entry.project.name } })), incomplete: result.incomplete, deferredIncomplete:result.deferredIncomplete,orderRevision:result.orderRevision,orderIncomplete:result.orderIncomplete,acknowledgementIncomplete:result.acknowledgementIncomplete }
+    return { items: result.items.map(entry => ({ ...entry.item, priority: entry.priority, dueDate: entry.dueDate, deferred:entry.deferred,manualRank:entry.manualRank,blockReason:entry.blockReason,iterationId:entry.iterationId,iterationName:entry.iterationName,iterationAvailable:entry.iterationAvailable,acknowledged:entry.acknowledged,handoffExpectedBy:entry.handoffExpectedBy,handoffKind:entry.handoffKind,handoffAvailable:entry.handoffAvailable,dependency:entry.dependency,publicNumber:entry.publicNumber, project: { tenant: entry.project.project.tenantId.value, project: entry.project.project.localId, name: entry.project.name } })), incomplete: result.incomplete, deferredIncomplete:result.deferredIncomplete,orderRevision:result.orderRevision,orderIncomplete:result.orderIncomplete,acknowledgementIncomplete:result.acknowledgementIncomplete,handoffIncomplete:result.handoffIncomplete }
   }
   let incomplete = false
   let fatal: unknown = null
@@ -75,6 +76,7 @@ export async function loadPersonalPortfolio(token: string, current: () => boolea
     try {
       let cursor: string | null = null
       const seen = new Set<string>()
+      const cursors = new Set<string>()
       const projectPath = `/api/v1/tenants/${encodeURIComponent(project.tenant)}/projects/${encodeURIComponent(project.project)}`
       if (unnamed.has(JSON.stringify([project.tenant, project.project]))) {
         const summary = await request<ProjectSummary>(`${projectPath}/summary`)
@@ -83,9 +85,14 @@ export async function loadPersonalPortfolio(token: string, current: () => boolea
       const base = `${projectPath}/work-items/mine`
       for (let pageNumber = 0; pageNumber < maxPages; pageNumber++) {
         const page: Page<WorkItem, string> = await request(base + (cursor ? `?before=${encodeURIComponent(cursor)}` : ''))
-        for (const item of page.items) if (!seen.has(item.id.value)) { seen.add(item.id.value); projectItems.push({ ...item, project }) }
+        for (const item of page.items) {
+          if (!item?.id?.value || seen.has(item.id.value)) throw new Error('invalid personal work page')
+          seen.add(item.id.value); projectItems.push({ ...item, project })
+        }
         if (!page.nextCursor) break
-        if (page.nextCursor === cursor || pageNumber === maxPages - 1) { incomplete = true; break }
+        if (!page.items.length || cursors.has(page.nextCursor)) throw new Error('invalid personal work cursor')
+        cursors.add(page.nextCursor)
+        if (pageNumber === maxPages - 1) { incomplete = true; break }
         cursor = page.nextCursor
       }
     } catch (cause) { markFailure(cause); return [] }

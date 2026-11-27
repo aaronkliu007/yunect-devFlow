@@ -4,6 +4,42 @@ import RequirementHierarchy from '../src/components/RequirementHierarchy.vue'
 afterEach(()=>{vi.unstubAllGlobals();sessionStorage.clear()})
 const props={accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']},requirement:{id:'child',version:2}}
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+it('shows public requirement numbers for the parent, children and parent choices',async()=>{
+ const mock=vi.fn(async (url:string)=>{
+  if(url.includes('/public-numbers?'))return ok({parent:1,c1:123456,other:25})
+  if(url.endsWith('/parent/detail'))return ok({id:'parent',version:1,title:'上级需求'})
+  if(url.endsWith('/parent'))return ok({revision:1,parentId:'parent'})
+  if(url.endsWith('/children'))return ok({items:[{id:'c1',version:1,title:'子需求一'}],nextCursor:null})
+  if(url.includes('/page?'))return ok({items:[{id:'other',version:1,title:'其他需求'}],nextCursor:null})
+  throw new Error(`unexpected ${url}`)
+ });vi.stubGlobal('fetch',mock)
+ render(RequirementHierarchy,{props:{...props,publicNumberEnabled:true}})
+ expect(await screen.findByText('REQ-00001')).toBeVisible();expect(await screen.findByText('REQ-123456')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'设置上级需求'}))
+ expect(await screen.findByText('REQ-00025')).toBeVisible()
+})
+it('keeps requirement titles usable when public numbers are unavailable',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async (url:string)=>{
+  if(url.includes('/public-numbers?'))throw new Error('offline')
+  if(url.endsWith('/parent'))return ok({revision:0,parentId:null})
+  if(url.endsWith('/children'))return ok({items:[{id:'c1',version:1,title:'子需求一'}],nextCursor:null})
+  throw new Error(`unexpected ${url}`)
+ }))
+ render(RequirementHierarchy,{props:{...props,publicNumberEnabled:true}})
+ expect(await screen.findByRole('button',{name:'子需求一'})).toBeEnabled()
+ expect(await screen.findByText('部分需求编号暂不可用。')).toBeVisible()
+})
+it('clears requirement hierarchy when number lookup loses project access',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async (url:string)=>{
+  if(url.includes('/public-numbers?'))return {ok:false,status:403}
+  if(url.endsWith('/parent'))return ok({revision:0,parentId:null})
+  if(url.endsWith('/children'))return ok({items:[{id:'c1',version:1,title:'保密子需求'}],nextCursor:null})
+  throw new Error(`unexpected ${url}`)
+ }))
+ const view=render(RequirementHierarchy,{props:{...props,publicNumberEnabled:true}})
+ await waitFor(()=>expect(view.emitted()['access-denied']).toBeTruthy())
+ expect(screen.queryByText('保密子需求')).not.toBeInTheDocument()
+})
 it('selects a parent, safely retries and lists direct children',async()=>{
  const mock=vi.fn().mockResolvedValueOnce(ok({revision:0,parentId:null})).mockResolvedValueOnce(ok({items:[{id:'c1',version:1,title:'子需求'}],nextCursor:null})).mockResolvedValueOnce(ok({items:[{id:'parent',version:1,title:'上级需求'}],nextCursor:null})).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({revision:1,parentId:'parent'})).mockResolvedValueOnce(ok({revision:1,parentId:'parent'})).mockResolvedValueOnce(ok({id:'parent',version:1,title:'上级需求'})).mockResolvedValueOnce(ok({items:[{id:'c1',version:1,title:'子需求'}],nextCursor:null}))
  vi.stubGlobal('fetch',mock);render(RequirementHierarchy,{props});expect(await screen.findByText('子需求')).toBeVisible();await waitFor(()=>expect(screen.getByRole('button',{name:'设置上级需求'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'设置上级需求'}));await fireEvent.click(await screen.findByRole('button',{name:'选择上级需求 上级需求'}));await fireEvent.click(screen.getByRole('button',{name:'保存上级需求'}));expect(await screen.findByText(/结果尚未确认/)).toBeVisible();const first=JSON.parse(mock.mock.calls[3]![1].body as string);expect(first).toMatchObject({expectedRequirementRevision:2,expectedLinkRevision:0,parentId:'parent'});await fireEvent.click(screen.getByRole('button',{name:'重试保存'}));await waitFor(()=>expect(mock.mock.calls.length).toBeGreaterThanOrEqual(6));expect(JSON.parse(mock.mock.calls[4]![1].body as string)).toEqual(first)

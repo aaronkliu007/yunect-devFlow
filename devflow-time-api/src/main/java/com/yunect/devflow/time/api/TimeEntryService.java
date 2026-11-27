@@ -12,6 +12,10 @@ public interface TimeEntryService {
     TimeEntryView voidEntry(TrustedRequestContext context, ProjectRef project, UUID id, long expectedVersion, String reason);
     TimeEntryView correctProject(TrustedRequestContext context, ProjectRef project, UUID id, String actorIssuer, String actorSubject, long expectedVersion, TimeEntryCorrection correction);
     TimeEntryView voidProject(TrustedRequestContext context, ProjectRef project, UUID id, String actorIssuer, String actorSubject, long expectedVersion, String reason);
+    TimeEntryView correctWithRequest(TrustedRequestContext context,ProjectRef project,UUID id,long expectedVersion,TimeEntryCorrection correction,UUID requestId);
+    TimeEntryView voidWithRequest(TrustedRequestContext context,ProjectRef project,UUID id,long expectedVersion,String reason,UUID requestId);
+    TimeEntryView correctProjectWithRequest(TrustedRequestContext context,ProjectRef project,UUID id,String actorIssuer,String actorSubject,long expectedVersion,TimeEntryCorrection correction,UUID requestId);
+    TimeEntryView voidProjectWithRequest(TrustedRequestContext context,ProjectRef project,UUID id,String actorIssuer,String actorSubject,long expectedVersion,String reason,UUID requestId);
     List<TimeEntryHistory> history(TrustedRequestContext context, ProjectRef project, UUID id);
     List<TimeEntryHistory> projectHistory(TrustedRequestContext context, ProjectRef project, UUID id, String actorIssuer, String actorSubject);
     TimeEntryPage myPage(TrustedRequestContext context, ProjectRef project, TimeEntryFilter filter, String before, int limit);

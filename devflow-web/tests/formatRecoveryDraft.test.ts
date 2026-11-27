@@ -9,3 +9,10 @@ it('presents recoverable time-entry values and request id in readable Chinese', 
   expect(result).not.toContain('null')
   expect(result).not.toContain('"timeEntry"')
 })
+
+it('presents handoff details in readable recovery text', () => {
+  const result = formatRecoveryDraft(JSON.stringify({ workItemReturn: { reason: '范围待确认', expectation: '明确交付范围', expectedResponseBy: '2026-12-05', pending: { requestId: 'request-1' } } }))
+  expect(result).toContain('交接要求：明确交付范围')
+  expect(result).toContain('期望接手日期：2026-12-05')
+  expect(result).not.toContain('expectedResponseBy')
+})

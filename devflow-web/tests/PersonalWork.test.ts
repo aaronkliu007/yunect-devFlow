@@ -13,7 +13,7 @@ it('shows an honest project scope and loads the current user work', async () => 
   expect(screen.getByRole('table',{name:'分配给我的工作项'})).toBeVisible()
   expect(screen.getByRole('columnheader',{name:'状态'})).toBeVisible()
   expect(request.mock.calls[0]![0]).toContain('/projects/p/work-items/mine')
-  await fireEvent.click(screen.getByRole('button',{name:'处理 实现接口'}))
+  expect(screen.getByRole('button',{name:'处理 实现接口'})).toHaveTextContent('实现接口'); await fireEvent.click(screen.getByRole('button',{name:'处理 实现接口'}))
   expect(view.emitted().open).toBeTruthy()
 })
 it('does not invent counts or leak the previous project when scope changes', async () => {

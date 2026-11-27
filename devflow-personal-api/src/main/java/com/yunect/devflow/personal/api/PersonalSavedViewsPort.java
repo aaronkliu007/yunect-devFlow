@@ -2,8 +2,10 @@ package com.yunect.devflow.personal.api;
 import com.yunect.devflow.security.api.SubjectRef;
 import java.util.*;
 public interface PersonalSavedViewsPort {
- record Filters(String status,String tenant,String project,String type,String priority,String deadline,String sort,String keyword,UUID iterationId,String acknowledgement) {
-  public Filters { if ("all".equals(acknowledgement)) acknowledgement=null; }
+ record Filters(String status,String tenant,String project,String type,String priority,String deadline,String sort,String keyword,UUID iterationId,String acknowledgement,String dependency,Boolean descendants) {
+  public Filters { if ("all".equals(acknowledgement)) acknowledgement=null; if ("all".equals(dependency)) dependency=null; if (Boolean.FALSE.equals(descendants)) descendants=null; }
+  public Filters(String status,String tenant,String project,String type,String priority,String deadline,String sort,String keyword,UUID iterationId,String acknowledgement,String dependency){this(status,tenant,project,type,priority,deadline,sort,keyword,iterationId,acknowledgement,dependency,null);}
+  public Filters(String status,String tenant,String project,String type,String priority,String deadline,String sort,String keyword,UUID iterationId,String acknowledgement){this(status,tenant,project,type,priority,deadline,sort,keyword,iterationId,acknowledgement,null);}
   public Filters(String status,String tenant,String project,String type,String priority,String deadline,String sort,String keyword,UUID iterationId){this(status,tenant,project,type,priority,deadline,sort,keyword,iterationId,null);}
   public Filters(String status,String tenant,String project,String type,String priority,String deadline,String sort,String keyword){this(status,tenant,project,type,priority,deadline,sort,keyword,null,null);}
  }

@@ -1,0 +1,30 @@
+import {fireEvent,render,screen} from '@testing-library/vue'
+import {afterEach,expect,it,vi} from 'vitest'
+import ProjectMilestones from '../src/components/ProjectMilestones.vue'
+afterEach(()=>vi.unstubAllGlobals())
+it('searches milestone names on the server and preserves the query for later pages',async()=>{
+ const a={id:'a',name:'准备验收',plannedDate:'2026-12-01',status:'PLANNED',revision:1},b={id:'b',name:'最终验收',plannedDate:'2026-12-02',status:'PLANNED',revision:1};const response=(items:unknown[],nextDate:string|null,nextId:string|null)=>({ok:true,json:async()=>({success:true,result:{items,nextDate,nextId}})});const fetcher=vi.fn().mockResolvedValueOnce(response([a],null,null)).mockResolvedValueOnce(response([a],'2026-12-01','a')).mockResolvedValueOnce(response([b],null,null));vi.stubGlobal('fetch',fetcher)
+ render(ProjectMilestones,{props:{accessToken:'token',active:true,paginationEnabled:true,serverFilterEnabled:true,searchEnabled:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']}}});await screen.findByText('准备验收');await fireEvent.update(screen.getByLabelText('搜索里程碑'),'验收');await fireEvent.click(screen.getByRole('button',{name:'搜索里程碑'}));await screen.findByRole('button',{name:'加载更多里程碑'});await fireEvent.click(screen.getByRole('button',{name:'加载更多里程碑'}));expect(await screen.findByText('最终验收')).toBeVisible();expect(decodeURIComponent(fetcher.mock.calls[2]![0])).toContain('keyword=验收')
+})
+it('applies the overdue filter on the server before pagination',async()=>{
+ const a={id:'a',name:'第一项',plannedDate:'2026-12-01',status:'PLANNED',revision:1},b={id:'b',name:'过期项',plannedDate:'2000-01-01',status:'PLANNED',revision:1};const fetcher=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:{items:[a],nextDate:'2026-12-01',nextId:'a'}})}).mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:{items:[b],nextDate:null,nextId:null}})});vi.stubGlobal('fetch',fetcher)
+ render(ProjectMilestones,{props:{accessToken:'token',active:true,paginationEnabled:true,serverFilterEnabled:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']}}});await screen.findByText('第一项');await fireEvent.update(screen.getByLabelText('里程碑筛选'),'overdue');expect(await screen.findByText('过期项')).toBeVisible();expect(screen.queryByText('第一项')).not.toBeInTheDocument();expect(fetcher.mock.calls[1]![0]).toContain('filter=overdue');expect(fetcher.mock.calls[1]![0]).toContain('asOf=')
+})
+it('loads further milestone pages in the current project',async()=>{
+ const a={id:'a',name:'第一项',plannedDate:'2026-12-01',status:'PLANNED',revision:1},b={id:'b',name:'第二项',plannedDate:'2026-12-02',status:'PLANNED',revision:1};const fetcher=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:{items:[a],nextDate:'2026-12-01',nextId:'a'}})}).mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:{items:[b],nextDate:null,nextId:null}})});vi.stubGlobal('fetch',fetcher)
+ render(ProjectMilestones,{props:{accessToken:'token',active:true,paginationEnabled:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']}}});await screen.findByText('第一项');await fireEvent.click(screen.getByRole('button',{name:'加载更多里程碑'}));expect(await screen.findByText('第二项')).toBeVisible();expect(fetcher.mock.calls[1]![0]).toContain('afterDate=2026-12-01')
+})
+it('shows and filters overdue planned milestones without flagging completed ones',async()=>{
+ const items=[{id:'a',name:'待完成',plannedDate:'2000-01-01',status:'PLANNED',revision:1},{id:'b',name:'已完成里程碑',plannedDate:'2000-01-01',status:'DONE',revision:1}];vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:items})}))
+ render(ProjectMilestones,{props:{accessToken:'token',active:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']}}});await screen.findByText('待完成');expect(screen.getByText('已逾期',{selector:'span'})).toBeVisible();await fireEvent.update(screen.getByLabelText('里程碑筛选'),'overdue');expect(screen.getByText('待完成')).toBeVisible();expect(screen.queryByText('已完成里程碑')).not.toBeInTheDocument()
+})
+it('creates a project milestone and refreshes the list',async()=>{
+ const milestone={id:'m1',name:'上线',plannedDate:'2026-12-01',status:'PLANNED',revision:1}
+ const fetcher=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:[]})}).mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:milestone})}).mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:[milestone]})});vi.stubGlobal('fetch',fetcher)
+ render(ProjectMilestones,{props:{accessToken:'token',active:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','MANAGE_PROJECT']}}});await screen.findByText('暂无里程碑。');await fireEvent.click(screen.getByRole('button',{name:'新建里程碑'}));await fireEvent.update(screen.getByLabelText('里程碑名称'),'上线');await fireEvent.update(screen.getByLabelText('里程碑计划日期'),'2026-12-01');await fireEvent.click(screen.getByRole('button',{name:'保存'}));expect(await screen.findByText('上线')).toBeVisible();expect(JSON.parse(fetcher.mock.calls[1]![1].body as string)).toMatchObject({name:'上线',plannedDate:'2026-12-01'})
+})
+it('shows authorized milestone history',async()=>{
+ const milestone={id:'m1',name:'上线',plannedDate:'2026-12-01',status:'PLANNED',revision:1},event={requestId:'r1',revision:1,name:'上线',plannedDate:'2026-12-01',status:'PLANNED',actorIssuer:'corp',actorSubject:'alice',createdAt:'2026-11-22T10:00:00'}
+ const fetcher=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:[milestone]})}).mockResolvedValueOnce({ok:true,json:async()=>({success:true,result:{items:[event],nextCursor:null}})});vi.stubGlobal('fetch',fetcher)
+ render(ProjectMilestones,{props:{accessToken:'token',active:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']}}});await fireEvent.click(await screen.findByRole('button',{name:'查看里程碑历史 上线'}));expect(await screen.findByText('alice')).toBeVisible();expect(fetcher.mock.calls[1]![0]).toContain('/milestones/m1/history')
+})
