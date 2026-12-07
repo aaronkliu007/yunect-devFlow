@@ -9,7 +9,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import javax.sql.DataSource;
 import java.util.*;
 
-public final class WorkItemMilestoneService {
+public final class WorkItemMilestoneService implements WorkItemMilestonePort {
  private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;private final WorkItemQueryService items;private final ProjectMilestoneReadPort versions;
  public WorkItemMilestoneService(DataSource ds,ProjectAccessPort access,WorkItemQueryService items,ProjectMilestoneReadPort versions){jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);this.items=Objects.requireNonNull(items);this.versions=Objects.requireNonNull(versions);}
  private void authorize(TrustedRequestContext actor,ProjectRef project,boolean edit){access.requireAccess(actor,project,ProjectAction.VIEW);if(edit)access.requireAccess(actor,project,ProjectAction.UPDATE_WORK_ITEM);}
@@ -21,6 +21,10 @@ public final class WorkItemMilestoneService {
  public WorkItemMilestone get(TrustedRequestContext actor,ProjectRef project,WorkItemId item){authorize(actor,project,false);items.get(actor,project,item);return head(project,item,false);}
  public WorkItemMilestone change(TrustedRequestContext actor,ProjectRef project,WorkItemId item,long expectedItem,long expectedLink,UUID request,UUID target,Long targetRevision){
   authorize(actor,project,true);if(item==null || expectedItem<1 || expectedLink<0 || expectedLink==Long.MAX_VALUE || request==null || ((target==null)!=(targetRevision==null)) || (targetRevision!=null && targetRevision<1))throw new IllegalArgumentException("invalid target version change");
+  if(target!=null)return versions.withLockedMilestone(actor,project,target,()->changeLocked(actor,project,item,expectedItem,expectedLink,request,target,targetRevision));
+  return changeLocked(actor,project,item,expectedItem,expectedLink,request,null,null);
+ }
+ private WorkItemMilestone changeLocked(TrustedRequestContext actor,ProjectRef project,WorkItemId item,long expectedItem,long expectedLink,UUID request,UUID target,Long targetRevision){
   try{return tx.execute(status->{authorize(actor,project,true);items.get(actor,project,item);var existing=prior(actor,project,item,expectedItem,expectedLink,request,target,targetRevision,false);if(existing.isPresent())return existing.get();
    var currentRows=jdbc.query("SELECT version FROM work_items WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? FOR UPDATE",(rs,n)->rs.getLong(1),item.value().toString(),project.tenantId().value(),project.localId());if(currentRows.size()!=1 || currentRows.getFirst()!=expectedItem)throw new WorkItemConflictException();String targetName=null;if(target!=null){var selected=versions.get(actor,project,target);if(selected.revision()!=targetRevision || !selected.status().equals("PLANNED"))throw new WorkItemConflictException();targetName=selected.name();}
    jdbc.update("INSERT INTO work_item_milestone_heads (item_id,tenant_id,project_id,revision,target_id,target_revision) VALUES (?,?,?,0,NULL,NULL) ON DUPLICATE KEY UPDATE item_id=item_id",item.value().toString(),project.tenantId().value(),project.localId());var old=head(project,item,true);existing=prior(actor,project,item,expectedItem,expectedLink,request,target,targetRevision,true);if(existing.isPresent())return existing.get();if(old.revision()!=expectedLink)throw new WorkItemConflictException();

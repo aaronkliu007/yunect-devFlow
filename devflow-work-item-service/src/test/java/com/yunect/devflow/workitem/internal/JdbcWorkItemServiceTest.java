@@ -24,9 +24,12 @@ class JdbcWorkItemServiceTest {
         access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM));access.grant(actor,other,Set.of(ProjectAction.VIEW));var service=new JdbcWorkItemService(ds,access);
         var task=service.create(ctx,new CreateWorkItemCommand(project,"任务"));var bug=service.create(ctx,new CreateWorkItemCommand(project,"缺陷",WorkItemType.DEFECT));
         long taskNumber=service.publicNumber(ctx,project,task.id()),bugNumber=service.publicNumber(ctx,project,bug.id());assertTrue(taskNumber>0);assertNotEquals(taskNumber,bugNumber);assertEquals(java.util.Map.of(task.id().value(),taskNumber,bug.id().value(),bugNumber),service.publicNumbers(ctx,project,List.of(task.id().value(),bug.id().value(),UUID.randomUUID())));assertTrue(service.publicNumbers(ctx,other,List.of(task.id().value())).isEmpty());assertEquals(task.id(),service.findByPublicNumber(ctx,project,taskNumber));assertEquals(bug.id(),service.findByPublicNumber(ctx,project,bugNumber));var code=String.format("BUG-%05d",bugNumber);assertTrue(service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,"BUG-"+bugNumber),null,10).items().stream().anyMatch(x->x.id().equals(bug.id())));assertTrue(service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,"TASK-"+taskNumber),null,10).items().stream().anyMatch(x->x.id().equals(task.id())));assertEquals(bug.id(),service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,code.substring(4)),null,10).items().stream().filter(x->x.id().equals(bug.id())).findFirst().orElseThrow().id());assertTrue(service.searchWorkItems(ctx,other,new WorkItemFilter(null,null,null,null,code),null,10).items().isEmpty());assertThrows(IllegalArgumentException.class,()->service.findByPublicNumber(ctx,other,taskNumber));
+        assertEquals(bug.id(),service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,"BUG-000000"+bugNumber),null,10).items().getFirst().id());
         var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);jdbc.update("UPDATE work_items SET public_number=123456 WHERE id=?",bug.id().value().toString());
         assertEquals(bug.id(),service.searchWorkItems(ctx,project,new WorkItemFilter(WorkItemType.DEFECT,null,null,null,"2345"),null,10).items().getFirst().id());
         assertEquals(bug.id(),service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,"bug-123456"),null,10).items().getFirst().id());
+        assertEquals(bug.id(),service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,"bug-000123456"),null,10).items().getFirst().id());
+        assertEquals(bug.id(),service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,"000123"),null,10).items().getFirst().id());
         assertTrue(service.searchWorkItems(ctx,other,new WorkItemFilter(null,null,null,null,"123456"),null,10).items().isEmpty());access.revoke(actor,project);assertThrows(ProjectAccessDeniedException.class,()->service.searchWorkItems(ctx,project,new WorkItemFilter(null,null,null,null,"2345"),null,10));assertThrows(ProjectAccessDeniedException.class,()->service.publicNumber(ctx,project,task.id()));
     }
 
@@ -141,6 +144,7 @@ class JdbcWorkItemServiceTest {
         var result = service.recentStatusChanges(context, project, 10);
         assertEquals(1, result.size()); assertEquals(task.id(), result.getFirst().itemId()); assertEquals("当前项目任务", result.getFirst().title());
         assertEquals(WorkItemStatus.TODO, result.getFirst().from()); assertEquals(WorkItemStatus.IN_PROGRESS, result.getFirst().to());
+        assertEquals(user.issuer(), result.getFirst().actorIssuer()); assertEquals(user.subject(), result.getFirst().actorSubject());
         assertThrows(IllegalArgumentException.class, () -> service.recentStatusChanges(context, project, 101));
         access.revoke(user, project); assertThrows(ProjectAccessDeniedException.class, () -> service.recentStatusChanges(context, project, 10));
     }
@@ -284,6 +288,33 @@ class JdbcWorkItemServiceTest {
         assertTrue(service.personalWorkPage(new TrustedRequestContext(otherActor, tenant, "other"), project, null, 10).items().isEmpty());
         access.revoke(actor, project);
         assertThrows(ProjectAccessDeniedException.class, () -> service.personalWorkPage(context, project, null, 10));
+    }
+
+    @Test void requirementLinkReadsFailClosedWhenAccessIsRevokedDuringQuery() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        WorkItemSchemaMigrator.migrate(ds);
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        var user = new SubjectRef("issuer", "link-reader", true);
+        var tenant = new TenantId("link-revocation");
+        var project = new ProjectRef(tenant, "project");
+        var actor = new TrustedRequestContext(user, tenant, "test");
+        access.grant(user, project, Set.of(ProjectAction.VIEW, ProjectAction.CREATE_WORK_ITEM, ProjectAction.UPDATE_WORK_ITEM));
+        var author = new JdbcWorkItemService(ds, access, (subject, scope) -> true, (a,p,id,version) -> {});
+        var requirement = UUID.randomUUID();
+        var item = author.create(actor, new CreateWorkItemCommand(project, "Private task"));
+        author.linkRequirement(actor, project, item.id(), item.version(), requirement, 1);
+        var checks = new java.util.concurrent.atomic.AtomicInteger();
+        var reader = new JdbcWorkItemService(ds, (context, scope, action) -> {
+            if (checks.incrementAndGet() > 1) throw new ProjectAccessDeniedException("revoked");
+            access.requireAccess(context, scope, action);
+        });
+        for (var read : java.util.List.<Runnable>of(
+                () -> reader.requirementLink(actor, project, item.id()),
+                () -> reader.requirementLinkHistory(actor, project, item.id()),
+                () -> reader.linkedWorkItems(actor, project, requirement, null, 10))) {
+            checks.set(0);
+            assertThrows(ProjectAccessDeniedException.class, read::run);
+        }
     }
 
     @Test void pagesLinkedWorkItemsWithinProjectAndRechecksAccess() {

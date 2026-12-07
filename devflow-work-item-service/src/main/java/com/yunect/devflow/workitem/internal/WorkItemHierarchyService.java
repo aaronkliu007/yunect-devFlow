@@ -11,7 +11,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import javax.sql.DataSource;
 import java.util.*;
 
-public final class WorkItemHierarchyService {
+public final class WorkItemHierarchyService implements WorkItemHierarchyPort {
  private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;private final WorkItemQueryService items;private final ProjectSubjectEligibilityPort eligibility;
  public WorkItemHierarchyService(DataSource ds,ProjectAccessPort access,WorkItemQueryService items){this(ds,access,items,(subject,project)->false);}
  public WorkItemHierarchyService(DataSource ds,ProjectAccessPort access,WorkItemQueryService items,ProjectSubjectEligibilityPort eligibility){jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);this.items=Objects.requireNonNull(items);this.eligibility=Objects.requireNonNull(eligibility);}
@@ -23,7 +23,6 @@ public final class WorkItemHierarchyService {
  private WorkItemView currentLocked(ProjectRef project,WorkItemId item){var rows=jdbc.query("SELECT title,status,version,assignee_issuer,assignee_subject,item_type FROM work_items WHERE tenant_id=? AND project_id=? AND id=? FOR UPDATE",(rs,n)->new WorkItemView(item,project,rs.getString(1),WorkItemStatus.valueOf(rs.getString(2)),rs.getLong(3),rs.getString(4),rs.getString(5),WorkItemType.valueOf(rs.getString(6))),project.tenantId().value(),project.localId(),item.value().toString());if(rows.size()!=1)throw new WorkItemConflictException();return rows.getFirst();}
  public WorkItemParent get(TrustedRequestContext actor,ProjectRef project,WorkItemId id){authorize(actor,project,false);items.get(actor,project,id);return head(project,id.value(),false);}
  public WorkItemView parentDetail(TrustedRequestContext actor,ProjectRef project,WorkItemId id){var parent=get(actor,project,id);return parent.parentId()==null?null:items.get(actor,project,new WorkItemId(parent.parentId()));}
- public record ChildCreationReceipt(boolean confirmed,UUID childId){}
  public ChildCreationReceipt childCreationReceipt(TrustedRequestContext actor,ProjectRef project,WorkItemId parent,UUID request){
   Objects.requireNonNull(request);authorize(actor,project,true);access.requireAccess(actor,project,ProjectAction.CREATE_WORK_ITEM);items.get(actor,project,parent);
   var rows=jdbc.query("SELECT child_id FROM work_item_child_creations WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND parent_id=? AND request_id=? AND BINARY actor_issuer=BINARY ? AND BINARY actor_subject=BINARY ?",(rs,n)->UUID.fromString(rs.getString(1)),project.tenantId().value(),project.localId(),parent.value().toString(),request.toString(),actor.subject().issuer(),actor.subject().subject());

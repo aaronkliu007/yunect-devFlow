@@ -190,7 +190,7 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         if (criteria.status() != null) { filter.append(" AND BINARY status=BINARY ?"); args.add(criteria.status().name()); }
         if (criteria.unfinished()) filter.append(" AND BINARY status IN ('TODO','IN_PROGRESS','BLOCKED','READY_FOR_TEST')");
         if (criteria.assigneeIssuer() != null) { filter.append(" AND BINARY assignee_issuer=BINARY ? AND BINARY assignee_subject=BINARY ?"); args.add(criteria.assigneeIssuer()); args.add(criteria.assigneeSubject()); }
-        if (criteria.keyword() != null) { filter.append(" AND (title LIKE ? ESCAPE '!' OR UPPER(CONCAT(IF(item_type='DEFECT','BUG-','TASK-'),LPAD(CAST(public_number AS CHAR),GREATEST(5,CHAR_LENGTH(CAST(public_number AS CHAR))),'0'))) LIKE UPPER(?) ESCAPE '!' OR UPPER(CONCAT(IF(item_type='DEFECT','BUG-','TASK-'),LPAD(CAST(public_number AS CHAR),GREATEST(5,CHAR_LENGTH(CAST(public_number AS CHAR))),'0'))) LIKE UPPER(?) ESCAPE '!')"); var keyword="%" + criteria.keyword().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"; args.add(keyword);args.add(keyword); var raw=criteria.keyword(); var match=java.util.regex.Pattern.compile("(?i)^(TASK|BUG)-([0-9]{1,4})$").matcher(raw); var expanded=match.matches()?match.group(1)+"-"+"0".repeat(5-match.group(2).length())+match.group(2):raw; args.add("%"+expanded.replace("!", "!!").replace("%", "!%").replace("_", "!_")+"%"); }
+        if (criteria.keyword() != null) { filter.append(" AND (title LIKE ? ESCAPE '!' OR UPPER(CONCAT(IF(item_type='DEFECT','BUG-','TASK-'),LPAD(CAST(public_number AS CHAR),GREATEST(5,CHAR_LENGTH(CAST(public_number AS CHAR))),'0'))) LIKE UPPER(?) ESCAPE '!' OR UPPER(CONCAT(IF(item_type='DEFECT','BUG-','TASK-'),LPAD(CAST(public_number AS CHAR),GREATEST(5,CHAR_LENGTH(CAST(public_number AS CHAR))),'0'))) LIKE UPPER(?) ESCAPE '!' OR (BINARY item_type=BINARY ? AND CAST(public_number AS CHAR) LIKE ? ESCAPE '!'))"); var keyword="%" + criteria.keyword().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"; args.add(keyword);args.add(keyword); var raw=criteria.keyword(); var match=java.util.regex.Pattern.compile("(?i)^(TASK|BUG)-([0-9]+)$").matcher(raw); var digits=match.matches()?match.group(2).replaceFirst("^0+(?!$)",""):null; var expanded=digits!=null?match.group(1)+"-"+"0".repeat(Math.max(0,5-digits.length()))+digits:(raw.matches("[0-9]+")?raw.replaceFirst("^0+(?!$)",""):raw); args.add("%"+expanded.replace("!", "!!").replace("%", "!%").replace("_", "!_")+"%");args.add(digits==null?"":match.group(1).equalsIgnoreCase("BUG")?"DEFECT":"TASK");args.add(digits==null?"":"%"+digits+"%"); }
         if (criteria.iterationId() != null) { filter.append(" AND EXISTS (SELECT 1 FROM work_item_iteration_heads iter WHERE iter.tenant_id=work_items.tenant_id AND iter.project_id=work_items.project_id AND iter.item_id=work_items.id AND iter.target_id=?)"); args.add(criteria.iterationId().toString()); }
         if (criteria.priority() != null) { filter.append(" AND COALESCE((SELECT p.priority FROM work_item_plans p WHERE BINARY p.tenant_id=BINARY work_items.tenant_id AND BINARY p.project_id=BINARY work_items.project_id AND p.item_id=work_items.id),'NORMAL')=?"); args.add(criteria.priority().name()); }
         if (criteria.dueFrom() != null || criteria.dueTo() != null) {
@@ -467,7 +467,9 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
     }
     @Override public WorkItemRequirementLink requirementLink(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
-        return findRequirementLink(project, id);
+        var result = findRequirementLink(project, id);
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return result;
     }
     @Override public RequirementWorkItemPage linkedWorkItems(TrustedRequestContext context, ProjectRef project, UUID requirementId, UUID after, int limit) {
         access.requireAccess(context, project, ProjectAction.VIEW);
@@ -477,6 +479,7 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         var rows = jdbc.query("SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,l.requirement_version FROM work_item_requirement_links l JOIN work_items w ON w.tenant_id=l.tenant_id AND w.project_id=l.project_id AND w.id=l.item_id WHERE BINARY l.tenant_id=BINARY ? AND BINARY l.project_id=BINARY ? AND l.requirement_id=? AND (? IS NULL OR l.item_id > ?) ORDER BY l.item_id LIMIT ?",
                 (rs,n) -> new RequirementWorkItemPage.Entry(new WorkItemView(new WorkItemId(UUID.fromString(rs.getString(1))), project, rs.getString(2), WorkItemStatus.valueOf(rs.getString(3)), rs.getLong(4), rs.getString(5), rs.getString(6), WorkItemType.valueOf(rs.getString(7))), rs.getLong(8)), project.tenantId().value(), project.localId(), requirementId.toString(), cursor, cursor, limit + 1);
         var selected = rows.subList(0, Math.min(limit, rows.size()));
+        access.requireAccess(context, project, ProjectAction.VIEW);
         return new RequirementWorkItemPage(selected, rows.size() > limit ? selected.getLast().item().id().value() : null);
     }
     private WorkItemRequirementLink findRequirementLink(ProjectRef project, WorkItemId id) {
@@ -485,8 +488,10 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
     }
     @Override public List<WorkItemRequirementLinkEvent> requirementLinkHistory(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
-        return jdbc.query("SELECT version,old_requirement_id,old_requirement_version,new_requirement_id,new_requirement_version,actor_issuer,actor_subject,occurred_at FROM work_item_requirement_link_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",
+        var result = jdbc.query("SELECT version,old_requirement_id,old_requirement_version,new_requirement_id,new_requirement_version,actor_issuer,actor_subject,occurred_at FROM work_item_requirement_link_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY version",
                 (rs,n) -> new WorkItemRequirementLinkEvent(rs.getLong(1), nullableUuid(rs.getString(2)), rs.getObject(3, Long.class), nullableUuid(rs.getString(4)), rs.getObject(5, Long.class), rs.getString(6), rs.getString(7), rs.getTimestamp(8, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), id.value().toString());
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return result;
     }
     private static UUID nullableUuid(String value) { return value == null ? null : UUID.fromString(value); }
     @Override public WorkItemDetailsView details(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
@@ -638,8 +643,8 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
     @Override public List<WorkItemStatusActivity> recentStatusChanges(TrustedRequestContext context, ProjectRef project, int limit) {
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid limit");
         access.requireAccess(context, project, ProjectAction.VIEW);
-        return jdbc.query("SELECT h.item_id,w.title,w.item_type,h.version,h.old_status,h.new_status,h.actor_subject,h.occurred_at FROM work_item_history h JOIN work_items w ON w.tenant_id=h.tenant_id AND w.project_id=h.project_id AND w.id=h.item_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY h.occurred_at DESC,h.item_id DESC,h.version DESC LIMIT ?",
-            (rs,n) -> new WorkItemStatusActivity(new WorkItemId(UUID.fromString(rs.getString(1))), rs.getString(2), WorkItemType.valueOf(rs.getString(3)), rs.getLong(4), WorkItemStatus.valueOf(rs.getString(5)), WorkItemStatus.valueOf(rs.getString(6)), rs.getString(7), rs.getTimestamp(8, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), limit);
+        return jdbc.query("SELECT h.item_id,w.title,w.item_type,h.version,h.old_status,h.new_status,h.actor_subject,h.occurred_at,h.actor_issuer FROM work_item_history h JOIN work_items w ON w.tenant_id=h.tenant_id AND w.project_id=h.project_id AND w.id=h.item_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? ORDER BY h.occurred_at DESC,h.item_id DESC,h.version DESC LIMIT ?",
+            (rs,n) -> new WorkItemStatusActivity(new WorkItemId(UUID.fromString(rs.getString(1))), rs.getString(2), WorkItemType.valueOf(rs.getString(3)), rs.getLong(4), WorkItemStatus.valueOf(rs.getString(5)), WorkItemStatus.valueOf(rs.getString(6)), rs.getString(7), rs.getTimestamp(8, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant(), rs.getString(9)), project.tenantId().value(), project.localId(), limit);
     }
     @Override public List<WorkItemHistoryEntry> history(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
