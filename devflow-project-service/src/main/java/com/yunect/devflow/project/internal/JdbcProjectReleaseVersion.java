@@ -13,7 +13,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.util.*;
 
-public final class JdbcProjectReleaseVersion implements ProjectReleaseVersionReadPort {
+public final class JdbcProjectReleaseVersion implements ProjectReleaseVersionService {
  private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;
  public JdbcProjectReleaseVersion(DataSource ds,ProjectAccessPort access){this.jdbc=new JdbcTemplate(ds);this.tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);}
  private void authorize(TrustedRequestContext actor,ProjectRef project,boolean manage){access.requireAccess(actor,project,ProjectAction.VIEW);if(manage)access.requireAccess(actor,project,ProjectAction.MANAGE_PROJECT);}
@@ -25,6 +25,7 @@ public final class JdbcProjectReleaseVersion implements ProjectReleaseVersionRea
   return jdbc.query("SELECT name,planned_date,status,revision FROM project_delivery_versions WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?"+(lock?" FOR UPDATE":""),(rs,n)->new ProjectReleaseVersion(id,rs.getString(1),rs.getObject(2,LocalDate.class),rs.getString(3),rs.getLong(4)),id.toString(),project.tenantId().value(),project.localId()).stream().findFirst().orElseThrow(ProjectReleaseVersionConflictException::new);
  }
  private void event(TrustedRequestContext actor,ProjectReleaseVersion value,UUID request,String action){jdbc.update("INSERT INTO project_delivery_version_events VALUES (?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",request.toString(),value.id().toString(),value.revision(),action,value.name(),value.plannedDate(),value.status(),actor.subject().issuer(),actor.subject().subject());}
+ @Override public <T> T withLockedVersion(TrustedRequestContext actor,ProjectRef project,UUID id,java.util.function.Supplier<T> action){authorize(actor,project,false);Objects.requireNonNull(id);Objects.requireNonNull(action);return tx.execute(status->{load(project,id,true);return action.get();});}
  public ProjectReleaseVersion create(TrustedRequestContext actor,ProjectRef project,UUID id,String name,LocalDate date){
   authorize(actor,project,true);if(id==null)throw new IllegalArgumentException("id required");String clean=cleanName(name);validateDate(date);
   try{return tx.execute(status->{authorize(actor,project,true);jdbc.update("INSERT INTO project_delivery_versions VALUES (?,?,?,?,?,?,?,'PLANNED',1,?,?)",id.toString(),project.tenantId().value(),project.localId(),scope(project),hash(clean.toLowerCase(Locale.ROOT)),clean,date,actor.subject().issuer(),actor.subject().subject());var value=load(project,id,false);event(actor,value,id,"CREATED");return value;});}

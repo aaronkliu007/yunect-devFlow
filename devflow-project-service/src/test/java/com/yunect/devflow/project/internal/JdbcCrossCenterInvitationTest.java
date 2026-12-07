@@ -80,6 +80,9 @@ class JdbcCrossCenterInvitationTest {
         assertThrows(ProjectAccessDeniedException.class, () -> access.requireAccess(guestContext, new ProjectRef(owner, "other"), ProjectAction.VIEW));
         var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
         jdbc.update("UPDATE project_invitations SET expires_at=UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id=?", id.toString());
+        assertTrue(invitations.incoming(recipient, home).isEmpty());
+        assertTrue(invitations.incomingPage(recipient, home, null, 10).items().isEmpty());
+        assertEquals(InvitationStatus.ACCEPTED, invitations.managed(manager, project).getFirst().status());
         assertTrue(directory.searchMembers(manager, project, "bob").members().isEmpty());
         assertTrue(directory.searchMembersForVerification(manager, project, "bob").members().isEmpty());
         assertThrows(ProjectAccessDeniedException.class, () -> access.requireAccess(guestContext, project, ProjectAction.VIEW));

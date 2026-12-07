@@ -8,16 +8,16 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-public final class JdbcProjectMilestone implements ProjectMilestoneReadPort {
+public final class JdbcProjectMilestone implements ProjectMilestoneService {
  private final JdbcTemplate jdbc; private final TransactionTemplate tx; private final ProjectAccessPort access;
  public JdbcProjectMilestone(DataSource ds,ProjectAccessPort access){this.jdbc=new JdbcTemplate(ds);this.tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);}
  private void authorize(TrustedRequestContext actor,ProjectRef project,boolean manage){access.requireAccess(actor,project,ProjectAction.VIEW);if(manage)access.requireAccess(actor,project,ProjectAction.MANAGE_PROJECT);}
  private ProjectMilestone load(ProjectRef project,UUID id,boolean lock){return jdbc.query("SELECT name,planned_date,status,revision FROM project_milestones WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ?"+(lock?" FOR UPDATE":""),(r,n)->new ProjectMilestone(id,r.getString(1),r.getObject(2,LocalDate.class),r.getString(3),r.getLong(4)),id.toString(),project.tenantId().value(),project.localId()).stream().findFirst().orElseThrow(ProjectIterationConflictException::new);}
+ @Override public <T> T withLockedMilestone(TrustedRequestContext actor,ProjectRef project,UUID id,java.util.function.Supplier<T> action){authorize(actor,project,false);Objects.requireNonNull(id);Objects.requireNonNull(action);return tx.execute(status->{load(project,id,true);return action.get();});}
  private void validate(String name,LocalDate date,String status){if(name==null || name.isBlank() || name.strip().length()>255 || date==null || date.getYear()<1000 || date.getYear()>9999 || status==null || !Set.of("PLANNED","DONE","CANCELLED").contains(status))throw new IllegalArgumentException("invalid milestone");}
  private void event(TrustedRequestContext actor,ProjectMilestone item,UUID request){jdbc.update("INSERT INTO project_milestone_events VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",request.toString(),item.id().toString(),item.revision(),item.name(),item.plannedDate(),item.status(),actor.subject().issuer(),actor.subject().subject());}
  public ProjectMilestone get(TrustedRequestContext actor,ProjectRef project,UUID id){authorize(actor,project,false);if(id==null)throw new IllegalArgumentException("id required");return load(project,id,false);}
  public List<ProjectMilestone> list(TrustedRequestContext actor,ProjectRef project){authorize(actor,project,false);return jdbc.query("SELECT id,name,planned_date,status,revision FROM project_milestones WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? ORDER BY planned_date,id LIMIT 501",(r,n)->new ProjectMilestone(UUID.fromString(r.getString(1)),r.getString(2),r.getObject(3,LocalDate.class),r.getString(4),r.getLong(5)),project.tenantId().value(),project.localId());}
- public record Page(List<ProjectMilestone> items,LocalDate nextDate,UUID nextId){public Page{items=List.copyOf(items);}}
  public Page page(TrustedRequestContext actor,ProjectRef project,LocalDate afterDate,UUID afterId,int limit){
   return page(actor,project,afterDate,afterId,limit,"all",null);
  }

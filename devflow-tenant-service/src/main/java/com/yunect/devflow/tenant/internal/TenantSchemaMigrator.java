@@ -14,6 +14,7 @@ public final class TenantSchemaMigrator {
         Flyway.configure()
                 .dataSource(Objects.requireNonNull(dataSource, "dataSource must not be null"))
                 .locations("classpath:db/migration/tenant")
+                .baselineOnMigrate(true).baselineVersion("0")
                 .load()
                 .migrate();
     }
