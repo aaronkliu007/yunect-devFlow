@@ -44,6 +44,7 @@ DevFlow 只消费 Foundation 发布的、业务无关的公共能力。若现有
 
 ## 文档入口
 
+0. **[当前状态总表](docs/STATUS.md)**：能力、验证级别和试点缺口都以此为准
 1. [多角色模拟评审与优先级](docs/product/01-多角色评审与优先级.md)
 2. [技术选型记录](docs/architecture/01-技术选型记录.md)
 3. [总体架构与关键设计](docs/architecture/02-总体架构与关键设计.md)
@@ -52,6 +53,9 @@ DevFlow 只消费 Foundation 发布的、业务无关的公共能力。若现有
 6. [G1 Foundation 实施计划](docs/superpowers/plans/2026-11-18-g1-foundation.md)
 7. [TAPD AI 研究与 DevFlow AI 原生协作规划](docs/product/02-TAPD-AI研究与DevFlow能力规划.md)
 8. [AI 协作本地验证说明](docs/AI协作本地验证.md)
+9. [Open API 与本地账号](docs/integrations/devflow-open-api.md)
+10. [数据归属清单](docs/architecture/2026-12-02-data-ownership-inventory.md)
+11. 当前桌面原型：[V8](docs/prototypes/devflow-desktop-v8.html)；历史版本见 [archive](docs/prototypes/archive/README.md)
 
 ## 已确认边界
 
