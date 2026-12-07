@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {recoveryIdentity} from '../recoveryIdentity'
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {workflowRequest,WorkflowError} from '../api/workflow'
 import ReleaseReviewScope from './ReleaseReviewScope.vue'
@@ -9,7 +10,7 @@ type Entry={project:{project:{tenantId:{value:string};localId:string};name:strin
 type Pending={requestId:string;outcome:string;rationale:string}
 const props=defineProps<{accessToken:string;active:boolean;requirementReferencesEnabled?:boolean;workItemReferencesEnabled?:boolean}>()
 const emit=defineEmits<{'session-expired':[]}>()
-function tokenIdentity(token:string):string|null{try{const part=token.split('.')[1];if(!part)return null;const bytes=Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const value=JSON.parse(new TextDecoder().decode(bytes));return typeof value.iss==='string' && !!value.iss && typeof value.sub==='string' && !!value.sub ? JSON.stringify([value.iss,value.sub]) : null}catch{return null}}
+function tokenIdentity(token:string):string|null{const id=recoveryIdentity(token);return id?JSON.stringify([id.issuer,id.subject]):null}
 let recoveryOwner:string|null=null
 const storedAvailable=ref(false),storageWarning=ref(false)
 function storageKey(token:string):string|null{const owner=tokenIdentity(token);return owner ? `devflow:release-review-pending:${owner}` : null}

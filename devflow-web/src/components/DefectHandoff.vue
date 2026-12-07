@@ -4,7 +4,7 @@ import { WorkflowError, workflowRequest } from '../api/workflow'
 import { formatRecoveryDraft } from '../formatRecoveryDraft'
 const props = withDefaults(defineProps<{ accessToken: string; tenant: string; project: string; workItemId: string; version: number; status: string; blocked?: boolean; allowSubmit?:boolean }>(),{allowSubmit:true})
 const emit = defineEmits<{ 'session-expired': []; 'scope-denied': []; 'workflow-stale': []; 'dirty-change': [value: boolean]; 'draft-change': [value: string | null]; changed: [value: { id: { value: string }; status: string; version: number }]; refreshed: [value: { id: { value: string }; status: string; version: number }]; cancel: [] }>()
-type Member = { issuer: string; subject: string }
+type Member = { issuer: string; subject: string; displayName?:string|null }
 const base = computed(() => `/api/v1/tenants/${encodeURIComponent(props.tenant)}/projects/${encodeURIComponent(props.project)}`)
 const path = computed(() => `${base.value}/work-items/${encodeURIComponent(props.workItemId)}`)
 const query = ref(''); const members = ref<Member[] | null>(null); const incomplete = ref(false); const selected = ref<Member | null>(null)
@@ -54,8 +54,8 @@ async function refresh(): Promise<void> {
     <div v-if="recovery"><p>权限已变化，请复制未提交的负责人信息。</p><label>未提交的复测负责人<textarea :value="formatRecoveryDraft(recovery)" aria-label="未提交的复测负责人" readonly rows="3" /></label><button class="button button-secondary" type="button" @click="recovery = ''">清除已复制内容</button></div>
     <template v-if="!recovery && status === 'IN_PROGRESS'"><div class="workspace-row"><label>搜索复测人员<input v-model="query" aria-label="搜索复测人员" maxlength="120" :disabled="busy || blocked" @keydown.enter.prevent="search" /></label><button class="button button-secondary" type="button" :disabled="busy || blocked" @click="search">搜索</button></div>
       <p v-if="busy" role="status">正在处理…</p><p v-if="members && !members.length && !incomplete">没有找到具备复测权限的成员。</p><p v-if="incomplete">结果可能不完整，请输入更具体的账号。</p>
-      <div v-if="members?.length" class="review-actions"><button v-for="member in members" :key="JSON.stringify([member.issuer,member.subject])" class="button button-secondary member-choice" type="button" :disabled="busy || blocked" :aria-label="`选择 ${member.subject}（${member.issuer}）`" :title="`${member.subject} · ${member.issuer}`" @click="selected = member">{{ member.subject }} · {{ member.issuer }}</button></div>
-      <p v-if="selected" class="handoff-selection" :title="`${selected.subject} · ${selected.issuer}`">已选择：{{ selected.subject }} · {{ selected.issuer }}</p>
+      <div v-if="members?.length" class="review-actions"><button v-for="member in members" :key="JSON.stringify([member.issuer,member.subject])" class="button button-secondary member-choice" type="button" :disabled="busy || blocked" :aria-label="`选择 ${member.displayName || member.subject}（${member.issuer}）`" :title="`${member.displayName || member.subject} · ${member.issuer}`" @click="selected = member">{{ member.displayName || member.subject }} · {{ member.issuer }}</button></div>
+      <p v-if="selected" class="handoff-selection" :title="`${selected.subject} · ${selected.issuer}`">已选择：{{ selected.displayName || selected.subject }} · {{ selected.issuer }}</p>
       <div class="review-actions"><button class="button button-primary" type="button" :disabled="busy || blocked || !allowSubmit || !selected || conflict" @click="submit">确认提交复测</button><button v-if="conflict" class="button button-secondary" type="button" :disabled="busy" @click="refresh">查看最新状态</button><button class="button button-secondary" type="button" :disabled="busy" @click="emit('cancel')">取消</button></div>
     </template>
     <button v-if="status !== 'IN_PROGRESS' || recovery" class="button button-secondary" type="button" :disabled="busy || !!recovery" @click="emit('cancel')">关闭</button>

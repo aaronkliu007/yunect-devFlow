@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {recoveryIdentity} from '../recoveryIdentity'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import type {ProjectSelection} from '../types'
@@ -26,7 +27,7 @@ async function toggleCommitReference():Promise<void>{showCommitReference.value=!
 async function copyCommitReference():Promise<void>{try{await navigator.clipboard.writeText(referenceCode.value);notice.value='工作项引用已复制。'}catch{error.value='无法自动复制，请手动选择并复制引用。'}}
 const dirty=computed(()=>repositoryDirty.value || creating.value || !!pending.value || !!revoking.value || !!pendingRevoke.value);let generation=0
 const storageWarning=ref(false),restorationBlocked=ref(false)
-function storageKey():string|null{try{const part=props.accessToken.split('.')[1];if(!part)return null;const bytes=Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const id=JSON.parse(new TextDecoder().decode(bytes));if(typeof id.iss!=='string'||!id.iss||typeof id.sub!=='string'||!id.sub)return null;return `devflow:code-reference-pending:${JSON.stringify([id.iss,id.sub,props.selection.tenant,props.selection.project,props.itemId])}`}catch{return null}}
+function storageKey():string|null{const id=recoveryIdentity(props.accessToken);return id ? `devflow:code-reference-pending:${JSON.stringify([id.issuer,id.subject,props.selection.tenant,props.selection.project,props.itemId])}` : null}
 function storePending(value:Create):string|null{try{const key=storageKey();if(!key || !safe(value.repository) || !safe(value.commitUrl))throw new Error('storage unavailable');sessionStorage.setItem(key,JSON.stringify({kind:'create',value}));storageWarning.value=false;return key}catch{storageWarning.value=true;return null}}
 function storeRevocation(id:string,value:Revoke):string|null{try{const key=storageKey();if(!key)throw new Error('storage unavailable');sessionStorage.setItem(key,JSON.stringify({kind:'revoke',id,value}));storageWarning.value=false;return key}catch{storageWarning.value=true;return null}}
 function clearPending(key:string|null):void{if(!key)return;try{sessionStorage.removeItem(key)}catch{storageWarning.value=true}}

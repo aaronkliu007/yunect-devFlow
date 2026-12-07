@@ -7,6 +7,26 @@ const task={itemId:{value:'i'},title:'修复任务',type:'TASK',version:2,from:'
 const requirement={id:'r',version:2,title:'客户登记',revision:1,from:'PLANNED',to:'IN_PROGRESS',actorSubject:'产品',occurredAt:'2026-11-20T09:00:00Z'}
 const execution={id:'e',caseId:'c',caseVersion:3,caseTitle:'登录测试',result:'PASS',executedAt:'2026-11-20T10:00:00'}
 afterEach(()=>vi.unstubAllGlobals())
+it('resolves local actors only for the matching identity source and searches by the displayed name',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000'
+ const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.endsWith('/members/local-names')){expect(JSON.parse(String(init?.body)).ids).toEqual([id]);return ok({[id]:'林晓'})}
+  return ok([{...task,actorIssuer:'https://devflow.local.invalid',actorSubject:id}])
+ });vi.stubGlobal('fetch',fetcher)
+ render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:false}})
+ expect(await screen.findByText(/林晓 ·/)).toBeVisible();expect(screen.queryByText(new RegExp(id))).not.toBeInTheDocument()
+ await fireEvent.update(screen.getByLabelText('搜索动态'),'林晓');expect(screen.getByRole('button',{name:'查看工作项 修复任务'})).toBeVisible()
+})
+it('clears activity if project access is revoked during author resolution',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000';const fetcher=vi.fn(async(url:string)=>url.endsWith('/members/local-names')?{ok:false,status:403}:ok([{...task,actorIssuer:'https://devflow.local.invalid',actorSubject:id}]));vi.stubGlobal('fetch',fetcher)
+ const view=render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:false}})
+ await waitFor(()=>expect(view.emitted('scope-denied')).toHaveLength(1));expect(screen.queryByText('修复任务')).not.toBeInTheDocument()
+})
+it('does not resolve an external identity as a local account with the same subject',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000';const fetcher=vi.fn(async()=>ok([{...task,actorIssuer:'https://id.example',actorSubject:id}]));vi.stubGlobal('fetch',fetcher)
+ render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:false}})
+ expect(await screen.findByText(new RegExp(id))).toBeVisible();expect(fetcher).toHaveBeenCalledTimes(1)
+})
 it('filters the loaded activity by type and keyword',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/requirements/')?ok([requirement]):ok([task])))
  render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:true}})

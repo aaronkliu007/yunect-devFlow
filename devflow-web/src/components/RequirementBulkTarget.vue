@@ -3,7 +3,7 @@ import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 type Target={id:string;name:string;status:string;revision:number}
 type Item={id:string;title:string}
-type Member={issuer:string;subject:string}
+type Member={issuer:string;subject:string; displayName?:string|null}
 const props=defineProps<{accessToken:string;tenant:string;project:string;items:Item[];iterationEnabled?:boolean;versionEnabled?:boolean;lifecycleEnabled?:boolean;acceptanceOwnerEnabled?:boolean;blocked?:boolean}>()
 const emit=defineEmits<{'dirty-change':[boolean];'session-expired':[];'access-denied':[];changed:[]}>()
 const operation=ref<'ITERATION'|'VERSION'|'STATUS'|'OWNER'>(props.iterationEnabled?'ITERATION':props.versionEnabled?'VERSION':props.lifecycleEnabled?'STATUS':'OWNER'),targets=ref<Target[]|null>(null),cursor=ref<string|null>(null),selected=ref('__choose__'),targetStatus=ref<'IN_PROGRESS'|'READY_FOR_ACCEPTANCE'>('IN_PROGRESS'),member=ref<Member|null>(null),memberSet=ref(false),memberQuery=ref(''),members=ref<Member[]|null>(null),membersIncomplete=ref(false),busy=ref(false),error=ref(''),results=ref<{id:string;title:string;message:string}[]>([]);let generation=0

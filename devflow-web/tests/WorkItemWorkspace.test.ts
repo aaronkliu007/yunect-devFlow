@@ -705,6 +705,13 @@ it('selects an authorized project member for the assignee filter', async () => {
   expect(url.searchParams.get('assigneeSubject')).toBe('alex')
 })
 
+it('shows the local assignee name for a saved work item',async()=>{
+ const id='11111111-1111-4111-8111-111111111111';const respond=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>path.endsWith('/members/local-names')?respond({[id]:'developer'}):respond([{id:{value:'item'},title:'任务',status:'TODO',version:1,assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:id}])))
+ render(WorkItemWorkspace,{props:{accessToken:'token',localNamesEnabled:true,selection:{tenant:'t',project:'p',name:'项目'}}})
+ await fireEvent.click(screen.getByRole('button',{name:'查看工作项'}));expect(await screen.findByText(/负责人：developer/)).toBeVisible()
+})
+
 it('selects an eligible project member when assigning a work item', async () => {
   const respond = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
   const item = { id: { value: 'i1' }, title: '任务', status: 'TODO', type: 'TASK', version: 1 }
@@ -1570,6 +1577,9 @@ it('restores an uncertain planned create for the same authorized identity after 
  const other=render(WorkItemWorkspace,{props:{...props,accessToken:token('bob')}});await screen.findByRole('button',{name:'新建工作项'});expect(screen.queryByDisplayValue('恢复任务')).not.toBeInTheDocument();other.unmount()
  render(WorkItemWorkspace,{props});expect(await screen.findByRole('button',{name:'重试创建'})).toBeVisible();expect(screen.getByLabelText('工作项标题')).toHaveValue('恢复任务');expect(screen.getByLabelText('新工作项计划完成')).toHaveValue('2026-12-04');await fireEvent.click(screen.getByRole('button',{name:'重试创建'}));await waitFor(()=>expect(posts).toBe(2));expect(mock.mock.calls.filter(call=>call[1]?.method==='POST')[1]![1]!.body).toEqual(firstBody);sessionStorage.clear()
 })
+it('restores an uncertain work item creation for a local account',async()=>{
+ const token='a'.repeat(43),issuer='https://devflow.local.invalid',subject='123e4567-e89b-42d3-a456-426614174000';sessionStorage.setItem('devflow:local-token',token);sessionStorage.setItem('devflow:local-identity',JSON.stringify({issuer,subject}));sessionStorage.setItem(`devflow:work-item-create:${JSON.stringify([issuer,subject,'t','p'])}`,JSON.stringify({id:'123e4567-e89b-42d3-a456-426614174001',title:'本地待确认任务',type:'TASK',planned:false,assignee:null,startDate:'',dueDate:''}));const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/my-permissions')?ok(['VIEW','CREATE_WORK_ITEM']):ok([])));render(WorkItemWorkspace,{props:{accessToken:token,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM']},compact:true,active:true}});expect(await screen.findByDisplayValue('本地待确认任务')).toBeVisible();expect(screen.getByRole('button',{name:'重试创建'})).toBeVisible()
+})
 it('keeps the original create request after an uncertain result followed by a validation rejection',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});let posts=0;vi.stubGlobal('fetch',vi.fn(async(_url:string,init?:RequestInit)=>init?.method==='POST'?(++posts===1?Promise.reject(new Error('offline')):{ok:false,status:400}):ok([])));render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目'},compact:true,active:true,standaloneInitialPlanEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'新建工作项'}));await fireEvent.update(screen.getByLabelText('工作项标题'),'原始任务');await fireEvent.update(screen.getByLabelText('新工作项计划开始'),'2026-12-01');await fireEvent.click(screen.getByRole('button',{name:'创建工作项'}));await fireEvent.click(await screen.findByRole('button',{name:'重试创建'}));await waitFor(()=>expect(posts).toBe(2));expect(screen.getByRole('button',{name:'重试创建'})).toBeVisible();expect(screen.getByLabelText('工作项标题')).toBeDisabled()
 })
@@ -1606,4 +1616,25 @@ it('reports a malformed work list response without rendering it as a list',async
  render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true}})
  expect(await screen.findByText('工作项列表数据格式异常，请重试。')).toBeVisible()
  expect(screen.queryByRole('table',{name:'项目工作项'})).not.toBeInTheDocument()
+})
+
+it('opens the reviewer handoff directly from personal work after reloading the defect',async()=>{
+ const item={id:{value:'d1'},title:'待复测缺陷',status:'IN_PROGRESS',version:2,type:'DEFECT'};const respond=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ const fetcher=vi.fn(async(url:string)=>{if(url.endsWith('/work-items/d1'))return respond(item);if(url.endsWith('/work-items/d1/details'))return respond({version:2,details:{description:'',reproduction:'',expected:'',actual:''}});if(url.includes('/members/choices?'))return respond({members:[{issuer:'issuer',subject:'qa'}],incomplete:false});throw Error(`unexpected ${url}`)});vi.stubGlobal('fetch',fetcher)
+ let child:{openAssigned:(id:string,a:undefined,b:boolean,c:boolean,d:undefined,e:undefined,f:boolean)=>Promise<boolean>}|null=null
+ const Harness=defineComponent({setup:()=>()=>h(WorkItemWorkspace,{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},compact:true,defectVerificationEnabled:true,ref:(v:unknown)=>{child=v as typeof child}})})
+ render(Harness);expect(await child!.openAssigned('d1',undefined,false,false,undefined,undefined,true)).toBe(true);expect(await screen.findByRole('button',{name:'选择 qa（issuer）'})).toBeVisible();expect(screen.getByRole('button',{name:'确认提交复测'})).toBeDisabled()
+})
+
+it('retains a resolved assignee name when only the work item status changes',async()=>{
+ const id='11111111-1111-4111-8111-111111111111';const item={id:{value:'i1'},title:'姓名稳定性任务',status:'TODO',version:1,type:'TASK',assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:id};const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ const fetcher=vi.fn(async(path:string,options?:RequestInit)=>{if(path.endsWith('/members/local-names'))return ok({[id]:'developer'});if(options?.method==='PATCH' && path.endsWith('/work-items/i1/status'))return ok({...item,status:'IN_PROGRESS',version:2});if(path.endsWith('/work-items'))return ok([item]);throw Error(`unexpected ${path}`)});vi.stubGlobal('fetch',fetcher)
+ render(WorkItemWorkspace,{props:{accessToken:'token',localNamesEnabled:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},compact:true,active:true}})
+ expect(await screen.findByText('developer')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'开始处理 姓名稳定性任务'}));await screen.findByText('进行中');expect(screen.getByText('developer')).toBeVisible();expect(fetcher.mock.calls.filter(([url])=>url.endsWith('/members/local-names'))).toHaveLength(1)
+})
+
+it('focuses the reviewer input when opening an authorized pending defect',async()=>{
+ const item={id:{value:'d1'},title:'待复测缺陷',status:'READY_FOR_TEST',version:2,type:'DEFECT'};const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/work-items/d1')?ok(item):url.endsWith('/work-items/d1/details')?ok({version:2,details:{description:'',reproduction:'',expected:'',actual:''}}):Promise.reject(Error(url))))
+ let child:{openAssigned:(id:string,a:undefined,b:boolean,c:boolean,d:undefined,e:undefined,f:boolean,g:boolean)=>Promise<boolean>;focusDefectReview:()=>void}|null=null
+ render(defineComponent({setup:()=>()=>h(WorkItemWorkspace,{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','VERIFY_DEFECT']},compact:true,defectVerificationEnabled:true,ref:(v:unknown)=>{child=v as typeof child}})}));expect(await child!.openAssigned('d1',undefined,false,false,undefined,undefined,false,true)).toBe(true);await screen.findByLabelText('复测说明');child!.focusDefectReview();expect(screen.getByLabelText('复测说明')).toHaveFocus()
 })

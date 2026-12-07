@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {recoveryIdentity} from '../recoveryIdentity'
 import ShareObjectLink from './ShareObjectLink.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
@@ -27,6 +28,16 @@ const bulkSelected=ref<string[]>([]),bulkDirty=ref(false)
 const createOpen = ref(false)
 const importOpen=ref(false);const importView=ref<InstanceType<typeof RequirementExcelImport>|null>(null)
 const detail = ref<Requirement | null>(null)
+const msgFlowRequirementSource=computed(()=>{
+  if(!detail.value||!props.selection)return ''
+  try {
+    const raw=(import.meta.env.VITE_MSGFLOW_ORIGIN as string | undefined)??'';if(!raw)return ''
+    const url=new URL(raw),local=['localhost','127.0.0.1','[::1]'].includes(url.hostname.toLowerCase())
+    if(!(url.protocol==='https:'||local&&url.protocol==='http:')||url.username||url.password||url.pathname!=='/'||url.search||url.hash)return ''
+    url.hash='/requirement-source?'+new URLSearchParams({tenant:props.selection.tenant,project:props.selection.project,id:detail.value.id}).toString()
+    return url.toString()
+  } catch { return '' }
+})
 const designView=ref<InstanceType<typeof DesignArtifacts>|null>(null); const detailNotice=ref(''); const designRecovery=ref(false)
 const attachmentView=ref<InstanceType<typeof RequirementAttachments>|null>(null)
 const changesView=ref<InstanceType<typeof RequirementChanges>|null>(null)
@@ -50,7 +61,7 @@ const editing = ref<Requirement | null>(null); const requestId = ref<string | nu
 const decomposing = ref<Requirement | null>(null)
 const decompositionView=ref<InstanceType<typeof ManualDecomposition>|null>(null)
 const decompositionRecoveryOwner=ref<string|null>(null)
-function tokenIdentity(token:string):string|null{try{const part=token.split('.')[1];if(!part)return null;const bytes=Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const value=JSON.parse(new TextDecoder().decode(bytes));return typeof value.iss==='string' && !!value.iss && typeof value.sub==='string' && !!value.sub ? JSON.stringify([value.iss,value.sub]) : null}catch{return null}}
+function tokenIdentity(token:string):string|null{const id=recoveryIdentity(token);return id?JSON.stringify([id.issuer,id.subject]):null}
 const items = ref<Requirement[] | null>(null); const versions = ref<Requirement[] | null>(null)
 const {numbers: listNumbers,unavailable: numbersUnavailable}=useObjectNumbers({enabled:()=>!!props.publicNumberEnabled,token:()=>props.accessToken,selection:()=>props.selection,ids:()=>(items.value??[]).map(item=>item.id),resource:'requirements',denied:status=>failed(new WorkflowError(status))})
 const {numbers:linkedNumbers,unavailable:linkedNumbersUnavailable}=useObjectNumbers({enabled:()=>!!props.publicNumberEnabled,token:()=>props.accessToken,selection:()=>props.selection,ids:()=>(linkedItems.value??[]).map(entry=>entry.item.id.value),resource:'work-items',denied:status=>failed(new WorkflowError(status))})
@@ -80,15 +91,7 @@ type ConclusionRecord = { version: number; body: string; source: string; actorIs
 const conclusionRecords = ref<ConclusionRecord[] | null>(null); const conclusionHistoryId = ref<string | null>(null); const conclusionBefore = ref<number | null>(null)
 type PendingConclusion = { requirementId: string; requestId: string; expectedVersion: number; body: string; source: string }
 const savedPending = ref<PendingConclusion | null>(null); const storageWarning = ref(false)
-function conclusionStorageKey(token: string, tenantId: string, projectId: string): string | null {
-  try {
-    const encoded = token.split('.')[1]; if (!encoded || !tenantId || !projectId) return null
-    const bytes = Uint8Array.from(atob(encoded.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
-    const identity = JSON.parse(new TextDecoder().decode(bytes)) as { iss?: unknown; sub?: unknown }
-    if (typeof identity.iss !== 'string' || !identity.iss || typeof identity.sub !== 'string' || !identity.sub) return null
-    return `devflow:conclusion-pending:${JSON.stringify([identity.iss, identity.sub, tenantId, projectId])}`
-  } catch { return null }
-}
+function conclusionStorageKey(token:string,tenantId:string,projectId:string):string|null{const id=recoveryIdentity(token);return id && tenantId && projectId ? `devflow:conclusion-pending:${JSON.stringify([id.issuer,id.subject,tenantId,projectId])}` : null}
 function readPending(key: string | null): PendingConclusion | null {
   if (!key) return null
   try {
@@ -432,7 +435,7 @@ function trapDetailFocus(event: KeyboardEvent): void {
       <ManualDecomposition v-if="decomposing" ref="decompositionView" :access-token="accessToken" :tenant="tenant" :project="project" :requirement="decomposing" :planning-enabled="manualPlanningEnabled" :priority-enabled="manualPriorityEnabled" :public-number-enabled="publicNumberEnabled" @open-work-item="openDecomposedTask" @close="decomposing = null" @access-denied="(status,copy)=>{decomposing=null;designDenied(status,copy);decompositionRecoveryOwner=tokenIdentity(accessToken)}" @session-expired="emit('session-expired')" @login-requested="emit('login-requested')" @tasks-may-have-changed="emit('tasks-may-have-changed', $event)" />
       <div v-if="detail" class="detail-overlay" @keydown.esc.stop.prevent="closeDetail" @keydown.tab="trapDetailFocus">
         <section class="workspace-form detail-panel requirement-detail" role="dialog" aria-modal="true" :aria-label="detail.title">
-          <div class="detail-panel-header"><div><span class="workspace-meta">需求<template v-if="publicNumberEnabled && selection"> · <ObjectNumber :access-token="accessToken" :selection="selection" kind="REQ" :object-id="detail.id" @access-denied="designDenied($event,'')" /></template> · 第 {{ detail.version }} 版</span><h2>{{ detail.title }}</h2></div><ShareObjectLink v-if="selection" :tenant="selection.tenant" :project="selection.project" :id="detail.id" kind="requirement" /><button class="detail-close" type="button" aria-label="关闭需求详情" @click="closeDetail">×</button></div>
+          <div class="detail-panel-header"><div><span class="workspace-meta">需求<template v-if="publicNumberEnabled && selection"> · <ObjectNumber :access-token="accessToken" :selection="selection" kind="REQ" :object-id="detail.id" @access-denied="designDenied($event,'')" /></template> · 第 {{ detail.version }} 版</span><h2>{{ detail.title }}</h2></div><a v-if="msgFlowRequirementSource" class="button button-secondary" :href="msgFlowRequirementSource" target="_blank" rel="noopener noreferrer">在 msgFlow 查看讨论</a><ShareObjectLink v-if="selection" :tenant="selection.tenant" :project="selection.project" :id="detail.id" kind="requirement" /><button class="detail-close" type="button" aria-label="关闭需求详情" @click="closeDetail">×</button></div>
           <p v-if="acceptanceVersionNotice?.id===detail.id" class="workspace-alert" role="status">{{acceptanceVersionNotice.message}}</p><div><strong>需求描述</strong><p class="requirement-detail-description">{{ detail.description || '暂无描述' }}</p></div>
           <p v-if="detailNotice && (businessCodeDirty || dirty || !(designView?.canClose() ?? true) || !(attachmentView?.canClose() ?? true) || (!(((targetVersionView?.canClose() ?? true) && (changesView?.canClose() ?? true)) && (milestoneView?.canClose() ?? true)) || !(iterationView?.canClose() ?? true)) || !(lifecycleView?.canClose() ?? true) || !(criteriaView?.canClose() ?? true) || !(acceptanceOwnerView?.canClose() ?? true) || !(hierarchyView?.canClose() ?? true))" class="workspace-alert" role="alert">{{ detailNotice }}</p>
           <p v-if="criteriaRefreshError" class="workspace-alert" role="alert">{{ criteriaRefreshError }} <button class="button button-secondary" :disabled="busy" @click="refreshCriteriaResult">重试加载</button></p>

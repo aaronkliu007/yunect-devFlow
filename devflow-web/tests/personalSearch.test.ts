@@ -10,6 +10,24 @@ it('indicates that a number fragment can search across object types',()=>{
  render(PersonalSearch,{props:{accessToken:'token',active:true}})
  expect(screen.getByPlaceholderText('搜索标题、编号或数字片段')).toBeVisible()
 })
+it('shows each matching item once when a later page repeats identifiers',async()=>{
+ const first={...group,items:[{...group.items[0],code:'REQ-00123'}],nextCursor:'c1'}
+ const second={...first.items[0],id:'2',title:'第二条需求',code:'REQ-01123'}
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({groups:[first],nextCursor:null,incomplete:false})).mockResolvedValueOnce(ok({...first,items:[first.items[0],second,second],nextCursor:null}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'123');await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ expect(await screen.findByText('REQ-01123')).toBeVisible();expect(screen.getAllByText('第二条需求')).toHaveLength(1)
+ expect(screen.getByText('部分项目或对象暂不可用，结果可能不完整。')).toBeVisible()
+})
+it('does not render a repeated project and kind twice in a later batch',async()=>{
+ const first={...group,nextCursor:null,items:[{...group.items[0],code:'REQ-00123'}]}
+ const other={...first,project:{project:{tenantId:{value:'t'},localId:'p2'},name:'其他项目'}}
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({groups:[first],nextCursor:'next',incomplete:false})).mockResolvedValueOnce(ok({groups:[first,other,other],nextCursor:null,incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'123');await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ expect(await screen.findAllByText('其他项目')).toHaveLength(1);expect(fetcher).toHaveBeenCalledTimes(2)
+ expect(screen.getByText('部分项目或对象暂不可用，结果可能不完整。')).toBeVisible()
+})
 it('automatically loads every matching object page within each accessible project for numeric search',async()=>{
  const first={...group,items:[{...group.items[0],code:'REQ-00123'}],nextCursor:'c1'}
  const fetcher=vi.fn(async(url:string)=>url.includes('/my/search/project?')?ok({...first,items:[{...first.items[0],id:'2',title:'第二条需求',code:'REQ-01123'}],nextCursor:null}):ok({groups:[first],nextCursor:null,incomplete:false}))
@@ -118,9 +136,57 @@ it('keeps the defect type when loading another search page',async()=>{
 it('searches requirements and work items and loads the next project page',async()=>{const fetcher=vi.fn().mockResolvedValueOnce(ok({groups:[group],incomplete:false})).mockResolvedValueOnce(ok({...group,items:[{...group.items[0],id:'2',title:'登录扩展'}],nextCursor:null}));vi.stubGlobal('fetch',fetcher);const view=render(PersonalSearch,{props:{accessToken:'token',active:true}});await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'登录');await fireEvent.click(screen.getByRole('button',{name:'搜索'}));await screen.findByText('客户登录需求');await fireEvent.click(screen.getByRole('button',{name:'查看 客户登录需求'}));expect(view.emitted('open')?.[0]).toEqual([expect.objectContaining({id:'1',type:'REQUIREMENT',version:2,project:expect.objectContaining({tenant:'t',project:'p'})})]);await fireEvent.click(screen.getByRole('button',{name:'加载更多 客户交付项目 需求'}));expect(await screen.findByText('登录扩展')).toBeVisible();expect(fetcher.mock.calls[1]![0]).toContain('cursor=next')})
 it('discards previous results on identity change even when an old request completes',async()=>{let resolve!:(v:unknown)=>void;vi.stubGlobal('fetch',vi.fn().mockImplementationOnce(()=>new Promise(r=>resolve=r)));const page=render(PersonalSearch,{props:{accessToken:'alice',active:true}});await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'登录');await fireEvent.click(screen.getByRole('button',{name:'搜索'}));await page.rerender({accessToken:'bob'});resolve(ok({groups:[group],incomplete:false}));await waitFor(()=>expect(screen.queryByText('客户登录需求')).not.toBeInTheDocument())})
 it('removes a project group after a forbidden page request',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({groups:[group],incomplete:false})).mockResolvedValueOnce({ok:false,status:403}));render(PersonalSearch,{props:{accessToken:'token',active:true}});await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'登录');await fireEvent.click(screen.getByRole('button',{name:'搜索'}));await screen.findByText('客户登录需求');await fireEvent.click(screen.getByRole('button',{name:'加载更多 客户交付项目 需求'}));await waitFor(()=>expect(screen.queryByText('客户登录需求')).not.toBeInTheDocument());expect(screen.getByText('项目权限已变化，请重新搜索。')).toBeVisible()})
+it('clears loaded search results and project choices immediately when pagination returns 401',async()=>{
+ const fetcher=vi.fn(async(url:string)=>url.endsWith('/projects')?ok({items:[project],incomplete:false}):url.includes('/search/project?')?{ok:false,status:401}:ok({groups:[group],incomplete:false}))
+ vi.stubGlobal('fetch',fetcher)
+ const view=render(PersonalSearch,{props:{accessToken:'token',active:true,projectFilterEnabled:true}})
+ await screen.findByRole('option',{name:'客户交付项目'})
+ await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'登录')
+ await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'加载更多 客户交付项目 需求'}))
+ await waitFor(()=>expect(view.emitted('session-expired')).toBeTruthy())
+ expect(screen.queryByText('客户登录需求')).not.toBeInTheDocument()
+ expect(screen.queryByRole('option',{name:'客户交付项目'})).not.toBeInTheDocument()
+})
+it('does not restore late project choices after the search session expires',async()=>{
+ let resolveChoices!:(value:unknown)=>void
+ const choices=new Promise(resolve=>{resolveChoices=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/projects')?choices:url.includes('/search/project?')?{ok:false,status:401}:ok({groups:[group],incomplete:false})))
+ const view=render(PersonalSearch,{props:{accessToken:'token',active:true,projectFilterEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'登录')
+ await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'加载更多 客户交付项目 需求'}))
+ await waitFor(()=>expect(view.emitted('session-expired')).toBeTruthy())
+ resolveChoices(ok({items:[project],incomplete:false}))
+ await choices
+ await new Promise(resolve=>setTimeout(resolve,0))
+ await waitFor(()=>expect(screen.queryByRole('option',{name:'客户交付项目'})).not.toBeInTheDocument())
+})
 it('removes a revoked project from filters and requires an explicit new scope',async()=>{
  const fetcher=vi.fn(async(url:string)=>url.endsWith('/projects')?ok({items:[project],incomplete:false}):url.includes('/search/project?')?{ok:false,status:403}:ok({groups:[group],incomplete:false}));vi.stubGlobal('fetch',fetcher)
  render(PersonalSearch,{props:{accessToken:'token',active:true,projectFilterEnabled:true}});await screen.findByRole('option',{name:'客户交付项目'});await fireEvent.update(screen.getByLabelText('搜索项目'),'["t","p"]');await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'登录');await fireEvent.click(screen.getByRole('button',{name:'搜索'}));await fireEvent.click(await screen.findByRole('button',{name:'加载更多 客户交付项目 需求'}));await waitFor(()=>expect(screen.queryByRole('option',{name:'客户交付项目'})).not.toBeInTheDocument());expect(screen.getByRole('button',{name:'搜索'})).toBeDisabled();await fireEvent.update(screen.getByLabelText('搜索项目'),'');expect(screen.getByRole('button',{name:'搜索'})).toBeEnabled()
+})
+it('notifies the parent when a selected project is revoked during result pagination',async()=>{
+ const fetcher=vi.fn(async(url:string)=>url.endsWith('/projects')?ok({items:[project],incomplete:false}):url.includes('/search/project?')?{ok:false,status:403}:ok({groups:[group],incomplete:false}))
+ vi.stubGlobal('fetch',fetcher)
+ const view=render(PersonalSearch,{props:{accessToken:'token',active:true,projectFilterEnabled:true}})
+ await screen.findByRole('option',{name:'客户交付项目'})
+ await fireEvent.update(screen.getByLabelText('搜索项目'),'["t","p"]')
+ await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'登录')
+ await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'加载更多 客户交付项目 需求'}))
+ await screen.findByText('项目权限已变化，请重新搜索。')
+ expect(view.emitted('project-change')?.slice(-1)[0]).toEqual([null])
+})
+it('notifies the parent when project choice pagination returns 403',async()=>{
+ const fetcher=vi.fn(async(url:string)=>url.includes('cursor=next')?{ok:false,status:403}:ok({items:[project],nextCursor:'next',incomplete:false}))
+ vi.stubGlobal('fetch',fetcher)
+ const view=render(PersonalSearch,{props:{accessToken:'token',active:true,projectFilterEnabled:true,projectChoicesBatchEnabled:true}})
+ await screen.findByRole('option',{name:'客户交付项目'})
+ await fireEvent.update(screen.getByLabelText('搜索项目'),'["t","p"]')
+ await fireEvent.click(screen.getByRole('button',{name:'加载更多项目'}))
+ await screen.findByText('项目列表暂不可用，请重试。')
+ expect(view.emitted('project-change')?.slice(-1)[0]).toEqual([null])
 })
 it('discards an in-flight project list after access to a project is revoked',async()=>{
  let finish!:(value:unknown)=>void;const delayed=new Promise(resolve=>{finish=resolve});const other={project:{tenantId:{value:'t'},localId:'q'},name:'可访问项目'};vi.stubGlobal('fetch',vi.fn().mockImplementationOnce(()=>delayed).mockResolvedValueOnce(ok({items:[project,other],incomplete:false})));const child=ref<InstanceType<typeof PersonalSearch>|null>(null);const parent=defineComponent({setup:()=>()=>h(PersonalSearch,{ref:child,accessToken:'token',active:true,projectFilterEnabled:true})});render(parent)

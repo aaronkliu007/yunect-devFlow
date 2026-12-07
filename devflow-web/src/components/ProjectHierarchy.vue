@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {recoveryIdentity} from '../recoveryIdentity'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import ProjectHierarchyTree from './ProjectHierarchyTree.vue'
@@ -16,7 +17,7 @@ const validRef=(value:ProjectRef|null|undefined):value is ProjectRef=>!!value &&
 type Change={parentId:string|null;expectedRevision:number;requestId:string}
 const editing=ref(false),target=ref(''),makeRoot=ref(false),saving=ref(false),pending=ref<Change|null>(null),editError=ref('')
 const storageWarning=ref(false),recoveryBlocked=ref(false)
-function storageKey(token:string):string|null{try{const part=token.split('.')[1];if(!part)return null;const bytes=Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const id=JSON.parse(new TextDecoder().decode(bytes));return typeof id.iss==='string'&&id.iss&&typeof id.sub==='string'&&id.sub?`devflow:project-hierarchy:${JSON.stringify([id.iss,id.sub,props.selection.tenant,props.selection.project])}`:null}catch{return null}}
+function storageKey(token:string):string|null{const id=recoveryIdentity(token);return id ? `devflow:project-hierarchy:${JSON.stringify([id.issuer,id.subject,props.selection.tenant,props.selection.project])}` : null}
 function readStored(token:string):Change|null{try{const key=storageKey(token);if(!key)return null;const value=JSON.parse(sessionStorage.getItem(key)??'null');if(!value||!(value.parentId===null||validId(value.parentId))||!Number.isSafeInteger(value.expectedRevision)||value.expectedRevision<0||typeof value.requestId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.requestId))return null;return value}catch{return null}}
 function remember(token:string,request:Change):boolean{try{const key=storageKey(token);if(!key)throw new Error();const previous=readStored(token);if(previous&&previous.requestId!==request.requestId)throw new Error();sessionStorage.setItem(key,JSON.stringify(request));storageWarning.value=false;return true}catch{storageWarning.value=true;return false}}
 function forget(token:string,request:Change):void{try{const key=storageKey(token);if(key&&readStored(token)?.requestId===request.requestId)sessionStorage.removeItem(key)}catch{storageWarning.value=true}}

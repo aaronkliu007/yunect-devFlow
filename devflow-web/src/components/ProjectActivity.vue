@@ -1,17 +1,27 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
+import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import type {ProjectSelection} from '../types'
 type Source='work'|'requirement'|'test'
-type Event={source:Source;id:string;version:number;revision:number;title:string;change:string;actor:string;occurredAt:string;caseId?:string}
+type Event={source:Source;id:string;version:number;revision:number;title:string;change:string;actor:string;actorIssuer?:string;occurredAt:string;caseId?:string}
 const props=defineProps<{accessToken:string;selection:ProjectSelection;active:boolean;workEnabled:boolean;requirementEnabled:boolean;testEnabled?:boolean}>()
 const emit=defineEmits<{'open-work':[id:string];'open-requirement':[item:{id:string;version:number;title:string}];'open-test':[entry:{caseId:string;executionId:string}];'scope-denied':[];'session-expired':[]}>()
 const labels:Record<'work'|'requirement',Record<string,string>>={work:{TODO:'待处理',IN_PROGRESS:'进行中',BLOCKED:'已阻塞',READY_FOR_TEST:'待复测',DONE:'已完成'},requirement:{PLANNED:'规划中',IN_PROGRESS:'进行中',READY_FOR_ACCEPTANCE:'待验收',ACCEPTED:'已验收',REJECTED:'已退回'}}
 const testLabels:Record<string,string>={PASS:'通过',FAIL:'失败',BLOCKED:'阻塞',SKIPPED:'跳过'}
 const base=computed(()=>`/api/v1/tenants/${encodeURIComponent(props.selection.tenant)}/projects/${encodeURIComponent(props.selection.project)}`)
 const rows=ref<Event[]|null>(null),busy=ref(false),failed=ref<Source[]>([]);let generation=0
+const actorNames=ref<Record<string,string>>({})
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+function actorName(row:Event):string {if(!row.actor)return '';if(row.actorIssuer==='https://devflow.local.invalid')return actorNames.value[row.actor] || '成员不可用';return !row.actorIssuer && uuid.test(row.actor)?'成员不可用':row.actor}
+watch(()=>[props.active,props.accessToken,base.value,JSON.stringify((rows.value??[]).map(row=>[row.actorIssuer,row.actor]))],async(_value,_previous,onCleanup)=>{
+ let current=true;onCleanup(()=>{current=false});actorNames.value={};const token=props.accessToken,url=base.value
+ if(!props.active || !token)return
+ const ids=[...new Set((rows.value??[]).filter(row=>row.actorIssuer==='https://devflow.local.invalid' && uuid.test(row.actor)).map(row=>row.actor))]
+ if(!ids.length)return
+ try{const result=await workflowRequest<Record<string,string>>(token,`${url}/members/local-names`,'POST',{ids});if(current)actorNames.value=result}catch(error){if(!current)return;if(error instanceof WorkflowError && (error.status===401 || error.status===403)){generation++;rows.value=null;failed.value=[];busy.value=false;if(error.status===401)emit('session-expired');else emit('scope-denied')}}
+})
 const sourceFilter=ref<Source|'all'>('all'),keyword=ref('')
-const visibleRows=computed(()=>{const term=keyword.value.trim().toLocaleLowerCase();return (rows.value??[]).filter(row=>(sourceFilter.value==='all'||row.source===sourceFilter.value)&&(!term||`${row.title} ${row.actor}`.toLocaleLowerCase().includes(term))).slice(0,20)})
+const visibleRows=computed(()=>{const term=keyword.value.trim().toLocaleLowerCase();return (rows.value??[]).filter(row=>(sourceFilter.value==='all'||row.source===sourceFilter.value)&&(!term||`${row.title} ${actorName(row)}`.toLocaleLowerCase().includes(term))).slice(0,20)})
 const sourceName=(source:Source)=>source==='work'?'工作项':source==='requirement'?'需求':'测试'
 function formatDate(value:string):string {const date=new Date(value);return new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(date)}
 function normalize(source:Source,input:unknown):Event[]{
@@ -26,7 +36,7 @@ function normalize(source:Source,input:unknown):Event[]{
  if(!Array.isArray(input))throw new Error('invalid activity')
  return input.map(value=>{const row=value as Record<string,any>;const id=source==='work'?row?.itemId?.value:row?.id,version=row?.version,revision=source==='work'?version:row?.revision
   if(typeof id!=='string'||!id||!Number.isSafeInteger(version)||version<1||!Number.isSafeInteger(revision)||revision<1||typeof row.title!=='string'||!row.title||!labels[source][row.from]||!labels[source][row.to]||typeof row.actorSubject!=='string'||!row.actorSubject||typeof row.occurredAt!=='string'||!Number.isFinite(Date.parse(row.occurredAt)))throw new Error('invalid activity')
-  return {source,id,version,revision,title:row.title,change:`${labels[source][row.from]} → ${labels[source][row.to]}`,actor:row.actorSubject,occurredAt:row.occurredAt}
+  return {source,id,version,revision,title:row.title,change:`${labels[source][row.from]} → ${labels[source][row.to]}`,actor:row.actorSubject,actorIssuer:typeof row.actorIssuer==='string'?row.actorIssuer:undefined,occurredAt:row.occurredAt}
  })
 }
 async function load():Promise<void>{
@@ -55,6 +65,7 @@ async function load():Promise<void>{
 }
 watch(()=>[props.active,props.accessToken,base.value,props.workEnabled,props.requirementEnabled,props.testEnabled],()=>{generation++;busy.value=false;rows.value=null;failed.value=[];if(props.active&&props.accessToken)void load()},{immediate:true})
 watch(base,()=>{sourceFilter.value='all';keyword.value=''})
+onBeforeUnmount(()=>{generation++})
 function open(row:Event):void{if(row.source==='work')emit('open-work',row.id);else if(row.source==='requirement')emit('open-requirement',{id:row.id,version:row.version,title:row.title});else if(row.caseId)emit('open-test',{caseId:row.caseId,executionId:row.id})}
 </script>
 <template>
@@ -65,6 +76,6 @@ function open(row:Event):void{if(row.source==='work')emit('open-work',row.id);el
   <p v-if="failed.length" class="workspace-alert" role="alert">{{failed.map(sourceName).join('、')}}动态暂不可用，请刷新重试。</p>
   <p v-if="rows && !rows.length && !failed.length && !busy">暂无动态记录。</p>
   <p v-if="rows?.length && !visibleRows.length && !busy">最近动态中没有符合条件的记录。</p>
-  <ul v-if="visibleRows.length" class="overview-activity-list"><li v-for="row in visibleRows" :key="`${row.source}:${row.id}:${row.revision}`"><div><span class="personal-type">{{sourceName(row.source)}}</span><button class="project-metric-link overview-activity-title" type="button" :aria-label="`查看${row.source==='test'?'测试执行':sourceName(row.source)} ${row.title}`" :title="row.title" @click="open(row)">{{row.title}}</button><span class="overview-activity-change">{{row.change}}</span></div><small :title="row.actor">{{row.actor ? `${row.actor} · ` : ''}}{{formatDate(row.occurredAt)}}</small></li></ul>
+  <ul v-if="visibleRows.length" class="overview-activity-list"><li v-for="row in visibleRows" :key="`${row.source}:${row.id}:${row.revision}`"><div><span class="personal-type">{{sourceName(row.source)}}</span><button class="project-metric-link overview-activity-title" type="button" :aria-label="`查看${row.source==='test'?'测试执行':sourceName(row.source)} ${row.title}`" :title="row.title" @click="open(row)">{{row.title}}</button><span class="overview-activity-change">{{row.change}}</span></div><small :title="actorName(row)">{{row.actor ? `${actorName(row)} · ` : ''}}{{formatDate(row.occurredAt)}}</small></li></ul>
  </section>
 </template>

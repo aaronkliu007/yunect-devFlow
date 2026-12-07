@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {recoveryIdentity} from '../recoveryIdentity'
 import { computed, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 export type SavedFilters={status:string;tenant:string|null;project:string|null;type:string;priority:string;deadline:string;sort:string;keyword:string;iterationId?:string|null;acknowledgement?:string|null;dependency?:string|null;descendants?:boolean|null}
@@ -11,7 +12,7 @@ let generation=0
 const current=computed(()=>views.value?.find(v=>v.id===selected.value))
 const blockedReason=computed(()=>!props.saveBlocked?undefined:props.saveBlockedReason || (props.filters.acknowledgement && !props.acknowledgementEnabled?'接手状态筛选暂不支持保存为视图':props.filters.dependency && !props.dependencyEnabled?'前置工作筛选暂不支持保存为视图':props.filters.descendants && !props.hierarchyEnabled?'子项目范围暂不支持保存为视图':'当前筛选条件暂不支持保存为视图'))
 const modified=computed(()=>!!current.value && (Object.keys(props.filters) as (keyof SavedFilters)[]).some(key=>(props.filters[key] ?? null)!==(current.value!.filters[key] ?? null)))
-function storageKey():string|null{try{const part=props.accessToken.split('.')[1];if(!part)return null;const bytes=Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const v=JSON.parse(new TextDecoder().decode(bytes));return typeof v.iss==='string' && v.iss && typeof v.sub==='string' && v.sub ? `devflow:pending-saved-view:${JSON.stringify([v.iss,v.sub])}` : null}catch{return null}}
+function storageKey():string|null{const id=recoveryIdentity(props.accessToken);return id ? `devflow:pending-saved-view:${JSON.stringify([id.issuer,id.subject])}` : null}
 function store(value:Pending){try{const key=storageKey();if(!key)throw new Error();sessionStorage.setItem(key,JSON.stringify(value));storageWarning.value=false}catch{storageWarning.value=true}}
 function clearPending(){try{const key=storageKey();if(key)sessionStorage.removeItem(key)}catch{/* session storage unavailable */}pending.value=null;storageWarning.value=false}
 function restore(){try{const key=storageKey(),raw=key?sessionStorage.getItem(key):null;if(!raw)return;const value=JSON.parse(raw);if(!['put','delete'].includes(value.kind) || !Number.isSafeInteger(value.body?.expectedRevision) || value.body.expectedRevision<0 || typeof value.body.requestId!=='string' || !value.body.requestId)return;pending.value=value}catch{storageWarning.value=true}}

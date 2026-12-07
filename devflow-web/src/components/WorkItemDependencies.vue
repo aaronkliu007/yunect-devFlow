@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {recoveryIdentity} from '../recoveryIdentity'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import {useObjectNumbers} from '../useObjectNumbers'
@@ -18,7 +19,7 @@ const history=ref<Event[]|null>(null),historyAt=ref<string|null>(null),historyRe
 const editing=ref(false),query=ref(''),applied=ref(''),choices=ref<Item[]|null>(null),choiceCursor=ref<string|null>(null),selected=ref<Item|null>(null),pending=ref<Change|null>(null),removing=ref(false)
 const recoveryBlocked=ref(false),storageWarning=ref(false)
 const dirty=computed(()=>editing.value || !!pending.value);let generation=0
-function storageKey():string|null{try{const part=props.accessToken.split('.')[1];if(!part)return null;const bytes=Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const identity=JSON.parse(new TextDecoder().decode(bytes));if(typeof identity.iss!=='string'||!identity.iss||typeof identity.sub!=='string'||!identity.sub)return null;return `devflow:dependency-pending:${JSON.stringify([identity.iss,identity.sub,props.selection.tenant,props.selection.project,props.itemId])}`}catch{return null}}
+function storageKey():string|null{const id=recoveryIdentity(props.accessToken);return id ? `devflow:dependency-pending:${JSON.stringify([id.issuer,id.subject,props.selection.tenant,props.selection.project,props.itemId])}` : null}
 function storePending(value:Change):string|null{try{const key=storageKey();if(!key)throw new Error('storage unavailable');sessionStorage.setItem(key,JSON.stringify(value));storageWarning.value=false;return key}catch{storageWarning.value=true;return null}}
 function clearPending(key:string|null):void{if(!key)return;try{sessionStorage.removeItem(key)}catch{storageWarning.value=true}}
 async function restorePending():Promise<void>{

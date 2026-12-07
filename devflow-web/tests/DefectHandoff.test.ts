@@ -4,6 +4,13 @@ import DefectHandoff from '../src/components/DefectHandoff.vue'
 const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
 afterEach(() => vi.unstubAllGlobals())
 
+it('displays a local login name while submitting its verified identity',async()=>{
+ const mock=vi.fn().mockResolvedValueOnce(ok({members:[{issuer:'local',subject:'internal-id',displayName:'developer'}],incomplete:false})).mockResolvedValueOnce(ok({id:{value:'i'},status:'READY_FOR_TEST',version:3}));vi.stubGlobal('fetch',mock)
+ render(DefectHandoff,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'i',version:2,status:'IN_PROGRESS'}})
+ await fireEvent.click(await screen.findByRole('button',{name:'选择 developer（local）'}));await fireEvent.click(screen.getByRole('button',{name:'确认提交复测'}));await screen.findByText('已提交复测。')
+ expect(JSON.parse(mock.mock.calls[1]![1].body as string).reviewerSubject).toBe('internal-id')
+})
+
 it('selects an eligible reviewer and submits the handoff with the observed version', async () => {
   const mock = vi.fn().mockResolvedValueOnce(ok({ members: [{ issuer: 'issuer', subject: 'qa' }], incomplete: false })).mockResolvedValueOnce(ok({ id: { value: 'i' }, status: 'READY_FOR_TEST', version: 3, assigneeSubject: 'qa' }))
   vi.stubGlobal('fetch', mock)

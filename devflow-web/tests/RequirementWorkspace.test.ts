@@ -2,7 +2,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import RequirementWorkspace from '../src/components/RequirementWorkspace.vue'
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); sessionStorage.clear() })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); sessionStorage.clear() })
+it('opens the configured messaging product with only the requirement locator',async()=>{
+ vi.stubEnv('VITE_MSGFLOW_ORIGIN','https://msgflow.example.test');const id='48ce90ea-6206-46a6-b00a-a2c7356a9046',item={id,version:1,title:'交付需求',description:'敏感需求正文'}
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/versions/1')?ok(item):ok([item])))
+ render(RequirementWorkspace,{props:{accessToken:'secret-token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 交付需求'}));const link=await screen.findByRole('link',{name:'在 msgFlow 查看讨论'});expect(link.getAttribute('href')).toBe(`https://msgflow.example.test/#/requirement-source?tenant=a&project=p&id=${id}`);expect(link.getAttribute('href')).not.toContain('secret-token');expect(link.getAttribute('href')).not.toContain('敏感需求正文')
+})
 it('clears the underlying requirement tree when a detail component loses access',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})}),item={id:'r1',version:1,title:'保密根需求',description:'保密正文'};let rejectDetailNumber!:(value:unknown)=>void;const pending=new Promise(resolve=>{rejectDetailNumber=resolve})
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/r1/public-number')?pending:url.includes('/public-numbers?')?ok({r1:1}):url.includes('/tree/roots')?ok({items:[item],nextCursor:null}):url.endsWith('/versions/1')?ok(item):ok([item])))

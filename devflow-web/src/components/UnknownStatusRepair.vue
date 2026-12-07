@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {recoveryIdentity} from '../recoveryIdentity'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import type {ProjectSelection} from '../types'
@@ -12,7 +13,7 @@ let generation=0
 defineExpose({canSwitchProject:()=>!busy.value && !props.row && !pending.value && !recovery.value && !receiptWarning.value})
 const choices=[['TODO','待处理'],['IN_PROGRESS','进行中'],['BLOCKED','已阻塞'],['READY_FOR_TEST','待测试'],['DONE','已完成']]
 const permitted=computed(()=>['VIEW','UPDATE_WORK_ITEM','MANAGE_PROJECT'].every(p=>props.selection.permissions?.includes(p)))
-function key():string|null{try{const part=props.accessToken.split('.')[1];if(!part)return null;const data=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))));if(!data.iss||!data.sub)return null;return `devflow:unknown-status-repair:${JSON.stringify([data.iss,data.sub,props.selection.tenant,props.selection.project])}`}catch{return null}}
+function key():string|null{const id=recoveryIdentity(props.accessToken);return id ? `devflow:unknown-status-repair:${JSON.stringify([id.issuer,id.subject,props.selection.tenant,props.selection.project])}` : null}
 function clearStored():boolean{try{const k=key();if(k)sessionStorage.removeItem(k);return true}catch{return false}}
 function store(value:Pending){try{const k=key();if(!k)throw new Error();sessionStorage.setItem(k,JSON.stringify(value));storageWarning.value=false}catch{storageWarning.value=true}}
 function restore(){try{const k=key(),raw=k&&sessionStorage.getItem(k);if(!raw)return;const v=JSON.parse(raw) as Pending,b=v?.body;if(v.tenant!==props.selection.tenant||v.project!==props.selection.project||typeof v.id!=='string'||!v.id||!b||typeof b.requestId!=='string'||!Number.isSafeInteger(b.expectedVersion)||b.expectedVersion<1||typeof b.expectedRawStatus!=='string'||typeof b.reason!=='string'||!b.reason.trim()||!choices.some(c=>c[0]===b.status))return;pending.value=v;verified.value=false}catch{storageWarning.value=true}}

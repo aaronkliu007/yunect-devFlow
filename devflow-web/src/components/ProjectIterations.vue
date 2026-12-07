@@ -4,6 +4,7 @@ import {WorkflowError,workflowRequest} from '../api/workflow'
 import type {ProjectSelection} from '../types'
 import {localDate,validDueDate} from '../planDates'
 import {useObjectNumbers} from '../useObjectNumbers'
+import {recoveryIdentity} from '../recoveryIdentity'
 type Iteration={id:string;name:string;startDate:string;endDate:string;status:'PLANNED'|'ACTIVE'|'COMPLETED'|'CANCELLED';revision:number}
 type History={requestId:string;revision:number;action:string;name:string;startDate:string;endDate:string;status:string;actorSubject:string;occurredAt:string}
 type RequirementRef={id:string;version:number;title:string}
@@ -16,6 +17,14 @@ const path=computed(()=>`/api/v1/tenants/${encodeURIComponent(props.selection.te
 const canManage=computed(()=>props.selection.permissions?.includes('MANAGE_PROJECT')===true)
 const rows=ref<Iteration[]|null>(null),cursor=ref<string|null>(null),busy=ref(false),error=ref(''),notice=ref('')
 const creating=ref(false),editing=ref<Iteration|null>(null),name=ref(''),start=ref(''),end=ref(''),requestId=ref<string|null>(null),changing=ref<{row:Iteration;target:'ACTIVE'|'COMPLETED'|'CANCELLED'}|null>(null)
+const savedCreate=ref(false),storageWarning=ref(false)
+function createKey():string|null{const id=recoveryIdentity(props.accessToken);return id?`devflow:iteration-create:${JSON.stringify([id.issuer,id.subject,props.selection.tenant,props.selection.project])}`:null}
+function checkSaved():void{try{const key=createKey();savedCreate.value=!!key&&!!sessionStorage.getItem(key)}catch{savedCreate.value=false}}
+async function restoreCreate():Promise<void>{
+ if(busy.value||dirty.value||!canManage.value)return;const key=createKey(),token=props.accessToken,base=path.value,seq=generation;if(!key)return
+ try{const raw=sessionStorage.getItem(key);if(!raw)return;const value=JSON.parse(raw) as {id:string;name:string;startDate:string;endDate:string};if(!/^[0-9a-f-]{36}$/i.test(value.id)||typeof value.name!=='string'||!value.name.trim()||value.name.length>255||!validDueDate(value.startDate)||!validDueDate(value.endDate)||value.startDate>value.endDate)throw new Error('invalid draft');busy.value=true;const permissions=await workflowRequest<string[]>(token,`${base.slice(0,-'/iterations'.length)}/my-permissions`);if(seq!==generation||token!==props.accessToken||base!==path.value)return;if(!Array.isArray(permissions)||!permissions.includes('VIEW')||!permissions.includes('MANAGE_PROJECT')||!canManage.value)throw new WorkflowError(403);creating.value=true;requestId.value=value.id;name.value=value.name;start.value=value.startDate;end.value=value.endDate;savedCreate.value=false;error.value=''
+ }catch(e){if(seq===generation)fail(e)}finally{if(seq===generation)busy.value=false}
+}
 const history=ref<History[]|null>(null),historyId=ref(''),historyCursor=ref<number|null>(null);let generation=0
 const references=ref<RequirementRef[]|null>(null),referencesId=ref(''),referencesName=ref(''),referencesCursor=ref<string|null>(null)
 const workReferences=ref<WorkItemRef[]|null>(null),workReferencesId=ref(''),workReferencesName=ref(''),workReferencesCursor=ref<string|null>(null)
@@ -49,17 +58,18 @@ async function load(more=false):Promise<void>{
   rows.value=[...previous,...page.items];cursor.value=page.nextCursor
  }catch(e){if(seq===generation)fail(e)}finally{if(seq===generation)busy.value=false}
 }
-watch(()=>[props.accessToken,path.value],()=>{generation++;invalidateSummary();rows.value=null;cursor.value=null;history.value=null;historyId.value='';references.value=null;referencesCursor.value=null;workReferences.value=null;workReferencesCursor.value=null;workSummary.value=null;workSummaryError.value=false;requirementSummary.value=null;requirementSummaryError.value=false;creating.value=false;editing.value=null;changing.value=null;requestId.value=null;name.value='';start.value='';end.value='';busy.value=false;error.value='';notice.value='';if(props.active)void load()},{immediate:true})
+watch(()=>[props.accessToken,path.value],()=>{generation++;invalidateSummary();rows.value=null;cursor.value=null;history.value=null;historyId.value='';references.value=null;referencesCursor.value=null;workReferences.value=null;workReferencesCursor.value=null;workSummary.value=null;workSummaryError.value=false;requirementSummary.value=null;requirementSummaryError.value=false;creating.value=false;editing.value=null;changing.value=null;requestId.value=null;name.value='';start.value='';end.value='';busy.value=false;error.value='';notice.value='';storageWarning.value=false;checkSaved();if(props.active)void load()},{immediate:true})
 watch(()=>props.active,value=>{if(!value){generation++;invalidateSummary();busy.value=false;history.value=null;historyCursor.value=null;references.value=null;referencesCursor.value=null;workReferences.value=null;workReferencesCursor.value=null;workSummary.value=null;workSummaryError.value=false;requirementSummary.value=null;requirementSummaryError.value=false}if(value && rows.value===null)void load()})
-function begin(row?:Iteration):void{if(busy.value||dirty.value||!canManage.value)return;creating.value=!row;editing.value=row??null;name.value=row?.name??'';start.value=row?.startDate??'';end.value=row?.endDate??'';error.value='';notice.value=''}
+function begin(row?:Iteration):void{if(busy.value||dirty.value||savedCreate.value||!canManage.value)return;creating.value=!row;editing.value=row??null;name.value=row?.name??'';start.value=row?.startDate??'';end.value=row?.endDate??'';error.value='';notice.value=''}
 function cancel():void{if(busy.value||requestId.value)return;creating.value=false;editing.value=null;changing.value=null;name.value='';start.value='';end.value='';error.value=''}
 async function save():Promise<void>{
  if(busy.value||!canManage.value||(!creating.value&&!editing.value)||!name.value.trim()||!start.value||!end.value)return
  if(start.value>end.value){error.value='结束日期不能早于开始日期。';return}
  const token=props.accessToken,base=path.value,seq=generation,editingRow=editing.value;requestId.value??=crypto.randomUUID();const id=requestId.value;busy.value=true;error.value=''
  const body=editingRow?{requestId:id,expectedRevision:editingRow.revision,name:name.value.trim(),startDate:start.value,endDate:end.value}:{id,name:name.value.trim(),startDate:start.value,endDate:end.value}
- try{await workflowRequest(token,editingRow?`${base}/${encodeURIComponent(editingRow.id)}`:base,editingRow?'PUT':'POST',body);if(seq!==generation||token!==props.accessToken||base!==path.value)return;creating.value=false;editing.value=null;requestId.value=null;name.value='';start.value='';end.value='';notice.value='迭代已保存。'}
- catch(e){if(seq===generation){if(e instanceof WorkflowError && [400,409].includes(e.status))requestId.value=null;fail(e)}}finally{if(seq===generation)busy.value=false}
+ const key=editingRow?null:createKey();if(!editingRow){try{if(!key)throw new Error();const old=sessionStorage.getItem(key);if(old&&old!==JSON.stringify(body)){error.value='存在另一条待确认的迭代请求，请先恢复处理。';busy.value=false;return}sessionStorage.setItem(key,JSON.stringify(body));storageWarning.value=false}catch{storageWarning.value=true}}
+ try{await workflowRequest(token,editingRow?`${base}/${encodeURIComponent(editingRow.id)}`:base,editingRow?'PUT':'POST',body);if(seq!==generation||token!==props.accessToken||base!==path.value)return;if(key){try{if(sessionStorage.getItem(key)===JSON.stringify(body))sessionStorage.removeItem(key)}catch{storageWarning.value=true}}creating.value=false;editing.value=null;requestId.value=null;name.value='';start.value='';end.value='';notice.value='迭代已保存。'}
+ catch(e){if(seq===generation){if(e instanceof WorkflowError && [400,409].includes(e.status)){if(key){try{if(sessionStorage.getItem(key)===JSON.stringify(body))sessionStorage.removeItem(key)}catch{storageWarning.value=true}}requestId.value=null}fail(e)}}finally{if(seq===generation)busy.value=false}
  if(seq===generation&&!dirty.value)await load()
 }
 async function transition():Promise<void>{
@@ -105,8 +115,9 @@ async function showWorkReferences(row:Iteration,more=false):Promise<void>{
 <template>
  <section class="content-panel iterations" aria-label="迭代">
   <h1 class="sr-only">迭代</h1>
-  <div class="section-heading"><div></div><button v-if="canManage" class="button button-primary" type="button" :disabled="busy||dirty" @click="begin()">新建迭代</button></div>
+  <div class="section-heading"><div><button v-if="canManage && savedCreate && !dirty" class="button button-secondary" type="button" :disabled="busy" @click="restoreCreate">恢复待确认迭代</button></div><button v-if="canManage" class="button button-primary" type="button" :disabled="busy||dirty||savedCreate" @click="begin()">新建迭代</button></div>
   <p v-if="error" role="alert" class="workspace-alert">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
+  <p v-if="storageWarning" role="status" class="workspace-alert">当前浏览器无法保存恢复信息，请保持页面打开直至结果确认。</p>
   <form v-if="creating||editing" class="workspace-form" @submit.prevent="save"><label>迭代名称<input v-model="name" aria-label="迭代名称" maxlength="255" required :disabled="busy||!!requestId" /></label><div class="workspace-row"><label>开始日期<input v-model="start" aria-label="开始日期" type="date" required :disabled="busy||!!requestId" /></label><label>结束日期<input v-model="end" aria-label="结束日期" type="date" required :disabled="busy||!!requestId" /></label></div><div class="review-actions"><button class="button button-primary" type="submit" :disabled="busy">{{requestId?'重试保存':'保存迭代'}}</button><button class="button button-secondary" type="button" :disabled="busy||!!requestId" @click="cancel">取消</button></div><p v-if="requestId" role="status">保存结果尚未确认，可重试原请求。</p></form>
   <div v-if="changing" class="workspace-form"><p>确认将“{{changing.row.name}}”{{changing.target==='ACTIVE'?'开始':changing.target==='COMPLETED'?'完成':'取消'}}？</p><button class="button button-primary" type="button" :disabled="busy" @click="transition">{{requestId?'重试':'确认'}}</button> <button class="button button-secondary" type="button" :disabled="busy||!!requestId" @click="cancel">返回</button><p v-if="requestId" role="status">操作结果尚未确认，可重试原请求。</p></div>
   <p v-if="busy && !rows" role="status">正在加载迭代…</p><p v-if="rows && !rows.length && !busy">暂无迭代。</p>

@@ -3,12 +3,22 @@ import { computed, ref, type Ref } from 'vue'
 type Project = { tenant:string; project:string; name:string }
 type ProjectEntry = { project:Project }
 
-/** Match the displayed identifier as typed, or with a short typed number zero-padded. */
+/** Match text fragments and equivalent identifiers with different leading-zero widths. */
 export function matchesPersonalKeyword(text:string, keyword:string):boolean {
   const value=text.toLocaleLowerCase(), term=keyword.trim().toLocaleLowerCase()
   if(!term || value.includes(term))return true
-  const short=/^(req|task|bug|case|design)-(\d{1,4})$/i.exec(term)
-  return !!short && value.includes(`${short[1]}-${short[2]!.padStart(5,'0')}`)
+  if(/^\d+$/.test(term)) {
+    const fragment=term.replace(/^0+(?=\d)/,'')
+    return [...value.matchAll(/\b(?:req|task|bug|case|design)-(\d+)\b/g)].some(identifier=>identifier[1]!.includes(fragment))
+  }
+  const query=/^(req|task|bug|case|design)-(\d+)$/i.exec(term)
+  if(!query)return false
+  const canonical=(digits:string)=>digits.replace(/^0+(?=\d)/,'')
+  const identifiers=value.matchAll(/\b(req|task|bug|case|design)-(\d+)\b/g)
+  for(const identifier of identifiers) {
+    if(identifier[1]===query[1] && canonical(identifier[2]!).includes(canonical(query[2]!)))return true
+  }
+  return false
 }
 
 /** Filters only the authorized rows already returned by the individual work APIs. */

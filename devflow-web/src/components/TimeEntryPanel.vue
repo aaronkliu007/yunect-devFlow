@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, useId } fro
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import { formatRecoveryDraft } from '../formatRecoveryDraft'
 import { validDueDate } from '../planDates'
+import { recoveryIdentity } from '../recoveryIdentity'
 import type { PersonalTimeEdit } from '../types'
 import ProjectTimeActivities from './ProjectTimeActivities.vue'
 import TimeApproval from './TimeApproval.vue'
@@ -15,15 +16,7 @@ type Page = { items: Row[]; nextCursor: string | null }
 type History = { version: number; action: string; actorSubject: string; reason: string; previousHours: number; currentHours: number; previousDate: string; currentDate: string; previousActivity: string; currentActivity: string; previousDescription: string; currentDescription: string; changedAt: string }
 type Summary = { entryCount: number; hours: number; people: { actorIssuer: string; actorSubject: string; hours: number; entryCount: number }[]; workItems: { workItemId: string; hours: number; entryCount: number }[]; activities: { activity: string; hours: number; entryCount: number }[] }
 type Request = { id: string; workItemId: string; workDate: string; hours: number; activity: string; description: string }
-function storageKey(token: string): string | null {
-  try {
-    const encoded = token.split('.')[1]; if (!encoded) return null
-    const bytes = Uint8Array.from(atob(encoded.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
-    const identity = JSON.parse(new TextDecoder().decode(bytes)) as { iss?: unknown; sub?: unknown }
-    if (typeof identity.iss !== 'string' || typeof identity.sub !== 'string' || !identity.iss || !identity.sub) return null
-    return `devflow:time-pending:${JSON.stringify([identity.iss, identity.sub, props.tenant, props.project, props.workItemId])}`
-  } catch { return null }
-}
+function storageKey(token:string):string|null {const id=recoveryIdentity(token);return id ? `devflow:time-pending:${JSON.stringify([id.issuer,id.subject,props.tenant,props.project,props.workItemId])}` : null}
 let pendingKey = storageKey(props.accessToken)
 let pendingToken = props.accessToken
 let registrationGeneration=0,registrationRestoreActive=false
@@ -76,7 +69,7 @@ watch(()=>props.canLog,allowed=>{if(!allowed){receipt.value=null;notice.value=''
 onBeforeUnmount(()=>{projectGeneration++;personalGeneration++;registrationGeneration++})
 const activitySettingsOpen=ref(false),activitySettingsDirty=ref(false)
 const approvalTarget=ref<{entry:Entry;owner?:{issuer:string;subject:string}}|null>(null);const approvalDirty=ref(false);const approvalQueueDirty=ref(false)
-function isOtherOwner(issuer:string,subject:string):boolean{try{const part=props.accessToken.split('.')[1];if(!part)return false;const bytes=Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),char=>char.charCodeAt(0));const payload=JSON.parse(new TextDecoder().decode(bytes)) as {iss?:unknown;sub?:unknown};return typeof payload.iss==='string'&&typeof payload.sub==='string'&&(payload.iss!==issuer||payload.sub!==subject)}catch{return false}}
+function isOtherOwner(issuer:string,subject:string):boolean{const id=recoveryIdentity(props.accessToken);return !!id && (id.issuer!==issuer || id.subject!==subject)}
 watch(()=>[props.accessToken,props.tenant,props.project],()=>{approvalTarget.value=null;approvalDirty.value=false})
 
 const activityListId=useId(),activityOptions=ref<string[]>([]),activityStrict=ref(false),activityReady=ref(false),activityError=ref('');let activityGeneration=0
@@ -93,12 +86,14 @@ watch([date, hours, activity, description, pending, edit, editHours, editReason,
 }, { immediate: true, deep: true, flush: 'sync' })
 watch(() => props.accessToken, (token, previous) => { if (token && token !== previous) revokedCorrection.value = null })
 const path = computed(() => `/api/v1/tenants/${encodeURIComponent(props.tenant)}/projects/${encodeURIComponent(props.project)}/time-entries`)
-const lockDate=ref<string|null>(null);const lockStatusError=ref(false);let lockGeneration=0
-watch(()=>[props.periodLockEnabled,props.accessToken,props.tenant,props.project],async()=>{const serial=++lockGeneration;lockDate.value=null;lockStatusError.value=false;if(!props.periodLockEnabled||!props.accessToken||!props.tenant||!props.project)return;try{const value=await workflowRequest<{lockedThrough:string|null}>(props.accessToken,`${path.value.slice(0,-'/time-entries'.length)}/time-period-lock`);if(serial===lockGeneration)lockDate.value=value.lockedThrough}catch(e){if(serial!==lockGeneration)return;lockStatusError.value=true;if(e instanceof WorkflowError&&e.status===401)emit('session-expired')}},{immediate:true})
+const lockDate=ref<string|null>(null);const lockStatusError=ref(false),lockBusy=ref(false);let lockGeneration=0
+async function refreshLock():Promise<void>{const serial=++lockGeneration;if(!props.periodLockEnabled||!props.accessToken||!props.tenant||!props.project){lockBusy.value=false;return}lockBusy.value=true;lockStatusError.value=false;try{const value=await workflowRequest<{lockedThrough:string|null}>(props.accessToken,`${path.value.slice(0,-'/time-entries'.length)}/time-period-lock`);if(serial!==lockGeneration)return;if(value?.lockedThrough!==null && !validDueDate(value?.lockedThrough))throw new Error('invalid lock date');lockDate.value=value.lockedThrough}catch(e){if(serial!==lockGeneration)return;lockStatusError.value=true;if(e instanceof WorkflowError&&e.status===401)emit('session-expired')}finally{if(serial===lockGeneration)lockBusy.value=false}}
+watch(()=>[props.periodLockEnabled,props.accessToken,props.tenant,props.project],()=>{lockDate.value=null;void refreshLock()},{immediate:true})
 onBeforeUnmount(()=>{lockGeneration++})
 
 async function restoreRegistration():Promise<boolean>{if(!props.accessToken||!props.workItemId||busy.value)return false;const value=readPending();if(value===undefined){registrationReadError.value=true;return true}registrationReadError.value=false;error.value='';if(!value)return false;const seq=++registrationGeneration,token=props.accessToken,base=path.value,item=props.workItemId;registrationRestoreActive=true;busy.value=true;try{const permissions=await workflowRequest<string[]>(token,`${base.slice(0,-'/time-entries'.length)}/my-permissions`);if(seq!==registrationGeneration||token!==props.accessToken||base!==path.value||item!==props.workItemId)return true;if(!Array.isArray(permissions)||!permissions.includes('VIEW')||!permissions.includes('LOG_TIME')||!props.canLog)throw new WorkflowError(403);pending.value=value;date.value=value.workDate;hours.value=String(value.hours);activity.value=value.activity;description.value=value.description;error.value='登记结果尚未确认，请重试原请求。'}catch(e){if(seq===registrationGeneration){registrationReadError.value=true;if(e instanceof WorkflowError&&e.status===401)emit('session-expired');else error.value=e instanceof WorkflowError&&e.status===403?'项目权限已变化，无法恢复工时登记。':'无法核验工时登记权限，请重新打开后重试。'}}finally{if(seq===registrationGeneration){registrationRestoreActive=false;busy.value=false}}return true}
-const valid = computed(() => !!date.value && !!activity.value.trim() && (!props.activityDirectoryEnabled || activityReady.value && (!activityStrict.value || activityOptions.value.includes(activity.value))) && Number(hours.value) > 0 && Number(hours.value) <= 24 && /^\d+(\.\d{1,2})?$/.test(hours.value))
+const selectedDateLocked=computed(()=>validDueDate(date.value) && validDueDate(lockDate.value) && date.value<=lockDate.value)
+const valid = computed(() => !!date.value && !selectedDateLocked.value && !!activity.value.trim() && (!props.activityDirectoryEnabled || activityReady.value && (!activityStrict.value || activityOptions.value.includes(activity.value))) && Number(hours.value) > 0 && Number(hours.value) <= 24 && /^\d+(\.\d{1,2})?$/.test(hours.value))
 function fail(cause: unknown) {
   if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) {
     receipt.value=null
@@ -123,7 +118,7 @@ async function save() {
   const current=()=>seq===registrationGeneration && props.canLog && props.accessToken===token && path.value===base && props.workItemId===item && pending.value===request
   busy.value = true; error.value = ''; notice.value = '';receipt.value=null
   try { const result=await workflowRequest<Entry>(token, base, 'POST', request); if(!current())return;const amount=Number(result?.hours);if(result?.id!==request.id || result?.workItemId?.value!==request.workItemId || !Number.isSafeInteger(result?.version) || result.version<1 || typeof result.voided!=='boolean' || typeof result.workDate!=='string' || !validDueDate(result.workDate) || (typeof result.hours!=='number' && typeof result.hours!=='string') || !Number.isFinite(amount) || amount<=0 || amount>24 || typeof result.activity!=='string' || !result.activity.trim() || typeof result.description!=='string' || result.version===1 && (result.voided || result.workDate!==request.workDate || amount!==request.hours || result.activity!==request.activity || result.description!==request.description))throw new Error('登记结果尚未确认，请重试原请求。');clearRegistrationStorage(); pending.value = null; receipt.value=result;date.value = ''; hours.value = ''; activity.value = activityStrict.value && !activityOptions.value.includes('研发') ? '' : '研发'; description.value = ''; entries.value = null; notice.value = result.voided ? '登记记录已作废，请核对当前记录。' : result.version>1 ? '登记记录已存在，该记录后续已变更。' : '工时已登记。' }
-  catch (cause) { if(current()){if(cause instanceof WorkflowError && cause.status===423){clearRegistrationStorage();pending.value=null;error.value=cause.message}else if(!retrying && cause instanceof WorkflowError && cause.status===400){clearRegistrationStorage();pending.value=null;error.value='登记未通过，请检查工作类型和填写内容。'}else fail(cause)} } finally { if(seq===registrationGeneration)busy.value = false }
+  catch (cause) { if(current()){if(cause instanceof WorkflowError && cause.status===423){clearRegistrationStorage();pending.value=null;const lockError=cause.message;error.value=lockError;void refreshLock().then(()=>{if(seq===registrationGeneration && token===props.accessToken && base===path.value && lockDate.value && error.value===lockError)error.value=''})}else if(!retrying && cause instanceof WorkflowError && cause.status===400){clearRegistrationStorage();pending.value=null;error.value='登记未通过，请检查工作类型和填写内容。'}else fail(cause)} } finally { if(seq===registrationGeneration)busy.value = false }
 }
 const filters = computed(() => { const q = new URLSearchParams(); if (from.value) q.set('from', from.value); if (to.value) q.set('to', to.value); if (currentItemOnly.value) q.set('workItemId', props.workItemId); return q.toString() })
 const projectQuery = computed(() => { const q = new URLSearchParams(filters.value); if(projectWorkItem.value)q.set('workItemId',projectWorkItem.value);if (projectPerson.value) { const [issuer, subject] = JSON.parse(projectPerson.value) as string[]; if (issuer && subject) { q.set('actorIssuer', issuer); q.set('actorSubject', subject) } } if(props.activityFilterEnabled && projectActivity.value)q.set('activity',projectActivity.value);if(projectActiveOnly.value)q.set('activeOnly','true');return q.toString() })
@@ -220,7 +215,7 @@ function abandonPending() {
 </script>
 <template>
   <section class="workspace-form time-entry-panel" aria-label="工时登记">
-    <p v-if="lockDate" class="workspace-notice" role="status">{{lockDate}} 及之前的工时已锁定。</p><p v-else-if="lockStatusError" class="workspace-alert" role="status">锁定状态暂不可用，提交时将重新校验。</p>
+    <p v-if="lockDate" :class="selectedDateLocked && !pending ? 'workspace-alert' : 'workspace-notice'" role="status"><span>{{lockDate}} 及之前的工时已锁定。</span> <span v-if="selectedDateLocked && !pending">所选日期已锁定，请选择其他日期或重新检查。</span> <button type="button" class="button button-secondary" :disabled="lockBusy" @click="refreshLock">重新检查锁定状态</button></p><p v-if="lockStatusError" class="workspace-alert" role="status">{{lockDate ? '重新检查失败，仍按已知锁定日期提示。' : '锁定状态暂不可用，提交时将重新校验。'}} <button v-if="!lockDate" type="button" class="button button-secondary" :disabled="lockBusy" @click="refreshLock">重新检查锁定状态</button></p>
     <h4>{{ compact ? '工时登记' : `工时 · ${title}` }}</h4>
     <p v-if="!compact" class="workspace-meta">登记当前工作项的实际工时，可查询本项目的个人记录。</p>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p><p v-if="receipt" class="workspace-meta" aria-label="登记记录">{{receipt.workDate}} · {{receipt.hours}} 小时 · {{receipt.activity}}{{receipt.voided ? ' · 已作废' : ''}}</p><div v-if="registrationReadError" class="workspace-alert" role="status">{{error ? '暂不能恢复本地待确认登记，请重新核对权限。' : '无法读取本地待确认登记，请重试或联系管理员。'}} <button type="button" class="button button-secondary" :disabled="busy" @click="restoreRegistration">重试读取</button></div><div v-if="registrationCleanup" class="workspace-alert" role="status">本地待确认记录未能清除，请清理后继续。 <button type="button" class="button button-secondary" @click="clearRegistrationStorage">重试清理</button></div>

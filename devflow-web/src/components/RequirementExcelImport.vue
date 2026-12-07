@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {recoveryIdentity} from '../recoveryIdentity'
 import {computed,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import type {ProjectSelection} from '../types'
@@ -8,7 +9,7 @@ const props=defineProps<{accessToken:string;selection:ProjectSelection}>()
 const emit=defineEmits<{imported:[];close:[];'access-denied':[status:number]}>()
 const base=computed(()=>`/api/v1/tenants/${encodeURIComponent(props.selection.tenant)}/projects/${encodeURIComponent(props.selection.project)}/requirement-imports`)
 const file=ref<File|null>(null),preview=ref<Preview|null>(null),pending=ref<Pending|null>(null),busy=ref(false),error=ref(''),rowErrors=ref<string[]>([]),uncertain=ref(false),cancelUncertain=ref(false),storageWarning=ref(false);let generation=0
-function storageKey():string|null{try{const token=props.accessToken.split('.')[1];if(!token)return null;const bytes=Uint8Array.from(atob(token.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const identity=JSON.parse(new TextDecoder().decode(bytes));if(typeof identity.iss!=='string' || !identity.iss || typeof identity.sub!=='string' || !identity.sub)return null;return `devflow:requirement-import:${JSON.stringify([identity.iss,identity.sub,props.selection.tenant,props.selection.project])}`}catch{return null}}
+function storageKey():string|null{const id=recoveryIdentity(props.accessToken);return id ? `devflow:requirement-import:${JSON.stringify([id.issuer,id.subject,props.selection.tenant,props.selection.project])}` : null}
 function persist(value:Pending):void{try{const key=storageKey();if(!key)throw new Error();sessionStorage.setItem(key,JSON.stringify(value));storageWarning.value=false}catch{storageWarning.value=true}}
 function clearSaved():void{try{const key=storageKey();if(key)sessionStorage.removeItem(key)}catch{/* 会话存储不可用 */}}
 function fail(cause:unknown):void{if(cause instanceof WorkflowError && [401,403].includes(cause.status)){preview.value=null;pending.value=null;file.value=null;uncertain.value=false;cancelUncertain.value=false;emit('access-denied',cause.status)}error.value=cause instanceof Error?cause.message:'导入暂不可用。'}

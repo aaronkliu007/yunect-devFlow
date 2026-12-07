@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {recoveryIdentity} from '../recoveryIdentity'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 type Activity={id:string;name:string;active:boolean;version:number}
@@ -8,7 +9,7 @@ const emit=defineEmits<{'session-expired':[];'dirty-change':[value:boolean];chan
 const rows=ref<Activity[]|null>(null),name=ref(''),busy=ref(false),error=ref(''),notice=ref('')
 const pending=ref<{id:string;name:string}|null>(null),policy=ref<{strict:boolean;version:number}|null>(null);let generation=0
 const storageWarning=ref(false)
-function storageKey():string|null{try{const part=props.accessToken.split('.')[1];if(!part)return null;const bytes=Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const identity=JSON.parse(new TextDecoder().decode(bytes));if(typeof identity.iss!=='string'||!identity.iss||typeof identity.sub!=='string'||!identity.sub)return null;return `devflow:pending-time-activity:${JSON.stringify([identity.iss,identity.sub,props.tenant,props.project])}`}catch{return null}}
+function storageKey():string|null{const id=recoveryIdentity(props.accessToken);return id ? `devflow:pending-time-activity:${JSON.stringify([id.issuer,id.subject,props.tenant,props.project])}` : null}
 function savePending(value:{id:string;name:string}):void{try{const key=storageKey();if(!key)throw new Error('missing identity');sessionStorage.setItem(key,JSON.stringify(value));storageWarning.value=false}catch{storageWarning.value=true}}
 function clearPendingStorage():boolean{try{const key=storageKey();if(key)sessionStorage.removeItem(key);storageWarning.value=false;return true}catch{storageWarning.value=true;return false}}
 async function restorePending():Promise<void>{if(!props.canManage||!props.accessToken||busy.value)return;const key=storageKey();if(!key)return;let value:{id:string;name:string};try{const raw=sessionStorage.getItem(key);if(!raw)return;value=JSON.parse(raw);if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value?.id)||typeof value.name!=='string'||!value.name.trim()||value.name.length>80)return}catch{storageWarning.value=true;return}const seq=++generation,token=props.accessToken,base=path.value;busy.value=true;try{const permissions=await workflowRequest<string[]>(token,`${base.slice(0,-'/time-activities'.length)}/my-permissions`);if(seq!==generation)return;if(!Array.isArray(permissions)||!permissions.includes('VIEW')||!permissions.includes('MANAGE_PROJECT'))throw new WorkflowError(403);pending.value=value;name.value=value.name;error.value='添加结果尚未确认，请使用原请求重试。'}catch(e){if(seq!==generation)return;if(e instanceof WorkflowError&&e.status===401)emit('session-expired');else error.value=e instanceof WorkflowError&&e.status===403?'项目管理权限已变化，无法恢复添加请求。':'暂时无法验证项目管理权限，请刷新后重试。'}finally{if(seq===generation)busy.value=false}}

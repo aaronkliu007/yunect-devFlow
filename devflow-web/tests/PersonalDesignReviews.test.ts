@@ -3,6 +3,15 @@ import {afterEach,expect,it,vi} from 'vitest'
 import PersonalDesignReviews from '../src/components/PersonalDesignReviews.vue'
 afterEach(()=>{vi.unstubAllGlobals();sessionStorage.clear()})
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+it('warns that number filtering is incomplete when a design number is unavailable',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review={id:'r',artifactId:'d',artifactVersion:1,title:'待评审方案',requirementId:'req',requirementVersion:1,status:'PENDING'}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({items:[{project,review}],incomplete:false})))
+ render(PersonalDesignReviews,{props:{accessToken:'token',active:true}})
+ await screen.findByText('待评审方案')
+ await fireEvent.update(screen.getByLabelText('搜索成果评审'),'DESIGN-123')
+ expect(screen.getByText('部分成果编号暂不可用，编号筛选结果可能不完整。')).toBeVisible()
+ expect(screen.queryByText('没有符合条件的成果评审。')).not.toBeInTheDocument()
+})
 it('orders pending design reviews by their actual request time and keeps missing times last',async()=>{const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review=(id:string,title:string,createdAt?:string)=>({id,artifactId:id,artifactVersion:1,title,requirementId:'req',requirementVersion:1,status:'PENDING',createdAt});vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({items:[{project,review:review('a','较新','2026-11-22T10:00:00')},{project,review:review('b','较早','2026-11-20T09:00:00')},{project,review:review('c','未知时间')}],incomplete:false})));render(PersonalDesignReviews,{props:{accessToken:'token',active:true}});await screen.findByRole('button',{name:'处理成果评审 较新'});let buttons=screen.getAllByRole('button',{name:/处理成果评审/});expect(buttons.map(x=>x.textContent)).toEqual(['较早','较新','未知时间']);await fireEvent.update(screen.getByLabelText('成果评审排序'),'newest');buttons=screen.getAllByRole('button',{name:/处理成果评审/});expect(buttons.map(x=>x.textContent)).toEqual(['较新','较早','未知时间']);expect(screen.getAllByText('时间未知').length).toBe(1)})
 it('filters authorized design reviews by a short public number',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review={id:'r',artifactId:'d',artifactVersion:1,title:'方案',requirementId:'req',requirementVersion:1,status:'PENDING'}

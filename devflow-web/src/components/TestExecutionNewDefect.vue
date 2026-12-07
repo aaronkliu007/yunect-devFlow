@@ -2,6 +2,7 @@
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import type {ProjectSelection} from '../types'
+import {recoveryIdentity} from '../recoveryIdentity'
 
 type Detail={description:string;reproduction:string;expected:string;actual:string}
 type Intent={defectId:string;requestId:string;title:string;details?:Detail;detailsDone?:boolean}
@@ -14,7 +15,7 @@ const dirty=computed(()=>busy.value || !!pending.value || !!title.value.trim() |
 watch(dirty,value=>emit('dirty-change',value),{immediate:true})
 function draftSnapshot():string{return pending.value ? JSON.stringify({caseId:props.caseId,executionId:props.executionId,...pending.value},null,2) : dirty.value ? JSON.stringify({caseId:props.caseId,executionId:props.executionId,title:title.value,reproduction:reproduction.value,expected:expected.value,actual:actual.value},null,2) : ''}
 defineExpose({draftSnapshot})
-function key():string|null{try{const payload=props.accessToken.split('.')[1];if(!payload)return null;const decoded=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payload.replace(/-/g,'+').replace(/_/g,'/')),x=>x.charCodeAt(0))));if(typeof decoded.iss!=='string' || !decoded.iss || typeof decoded.sub!=='string' || !decoded.sub)return null;return `devflow:test-defect-create:${JSON.stringify([decoded.iss,decoded.sub,props.selection.tenant,props.selection.project,props.caseId,props.executionId])}`}catch{return null}}
+function key():string|null{const identity=recoveryIdentity(props.accessToken);return identity ? `devflow:test-defect-create:${JSON.stringify([identity.issuer,identity.subject,props.selection.tenant,props.selection.project,props.caseId,props.executionId])}` : null}
 function read(k:string|null):Intent|null{if(!k)return null;try{const v=JSON.parse(sessionStorage.getItem(k)||'null') as Intent|null;const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;return v && uuid.test(v.defectId) && uuid.test(v.requestId) && typeof v.title==='string' && !!v.title.trim() && v.title.length<=255 && (v.details===undefined || (v.details && ['description','reproduction','expected','actual'].every(x=>typeof v.details?.[x as keyof Detail]==='string' && v.details[x as keyof Detail].length<=10000))) && (v.detailsDone===undefined || typeof v.detailsDone==='boolean') ? v:null}catch{return null}}
 function write(k:string|null,value:Intent):boolean{if(!k)return false;try{const raw=sessionStorage.getItem(k),previous=read(k);if(raw && (!previous || previous.defectId!==value.defectId || previous.requestId!==value.requestId || previous.title!==value.title || JSON.stringify(previous.details)!==JSON.stringify(value.details)))return false;sessionStorage.setItem(k,JSON.stringify(value));return true}catch{return false}}
 function remove(k:string|null,value:Intent):boolean{if(!k)return true;try{const raw=sessionStorage.getItem(k),previous=read(k);if(raw && (!previous || previous.defectId!==value.defectId || previous.requestId!==value.requestId))return false;sessionStorage.removeItem(k);return true}catch{return false}}

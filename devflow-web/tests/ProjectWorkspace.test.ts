@@ -4,6 +4,25 @@ import ProjectWorkspace from '../src/components/ProjectWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('shows a reusable invitation identity for the selected home organization',async()=>{
+ const token='a'.repeat(43),subject='123e4567-e89b-42d3-a456-426614174000';sessionStorage.setItem('devflow:local-token',token);sessionStorage.setItem('devflow:local-identity',JSON.stringify({issuer:'https://devflow.local.invalid',subject}));
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({items:[{id:{value:'home'},name:'研发中心'}],incomplete:false})));
+ render(ProjectWorkspace,{props:{accessToken:token,active:true,discoverTenants:true}});await screen.findByRole('option',{name:'研发中心'});await fireEvent.update(screen.getByLabelText('选择所属组织'),'home');await fireEvent.click(screen.getByText('我的邀请信息',{selector:'summary'}));
+ expect(JSON.parse((screen.getByLabelText('我的邀请信息') as HTMLTextAreaElement).value)).toEqual({issuer:'https://devflow.local.invalid',subject,homeTenant:'home'});sessionStorage.clear();
+})
+
+it('fills an invitation from information shared by the invitee',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[{project:{localId:'p'},name:'项目'}],nextCursor:null})).mockResolvedValueOnce(ok(['VIEW','MANAGE_PROJECT'])));
+ render(ProjectWorkspace,{props:{accessToken:'token'}});await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t');await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}));await fireEvent.click(await screen.findByRole('button',{name:'选择 项目'}));await screen.findByLabelText('搜索组织成员');await fireEvent.click(screen.getByText('跨中心邀请',{selector:'summary'}));
+ await fireEvent.update(screen.getByLabelText('粘贴受邀人信息'),JSON.stringify({issuer:'sso',subject:'alice',homeTenant:'other'}));await fireEvent.click(screen.getByRole('button',{name:'填充受邀人'}));
+ expect(screen.getByLabelText('受邀人身份签发方')).toHaveValue('sso');expect(screen.getByLabelText('受邀人账号标识')).toHaveValue('alice');expect(screen.getByLabelText('受邀人所属租户')).toHaveValue('other')
+})
+
+it('shows a local login name and keeps its internal identity for authorization',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const mock=vi.fn().mockResolvedValueOnce(ok({items:[{project:{localId:'p'},name:'项目'}],nextCursor:null})).mockResolvedValueOnce(ok(['VIEW','MANAGE_PROJECT'])).mockResolvedValueOnce(ok({items:[{issuer:'https://devflow.local.invalid',subject:'local-id',displayName:'developer'}],incomplete:false}));vi.stubGlobal('fetch',mock)
+ render(ProjectWorkspace,{props:{accessToken:'token'}});await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t');await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}));await fireEvent.click(await screen.findByRole('button',{name:'选择 项目'}));await fireEvent.update(await screen.findByLabelText('搜索组织成员'),'developer');await fireEvent.click(screen.getByRole('button',{name:'搜索成员'}));await fireEvent.click(await screen.findByRole('button',{name:'选择成员 developer'}));expect(screen.getByLabelText('成员账号标识')).toHaveValue('local-id')
+})
+
 it('lets a project administrator search tenant members and use a selected account',async()=>{
   const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const mock=vi.fn().mockResolvedValueOnce(ok({items:[{project:{localId:'p'},name:'项目'}],nextCursor:null})).mockResolvedValueOnce(ok(['VIEW','MANAGE_PROJECT'])).mockResolvedValueOnce(ok({items:[{issuer:'company-sso',subject:'alice'}],incomplete:false})).mockResolvedValueOnce(ok({issuer:'company-sso',subject:'alice',permissions:[],revision:0}));vi.stubGlobal('fetch',mock)
   render(ProjectWorkspace,{props:{accessToken:'token'}});await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t');await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}));await fireEvent.click(await screen.findByRole('button',{name:'选择 项目'}));await fireEvent.update(await screen.findByLabelText('搜索组织成员'),'ali');await fireEvent.click(screen.getByRole('button',{name:'搜索成员'}));await fireEvent.click(await screen.findByRole('button',{name:'选择成员 alice（company-sso）'}));expect(screen.getByLabelText('成员账号标识')).toHaveValue('alice');expect(screen.getByLabelText('成员身份签发方')).toHaveValue('company-sso');await fireEvent.click(screen.getByRole('button',{name:'查询成员权限'}));await waitFor(()=>expect(mock.mock.calls[3]?.[0]).toContain('/members/permissions/query'))

@@ -6,6 +6,9 @@ afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();sessionStorage.clear()
 const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`
 const filters={status:'TODO',tenant:null,project:null,type:'TASK',priority:'HIGH',deadline:'today',sort:'due',keyword:'登录'}
 const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+it('restores a pending personal view operation for a local account',async()=>{
+ const local='a'.repeat(43),issuer='https://devflow.local.invalid',subject='123e4567-e89b-42d3-a456-426614174000';sessionStorage.setItem('devflow:local-token',local);sessionStorage.setItem('devflow:local-identity',JSON.stringify({issuer,subject}));sessionStorage.setItem(`devflow:pending-saved-view:${JSON.stringify([issuer,subject])}`,JSON.stringify({kind:'delete',body:{expectedRevision:0,requestId:'r',id:'v'}}));vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok({revision:0,items:[],incomplete:false})));render(PersonalSavedViews,{props:{accessToken:local,active:true,filters}});expect(await screen.findByRole('button',{name:'重试视图操作'})).toBeVisible()
+})
 it('saves and reapplies prerequisite filters only when supported',async()=>{
  const chosen={...filters,dependency:'waiting'};let snapshot:{revision:number;items:any[];incomplete:boolean}={revision:0,items:[],incomplete:false};
  const fetcher=vi.fn(async(_url:string,options?:RequestInit)=>{if(!options || options.method==='GET')return ok(snapshot);snapshot={revision:1,items:[JSON.parse(options.body as string).view],incomplete:false};return ok(1)});vi.stubGlobal('fetch',fetcher);

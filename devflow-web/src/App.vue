@@ -14,8 +14,26 @@ const assembly = ref<AssemblyStatus | null>(null)
 const accessToken = ref('')
 const sessionHasExpired = ref(false)
 const loginError = ref(false)
+const localMode = import.meta.env.VITE_LOCAL_AUTH === 'true'
+const localUsername = ref('')
+const localPassword = ref('')
+const localBusy = ref(false)
+const localError = ref('')
+const localNotice = ref('')
 let identity: UserManager | null = null
 let requestController: AbortController | null = null
+
+async function loadLocalIdentity(token:string):Promise<void> {
+  try {
+    sessionStorage.removeItem('devflow:local-identity')
+    const response=await fetch('/api/local-auth/me',{headers:{Authorization:`Bearer ${token}`},cache:'no-store',signal:AbortSignal.timeout(3000)})
+    if(!response.ok)return
+    const value=await response.json() as {issuer?:unknown;subject?:unknown}
+    if(accessToken.value===token && sessionStorage.getItem('devflow:local-token')===token && value.issuer==='https://devflow.local.invalid'
+      && typeof value.subject==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.subject))
+      sessionStorage.setItem('devflow:local-identity',JSON.stringify({issuer:value.issuer,subject:value.subject}))
+  } catch { /* Core work remains available if recovery identity is temporarily unavailable. */ }
+}
 
 async function load(): Promise<void> {
   requestController?.abort()
@@ -27,9 +45,10 @@ async function load(): Promise<void> {
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return
     assembly.value = null
-    if (identity && error instanceof AssemblyError && error.status === 401) {
+    if ((identity || localMode) && error instanceof AssemblyError && error.status === 401) {
       accessToken.value = ''
-      await identity.removeUser()
+      if (identity) await identity.removeUser()
+      if (localMode) { sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity') }
       viewState.value = 'login'
       return
     }
@@ -39,7 +58,12 @@ async function load(): Promise<void> {
 
 async function initialize(): Promise<void> {
   try {
-    identity = createIdentityClient()
+    identity = localMode ? null : createIdentityClient()
+    if (localMode) {
+      accessToken.value = sessionStorage.getItem('devflow:local-token') || ''
+      if (!accessToken.value) { viewState.value = 'login'; return }
+      await loadLocalIdentity(accessToken.value)
+    }
     if (identity) {
       if (window.location.pathname === '/oidc-callback') {
         await identity.signinRedirectCallback()
@@ -56,6 +80,7 @@ async function initialize(): Promise<void> {
 
 async function login(): Promise<void> {
   loginError.value = false
+  if (localMode) { sessionHasExpired.value = false; viewState.value = 'login'; return }
   try {
     if (!identity) throw new Error('identity unavailable')
     try{if(parseObjectLink(window.location.hash))sessionStorage.setItem('devflow:login-work-item-link',window.location.hash);else sessionStorage.removeItem('devflow:login-work-item-link')}catch{}
@@ -63,8 +88,37 @@ async function login(): Promise<void> {
   } catch { if (viewState.value === 'ready') loginError.value = true; else viewState.value = 'error' }
 }
 
+async function localLogin(): Promise<void> {
+  if (localBusy.value) return
+  localBusy.value = true; localError.value = ''; localNotice.value = ''
+  try {
+    const response = await fetch('/api/local-auth/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({username:localUsername.value,password:localPassword.value}) })
+    if (!response.ok) throw new Error('login failed')
+    const payload = await response.json() as { token?: unknown }
+    if (typeof payload.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(payload.token)) throw new Error('invalid session')
+    accessToken.value = payload.token
+    sessionStorage.setItem('devflow:local-token',payload.token)
+    await loadLocalIdentity(payload.token)
+    localPassword.value = ''
+    await load()
+  } catch { localPassword.value = ''; localError.value = '登录失败，请检查账号和密码后重试。' }
+  finally { localBusy.value = false }
+}
+
+function passwordChanged(): void { sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity');accessToken.value='';localPassword.value='';localError.value='';localNotice.value='密码已修改，请重新登录。';viewState.value='login' }
+
+async function localLogout(): Promise<void> {
+  localError.value = ''
+  try {
+    const response=await fetch('/api/local-auth/logout',{method:'POST',headers:{Authorization:`Bearer ${accessToken.value}`}})
+    if (!response.ok && response.status !== 401) throw new Error('logout failed')
+    sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity'); accessToken.value = ''; viewState.value = 'login'
+  } catch { localError.value = '退出失败，请重试。' }
+}
+
 async function sessionExpired(): Promise<void> {
   accessToken.value = ''
+  if (localMode) { sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity'); sessionHasExpired.value = true; return }
   if (identity) {
     await identity.removeUser()
     sessionHasExpired.value = true
@@ -96,8 +150,16 @@ onBeforeUnmount(() => requestController?.abort())
     <div class="state-card">
       <span class="brand-mark" aria-hidden="true">DF</span>
       <h1>登录 DevFlow</h1>
-      <p>使用公司统一身份登录后，访问有权限的项目。</p>
-      <button class="button button-primary login-button" type="button" @click="login">统一身份登录</button>
+      <form v-if="localMode" class="local-login-form" @submit.prevent="localLogin">
+        <label for="local-username">账号</label>
+        <input id="local-username" v-model="localUsername" autocomplete="username" required />
+        <label for="local-password">密码</label>
+        <input id="local-password" v-model="localPassword" type="password" autocomplete="current-password" required />
+        <p v-if="localError" class="local-login-error" role="alert">{{ localError }}</p>
+        <p v-if="localNotice" role="status">{{ localNotice }}</p>
+        <button class="button button-primary login-button" type="submit" :disabled="localBusy">{{ localBusy ? '登录中…' : '登录' }}</button>
+      </form>
+      <template v-else><p>使用公司统一身份登录后，访问有权限的项目。</p><button class="button button-primary login-button" type="button" @click="login">统一身份登录</button></template>
     </div>
   </div>
 
@@ -106,6 +168,7 @@ onBeforeUnmount(() => requestController?.abort())
     <button class="button button-primary" type="button" @click="login">重新登录</button>
   </div>
   <p v-if="loginError && viewState === 'ready'" class="workspace-alert" role="alert">无法打开登录页面，请保留草稿并稍后重试。</p>
+  <p v-if="localError && viewState === 'ready'" class="workspace-alert" role="alert">{{ localError }}</p>
   <ProductShell
     v-if="viewState === 'ready' && assembly"
     :product-version="assembly.productVersion"
@@ -114,7 +177,10 @@ onBeforeUnmount(() => requestController?.abort())
     project-name="DevFlow G1 产品装配验证"
     project-identifier="devflow-g1-local-candidate"
     :access-token="accessToken"
+    :show-logout="localMode"
     @session-expired="sessionExpired"
     @login-requested="login"
+    @logout-requested="localLogout"
+    @password-changed="passwordChanged"
   />
 </template>

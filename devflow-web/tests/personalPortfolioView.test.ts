@@ -2,6 +2,67 @@ import { fireEvent, render, screen, within, waitFor } from '@testing-library/vue
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 import { createApp } from 'vue'
+it('recovers a pending item saved in the previous project-scoped format',async()=>{
+ const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`,key=`devflow.quick-status.v1:${JSON.stringify(['issuer','alice','t','p'])}`
+ sessionStorage.setItem(key,JSON.stringify({itemId:'1',request:{status:'DONE',expectedVersion:2,requestId:'c088b515-7639-4af0-a91e-6b3f0e370ad1'}}))
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>({ok:true,json:async()=>({success:true,result:path==='/api/v1/my/work-items'?{items:[],incomplete:false}:path.endsWith('/my-permissions')?['UPDATE_WORK_ITEM']:{id:{value:'1'},title:'待核对的旧记录',status:'DONE',type:'TASK',assigneeIssuer:'issuer',assigneeSubject:'alice'}})})))
+ render(PersonalPortfolio,{props:{accessToken:token,active:true,serverAggregation:true,quickStartEnabled:true}})
+ expect(await screen.findByText('待核对的旧记录')).toBeVisible()
+ expect(screen.getByText('操作结果未确认，请重试。')).toBeVisible()
+})
+it('does not expose a recovery item after project access is revoked',async()=>{
+ const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`,key=`devflow.quick-status.v2:${JSON.stringify(['issuer','alice','t','p','1'])}`
+ sessionStorage.setItem(key,JSON.stringify({itemId:'1',request:{status:'DONE',expectedVersion:2,requestId:'c088b515-7639-4af0-a91e-6b3f0e370ad1'}}))
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>path==='/api/v1/my/work-items'?{ok:true,json:async()=>({success:true,result:{items:[],incomplete:false}})}:path.endsWith('/my-permissions')?{ok:false,status:403}:({ok:true,json:async()=>({success:true,result:{id:{value:'1'},title:'不应显示的任务',status:'DONE',type:'TASK',assigneeIssuer:'issuer',assigneeSubject:'alice'}})})))
+ render(PersonalPortfolio,{props:{accessToken:token,active:true,serverAggregation:true,quickStartEnabled:true}})
+ expect(await screen.findByText('部分项目或工作项未能汇总，当前结果可能不完整。')).toBeVisible()
+ expect(screen.queryByText('不应显示的任务')).toBeNull()
+ expect(sessionStorage.getItem(key)).not.toBeNull()
+})
+it('recovers a completed pending item omitted from the aggregated work list',async()=>{
+ const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`
+ const key=`devflow.quick-status.v2:${JSON.stringify(['issuer','alice','t','p','1'])}`
+ sessionStorage.setItem(key,JSON.stringify({itemId:'1',request:{status:'DONE',expectedVersion:2,requestId:'c088b515-7639-4af0-a91e-6b3f0e370ad1'}}))
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>({ok:true,json:async()=>({success:true,result:path==='/api/v1/my/work-items'?{items:[],incomplete:false}:path.endsWith('/my-permissions')?['VIEW','UPDATE_WORK_ITEM']:{id:{value:'1'},title:'已完成的任务',status:'DONE',type:'TASK',version:3,assigneeIssuer:'issuer',assigneeSubject:'alice'}})})))
+ render(PersonalPortfolio,{props:{accessToken:token,active:true,serverAggregation:true,quickStartEnabled:true,acknowledgementEnabled:true}})
+ expect(await screen.findByText('已完成的任务')).toBeVisible()
+ expect(screen.getByText('操作结果未确认，请重试。')).toBeVisible()
+})
+it('keeps a completed item with an uncertain completion visible for recovery',async()=>{
+ const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`
+ const key=`devflow.quick-status.v2:${JSON.stringify(['issuer','alice','t','p','1'])}`
+ sessionStorage.setItem(key,JSON.stringify({itemId:'1',request:{status:'DONE',expectedVersion:2,requestId:'c088b515-7639-4af0-a91e-6b3f0e370ad1'}}))
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[{project,item:{id:{value:'1'},title:'需要确认的任务',status:'DONE',type:'TASK'}}],incomplete:false}})}))
+ render(PersonalPortfolio,{props:{accessToken:token,active:true,serverAggregation:true,quickStartEnabled:true}})
+ expect(await screen.findByText('需要确认的任务')).toBeVisible()
+ expect(screen.getByText('操作结果未确认，请重试。')).toBeVisible()
+})
+it('retains uncertain operations after refresh even if the current status matches',async()=>{
+ const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`
+ const key=(user:string,id:string)=>`devflow.quick-status.v2:${JSON.stringify(['issuer',user,'t','p',id])}`
+ const pending=(id:string,status:string)=>JSON.stringify({itemId:id,request:{status}})
+ sessionStorage.setItem(key('alice','1'),pending('1','IN_PROGRESS'))
+ sessionStorage.setItem(key('alice','2'),pending('2','DONE'))
+ sessionStorage.setItem(key('bob','1'),pending('1','IN_PROGRESS'))
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[{project,item:{id:{value:'1'},title:'任务一',status:'IN_PROGRESS',type:'TASK'}},{project,item:{id:{value:'2'},title:'任务二',status:'TODO',type:'TASK'}}],incomplete:false}})}))
+ render(PersonalPortfolio,{props:{accessToken:token,active:true,serverAggregation:true}})
+ await screen.findByText('任务一')
+ expect(sessionStorage.getItem(key('alice','1'))).not.toBeNull()
+ expect(sessionStorage.getItem(key('alice','2'))).not.toBeNull()
+ expect(sessionStorage.getItem(key('bob','1'))).not.toBeNull()
+})
+it('filters a typed number fragment without mixing work item types',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
+ const items=[{project,item:{id:{value:'1'},title:'修复登录',status:'TODO',type:'DEFECT'},publicNumber:123},{project,item:{id:{value:'2'},title:'登录开发',status:'TODO',type:'TASK'},publicNumber:123}]
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items,incomplete:false}})}))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true}})
+ await screen.findByText('修复登录')
+ await fireEvent.update(screen.getByLabelText('搜索工作项标题或编号'),'BUG-23')
+ expect(screen.getByText('修复登录')).toBeVisible()
+ expect(screen.queryByText('登录开发')).not.toBeInTheDocument()
+})
 it('includes known unfinished prerequisites in today focus without guessing unknown dependencies',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},entry=(id:string,title:string,dependency:unknown)=>({project,item:{id:{value:id},title,status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:null,dependency});const rows=[entry('a','等待前置',{total:2,unfinished:1,unknown:1}),entry('b','前置未知',{total:1,unfinished:0,unknown:1}),entry('c','普通任务',{total:0,unfinished:0,unknown:0})];vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:rows,incomplete:false}})}));render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,dependencyEnabled:true}});await screen.findByText('等待前置');await fireEvent.click(screen.getByRole('button',{name:'今日重点'}));expect(screen.getByRole('button',{name:'处理 等待前置'})).toBeVisible();expect(screen.queryByRole('button',{name:'处理 前置未知'})).not.toBeInTheDocument();expect(screen.getByText('部分前置状态未知，重点列表可能不完整。')).toBeVisible();expect(within(screen.getByText('等待前置').closest('tr')!).getByText('前置未完成 1 项')).toBeVisible()
 })
@@ -111,7 +172,7 @@ it('uses server-side portfolio aggregation when the server advertises it', async
   expect(await screen.findByText('服务端待办')).toBeVisible()
   expect(screen.getByRole('cell', { name: /^交付项目/ })).toBeVisible()
   expect(screen.getByRole('cell', { name: '高' })).toBeVisible()
-  expect(screen.getByRole('cell', { name: '2026-12-01' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: /^2026-12-01/ })).toBeVisible()
   expect(fetchMock).toHaveBeenCalledTimes(1)
   expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/my/work-items')
 })

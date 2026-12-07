@@ -1,6 +1,14 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import TimeEntryPanel from '../src/components/TimeEntryPanel.vue'
+it('restores an uncertain local time registration after a new session',async()=>{
+ const first='a'.repeat(43),next='b'.repeat(43),issuer='https://devflow.local.invalid',subject='123e4567-e89b-42d3-a456-426614174000'
+ sessionStorage.setItem('devflow:local-token',first);sessionStorage.setItem('devflow:local-identity',JSON.stringify({issuer,subject}))
+ let posted=0;const requests:string[]=[];vi.stubGlobal('fetch',vi.fn(async(path:string,options?:RequestInit)=>{if(path.endsWith('/my-permissions'))return {ok:true,json:async()=>({success:true,result:['VIEW','LOG_TIME']})};if(options?.method==='POST'){requests.push(String(options.body));if(++posted===1)throw new Error('offline');const body=JSON.parse(String(options.body));return {ok:true,json:async()=>({success:true,result:{...body,workItemId:{value:body.workItemId},version:1,voided:false}})}}throw new Error('unexpected')}))
+ const props={accessToken:first,tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:true};const view=render(TimeEntryPanel,{props})
+ await fireEvent.update(screen.getByLabelText('工作日期'),'2026-11-19');await fireEvent.update(screen.getByLabelText('登记小时'),'2');await fireEvent.click(screen.getByRole('button',{name:'登记工时'}));await screen.findByRole('alert');view.unmount()
+ sessionStorage.setItem('devflow:local-token',next);render(TimeEntryPanel,{props:{...props,accessToken:next}});await fireEvent.click(await screen.findByRole('button',{name:'重试登记'}));await screen.findByText('工时已登记。');expect(requests[0]).toBe(requests[1])
+})
 it('shows work item titles for project time rows across pages',async()=>{
  const id1='11111111-1111-1111-1111-111111111111',id2='22222222-2222-2222-2222-222222222222'
  const row=(id:string)=>({entry:{id,workItemId:{value:id},workDate:'2026-11-19',hours:2,activity:'研发',description:'开发',version:1,voided:false},actorIssuer:'issuer',actorSubject:'alice'})
@@ -45,6 +53,51 @@ it('shows the project lock date before time is registered',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/time-period-lock')?{ok:true,json:async()=>({success:true,result:{lockedThrough:'2026-11-19',revision:1}})}:{ok:true,json:async()=>({success:true,result:[]})}))
  render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:true,periodLockEnabled:true}})
  expect(await screen.findByText(/2026-11-19 及之前的工时已锁定/)).toBeVisible()
+})
+it('prevents new entries in a known locked period and permits them after the lock is refreshed',async()=>{
+ let locked=true
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/time-period-lock')?{ok:true,json:async()=>({success:true,result:{lockedThrough:locked?'2026-11-19':null,revision:1}})}:{ok:true,json:async()=>({success:true,result:[]})}))
+ render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:true,periodLockEnabled:true}})
+ await screen.findByText(/2026-11-19 及之前的工时已锁定/)
+ await fireEvent.update(screen.getByLabelText('工作日期'),'2026-11-19')
+ await fireEvent.update(screen.getByLabelText('登记小时'),'1')
+ expect(screen.getByRole('button',{name:'登记工时'})).toBeDisabled()
+ expect(screen.getByText('所选日期已锁定，请选择其他日期或重新检查。')).toBeVisible()
+ locked=false
+ await fireEvent.click(screen.getByRole('button',{name:'重新检查锁定状态'}))
+ await waitFor(()=>expect(screen.getByRole('button',{name:'登记工时'})).toBeEnabled())
+})
+it('keeps an uncertain registration retry available after the period becomes locked',async()=>{
+ let locked=false
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/time-period-lock')?{ok:true,json:async()=>({success:true,result:{lockedThrough:locked?'2026-11-19':null}})}:Promise.reject(new Error('offline'))))
+ const view=render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:true,periodLockEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('工作日期'),'2026-11-19')
+ await fireEvent.update(screen.getByLabelText('登记小时'),'1')
+ await fireEvent.click(screen.getByRole('button',{name:'登记工时'}))
+ await waitFor(()=>expect(screen.getByRole('button',{name:'重试登记'})).toBeEnabled())
+ locked=true
+ await view.rerender({periodLockEnabled:false})
+ await view.rerender({periodLockEnabled:true})
+ await screen.findByText(/2026-11-19 及之前的工时已锁定/)
+ expect(screen.getByRole('button',{name:'重试登记'})).toBeEnabled()
+})
+it('refreshes the lock after a registration is rejected by a newly locked period',async()=>{
+ let locked=false
+ const fetcher=vi.fn(async(url:string,options?:RequestInit)=>{
+  if(url.endsWith('/time-period-lock'))return {ok:true,json:async()=>({success:true,result:{lockedThrough:locked?'2026-11-19':null}})}
+  if(options?.method==='POST'){locked=true;return {ok:false,status:423}}
+  return {ok:true,json:async()=>({success:true,result:[]})}
+ })
+ vi.stubGlobal('fetch',fetcher)
+ render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:true,periodLockEnabled:true}})
+ await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(1))
+ await fireEvent.update(screen.getByLabelText('工作日期'),'2026-11-19')
+ await fireEvent.update(screen.getByLabelText('登记小时'),'1')
+ await fireEvent.click(screen.getByRole('button',{name:'登记工时'}))
+ expect(await screen.findByText(/2026-11-19 及之前的工时已锁定/)).toBeVisible()
+ expect(screen.getByRole('button',{name:'登记工时'})).toBeDisabled()
+ expect(screen.getByLabelText('登记小时')).toHaveValue(1)
+ expect(screen.queryByText('工时周期已锁定，请联系项目工时管理人员。')).not.toBeInTheDocument()
 })
 it('opens approval for a personal time entry from its registration list',async()=>{
  const entry={id:'e1',workItemId:{value:'item-1'},workDate:'2026-11-19',hours:2,activity:'研发',description:'接口',version:1,voided:false}

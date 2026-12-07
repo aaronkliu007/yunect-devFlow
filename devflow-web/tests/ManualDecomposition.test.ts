@@ -4,6 +4,32 @@ import ManualDecomposition from '../src/components/ManualDecomposition.vue'
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); sessionStorage.clear() })
 
+it('shows the selected member name before and after creating tasks without sending presentation data', async () => {
+ const subject='123e4567-e89b-42d3-a456-426614174000';let submitted: any
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{
+  if(url.includes('/members/choices'))return {ok:true,json:async()=>({success:true,result:{members:[{issuer:'https://devflow.local.invalid',subject,displayName:'林晓'}],incomplete:false}})}
+  submitted=JSON.parse(options!.body as string);return {ok:true,json:async()=>({success:true,result:submitted.tasks.map((task:{id:string})=>({id:task.id,outcome:'LINKED'}))})}
+ }))
+ render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'},planningEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('候选任务'),'实现接口');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}))
+ await fireEvent.click(screen.getByRole('button',{name:'为 实现接口 选择负责人'}));await fireEvent.click(screen.getByRole('button',{name:'搜索任务负责人'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'选择任务负责人 林晓（https://devflow.local.invalid）'}))
+ expect(screen.getByRole('button',{name:'为 实现接口 选择负责人'})).toHaveTextContent('林晓')
+ await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));await screen.findByText('已创建并关联')
+ expect(screen.getByText(/林晓 · 未设开始/)).toBeVisible();expect(screen.queryByText(new RegExp(subject))).not.toBeInTheDocument()
+ expect(submitted.tasks[0].planning).toEqual({assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:subject,startDate:null,dueDate:null})
+})
+
+it('does not expose an internal UUID when recovering an assignee without a cached name', async () => {
+ const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`
+ const subject='123e4567-e89b-42d3-a456-426614174000'
+ sessionStorage.setItem(`devflow:manual-tasks:${JSON.stringify(['issuer','alice','t','p','r'])}`,JSON.stringify({version:1,tasks:[{id:'00000000-0000-4000-8000-000000000011',title:'恢复任务',planning:{assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:subject,startDate:null,dueDate:null}}],results:null,stale:false}))
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/my-permissions')?['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']:{items:[{version:1}]}})})))
+ render(ManualDecomposition,{props:{accessToken:token,tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'},planningEnabled:true}})
+ expect(await screen.findByText(/已指定负责人 · 未设开始/)).toBeVisible()
+ expect(screen.queryByText(new RegExp(subject))).not.toBeInTheDocument()
+})
+
 it('opens a successfully decomposed task and shows its business number',async()=>{
  let id='';vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{if(options?.method==='POST'){id=JSON.parse(options.body as string).tasks[0].id;return {ok:true,json:async()=>({success:true,result:[{id,outcome:'LINKED'}]})}}if(url.includes('/public-numbers'))return {ok:true,json:async()=>({success:true,result:{[id]:123}})};throw new Error('unexpected request')}))
  const view=render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'},publicNumberEnabled:true}});await fireEvent.update(screen.getByLabelText('候选任务'),'接口任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));expect(await screen.findByText('TASK-00123')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'打开任务 接口任务'}));expect(view.emitted('open-work-item')?.[0]).toEqual([id])
@@ -155,6 +181,9 @@ it('reports a requirement change during processing and does not claim the whole 
 
 it('does not reveal a saved decomposition until current access is verified',async()=>{
  const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`,key=`devflow:manual-tasks:${JSON.stringify(['issuer','alice','t','p','r1'])}`;sessionStorage.setItem(key,JSON.stringify({version:2,tasks:[{id:'00000000-0000-4000-8000-000000000011',title:'保密任务'}],results:null,stale:false}));let finish!:(v:unknown)=>void;const pending=new Promise(resolve=>{finish=resolve});vi.stubGlobal('fetch',vi.fn(()=>pending));const view=render(ManualDecomposition,{props:{accessToken:token,tenant:'t',project:'p',requirement:{id:'r1',version:2,title:'需求'}}});expect(screen.queryByText('保密任务')).not.toBeInTheDocument();finish({ok:false,status:403});await waitFor(()=>expect(view.emitted('access-denied')).toBeTruthy());expect(screen.queryByText('保密任务')).not.toBeInTheDocument();expect(sessionStorage.getItem(key)).not.toBeNull()
+})
+it('restores a decomposition for a locally authenticated account after permission checks',async()=>{
+ const token='a'.repeat(43),issuer='https://devflow.local.invalid',subject='123e4567-e89b-42d3-a456-426614174000';sessionStorage.setItem('devflow:local-token',token);sessionStorage.setItem('devflow:local-identity',JSON.stringify({issuer,subject}));sessionStorage.setItem(`devflow:manual-tasks:${JSON.stringify([issuer,subject,'t','p','r1'])}`,JSON.stringify({version:2,tasks:[{id:'00000000-0000-4000-8000-000000000012',title:'本地账号任务'}],results:null,stale:false}));vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/my-permissions')?['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']:{items:[{version:2}]}})})));render(ManualDecomposition,{props:{accessToken:token,tenant:'t',project:'p',requirement:{id:'r1',version:2,title:'需求'}}});expect(await screen.findByText('本地账号任务')).toBeVisible()
 })
 
 it('keeps a saved decomposition hidden on permission lookup failure and restores after retry',async()=>{

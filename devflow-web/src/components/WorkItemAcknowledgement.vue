@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {recoveryIdentity} from '../recoveryIdentity'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 const props=defineProps<{accessToken:string;tenant:string;project:string;workItemId:string;blocked?:boolean;historyEnabled?:boolean;refreshKey?:number;expectedAssignmentVersion?:number|null}>()
@@ -9,7 +10,7 @@ const path=computed(()=>`/api/v1/tenants/${encodeURIComponent(props.tenant)}/pro
 const state=ref<State|null>(null),busy=ref(false),error=ref(''),uncertain=ref(false),pending=ref<Pending|null>(null);let generation=0
 const versionMismatch=computed(()=>props.expectedAssignmentVersion!=null && !!state.value && state.value.assignmentVersion!==props.expectedAssignmentVersion)
 const storageWarning=ref(false)
-function storageKey():string|null{try{const part=props.accessToken.split('.')[1];if(!part)return null;const bytes=Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const identity=JSON.parse(new TextDecoder().decode(bytes));if(typeof identity.iss!=='string'||!identity.iss||typeof identity.sub!=='string'||!identity.sub)return null;return `devflow:pending-work-ack:${JSON.stringify([identity.iss,identity.sub,props.tenant,props.project,props.workItemId])}`}catch{return null}}
+function storageKey():string|null{const id=recoveryIdentity(props.accessToken);return id ? `devflow:pending-work-ack:${JSON.stringify([id.issuer,id.subject,props.tenant,props.project,props.workItemId])}` : null}
 function storePending(value:Pending):void{try{const key=storageKey();if(!key)throw new Error();sessionStorage.setItem(key,JSON.stringify(value));storageWarning.value=false}catch{storageWarning.value=true}}
 function clearStored():void{try{const key=storageKey();if(key)sessionStorage.removeItem(key)}catch{/* preserve current result */}storageWarning.value=false}
 function restorePending():void{if(pending.value)return;try{const key=storageKey(),raw=key?sessionStorage.getItem(key):null;if(!raw)return;const value=JSON.parse(raw),uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;if(!Number.isSafeInteger(value.assignmentVersion)||value.assignmentVersion<1||typeof value.requestId!=='string'||!uuid.test(value.requestId))return;pending.value={assignmentVersion:value.assignmentVersion,requestId:value.requestId}}catch{storageWarning.value=true}}

@@ -279,6 +279,17 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .state-screen { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: radial-gradient(circle at 50% 0, #e9f4ff, #f5f7f9 50%); }
 .state-card { width: min(520px, 100%); display: grid; justify-items: center; padding: 36px; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: var(--shadow); text-align: center; }
 .state-card p { margin: 0.75rem 0 0; color: var(--ink-500); line-height: 1.6; }
+.local-login-form { display: grid; width: min(320px,100%); gap: 8px; margin-top: 24px; text-align: left; }
+.local-login-form label { font-size: 14px; color: var(--ink-700); }
+.local-login-form input { width: 100%; min-width: 0; min-height: 38px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; }
+.local-login-form .local-login-error { margin: 4px 0 0; color: #b42318; font-size: 13px; }
+.local-login-form .login-button { width: 100%; margin-top: 12px; }
+.product-shell .global-header:has(.local-account-actions) { grid-template-columns: auto 1fr auto; }
+.product-shell .local-account-actions { display: flex; align-items: center; gap: 8px; }
+.product-shell .local-account-menu { position: relative; }
+.product-shell .local-account-options { position: absolute; z-index: 20; right: 0; top: calc(100% + 6px); min-width: 130px; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 8px 24px #1c355526; }
+.product-shell .local-account-options button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 3px; background: #fff; color: var(--ink-700); text-align: left; white-space: nowrap; cursor: pointer; }
+.product-shell .local-account-options button:hover,.product-shell .local-account-options button:focus-visible { background: #edf5ff; color: var(--blue-700); }
 .loading-mark { width: 32px; height: 32px; border: 3px solid #d8e8f7; border-top-color: var(--blue-700); border-radius: 50%; animation: spin 0.8s linear infinite; }
 .state-symbol { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; color: #b64242; background: #fff0f0; font-size: 1.4rem; font-weight: 800; }
 .state-error h1 { margin: 1rem 0 0; color: var(--ink-900); font-size: 1.25rem; }
@@ -482,6 +493,14 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .personal-table th:first-child { width: 65%; }
 .personal-table th:nth-child(2) { width: 20%; }
 .personal-table th:last-child { width: 15%; }
+.personal-table.gitlab-events-table { min-width: 760px; }
+.personal-table.gitlab-events-table th:first-child { width: 20%; }
+.personal-table.gitlab-events-table th:nth-child(2) { width: 26%; }
+.personal-table.gitlab-events-table th:nth-child(3) { width: 42%; }
+.personal-table.gitlab-events-table th:last-child { width: 12%; }
+.gitlab-events-table td:first-child { white-space: nowrap; }
+.gitlab-events-table .gitlab-branch { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gitlab-events-table .gitlab-backfill-status { display: block; margin-top: .25rem; line-height: 1.5; }
 .requirement-import .personal-table th:first-child { width: 35%; }
 .requirement-import .personal-table th:last-child { width: 65%; }
 .requirement-import .review-actions { margin-top: .75rem; flex-wrap: wrap; }

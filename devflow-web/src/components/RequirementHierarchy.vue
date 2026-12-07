@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {recoveryIdentity} from '../recoveryIdentity'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import {useObjectNumbers} from '../useObjectNumbers'
@@ -15,7 +16,7 @@ const canEdit=computed(()=>!!props.selection.permissions?.includes('EDIT_REQUIRE
 const parent=ref<Parent|null>(null),parentItem=ref<Item|null>(null),selectedSet=ref(false),children=ref<Item[]|null>(null),childCursor=ref<string|null>(null),choices=ref<Item[]|null>(null),choiceCursor=ref<string|null>(null),selected=ref<Item|null>(null),query=ref(''),applied=ref(''),editing=ref(false),request=ref<string|null>(null),busy=ref(false),error=ref(''),notice=ref(''),history=ref<Event[]|null>(null),historyCursor=ref<number|null>(null)
 const creating=ref(false),childTitle=ref(''),childDescription=ref(''),childRequest=ref<{requestId:string;childId:string;expectedParentRevision:number;title:string;description:string}|null>(null)
 const storageWarning=ref(false),restoredChild=ref(false)
-function childStorageKey():string|null{try{const part=props.accessToken.split('.')[1];if(!part)return null;const bytes=Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const v=JSON.parse(new TextDecoder().decode(bytes));if(typeof v.iss!=='string'||!v.iss||typeof v.sub!=='string'||!v.sub)return null;return `devflow:pending-child-requirement:${JSON.stringify([v.iss,v.sub,props.selection.tenant,props.selection.project,props.requirement.id])}`}catch{return null}}
+function childStorageKey():string|null{const id=recoveryIdentity(props.accessToken);return id ? `devflow:pending-child-requirement:${JSON.stringify([id.issuer,id.subject,props.selection.tenant,props.selection.project,props.requirement.id])}` : null}
 function persistChild():void{try{const key=childStorageKey();if(!key||!childRequest.value)throw new Error();sessionStorage.setItem(key,JSON.stringify(childRequest.value));storageWarning.value=false}catch{storageWarning.value=true}}
 function clearStoredChild():void{try{const key=childStorageKey();if(key)sessionStorage.removeItem(key)}catch{/* storage unavailable */}}
 function restoreChild():void{if(!canEdit.value)return;try{const key=childStorageKey(),raw=key?sessionStorage.getItem(key):null;if(!raw)return;const v=JSON.parse(raw),uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;if(typeof v.requestId!=='string'||!uuid.test(v.requestId)||typeof v.childId!=='string'||!uuid.test(v.childId)||!Number.isSafeInteger(v.expectedParentRevision)||v.expectedParentRevision<1||typeof v.title!=='string'||!v.title.trim()||v.title.length>255||typeof v.description!=='string'||new TextEncoder().encode(v.description).length>262144)return;childRequest.value=v;childTitle.value=v.title;childDescription.value=v.description;creating.value=true;restoredChild.value=true}catch{storageWarning.value=true}}
