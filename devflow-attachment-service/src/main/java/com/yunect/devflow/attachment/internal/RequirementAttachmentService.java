@@ -13,7 +13,7 @@ import java.util.HexFormat;
 import java.util.Objects;
 import java.util.UUID;
 
-public final class RequirementAttachmentService {
+public final class RequirementAttachmentService implements RequirementAttachmentOperations {
  public record Attachment(UUID id,long requirementVersion,String filename,String contentType,long length,String uploaderIssuer,String uploaderSubject,java.time.LocalDateTime createdAt){}
  public record AttachmentPage(java.util.List<Attachment> items,UUID nextCursor){}
  public record Download(String filename,String contentType,long length,InputStream content){}
@@ -21,7 +21,8 @@ public final class RequirementAttachmentService {
  public record PendingPage(java.util.List<Pending> items,boolean incomplete){}
  @FunctionalInterface public interface RequirementValidator {void validate(TrustedRequestContext actor,ProjectRef project,UUID id,long version);}
  private final AttachmentReservationStore reservations;private final ScopedFileStorage files;private final ProjectAccessPort access;private final RequirementValidator requirements;private final long maxBytes;
- public RequirementAttachmentService(DataSource ds,Path root,long maxBytes,ProjectAccessPort access,RequirementValidator requirements){if(maxBytes<1)throw new IllegalArgumentException("invalid file size limit");AttachmentSchemaMigrator.migrate(ds);this.reservations=new AttachmentReservationStore(ds);this.files=new ScopedFileStorage(root,maxBytes);this.access=Objects.requireNonNull(access);this.requirements=Objects.requireNonNull(requirements);this.maxBytes=maxBytes;}
+ public RequirementAttachmentService(DataSource ds,Path root,long maxBytes,ProjectAccessPort access,RequirementValidator requirements){this(ds,root,maxBytes,access,requirements,true);}
+ public RequirementAttachmentService(DataSource ds,Path root,long maxBytes,ProjectAccessPort access,RequirementValidator requirements,boolean migrate){if(maxBytes<1)throw new IllegalArgumentException("invalid file size limit");if(migrate)AttachmentSchemaMigrator.migrate(ds);this.reservations=new AttachmentReservationStore(ds);this.files=new ScopedFileStorage(root,maxBytes);this.access=Objects.requireNonNull(access);this.requirements=Objects.requireNonNull(requirements);this.maxBytes=maxBytes;}
  private void authorize(TrustedRequestContext actor,ProjectRef project,boolean edit){access.requireAccess(actor,project,ProjectAction.VIEW);if(edit)access.requireAccess(actor,project,ProjectAction.EDIT_REQUIREMENT);}
  public UUID upload(TrustedRequestContext actor,ProjectRef project,UUID id,UUID requirement,long version,FileUpload upload){
   authorize(actor,project,true);if(id==null || upload==null || upload.length()>maxBytes)throw new IllegalArgumentException("invalid upload");requirements.validate(actor,project,requirement,version);String sha;try(var input=upload.openStream()){sha=hash(input,upload.length());}catch(IOException e){throw new IllegalStateException("cannot read upload",e);}

@@ -9,13 +9,15 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.dao.DuplicateKeyException;
 import com.yunect.devflow.security.api.TrustedRequestContext;
+import com.yunect.devflow.code.api.BusinessCodeLinksPort;
 
 /** Code-owned storage; caller must authorize project and resolve the business object. */
-public final class BusinessCodeLinkQuery {
-    public record Link(UUID id,UUID eventId,String revision,String commitUrl,String repositoryUrl,LocalDateTime createdAt,LocalDateTime revokedAt,String revokeReason,String revokeSubject){}
-    public record Page(List<Link> items,UUID nextCursor){public Page{items=List.copyOf(items);}}
+public final class BusinessCodeLinkQuery implements BusinessCodeLinksPort {
     private final JdbcTemplate jdbc;private final TransactionTemplate transactions;
     public BusinessCodeLinkQuery(DataSource ds){jdbc=new JdbcTemplate(ds);transactions=new TransactionTemplate(new DataSourceTransactionManager(ds));}
+    @Override public Link activeLink(TrustedRequestContext actor,ProjectRef project,String type,UUID objectId,UUID linkId){return activeLink(project,type,objectId,linkId);}
+    @Override public Page list(TrustedRequestContext actor,ProjectRef project,String type,UUID id,UUID after,int limit){return list(project,type,id,after,limit);}
+    @Override public ProjectPage projectPage(TrustedRequestContext actor,ProjectRef project,UUID after,int limit){return projectPage(project,after,limit);}
     public Link activeLink(ProjectRef project,String type,UUID objectId,UUID linkId){if(objectId==null||linkId==null)throw new IllegalArgumentException("link required");return jdbc.query("SELECT id,event_id,revision,commit_url,repository_url,created_at FROM code_business_object_links WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND object_type=? AND object_id=? AND id=? AND revoked_at IS NULL",(r,n)->new Link(UUID.fromString(r.getString(1)),UUID.fromString(r.getString(2)),r.getString(3),r.getString(4),r.getString(5),r.getTimestamp(6).toLocalDateTime(),null,null,null),project.tenantId().value(),project.localId(),type,objectId.toString(),linkId.toString()).stream().findFirst().orElseThrow(CodeReferenceConflictException::new);}
     public Page list(ProjectRef project,String type,UUID id,UUID after,int limit){
         if(limit<1||limit>100)throw new IllegalArgumentException("invalid page size");
@@ -24,8 +26,6 @@ public final class BusinessCodeLinkQuery {
         args.add(limit+1);var rows=jdbc.query("SELECT id,event_id,revision,commit_url,repository_url,created_at,revoked_at,revoke_reason,revoke_subject FROM code_business_object_links WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND object_type=? AND object_id=?"+position+" ORDER BY created_at DESC,id DESC LIMIT ?",(r,n)->new Link(UUID.fromString(r.getString(1)),UUID.fromString(r.getString(2)),r.getString(3),r.getString(4),r.getString(5),r.getTimestamp(6).toLocalDateTime(),r.getTimestamp(7)==null?null:r.getTimestamp(7).toLocalDateTime(),r.getString(8),r.getString(9)),args.toArray());
         var selected=rows.size()>limit?rows.subList(0,limit):rows;return new Page(selected,rows.size()>limit?selected.getLast().id():null);
     }
-    public record ProjectLink(String type, UUID objectId, Link link) {}
-    public record ProjectPage(List<ProjectLink> items, UUID nextCursor) { public ProjectPage { items=List.copyOf(items); } }
     public ProjectPage projectPage(ProjectRef project, UUID after, int limit) {
         if(limit<1 || limit>100) throw new IllegalArgumentException("invalid page size");
         var args=new ArrayList<Object>(List.of(project.tenantId().value(),project.localId()));String position="";

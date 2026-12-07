@@ -12,7 +12,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-public final class CodeReferenceService {
+public final class CodeReferenceService implements com.yunect.devflow.code.api.CodeReferencePort {
  @FunctionalInterface public interface WorkItemValidator {void validate(TrustedRequestContext actor,ProjectRef project,UUID item);}
  private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;private final WorkItemValidator items;
  public CodeReferenceService(DataSource ds,ProjectAccessPort access,WorkItemValidator items){this.jdbc=new JdbcTemplate(ds);this.tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);this.items=Objects.requireNonNull(items);}

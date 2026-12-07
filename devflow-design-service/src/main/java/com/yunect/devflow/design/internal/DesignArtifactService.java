@@ -11,7 +11,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-public final class DesignArtifactService implements DesignReviewQueryPort, DesignArtifactSearchPort {
+public final class DesignArtifactService implements DesignArtifactPort {
  @FunctionalInterface public interface RequirementValidator {void validate(TrustedRequestContext actor,ProjectRef project,UUID id,long version);}
  private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;private final RequirementValidator requirements;private final ProjectSubjectEligibilityPort eligibility;
  public DesignArtifactService(DataSource ds,ProjectAccessPort access,RequirementValidator requirements){this(ds,access,requirements,(s,p)->false);}
@@ -55,7 +55,7 @@ public final class DesignArtifactService implements DesignReviewQueryPort, Desig
  @Override public UUID findByPublicNumber(TrustedRequestContext actor,ProjectRef project,long number){
   authorize(actor,project,false);if(number<1)throw new IllegalArgumentException("invalid number");var ids=jdbc.query("SELECT id FROM design_artifact_heads WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND public_number=?",(rs,n)->UUID.fromString(rs.getString(1)),project.tenantId().value(),project.localId(),number);authorize(actor,project,false);return ids.stream().findFirst().orElseThrow(()->new IllegalArgumentException("artifact not found"));
  }
- private static String expandedDesignCode(String keyword){if(!keyword.matches("(?i)DESIGN-[0-9]{1,4}"))return keyword;var digits=keyword.substring(7);return "DESIGN-"+"0".repeat(5-digits.length())+digits;}
+ private static String expandedDesignCode(String keyword){if(keyword.matches("[0-9]+"))return keyword.replaceFirst("^0+(?!$)","");if(!keyword.matches("(?i)DESIGN-[0-9]+"))return keyword;return keyword.substring(7).replaceFirst("^0+(?!$)","");}
  @Override public DesignArtifactSearchPort.Hit findCurrent(TrustedRequestContext actor,ProjectRef project,UUID id){
   authorize(actor,project,false);if(id==null)throw new IllegalArgumentException("id required");var rows=jdbc.query("SELECT h.id,h.current_version,h.requirement_id,v.requirement_version,v.title,h.public_number FROM design_artifact_heads h JOIN design_artifact_versions v ON v.artifact_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND h.id=?",(rs,n)->new DesignArtifactSearchPort.Hit(UUID.fromString(rs.getString(1)),rs.getLong(2),UUID.fromString(rs.getString(3)),rs.getLong(4),rs.getString(5),rs.getLong(6)),project.tenantId().value(),project.localId(),id.toString());authorize(actor,project,false);return rows.stream().findFirst().orElseThrow(()->new IllegalArgumentException("artifact not found"));
  }

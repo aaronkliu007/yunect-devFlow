@@ -9,10 +9,9 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** The source must authenticate a pinned GitLab instance; it is not supplied by the caller. */
-public final class GitLabBackfillService {
+public final class GitLabBackfillService implements com.yunect.devflow.code.api.GitLabBackfillPort {
  public record VerifiedCommit(String revision,String message){}
  @FunctionalInterface public interface Source { List<VerifiedCommit> compare(String repository,long gitlabProjectId,String before,String after); }
- public record Recovery(int added,int total,boolean candidateOverflow){}
  private record Event(long gitlabId,String repository,int total,int included,boolean incomplete,String before,String after,boolean overflow){}
  private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;private final Source source;
  public GitLabBackfillService(DataSource ds,ProjectAccessPort access,Source source){this.jdbc=new JdbcTemplate(ds);this.tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);this.source=Objects.requireNonNull(source);}

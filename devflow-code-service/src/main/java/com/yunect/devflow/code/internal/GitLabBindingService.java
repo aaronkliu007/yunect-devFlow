@@ -11,9 +11,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 /** Internal credential management only; no webhook endpoint is enabled by this service. */
-public final class GitLabBindingService {
- public record Binding(UUID id,ProjectRef project,UUID repositoryId,long gitlabProjectId,LocalDateTime createdAt,LocalDateTime revokedAt){}
- public record Issued(Binding binding,String secret) { @Override public String toString(){return "Issued[binding="+binding+",secret=<redacted>]";} }
+public final class GitLabBindingService implements com.yunect.devflow.code.api.GitLabBindingPort {
  private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;private final SecureRandom random=new SecureRandom();
  public GitLabBindingService(DataSource ds,ProjectAccessPort access){jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);}
  private void manage(TrustedRequestContext actor,ProjectRef p){access.requireAccess(actor,p,ProjectAction.VIEW);access.requireAccess(actor,p,ProjectAction.MANAGE_PROJECT);}

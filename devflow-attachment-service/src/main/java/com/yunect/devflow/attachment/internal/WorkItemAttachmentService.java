@@ -16,7 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.yunect.foundation.file.*;
 
 /** Attachment records and file references belong to the attachment module. */
-public final class WorkItemAttachmentService {
+public final class WorkItemAttachmentService implements WorkItemAttachmentOperations {
  @FunctionalInterface public interface WorkItemValidator { void validate(TrustedRequestContext actor,ProjectRef project,UUID workItem); }
  public record Attachment(UUID id,String filename,String contentType,long length,String uploaderIssuer,String uploaderSubject,LocalDateTime createdAt,boolean canDelete){}
  public record Page(List<Attachment> items,UUID nextCursor){public Page{items=List.copyOf(items);}}
@@ -25,7 +25,8 @@ public final class WorkItemAttachmentService {
  public record Download(String filename,String contentType,long length,InputStream content){}
  private record Row(UUID id,UUID workItem,String filename,String type,long length,String sha,String issuer,String subject,String status,String key,String scope,String storageOwner,String deleteId,String deleteIssuer,String deleteSubject){}
  private final JdbcTemplate db;private final TransactionTemplate tx;private final ScopedFileStorage files;private final long maxBytes;private final ProjectAccessPort access;private final WorkItemValidator workItems;
- public WorkItemAttachmentService(DataSource ds,Path root,long maxBytes,ProjectAccessPort access,WorkItemValidator workItems){if(maxBytes<1)throw new IllegalArgumentException("invalid file size limit");AttachmentSchemaMigrator.migrate(ds);this.db=new JdbcTemplate(ds);this.tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.files=new ScopedFileStorage(root,maxBytes,"work-item-attachment");this.maxBytes=maxBytes;this.access=Objects.requireNonNull(access);this.workItems=Objects.requireNonNull(workItems);}
+ public WorkItemAttachmentService(DataSource ds,Path root,long maxBytes,ProjectAccessPort access,WorkItemValidator workItems){this(ds,root,maxBytes,access,workItems,true);}
+ public WorkItemAttachmentService(DataSource ds,Path root,long maxBytes,ProjectAccessPort access,WorkItemValidator workItems,boolean migrate){if(maxBytes<1)throw new IllegalArgumentException("invalid file size limit");if(migrate)AttachmentSchemaMigrator.migrate(ds);this.db=new JdbcTemplate(ds);this.tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.files=new ScopedFileStorage(root,maxBytes,"work-item-attachment");this.maxBytes=maxBytes;this.access=Objects.requireNonNull(access);this.workItems=Objects.requireNonNull(workItems);}
  private void authorize(TrustedRequestContext actor,ProjectRef project,boolean edit){access.requireAccess(actor,project,ProjectAction.VIEW);if(edit)access.requireAccess(actor,project,ProjectAction.UPDATE_WORK_ITEM);}
  private void validate(TrustedRequestContext actor,ProjectRef project,UUID workItem){if(workItem==null)throw new IllegalArgumentException("work item required");workItems.validate(actor,project,workItem);}
  private boolean has(TrustedRequestContext actor,ProjectRef project,ProjectAction action){try{access.requireAccess(actor,project,action);return true;}catch(ProjectAccessDeniedException denied){return false;}}
