@@ -1,0 +1,14 @@
+# Local disposable integration only; combine with compose.smoke.yml.
+services:
+  devflow-api:
+    environment:
+      DEVFLOW_LOCAL_AUTH_ENABLED: "true"
+      YUN_OIDC_MODE: off
+      DEVFLOW_PROJECT_API_ENABLED: "true"
+      DEVFLOW_WORK_ITEM_API_ENABLED: "true"
+      DEVFLOW_REQUIREMENT_API_ENABLED: "true"
+      DEVFLOW_MODULES_REQUIREMENT_ENABLED: "true"
+      DEVFLOW_MODULES_TESTMANAGEMENT_ENABLED: "true"
+      DEVFLOW_MODULES_TIME_ENABLED: "true"
+      DEVFLOW_MODULES_RELEASE_ENABLED: "true"
+      DEVFLOW_MODULES_PERSONALWORKBENCH_ENABLED: "true"

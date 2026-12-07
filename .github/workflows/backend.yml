@@ -1,0 +1,32 @@
+name: Backend verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    # This runner must be dedicated to trusted repository code and have access
+    # to the company artifact repository. Do not use it for untrusted PRs.
+    runs-on: [self-hosted, linux, x64, devflow-ci]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check required tooling
+        run: |
+          set -eu
+          java -version
+          mvn -version
+          test "$(mvn -version | awk 'NR == 1 {print $3}')" = "3.9.11"
+          docker version
+          docker info >/dev/null
+      - name: Compile and run backend tests
+        run: mvn --batch-mode --no-transfer-progress clean verify
