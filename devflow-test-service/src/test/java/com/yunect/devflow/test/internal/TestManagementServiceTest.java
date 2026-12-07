@@ -15,6 +15,37 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Testcontainers
 class TestManagementServiceTest {
+    @Test void rollsBackDefectUnlinkWhenFinalPermissionCheckFails() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);
+        var user=new SubjectRef("issuer","unlink-rollback-user",true);var tenant=new TenantId("unlink-rollback");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(user,tenant,"r");
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES,ProjectAction.EXECUTE_TESTS));
+        var service=new TestManagementService(ds,access,(a,p,id,v)->{});var caseId=UUID.randomUUID();var execution=UUID.randomUUID();service.create(actor,project,caseId,"case","steps","expected",null,null);service.execute(actor,project,caseId,execution,1,"FAIL","failed");
+        var link=UUID.randomUUID();new TestExecutionDefectLinks(ds,access,(a,p,id)->{}).link(actor,project,caseId,execution,link,UUID.randomUUID());
+        var calls=new java.util.concurrent.atomic.AtomicInteger();ProjectAccessPort revoked=(a,p,action)->{if(calls.incrementAndGet()==5)throw new ProjectAccessDeniedException("revoked");access.requireAccess(a,p,action);};
+        var links=new TestExecutionDefectLinks(ds,revoked,(a,p,id)->{});assertThrows(ProjectAccessDeniedException.class,()->links.unlink(actor,project,caseId,execution,link,UUID.randomUUID(),"wrong link"));
+        var count=new org.springframework.jdbc.core.JdbcTemplate(ds).queryForObject("SELECT COUNT(*) FROM test_execution_defect_links WHERE request_id=? AND revoked_at IS NULL",Integer.class,link.toString());assertEquals(1,count);
+    }
+    @Test void concurrentIdenticalDefectLinksReturnOneConsistentResult() throws Exception {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);
+        var user=new SubjectRef("issuer","concurrent-user",true);var tenant=new TenantId("concurrent-link");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(user,tenant,"r");
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES,ProjectAction.EXECUTE_TESTS));
+        var service=new TestManagementService(ds,access,(a,p,id,v)->{});var caseId=UUID.randomUUID();var execution=UUID.randomUUID();service.create(actor,project,caseId,"case","steps","expected",null,null);service.execute(actor,project,caseId,execution,1,"FAIL","failed");
+        var barrier=new java.util.concurrent.CyclicBarrier(2);var links=new TestExecutionDefectLinks(ds,access,(a,p,id)->{try{barrier.await(10,java.util.concurrent.TimeUnit.SECONDS);}catch(Exception e){throw new IllegalStateException(e);}});
+        var request=UUID.randomUUID();var defect=UUID.randomUUID();var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try{var one=pool.submit(()->links.link(actor,project,caseId,execution,request,defect));var two=pool.submit(()->links.link(actor,project,caseId,execution,request,defect));assertEquals(one.get(20,java.util.concurrent.TimeUnit.SECONDS),two.get(20,java.util.concurrent.TimeUnit.SECONDS));}
+        finally{pool.shutdownNow();}
+        var count=new org.springframework.jdbc.core.JdbcTemplate(ds).queryForObject("SELECT COUNT(*) FROM test_execution_defect_links WHERE request_id=?",Integer.class,request.toString());assertEquals(1,count);
+    }
+    @Test void rollsBackDefectLinkWhenFinalPermissionCheckFails() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);
+        var user=new SubjectRef("issuer","rollback-user",true);var tenant=new TenantId("rollback-test");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(user,tenant,"r");
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES,ProjectAction.EXECUTE_TESTS));
+        var service=new TestManagementService(ds,access,(a,p,id,v)->{});var caseId=UUID.randomUUID();var execution=UUID.randomUUID();service.create(actor,project,caseId,"case","steps","expected",null,null);service.execute(actor,project,caseId,execution,1,"FAIL","failed");
+        var calls=new java.util.concurrent.atomic.AtomicInteger();ProjectAccessPort revoked=(a,p,action)->{if(calls.incrementAndGet()==5)throw new ProjectAccessDeniedException("revoked");access.requireAccess(a,p,action);};
+        var links=new TestExecutionDefectLinks(ds,revoked,(a,p,id)->{});var request=UUID.randomUUID();
+        assertThrows(ProjectAccessDeniedException.class,()->links.link(actor,project,caseId,execution,request,UUID.randomUUID()));
+        var count=new org.springframework.jdbc.core.JdbcTemplate(ds).queryForObject("SELECT COUNT(*) FROM test_execution_defect_links WHERE request_id=?",Integer.class,request.toString());assertEquals(0,count);
+    }
     @Test void malformedExecutionResultsRemainUnknownInCountsAndFilters(){
         var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);var user=new SubjectRef("issuer","case-test",true);var tenant=new TenantId("result-case");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES,ProjectAction.EXECUTE_TESTS));var service=new TestManagementService(ds,access,(a,p,id,v)->{});var id=UUID.randomUUID();service.create(actor,project,id,"测试","步骤","预期",null,null);var valid=UUID.randomUUID();var invalid=UUID.randomUUID();service.execute(actor,project,id,valid,1,"PASS","");service.execute(actor,project,id,invalid,1,"FAIL","说明");new org.springframework.jdbc.core.JdbcTemplate(ds).update("UPDATE test_executions SET result='pass' WHERE id=?",invalid.toString());var counts=service.executionCounts(actor,project);assertEquals(1L,counts.get("PASS"));assertEquals(1L,counts.get("UNKNOWN"));assertEquals(valid,service.projectExecutions(actor,project,"PASS",null,10).items().getFirst().id());assertEquals(invalid,service.projectExecutions(actor,project,"UNKNOWN",null,10).items().getFirst().id());assertEquals(1,service.myExecutionsPage(actor,project,null,10,"PASS").items().size());
     }
@@ -61,6 +92,9 @@ class TestManagementServiceTest {
     }
     @Test void searchesCurrentCaseTitlesWithPaginationAndProjectPermission() {
         var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);var user=new SubjectRef("issuer","case-search",true);var tenant=new TenantId("case-search");var project=new ProjectRef(tenant,"p");var other=new ProjectRef(tenant,"other");var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES));access.grant(user,other,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES));var tests=new TestManagementService(ds,access,(a,p,id,v)->{});var first=UUID.fromString("00000000-0000-0000-0000-000000000001");var second=UUID.fromString("00000000-0000-0000-0000-000000000002");var foreign=UUID.fromString("00000000-0000-0000-0000-000000000003");tests.create(actor,project,first,"登录 100%","隐藏步骤","隐藏预期",null,null);tests.create(actor,project,second,"登录校验","步骤","预期",null,null);tests.create(actor,other,foreign,"登录其他项目","步骤","预期",null,null);tests.revise(actor,project,second,1,"登录失败校验","步骤","预期",null,null);
+        var caseNumber=tests.publicNumber(actor,project,first);
+        assertEquals(first,tests.searchCases(actor,project,null,10,"CASE-000000"+caseNumber).items().getFirst().id());
+        assertEquals(first,tests.searchCases(actor,project,null,10,"000000"+caseNumber).items().getFirst().id());
         var page=tests.searchCases(actor,project,null,1,"登录");assertEquals(first,page.items().getFirst().id());assertEquals(first,page.nextCursor());var next=tests.searchCases(actor,project,page.nextCursor(),1,"登录");assertEquals(second,next.items().getFirst().id());assertEquals(2,next.items().getFirst().version());assertNull(next.nextCursor());assertEquals(1,tests.searchCases(actor,project,null,10,"100%").items().size());assertTrue(tests.searchCases(actor,project,null,10,"_").items().isEmpty());assertThrows(IllegalArgumentException.class,()->tests.searchCases(actor,project,null,10," "));access.revoke(user,project);assertThrows(ProjectAccessDeniedException.class,()->tests.searchCases(actor,project,null,10,"登录"));
     }
     @Test void caseBatchAssignmentIsAtomicAndRetriesTheSameRequest() {

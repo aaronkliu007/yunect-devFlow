@@ -3,6 +3,7 @@ package com.yunect.devflow.time.internal;
 import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.security.api.TrustedRequestContext;
 import com.yunect.devflow.time.api.TimeApprovalLockedException;
+import com.yunect.devflow.time.api.TimeApprovalPort;
 import java.time.*;
 import java.util.*;
 import javax.sql.DataSource;
@@ -12,11 +13,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** Approval is scoped to a specific owner and version of a time entry. */
-public final class JdbcTimeApproval {
- public record State(String status,long revision,long entryVersion){}
- public record Event(UUID requestId,long revision,long entryVersion,String action,String previous,String current,String reason,String issuer,String subject,Instant at){}
- public record PendingEntry(com.yunect.devflow.time.api.TimeEntryView entry,String actorIssuer,String actorSubject,long approvalRevision){}
- public record PendingPage(List<PendingEntry> items,String nextCursor){public PendingPage{items=List.copyOf(items);}}
+public final class JdbcTimeApproval implements TimeApprovalPort {
  private final JdbcTemplate jdbc;private final ProjectAccessPort access;private final TransactionTemplate tx;
  public JdbcTimeApproval(DataSource source,ProjectAccessPort access){jdbc=new JdbcTemplate(Objects.requireNonNull(source));this.access=Objects.requireNonNull(access);tx=new TransactionTemplate(new DataSourceTransactionManager(source));}
  private void require(TrustedRequestContext actor,ProjectRef project,String issuer,String subject,boolean review){access.requireAccess(actor,project,ProjectAction.VIEW);boolean own=actor.subject().issuer().equals(issuer)&&actor.subject().subject().equals(subject);if(review){if(own)throw new ProjectAccessDeniedException("reviewer must differ from owner");access.requireAccess(actor,project,ProjectAction.VIEW_PROJECT_TIME);access.requireAccess(actor,project,ProjectAction.MANAGE_PROJECT_TIME);}else{if(!own)throw new ProjectAccessDeniedException("not entry owner");access.requireAccess(actor,project,ProjectAction.LOG_TIME);}}

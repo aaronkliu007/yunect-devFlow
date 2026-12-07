@@ -15,7 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-public final class TestManagementService implements TestAssignmentQueryPort, TestReviewQueryPort, TestExecutionReadPort, TestCaseSearchPort, RequirementTestCasePort, TestExecutionMetricsPort, PersonalTestExecutionPort {
+public final class TestManagementService implements TestManagementPort {
     @FunctionalInterface public interface RequirementValidator { void validate(TrustedRequestContext actor, ProjectRef project, UUID id, long version); }
     private final JdbcTemplate jdbc; private final TransactionTemplate tx; private final ProjectAccessPort access; private final RequirementValidator requirements; private final ProjectSubjectEligibilityPort eligibility;
     public TestManagementService(DataSource ds, ProjectAccessPort access, RequirementValidator requirements) {
@@ -81,8 +81,9 @@ public final class TestManagementService implements TestAssignmentQueryPort, Tes
         return page(actor,project,after,limit,"");
     }
     private static String expandedCaseCode(String keyword) {
-        if (!keyword.matches("(?i)CASE-[0-9]{1,4}")) return keyword;
-        var digits=keyword.substring(5); return "CASE-" + "0".repeat(5-digits.length()) + digits;
+        if (keyword.matches("[0-9]+")) return keyword.replaceFirst("^0+(?!$)", "");
+        if (!keyword.matches("(?i)CASE-[0-9]+")) return keyword;
+        return keyword.substring(5).replaceFirst("^0+(?!$)", "");
     }
     public TestCasePage page(TrustedRequestContext actor, ProjectRef project, UUID after, int limit, String keyword) {
         return page(actor,project,after,limit,keyword,null);
@@ -127,7 +128,6 @@ public final class TestManagementService implements TestAssignmentQueryPort, Tes
         var args=new ArrayList<Object>(List.of(project.tenantId().value(),project.localId()));var dateFilter=executionDateFilter(from,to,args)+executionPlanFilter(project,planId,args);
         jdbc.query("SELECT CASE WHEN BINARY e.result IN ('PASS','FAIL','BLOCKED','SKIPPED') THEN e.result ELSE 'UNKNOWN' END AS bucket,COUNT(*) FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ?"+dateFilter+" GROUP BY BINARY bucket,bucket",rs->{counts.put(rs.getString(1),rs.getLong(2));},args.toArray()); return Collections.unmodifiableMap(counts);
     }
-    public record ProjectExecution(UUID id,UUID caseId,long caseVersion,String caseTitle,String result,LocalDateTime executedAt) {}
     @Override public PersonalTestExecutionPort.Page recentOwnExecutions(TrustedRequestContext actor,ProjectRef project,int limit){
         authorize(actor,project,ProjectAction.VIEW);if(limit<1||limit>100)throw new IllegalArgumentException("invalid limit");
         var rows=jdbc.query("SELECT e.id,e.case_id,e.case_version,v.title,e.result,e.executed_at FROM test_executions e JOIN test_case_heads h ON h.id=e.case_id JOIN test_case_versions v ON v.case_id=e.case_id AND v.version=e.case_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND BINARY e.actor_issuer=BINARY ? AND BINARY e.actor_subject=BINARY ? ORDER BY e.executed_at DESC,e.id DESC LIMIT ?",(r,n)->new PersonalTestExecutionPort.Entry(UUID.fromString(r.getString(1)),UUID.fromString(r.getString(2)),r.getLong(3),r.getString(4),r.getString(5),r.getTimestamp(6).toLocalDateTime()),project.tenantId().value(),project.localId(),actor.subject().issuer(),actor.subject().subject(),limit+1);
