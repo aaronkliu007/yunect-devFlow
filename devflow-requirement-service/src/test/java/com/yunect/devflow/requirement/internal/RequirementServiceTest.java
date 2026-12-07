@@ -17,6 +17,39 @@ import static org.junit.jupiter.api.Assertions.*;
 class RequirementServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("requirements_test").withUsername("requirements_test").withPassword("test_password");
 
+    @Test void readsFailClosedWhenProjectAccessIsRevokedDuringTheQuery() {
+        var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        RequirementSchemaMigrator.migrate(ds);
+        var tenant = new TenantId("read-revocation");
+        var project = new ProjectRef(tenant, "project");
+        var user = new SubjectRef("issuer", "reader", true);
+        var actor = new TrustedRequestContext(user, tenant, "test");
+        var access = new InMemoryProjectAccessService(new TenantBoundaryGuard());
+        access.grant(user, project, Set.of(ProjectAction.VIEW, ProjectAction.EDIT_REQUIREMENT));
+        var store = new JdbcRequirementStore(ds);
+        var author = new RequirementService(access, store);
+        var id = UUID.randomUUID();
+        author.create(actor, id, project, "Private requirement", "private details");
+        author.appendConclusion(actor, project, id, 1, "Private conclusion", "source", UUID.randomUUID());
+        var checks = new java.util.concurrent.atomic.AtomicInteger();
+        var service = new RequirementService((context, scope, action) -> {
+            if (checks.incrementAndGet() > 1) throw new ProjectAccessDeniedException("revoked");
+            access.requireAccess(context, scope, action);
+        }, store);
+        java.util.List<Runnable> reads = java.util.List.of(
+                () -> service.getVersion(actor, project, id, 1),
+                () -> service.getCurrent(actor, project, id),
+                () -> service.list(actor, project),
+                () -> service.searchPage(actor, project, null, 10, ""),
+                () -> service.history(actor, project, id),
+                () -> service.historyPage(actor, project, id, null, 10),
+                () -> service.conclusions(actor, project, id, null, 10));
+        for (var read : reads) {
+            checks.set(0);
+            assertThrows(ProjectAccessDeniedException.class, read::run);
+        }
+    }
+
     @Test void searchesCurrentRequirementTitlesLiterallyWithinAuthorizedProject() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         RequirementSchemaMigrator.migrate(ds);

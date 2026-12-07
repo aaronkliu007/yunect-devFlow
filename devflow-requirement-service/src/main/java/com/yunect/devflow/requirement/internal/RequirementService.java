@@ -8,7 +8,7 @@ import java.util.UUID;
 import java.util.List;
 import org.springframework.dao.DuplicateKeyException;
 
-public final class RequirementService implements RequirementReadPort {
+public final class RequirementService implements RequirementManagementPort {
     private final ProjectAccessPort access;
     private final JdbcRequirementStore store;
     public RequirementService(ProjectAccessPort access, JdbcRequirementStore store) {
@@ -43,19 +43,26 @@ public final class RequirementService implements RequirementReadPort {
         if (limit < 1 || limit > 100 || (before != null && before < 1)) throw new IllegalArgumentException("invalid conclusion cursor or limit");
         var rows = store.conclusions(project, id, before, limit + 1);
         var items = rows.subList(0, Math.min(limit, rows.size()));
+        access.requireAccess(context, project, ProjectAction.VIEW);
         return new RequirementConclusionPage(items, rows.size() > limit ? items.getLast().version() : null);
     }
     public RequirementVersion getVersion(TrustedRequestContext context, ProjectRef project, UUID id, long version) {
         access.requireAccess(context, project, ProjectAction.VIEW);
-        return store.get(project, id, version);
+        var result = store.get(project, id, version);
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return result;
     }
     @Override public RequirementVersion getCurrent(TrustedRequestContext context, ProjectRef project, UUID id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
-        return store.current(project, id);
+        var result = store.current(project, id);
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return result;
     }
     public List<RequirementVersion> list(TrustedRequestContext context, ProjectRef project) {
         access.requireAccess(context, project, ProjectAction.VIEW);
-        return store.list(project);
+        var result = store.list(project);
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return result;
     }
     public RequirementPage listPage(TrustedRequestContext context, ProjectRef project, String after, int limit) {
         return searchPage(context, project, after, limit, "");
@@ -68,17 +75,21 @@ public final class RequirementService implements RequirementReadPort {
         var cursor = after == null ? null : UUID.fromString(after);
         var rows = store.listPage(project, cursor, limit + 1, query);
         var items = rows.subList(0, Math.min(limit, rows.size()));
+        access.requireAccess(context, project, ProjectAction.VIEW);
         return new RequirementPage(items, rows.size() > limit ? items.getLast().id().toString() : null);
     }
     public List<RequirementVersion> history(TrustedRequestContext context, ProjectRef project, UUID id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
-        return store.history(project, id);
+        var result = store.history(project, id);
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return result;
     }
     public RequirementHistoryPage historyPage(TrustedRequestContext context, ProjectRef project, UUID id, Long before, int limit) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         if (limit < 1 || limit > 100 || (before != null && before < 1)) throw new IllegalArgumentException("invalid history cursor or limit");
         var rows = store.historyPage(project, id, before, limit + 1);
         var items = rows.subList(0, Math.min(limit, rows.size()));
+        access.requireAccess(context, project, ProjectAction.VIEW);
         return new RequirementHistoryPage(items, rows.size() > limit ? items.getLast().version() : null);
     }
 }

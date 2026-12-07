@@ -2,6 +2,7 @@ package com.yunect.devflow.requirement.internal;
 
 import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.requirement.api.RequirementVersion;
+import com.yunect.devflow.requirement.api.RequirementExcelImportPort;
 import com.yunect.devflow.security.api.TrustedRequestContext;
 import java.util.*;
 import javax.sql.DataSource;
@@ -10,9 +11,8 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 需求模块独立拥有预览批次，确认与新增需求在同一事务中完成。 */
-public final class RequirementExcelImportService {
+public final class RequirementExcelImportService implements RequirementExcelImportPort {
  private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;
- public record Preview(UUID id,String state,List<RequirementVersion> items) {public Preview {items=List.copyOf(items);}}
  private record Batch(String state,String request,boolean expired) {}
  public RequirementExcelImportService(DataSource ds,ProjectAccessPort access){this.jdbc=new JdbcTemplate(ds);this.tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);}
  private void authorize(TrustedRequestContext actor,ProjectRef project){access.requireAccess(actor,project,ProjectAction.EDIT_REQUIREMENT);}

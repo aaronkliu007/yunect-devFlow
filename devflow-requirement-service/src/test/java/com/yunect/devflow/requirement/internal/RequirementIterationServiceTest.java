@@ -13,6 +13,25 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Testcontainers class RequirementIterationServiceTest {
  @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.13").withDatabaseName("iteration_test").withUsername("iteration_test").withPassword("test_password");
+ @Test void concurrentIterationCancellationCannotProduceAStaleLink() throws Exception {
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword()); ProjectSchemaMigrator.migrate(ds); RequirementSchemaMigrator.migrate(ds);
+  var tenant=new TenantId("race"); var project=new ProjectRef(tenant,"p"); var user=new SubjectRef("iss","manager",true); var actor=new TrustedRequestContext(user,tenant,"r");
+  var access=new InMemoryProjectAccessService(new TenantBoundaryGuard()); access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.EDIT_REQUIREMENT,ProjectAction.MANAGE_PROJECT));
+  var requirements=new RequirementService(access,new JdbcRequirementStore(ds)); var iterations=new JdbcProjectIteration(ds,access); var links=new RequirementIterationService(ds,access,requirements,iterations);
+  var requirement=UUID.randomUUID(); var iteration=UUID.randomUUID(); requirements.create(actor,requirement,project,"race",""); iterations.create(actor,project,iteration,"sprint",LocalDate.of(2026,12,1),LocalDate.of(2026,12,14));
+  var pool=java.util.concurrent.Executors.newSingleThreadExecutor();
+  try(var connection=ds.getConnection()) {
+   connection.setAutoCommit(false);
+   try(var update=connection.prepareStatement("UPDATE project_iterations SET status='CANCELLED',revision=2 WHERE id=?")) { update.setString(1,iteration.toString()); assertEquals(1,update.executeUpdate()); }
+   var started=new java.util.concurrent.CountDownLatch(1);
+   var future=pool.submit(()->{started.countDown();return links.change(actor,project,requirement,1,0,UUID.randomUUID(),iteration,1L);});
+   assertTrue(started.await(5,java.util.concurrent.TimeUnit.SECONDS));
+   try { assertThrows(java.util.concurrent.TimeoutException.class,()->future.get(1,java.util.concurrent.TimeUnit.SECONDS)); }
+   finally { connection.commit(); }
+   var failure=assertThrows(java.util.concurrent.ExecutionException.class,()->future.get(10,java.util.concurrent.TimeUnit.SECONDS));
+   assertInstanceOf(RequirementConflictException.class,failure.getCause()); assertNull(links.get(actor,project,requirement).targetId());
+  } finally { pool.shutdownNow(); }
+ }
  @Test void linksAndUnlinksWithAuthorizationConcurrencyAndAudit(){
   var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());ProjectSchemaMigrator.migrate(ds);RequirementSchemaMigrator.migrate(ds);
   var tenant=new TenantId("t");var project=new ProjectRef(tenant,"p");var other=new ProjectRef(tenant,"other");var manager=new SubjectRef("iss","manager",true);var reader=new SubjectRef("iss","reader",true);var actor=new TrustedRequestContext(manager,tenant,"r");var viewer=new TrustedRequestContext(reader,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(manager,project,Set.of(ProjectAction.VIEW,ProjectAction.EDIT_REQUIREMENT,ProjectAction.MANAGE_PROJECT));access.grant(manager,other,Set.of(ProjectAction.VIEW,ProjectAction.EDIT_REQUIREMENT,ProjectAction.MANAGE_PROJECT));access.grant(reader,project,Set.of(ProjectAction.VIEW));

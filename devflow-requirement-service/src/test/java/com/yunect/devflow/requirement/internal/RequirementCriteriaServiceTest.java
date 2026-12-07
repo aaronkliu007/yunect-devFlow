@@ -19,4 +19,19 @@ import static org.junit.jupiter.api.Assertions.*;
   try{java.util.concurrent.Callable<com.yunect.devflow.requirement.api.RequirementCriteria> action=()->{start.await();return service.change(actor,project,id,1,request,"新条件");};var first=pool.submit(action);var second=pool.submit(action);start.countDown();assertEquals(first.get(10,java.util.concurrent.TimeUnit.SECONDS),second.get(10,java.util.concurrent.TimeUnit.SECONDS));assertEquals(2,requirements.getCurrent(actor,project,id).version());assertTrue(lifecycle.get(actor,project,id).acceptanceOutdated());}finally{pool.shutdownNow();}
  }
 
+ @Test void criteriaReadsRecheckAccessBeforeReturningData() {
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());
+  RequirementSchemaMigrator.migrate(ds);
+  var tenant=new TenantId("revoked");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("iss","manager",true);var actor=new TrustedRequestContext(user,tenant,"r");
+  var base=new InMemoryProjectAccessService(new TenantBoundaryGuard());base.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.EDIT_REQUIREMENT));
+  var requirements=new RequirementService(base,new JdbcRequirementStore(ds));var id=UUID.randomUUID();requirements.create(actor,id,project,"requirement","");
+  new RequirementCriteriaService(ds,base,requirements).change(actor,project,id,1,UUID.randomUUID(),"private criteria");
+  var checks=new java.util.concurrent.atomic.AtomicInteger();
+  ProjectAccessPort access=(context,p,action)->{if(checks.incrementAndGet()>1)throw new ProjectAccessDeniedException("access revoked");base.requireAccess(context,p,action);};
+  var service=new RequirementCriteriaService(ds,access,requirements);
+  assertThrows(ProjectAccessDeniedException.class,()->service.get(actor,project,id,2));
+  checks.set(0);
+  assertThrows(ProjectAccessDeniedException.class,()->service.history(actor,project,id,null,10));
+ }
+
 }

@@ -79,8 +79,9 @@ public final class JdbcRequirementStore {
                 (rs,n) -> new RequirementVersion(UUID.fromString(rs.getString(1)), project, rs.getLong(2), rs.getString(3), rs.getString(4)), project.tenantId().value(), project.localId());
     }
     static String expandedCode(String keyword) {
-        if (!keyword.matches("(?i)REQ-[0-9]{1,4}")) return keyword;
-        var digits=keyword.substring(4); return "REQ-" + "0".repeat(5-digits.length()) + digits;
+        if (keyword.matches("[0-9]+")) return keyword.replaceFirst("^0+(?!$)", "");
+        if (!keyword.matches("(?i)REQ-[0-9]+")) return keyword;
+        return keyword.substring(4).replaceFirst("^0+(?!$)", "");
     }
     public List<RequirementVersion> listPage(ProjectRef project, UUID after, int limit, String keyword) {
         return jdbc.query("SELECT h.id,h.current_version,v.title,v.description FROM requirement_heads h JOIN requirement_versions v ON v.requirement_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND (? IS NULL OR h.id > ?) AND (? = '' OR INSTR(v.title, ?) > 0 OR INSTR(CONCAT('REQ-',LPAD(CAST(h.public_number AS CHAR),GREATEST(5,CHAR_LENGTH(CAST(h.public_number AS CHAR))),'0')),UPPER(?)) > 0 OR INSTR(CONCAT('REQ-',LPAD(CAST(h.public_number AS CHAR),GREATEST(5,CHAR_LENGTH(CAST(h.public_number AS CHAR))),'0')),UPPER(?)) > 0) ORDER BY h.id LIMIT ?",

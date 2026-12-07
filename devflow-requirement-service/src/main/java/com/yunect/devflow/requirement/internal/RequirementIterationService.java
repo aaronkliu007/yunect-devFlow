@@ -10,7 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import javax.sql.DataSource;
 import java.util.*;
 
-public final class RequirementIterationService {
+public final class RequirementIterationService implements RequirementIterationPort {
  private final JdbcTemplate jdbc;private final TransactionTemplate tx;private final ProjectAccessPort access;private final RequirementReadPort requirements;private final ProjectIterationService versions;
  public RequirementIterationService(DataSource ds,ProjectAccessPort access,RequirementReadPort requirements,ProjectIterationService versions){jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));this.access=Objects.requireNonNull(access);this.requirements=Objects.requireNonNull(requirements);this.versions=Objects.requireNonNull(versions);}
  private void authorize(TrustedRequestContext actor,ProjectRef project,boolean edit){access.requireAccess(actor,project,ProjectAction.VIEW);if(edit)access.requireAccess(actor,project,ProjectAction.EDIT_REQUIREMENT);}
@@ -22,6 +22,10 @@ public final class RequirementIterationService {
  public RequirementIteration get(TrustedRequestContext actor,ProjectRef project,UUID requirement){authorize(actor,project,false);requirements.getCurrent(actor,project,requirement);return head(project,requirement,false);}
  public RequirementIteration change(TrustedRequestContext actor,ProjectRef project,UUID requirement,long expectedRequirement,long expectedLink,UUID request,UUID target,Long targetRevision){
   authorize(actor,project,true);if(requirement==null || expectedRequirement<1 || expectedLink<0 || expectedLink==Long.MAX_VALUE || request==null || ((target==null)!=(targetRevision==null)) || (targetRevision!=null && targetRevision<1))throw new IllegalArgumentException("invalid iteration change");
+  if(target!=null)return versions.withLockedIteration(actor,project,target,()->changeLocked(actor,project,requirement,expectedRequirement,expectedLink,request,target,targetRevision));
+  return changeLocked(actor,project,requirement,expectedRequirement,expectedLink,request,null,null);
+ }
+ private RequirementIteration changeLocked(TrustedRequestContext actor,ProjectRef project,UUID requirement,long expectedRequirement,long expectedLink,UUID request,UUID target,Long targetRevision){
   try{return tx.execute(status->{authorize(actor,project,true);requirements.getCurrent(actor,project,requirement);
    var existing=prior(actor,requirement,expectedRequirement,expectedLink,request,target,targetRevision,false);if(existing.isPresent())return existing.get();
    var currentRows=jdbc.query("SELECT current_version FROM requirement_heads WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? FOR UPDATE",(rs,n)->rs.getLong(1),requirement.toString(),project.tenantId().value(),project.localId());if(currentRows.size()!=1 || currentRows.getFirst()!=expectedRequirement)throw new RequirementConflictException();String targetName=null;if(target!=null){var selected=versions.get(actor,project,target);if(selected.revision()!=targetRevision || !Set.of("PLANNED","ACTIVE").contains(selected.status()))throw new RequirementConflictException();targetName=selected.name();}
