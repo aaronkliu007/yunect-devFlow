@@ -1,6 +1,7 @@
 package com.yunect.devflow.app;
 
 import com.yunect.devflow.attachment.internal.WorkItemAttachmentService;
+import com.yunect.devflow.attachment.internal.WorkItemAttachmentOperations;
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.security.api.TenantId;
 import java.nio.charset.StandardCharsets;
@@ -18,8 +19,8 @@ import org.yunect.foundation.web.ApiResponse;
 @RequestMapping("/api/v1/tenants/{tenant}/projects/{project}/work-item-attachments")
 @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true'")
 public final class WorkItemAttachmentController {
- private final ProjectContextFactory contexts;private final WorkItemAttachmentService files;
- public WorkItemAttachmentController(ProjectContextFactory contexts,WorkItemAttachmentService files){this.contexts=contexts;this.files=files;}
+ private final ProjectContextFactory contexts;private final WorkItemAttachmentOperations files;
+ public WorkItemAttachmentController(ProjectContextFactory contexts,WorkItemAttachmentOperations files){this.contexts=contexts;this.files=files;}
  private ProjectRef project(String tenant,String project){return new ProjectRef(new TenantId(tenant),project);}
  public record DeleteInput(UUID requestId){}
  @PostMapping(consumes=MediaType.MULTIPART_FORM_DATA_VALUE) public ApiResponse<UUID> upload(JwtAuthenticationToken auth,@PathVariable String tenant,@PathVariable String project,@RequestParam UUID id,@RequestParam UUID workItemId,@RequestPart("file") MultipartFile file){var p=project(tenant,project);var name=file.getOriginalFilename();var type=file.getContentType();if(name==null || type==null)throw new IllegalArgumentException("file metadata required");return ApiResponse.success(files.upload(contexts.forProject(auth,p),p,id,workItemId,new FileUpload(name,type,file.getSize(),file::getInputStream)));}

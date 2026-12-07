@@ -1,5 +1,6 @@
 package com.yunect.devflow.app;
 import com.yunect.devflow.attachment.internal.TestExecutionEvidenceService;
+import com.yunect.devflow.attachment.internal.TestExecutionEvidenceOperations;
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.security.api.TenantId;
 import java.nio.charset.StandardCharsets;
@@ -17,8 +18,8 @@ import org.yunect.foundation.web.ApiResponse;
 @RequestMapping("/api/v1/tenants/{tenant}/projects/{project}/test-execution-evidence")
 @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.modules.test-management.enabled:false}' == 'true'")
 public final class TestExecutionEvidenceController {
- private final ProjectContextFactory contexts;private final TestExecutionEvidenceService evidence;
- public TestExecutionEvidenceController(ProjectContextFactory contexts,TestExecutionEvidenceService evidence){this.contexts=contexts;this.evidence=evidence;}
+ private final ProjectContextFactory contexts;private final TestExecutionEvidenceOperations evidence;
+ public TestExecutionEvidenceController(ProjectContextFactory contexts,TestExecutionEvidenceOperations evidence){this.contexts=contexts;this.evidence=evidence;}
  private ProjectRef project(String tenant,String project){return new ProjectRef(new TenantId(tenant),project);}
  public record DeleteInput(UUID requestId){}
  @PostMapping(consumes=MediaType.MULTIPART_FORM_DATA_VALUE) public ApiResponse<UUID> upload(JwtAuthenticationToken auth,@PathVariable String tenant,@PathVariable String project,@RequestParam UUID id,@RequestParam UUID caseId,@RequestParam UUID executionId,@RequestPart("file") MultipartFile file){var p=project(tenant,project);var name=file.getOriginalFilename();var type=file.getContentType();if(name==null || type==null)throw new IllegalArgumentException("file metadata required");return ApiResponse.success(evidence.upload(contexts.forProject(auth,p),p,id,caseId,executionId,new FileUpload(name,type,file.getSize(),file::getInputStream)));}

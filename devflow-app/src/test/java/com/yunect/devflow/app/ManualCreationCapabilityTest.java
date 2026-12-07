@@ -10,6 +10,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ManualCreationCapabilityTest {
+    @Test void advertisesDiscussionSourceOnlyWhenIntegrationEnabled(){
+        var env=new MockEnvironment();@SuppressWarnings("unchecked") ObjectProvider<InitialWorkItemCreationService> provider=mock(ObjectProvider.class);var config=new DevFlowCoreConfiguration();var plan=new AssemblyPlan(List.of());
+        assertFalse(config.assemblyStatus(plan,env,provider).capabilities().contains("msgflow-discussion-source"));
+        env.setProperty("devflow.msgflow.open-api.enabled","true");assertTrue(config.assemblyStatus(plan,env,provider).capabilities().contains("msgflow-discussion-source"));
+    }
     @Test void advertisesGitLabAutomaticLinkConfigurationOnlyWhenEnabled(){
         var env=new MockEnvironment().withProperty("devflow.modules.code-reference.enabled","true").withProperty("devflow.project.api.enabled","true").withProperty("devflow.work-item.api.enabled","true").withProperty("devflow.gitlab.webhook.enabled","true");
         @SuppressWarnings("unchecked") ObjectProvider<InitialWorkItemCreationService> provider=mock(ObjectProvider.class);var config=new DevFlowCoreConfiguration();var plan=new AssemblyPlan(List.of());

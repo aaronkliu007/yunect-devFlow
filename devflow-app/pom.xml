@@ -28,6 +28,11 @@
         </dependency>
         <dependency>
             <groupId>com.yunect.devflow</groupId>
+            <artifactId>devflow-security-local</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.yunect.devflow</groupId>
             <artifactId>devflow-requirement-service</artifactId>
             <version>${project.version}</version>
         </dependency>

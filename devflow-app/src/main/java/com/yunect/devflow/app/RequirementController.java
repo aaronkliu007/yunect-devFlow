@@ -5,7 +5,7 @@ import com.yunect.devflow.requirement.api.RequirementVersion;
 import com.yunect.devflow.requirement.api.RequirementPage;
 import com.yunect.devflow.requirement.api.RequirementHistoryPage;
 import com.yunect.devflow.requirement.api.RequirementConclusionPage;
-import com.yunect.devflow.requirement.internal.RequirementService;
+import com.yunect.devflow.requirement.api.RequirementManagementPort;
 import com.yunect.devflow.security.api.TenantId;
 import java.util.List;
 import java.util.UUID;
@@ -19,8 +19,8 @@ import org.yunect.foundation.web.ApiResponse;
 @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
 public final class RequirementController {
     private final ProjectContextFactory contexts;
-    private final RequirementService requirements;
-    public RequirementController(ProjectContextFactory contexts, RequirementService requirements) { this.contexts = contexts; this.requirements = requirements; }
+    private final RequirementManagementPort requirements;
+    public RequirementController(ProjectContextFactory contexts, RequirementManagementPort requirements) { this.contexts = contexts; this.requirements = requirements; }
     public record Input(UUID id, String title, String description) {}
     public record RevisionInput(long expectedVersion, String title, String description) {}
     @GetMapping("/public-numbers") public ApiResponse<java.util.Map<UUID,Long>> publicNumbers(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam List<UUID> ids) {var project=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(requirements.publicNumbers(contexts.forProject(auth,project),project,ids));}

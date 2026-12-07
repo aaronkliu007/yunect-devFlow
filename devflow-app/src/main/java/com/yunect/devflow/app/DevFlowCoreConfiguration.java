@@ -77,12 +77,15 @@ public class DevFlowCoreConfiguration {
     @Bean
     AssemblyStatus assemblyStatus(AssemblyPlan plan, Environment environment, ObjectProvider<InitialWorkItemCreationService> initialCreation) {
         var capabilities = new java.util.ArrayList<String>();
+        if (environment.getProperty("devflow.msgflow.open-api.enabled", Boolean.class, false)) capabilities.add("msgflow-discussion-source");
+        if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("personal-create-project-permissions");
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && initialCreation.getIfAvailable() instanceof com.yunect.devflow.workitem.api.StandaloneInitialWorkItemCreationService) { capabilities.add("standalone-work-item-initial-plan"); capabilities.add("standalone-work-item-initial-priority"); }
         if (environment.getProperty("devflow.api.enabled", Boolean.class, false)) capabilities.add("ai-workflow");
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("public-object-numbers");
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("work-item-api"); capabilities.add("work-item-resume-reason"); capabilities.add("work-item-status-retry"); capabilities.add("work-item-planned-list"); capabilities.add("work-item-export"); capabilities.add("work-item-priority-filter"); capabilities.add("work-item-due-date-filter"); capabilities.add("work-item-status-summary"); capabilities.add("work-item-status-summary-v2"); capabilities.add("work-item-unknown-status-details"); capabilities.add("work-item-unknown-status-repair"); capabilities.add("work-item-planned-date-summary"); capabilities.add("work-item-planned-date-details"); capabilities.add("work-item-planned-date-plans"); capabilities.add("project-status-activity"); capabilities.add("personal-unfinished-work-page"); capabilities.add("personal-unfinished-work-plan-page"); capabilities.add("work-item-estimate"); capabilities.add("defect-verification"); capabilities.add("work-item-hierarchy"); capabilities.add("work-item-dependencies"); capabilities.add("work-item-child-initial-plan"); capabilities.add("work-item-child-initial-priority"); capabilities.add("work-item-child-receipt"); }
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.work-item.enabled", Boolean.class, true) && "database".equals(environment.getProperty("devflow.authorization.mode", "memory"))) {capabilities.add("work-item-workflow-configuration");capabilities.add("work-item-workflow-history-page");}
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {capabilities.add("project-directory");capabilities.add("project-versions"); capabilities.add("project-milestones"); capabilities.add("project-milestones-page"); capabilities.add("project-milestones-filter"); capabilities.add("project-milestones-search");capabilities.add("project-iterations");}
+        if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && "database".equals(environment.getProperty("devflow.authorization.mode"))) capabilities.add("milestone-version-link");
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && "database".equals(environment.getProperty("devflow.authorization.mode", "memory"))) capabilities.add("project-hierarchy");
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false) && environment.getProperty("devflow.modules.work-item.enabled", Boolean.class, true) && "database".equals(environment.getProperty("devflow.authorization.mode"))) { capabilities.add("work-item-return"); capabilities.add("work-item-return-handoff-details"); capabilities.add("work-item-transfer"); capabilities.add("work-item-acknowledgement"); capabilities.add("work-item-acknowledgement-history"); capabilities.add("personal-portfolio-acknowledgement"); }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) { capabilities.add("personal-portfolio"); capabilities.add("personal-portfolio-server"); capabilities.add("personal-portfolio-iteration"); capabilities.add("personal-work-dependency-summary"); }
@@ -117,6 +120,7 @@ public class DevFlowCoreConfiguration {
 
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnProperty(prefix = "devflow.modules.project", name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
     static class ProjectConfiguration {
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "memory", matchIfMissing = true)
@@ -156,6 +160,9 @@ public class DevFlowCoreConfiguration {
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
         com.yunect.devflow.project.internal.JdbcProjectMilestone projectMilestones(DataSource dataSource,JdbcProjectAccessService access){return new com.yunect.devflow.project.internal.JdbcProjectMilestone(dataSource,access);}
         @Bean
+        @ConditionalOnProperty(prefix="devflow.project.api",name="enabled",havingValue="true")
+        com.yunect.devflow.project.api.MilestoneVersionPort milestoneVersion(DataSource dataSource,JdbcProjectAccessService access,com.yunect.devflow.project.internal.JdbcProjectMilestone milestones,com.yunect.devflow.project.internal.JdbcProjectReleaseVersion versions){return new com.yunect.devflow.project.internal.JdbcMilestoneVersion(dataSource,access,milestones,versions);}
+        @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
         com.yunect.devflow.project.api.ProjectIterationService projectIterations(DataSource dataSource,JdbcProjectAccessService access){return new com.yunect.devflow.project.internal.JdbcProjectIteration(dataSource,access);}
         @Bean
@@ -167,11 +174,12 @@ public class DevFlowCoreConfiguration {
     }
 
     @ConditionalOnProperty(prefix = "devflow.modules.work-item", name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
     @Configuration(proxyBeanMethods = false)
     static class WorkItemConfiguration {
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
-        com.yunect.devflow.workitem.api.WorkItemWorkflowPort workItemWorkflow(DataSource dataSource, JdbcProjectAccessService access) {
+        com.yunect.devflow.workitem.api.WorkItemWorkflowPort workItemWorkflow(DataSource dataSource, ProjectAccessPort access) {
             WorkItemSchemaMigrator.migrate(dataSource);
             return new com.yunect.devflow.workitem.internal.WorkItemWorkflowConfiguration(dataSource, access);
         }
@@ -182,21 +190,21 @@ public class DevFlowCoreConfiguration {
         }
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
-        com.yunect.devflow.workitem.api.WorkItemAcknowledgementPort workItemAcknowledgements(DataSource dataSource, JdbcProjectAccessService access) {
+        com.yunect.devflow.workitem.api.WorkItemAcknowledgementPort workItemAcknowledgements(DataSource dataSource, ProjectAccessPort access) {
             WorkItemSchemaMigrator.migrate(dataSource);
             return new com.yunect.devflow.workitem.internal.WorkItemAcknowledgementService(dataSource, access);
         }
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
-        com.yunect.devflow.workitem.api.WorkItemReturnPort workItemReturns(DataSource dataSource, JdbcProjectAccessService access) {
+        com.yunect.devflow.workitem.api.WorkItemReturnPort workItemReturns(DataSource dataSource, ProjectAccessPort access, ProjectSubjectEligibilityPort eligibility) {
             WorkItemSchemaMigrator.migrate(dataSource);
-            return new com.yunect.devflow.workitem.internal.WorkItemReturnService(dataSource,access,access);
+            return new com.yunect.devflow.workitem.internal.WorkItemReturnService(dataSource,access,eligibility);
         }
         @Bean
         @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
-        JdbcWorkItemService persistentWorkItemService(DataSource dataSource, JdbcProjectAccessService projectAccessService, JdbcTenantRegistryRepository tenantRegistry, ObjectProvider<RequirementReadPort> requirementPorts) {
+        JdbcWorkItemService persistentWorkItemService(DataSource dataSource, ProjectAccessPort projectAccessService, ProjectSubjectEligibilityPort eligibility, ObjectProvider<RequirementReadPort> requirementPorts) {
             WorkItemSchemaMigrator.migrate(dataSource);
-            return new JdbcWorkItemService(dataSource, projectAccessService, projectAccessService, (actor, project, id, version) -> {
+            return new JdbcWorkItemService(dataSource, projectAccessService, eligibility, (actor, project, id, version) -> {
                 var port = requirementPorts.getIfAvailable();
                 if (port == null) throw new IllegalArgumentException("requirement module unavailable");
                 port.getVersion(actor, project, id, version);
@@ -210,18 +218,19 @@ public class DevFlowCoreConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix="devflow.modules.capacity",name="enabled",havingValue="true")
+    @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.capacity.api.ProjectCapacityPlanPort projectCapacityPlans(DataSource dataSource,ProjectAccessPort access,ObjectProvider<ProjectSubjectEligibilityPort> eligibility){com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.migrate(dataSource);return new com.yunect.devflow.capacity.internal.ProjectCapacityPlanService(dataSource,access,eligibility.getIfAvailable(()->(subject,project)->false));}
 
     @Bean
-    @ConditionalOnExpression("'${devflow.modules.capacity.enabled:false}' == 'true' && '${devflow.modules.time.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.capacity.snapshot.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.modules.capacity.enabled:false}' == 'true' && '${devflow.modules.time.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.capacity.snapshot.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.capacity.internal.JdbcCapacitySnapshotPolicy capacitySnapshotPolicy(DataSource dataSource,ProjectAccessPort access){com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.migrate(dataSource);return new com.yunect.devflow.capacity.internal.JdbcCapacitySnapshotPolicy(dataSource,access);}
 
     @Bean
-    @ConditionalOnExpression("'${devflow.modules.capacity.enabled:false}' == 'true' && '${devflow.modules.time.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.capacity.snapshot.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.modules.capacity.enabled:false}' == 'true' && '${devflow.modules.time.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.capacity.snapshot.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.capacity.api.ProjectCapacitySnapshotAttemptsPort capacitySnapshotAttempts(DataSource dataSource,ProjectAccessPort access){com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.migrate(dataSource);return new com.yunect.devflow.capacity.internal.JdbcCapacitySnapshotAttempts(dataSource,access);}
 
     @Bean
-    @ConditionalOnExpression("'${devflow.modules.capacity.enabled:false}' == 'true' && '${devflow.modules.time.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.capacity.snapshot.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.modules.capacity.enabled:false}' == 'true' && '${devflow.modules.time.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.capacity.snapshot.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.capacity.api.ProjectCapacitySnapshotPort projectCapacitySnapshots(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.capacity.api.ProjectCapacityPlanPort plans,com.yunect.devflow.time.api.TimeEntryService time,Environment env){com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.migrate(dataSource);var window=new com.yunect.devflow.capacity.api.DailyCaptureWindow(java.time.ZoneId.of(env.getRequiredProperty("devflow.capacity.snapshot.zone")),java.time.LocalTime.parse(env.getRequiredProperty("devflow.capacity.snapshot.start")),java.time.Duration.parse(env.getRequiredProperty("devflow.capacity.snapshot.duration")));return new com.yunect.devflow.capacity.internal.JdbcProjectCapacitySnapshot(dataSource,access,plans,time,java.time.Clock.systemUTC(),window);}
 
     @Bean
@@ -234,6 +243,7 @@ public class DevFlowCoreConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix="devflow.modules.personal-workbench",name="enabled",havingValue="true")
+    @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.personal.internal.DeferredWorkService deferredWork(DataSource dataSource){com.yunect.devflow.personal.internal.PersonalSchemaMigrator.migrate(dataSource);return new com.yunect.devflow.personal.internal.DeferredWorkService(dataSource);}
 
     @Bean
@@ -245,19 +255,19 @@ public class DevFlowCoreConfiguration {
     com.yunect.devflow.personal.internal.PersonalSavedViewsService personalSavedViews(DataSource dataSource){com.yunect.devflow.personal.internal.PersonalSchemaMigrator.migrate(dataSource);return new com.yunect.devflow.personal.internal.PersonalSavedViewsService(dataSource);}
 
     @Bean
-    @ConditionalOnExpression("'${devflow.modules.baseline.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.modules.baseline.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.baseline.internal.JdbcProjectBaseline projectBaseline(DataSource dataSource,ProjectAccessPort access){com.yunect.devflow.baseline.internal.BaselineSchemaMigrator.migrate(dataSource);return new com.yunect.devflow.baseline.internal.JdbcProjectBaseline(dataSource,access);}
 
     @Bean
-    @ConditionalOnExpression("'${devflow.modules.release.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.modules.release.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.release.api.ReleaseReviewPort releaseReviews(DataSource ds,ProjectAccessPort access,com.yunect.devflow.project.api.ProjectReleaseVersionReadPort versions){com.yunect.devflow.release.internal.ReleaseSchemaMigrator.migrate(ds);return new com.yunect.devflow.release.internal.JdbcReleaseReviews(ds,access,versions);}
 
     @Bean
-    @ConditionalOnExpression("'${devflow.modules.release.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.modules.release.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.release.api.ReleaseAssignmentPort releaseAssignments(DataSource ds,ProjectAccessPort access,com.yunect.devflow.project.api.ProjectReleaseVersionReadPort versions,ObjectProvider<ProjectSubjectEligibilityPort> eligibility){com.yunect.devflow.release.internal.ReleaseSchemaMigrator.migrate(ds);return new com.yunect.devflow.release.internal.JdbcReleaseAssignments(ds,access,versions,eligibility.getIfAvailable(()->(subject,project)->false));}
 
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnExpression("'${devflow.modules.weekly.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.modules.weekly.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     static class WeeklyConfiguration {
         @Bean com.yunect.devflow.weekly.internal.JdbcWeeklyPolicy weeklyPolicy(DataSource ds, ProjectAccessPort access, ObjectProvider<ProjectSubjectEligibilityPort> eligibility) {
             com.yunect.devflow.weekly.internal.WeeklySchemaMigrator.migrate(ds);
@@ -278,16 +288,19 @@ public class DevFlowCoreConfiguration {
         @Bean com.yunect.devflow.weekly.internal.JdbcWeeklyReport weeklyReports(DataSource ds, ProjectAccessPort access, Environment env, com.yunect.devflow.weekly.internal.JdbcWeeklyPolicy policy, com.yunect.devflow.weekly.internal.JdbcWeeklySnapshot snapshots) {
             return new com.yunect.devflow.weekly.internal.JdbcWeeklyReport(ds,access,snapshots,java.time.Clock.systemUTC(),window(env,"devflow.weekly.generation"),policy);
         }
+        @Bean @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
+        WeeklyProjectOperations sharedWeeklyServices(com.yunect.devflow.weekly.internal.JdbcWeeklyPolicy policy,com.yunect.devflow.weekly.internal.JdbcWeeklySnapshot snapshots,com.yunect.devflow.weekly.internal.JdbcWeeklyReport reports,com.yunect.devflow.weekly.internal.JdbcWeeklyAttempts attempts,com.yunect.devflow.weekly.internal.JdbcWeeklyActions actions){return new SharedWeeklyServices(policy,snapshots,reports,attempts,actions);}
     }
 
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnProperty(prefix = "devflow.modules.time", name = "enabled", havingValue = "true")
+    @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
     static class TimeConfiguration {
-        @Bean com.yunect.devflow.time.internal.JdbcTimeApproval timeApproval(DataSource dataSource, ProjectAccessPort access) {
+        @Bean com.yunect.devflow.time.api.TimeApprovalPort timeApproval(DataSource dataSource, ProjectAccessPort access) {
             TimeSchemaMigrator.migrate(dataSource);
             return new com.yunect.devflow.time.internal.JdbcTimeApproval(dataSource,access);
         }
-        @Bean com.yunect.devflow.time.internal.JdbcTimePeriodLock timePeriodLock(DataSource dataSource, ProjectAccessPort access) {
+        @Bean com.yunect.devflow.time.api.TimePeriodLockPort timePeriodLock(DataSource dataSource, ProjectAccessPort access) {
             TimeSchemaMigrator.migrate(dataSource);
             return new com.yunect.devflow.time.internal.JdbcTimePeriodLock(dataSource,access);
         }
@@ -302,7 +315,7 @@ public class DevFlowCoreConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "devflow.modules.test-management", name = "enabled", havingValue = "true")
+    @ConditionalOnExpression("'${devflow.modules.test-management.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     TestManagementService testManagementService(DataSource dataSource, ProjectAccessPort access, com.yunect.devflow.project.api.ProjectSubjectEligibilityPort eligibility, ObjectProvider<RequirementReadPort> requirements) {
         TestManagementSchemaMigrator.migrate(dataSource);
         return new TestManagementService(dataSource, access, (actor, project, id, version) -> {
@@ -313,8 +326,8 @@ public class DevFlowCoreConfiguration {
     }
 
     @Bean
-    @ConditionalOnExpression("'${devflow.modules.test-management.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true'")
-    com.yunect.devflow.test.internal.TestExecutionDefectLinks testExecutionDefectLinks(DataSource dataSource, ProjectAccessPort access, WorkItemQueryService workItems) {
+    @ConditionalOnExpression("'${devflow.modules.test-management.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
+    com.yunect.devflow.test.api.TestExecutionDefectPort testExecutionDefectLinks(DataSource dataSource, ProjectAccessPort access, WorkItemQueryService workItems) {
         return new com.yunect.devflow.test.internal.TestExecutionDefectLinks(dataSource,access,(actor,project,id)->{
             var item=workItems.get(actor,project,new com.yunect.devflow.workitem.api.WorkItemId(id));
             if(item.type()!=com.yunect.devflow.workitem.api.WorkItemType.DEFECT)throw new IllegalArgumentException("work item is not a defect");
@@ -323,73 +336,76 @@ public class DevFlowCoreConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.design-artifact", name = "enabled", havingValue = "true")
+    @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
     DesignArtifactService designArtifactService(DataSource dataSource, ProjectAccessPort access, RequirementReadPort requirements, com.yunect.devflow.project.api.ProjectSubjectEligibilityPort eligibility) {
         DesignArtifactSchemaMigrator.migrate(dataSource);
         return new DesignArtifactService(dataSource,access,requirements::getVersion,eligibility);
     }
     @Bean
-    @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.requirement.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.attachment.internal.RequirementAttachmentService requirementAttachments(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements,Environment environment){
         String root=environment.getRequiredProperty("devflow.attachments.local-root");if(root.isBlank() || !java.nio.file.Path.of(root).isAbsolute())throw new IllegalStateException("attachment storage root must be an absolute path");
         long limit=environment.getProperty("devflow.attachments.max-bytes",Long.class,10485760L);
         return new com.yunect.devflow.attachment.internal.RequirementAttachmentService(dataSource,java.nio.file.Path.of(root),limit,access,requirements::getVersion);
     }
     @Bean
-    @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.modules.test-management.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.modules.test-management.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.attachment.internal.TestExecutionEvidenceService testExecutionEvidence(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.test.api.TestExecutionReadPort executions,Environment environment){
         String root=environment.getRequiredProperty("devflow.attachments.local-root");if(root.isBlank() || !java.nio.file.Path.of(root).isAbsolute())throw new IllegalStateException("attachment storage root must be an absolute path");
         long limit=environment.getProperty("devflow.attachments.max-bytes",Long.class,10485760L);
         return new com.yunect.devflow.attachment.internal.TestExecutionEvidenceService(dataSource,java.nio.file.Path.of(root),limit,access,(actor,project,caseId,executionId)->executions.getExecution(actor,project,caseId,executionId));
     }
     @Bean
-    @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.attachment.internal.WorkItemAttachmentService workItemAttachments(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService workItems,Environment environment){
         String root=environment.getRequiredProperty("devflow.attachments.local-root");if(root.isBlank() || !java.nio.file.Path.of(root).isAbsolute())throw new IllegalStateException("attachment storage root must be an absolute path");
         long limit=environment.getProperty("devflow.attachments.max-bytes",Long.class,10485760L);
         return new com.yunect.devflow.attachment.internal.WorkItemAttachmentService(dataSource,java.nio.file.Path.of(root),limit,access,(actor,project,id)->workItems.get(actor,project,new com.yunect.devflow.workitem.api.WorkItemId(id)));
     }
     @Bean
-    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.requirement.internal.RequirementTargetVersionService requirementTargetVersions(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements,com.yunect.devflow.project.api.ProjectReleaseVersionReadPort versions){return new com.yunect.devflow.requirement.internal.RequirementTargetVersionService(dataSource,access,requirements,versions);}
     @Bean
-    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.requirement.internal.RequirementMilestoneService requirementMilestones(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements,com.yunect.devflow.project.api.ProjectMilestoneReadPort milestones){return new com.yunect.devflow.requirement.internal.RequirementMilestoneService(dataSource,access,requirements,milestones);}
     @Bean
-    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.requirement.internal.RequirementIterationService requirementIterations(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements,com.yunect.devflow.project.api.ProjectIterationService iterations){return new com.yunect.devflow.requirement.internal.RequirementIterationService(dataSource,access,requirements,iterations);}
     @Bean
-    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("('${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true') && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.requirement.internal.RequirementHierarchyService requirementHierarchy(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements){return new com.yunect.devflow.requirement.internal.RequirementHierarchyService(dataSource,access,requirements);}
     @Bean
-    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("('${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true') && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.requirement.internal.RequirementExcelImportService requirementExcelImport(DataSource dataSource,ProjectAccessPort access){return new com.yunect.devflow.requirement.internal.RequirementExcelImportService(dataSource,access);}
     @Bean
-    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("('${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true') && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.requirement.internal.RequirementLifecycleService requirementLifecycle(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements){return new com.yunect.devflow.requirement.internal.RequirementLifecycleService(dataSource,access,requirements);}
     @Bean
-    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.modules.baseline.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.modules.baseline.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.requirement.internal.RequirementChangeService requirementChanges(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements){return new com.yunect.devflow.requirement.internal.RequirementChangeService(dataSource,access,requirements);}
     @Bean
-    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("('${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true') && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.requirement.internal.RequirementCriteriaService requirementCriteria(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements){return new com.yunect.devflow.requirement.internal.RequirementCriteriaService(dataSource,access,requirements);}
     @Bean
-    @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("('${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true') && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.requirement.internal.RequirementAcceptanceOwnerService requirementAcceptanceOwners(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements,ObjectProvider<ProjectSubjectEligibilityPort> eligibility){return new com.yunect.devflow.requirement.internal.RequirementAcceptanceOwnerService(dataSource,access,requirements,eligibility.getIfAvailable(() -> (subject, project) -> false));}
     @Bean
-    @ConditionalOnExpression("'${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.workitem.internal.WorkItemTargetVersionService workItemTargetVersions(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService items,com.yunect.devflow.project.api.ProjectReleaseVersionReadPort versions){return new com.yunect.devflow.workitem.internal.WorkItemTargetVersionService(dataSource,access,items,versions);}
     @Bean
-    @ConditionalOnExpression("'${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.workitem.internal.WorkItemMilestoneService workItemMilestones(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService items,com.yunect.devflow.project.api.ProjectMilestoneReadPort milestones){return new com.yunect.devflow.workitem.internal.WorkItemMilestoneService(dataSource,access,items,milestones);}
     @Bean
-    @ConditionalOnExpression("'${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.workitem.internal.WorkItemIterationService workItemIterations(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService items,com.yunect.devflow.project.api.ProjectIterationService iterations){return new com.yunect.devflow.workitem.internal.WorkItemIterationService(dataSource,access,items,iterations);}
     @Bean
     @ConditionalOnProperty(prefix="devflow.work-item.api",name="enabled",havingValue="true")
+    @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.workitem.internal.WorkItemHierarchyService workItemHierarchy(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService items,ObjectProvider<ProjectSubjectEligibilityPort> eligibility){return new com.yunect.devflow.workitem.internal.WorkItemHierarchyService(dataSource,access,items,eligibility.getIfAvailable(() -> (subject,project) -> false));}
 
     @Bean
     @ConditionalOnProperty(prefix="devflow.work-item.api",name="enabled",havingValue="true")
+    @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.workitem.internal.WorkItemDependencyService workItemDependencies(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService items){return new com.yunect.devflow.workitem.internal.WorkItemDependencyService(dataSource,access,items);}
 
     @Bean
@@ -409,11 +425,17 @@ public class DevFlowCoreConfiguration {
         return new JdbcTenantAdministrator(dataSource, registry, memberships, guard);
     }
 
+    @Bean com.yunect.devflow.tenant.api.TenantMemberAdministrationPort tenantMemberAdministration(DataSource source, JdbcTenantAdministrator administrators) {
+        return new com.yunect.devflow.tenant.internal.JdbcTenantMemberAdministration(source,administrators);
+    }
+
     @Bean
     @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.modules.time.enabled:false}' == 'true' || '${devflow.modules.test-management.enabled:false}' == 'true' || '${devflow.modules.design-artifact.enabled:false}' == 'true' || '${devflow.modules.attachments.enabled:false}' == 'true' || '${devflow.modules.personal-workbench.enabled:false}' == 'true' || '${devflow.modules.weekly.enabled:false}' == 'true' || '${devflow.modules.release.enabled:false}' == 'true'")
     OidcContextFactory oidcContextFactory(Environment environment, JdbcTenantRegistryRepository tenants,
             JdbcTenantMembershipRepository memberships, AssemblyPlan plan) {
-        if (!"resource-server".equals(environment.getProperty("yun.oidc.mode"))
+        boolean localAuth=environment.getProperty("devflow.local-auth.enabled",Boolean.class,false)
+                && "off".equals(environment.getProperty("yun.oidc.mode","off"));
+        if ((!"resource-server".equals(environment.getProperty("yun.oidc.mode")) && !localAuth)
                 || !"database".equals(environment.getProperty("devflow.authorization.mode"))
                 || (environment.getProperty("devflow.modules.personal-workbench.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("security", "tenant", "personal-workbench")))
                 || (environment.getProperty("devflow.api.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement", "ai-runtime")))
@@ -426,37 +448,37 @@ public class DevFlowCoreConfiguration {
                 || (environment.getProperty("devflow.modules.test-management.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "test-management")))
                 || (environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "requirement", "design-artifact")))
                 || (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false) && !plan.startupOrder().containsAll(List.of("project", "attachments")))) {
-            throw new IllegalStateException("API requires OIDC resource-server, database authorization and required modules");
+            throw new IllegalStateException("API requires local or OIDC authentication, database authorization and required modules");
         }
         return new OidcContextFactory(tenants, memberships);
     }
     @Bean
     @ConditionalOnExpression("'${devflow.api.enabled:false}' == 'true' || '${devflow.work-item.api.enabled:false}' == 'true' || '${devflow.project.api.enabled:false}' == 'true' || '${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.modules.time.enabled:false}' == 'true' || '${devflow.modules.test-management.enabled:false}' == 'true' || '${devflow.modules.design-artifact.enabled:false}' == 'true' || '${devflow.modules.attachments.enabled:false}' == 'true'")
-    ProjectContextFactory projectContextFactory(OidcContextFactory identities, JdbcProjectGuestEligibility guests) {
+    ProjectContextFactory projectContextFactory(OidcContextFactory identities, com.yunect.devflow.project.api.ProjectGuestAccessPort guests) {
         return new ProjectContextFactory(identities, guests);
     }
 
     @Bean
-    @ConditionalOnExpression("'${devflow.modules.code-reference.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true'")
+    @ConditionalOnExpression("'${devflow.modules.code-reference.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.code.internal.CodeReferenceService codeReferences(DataSource dataSource,ProjectAccessPort access,WorkItemQueryService workItems){com.yunect.devflow.code.internal.CodeReferenceSchemaMigrator.migrate(dataSource);return new com.yunect.devflow.code.internal.CodeReferenceService(dataSource,access,(actor,project,id)->workItems.get(actor,project,new com.yunect.devflow.workitem.api.WorkItemId(id)));}
 
     @Bean
-    @ConditionalOnProperty(prefix="devflow.modules.code-reference",name="enabled",havingValue="true")
+    @ConditionalOnExpression("'${devflow.modules.code-reference.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.code.api.ProjectRepositoryPort projectRepositories(DataSource dataSource,ProjectAccessPort access){com.yunect.devflow.code.internal.CodeReferenceSchemaMigrator.migrate(dataSource);return new com.yunect.devflow.code.internal.ProjectRepositoryCatalog(dataSource,access);}
 
     @Bean
-    @ConditionalOnExpression("'${devflow.modules.code-reference.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.gitlab.webhook.enabled:false}' == 'true'")
-    com.yunect.devflow.code.internal.GitLabBindingService gitLabBindings(DataSource dataSource,ProjectAccessPort access){com.yunect.devflow.code.internal.CodeReferenceSchemaMigrator.migrate(dataSource);return new com.yunect.devflow.code.internal.GitLabBindingService(dataSource,access);}
+    @ConditionalOnExpression("'${devflow.modules.code-reference.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
+    com.yunect.devflow.code.api.BusinessCodeLinksPort businessCodeLinks(DataSource source){return new com.yunect.devflow.code.internal.BusinessCodeLinkQuery(source);}
 
     @Bean
-    @ConditionalOnProperty(prefix = "devflow.modules.requirement", name = "enabled", havingValue = "true")
+    @ConditionalOnExpression("'${devflow.modules.requirement.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     JdbcRequirementStore requirementStore(DataSource dataSource, AssemblyPlan plan, JdbcTenantRegistryRepository tenantRegistry) {
         RequirementSchemaMigrator.migrate(dataSource);
         return new JdbcRequirementStore(dataSource);
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "devflow.modules.requirement", name = "enabled", havingValue = "true")
+    @ConditionalOnExpression("'${devflow.modules.requirement.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     RequirementService requirementService(ProjectAccessPort projectAccess, JdbcRequirementStore store) {
         return new RequirementService(projectAccess, store);
     }

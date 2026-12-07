@@ -2,7 +2,7 @@ package com.yunect.devflow.app;
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.requirement.api.RequirementCriteria;
 import com.yunect.devflow.requirement.api.RequirementCriteriaHistoryPage;
-import com.yunect.devflow.requirement.internal.RequirementCriteriaService;
+import com.yunect.devflow.requirement.api.RequirementCriteriaPort;
 import com.yunect.devflow.security.api.TenantId;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -13,8 +13,8 @@ import java.util.UUID;
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/requirements/{requirementId}/acceptance-criteria")
 @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
 public final class RequirementCriteriaController {
- private final ProjectContextFactory contexts;private final RequirementCriteriaService criteria;
- public RequirementCriteriaController(ProjectContextFactory contexts,RequirementCriteriaService criteria){this.contexts=contexts;this.criteria=criteria;}
+ private final ProjectContextFactory contexts;private final RequirementCriteriaPort criteria;
+ public RequirementCriteriaController(ProjectContextFactory contexts,RequirementCriteriaPort criteria){this.contexts=contexts;this.criteria=criteria;}
  public record Input(long expectedVersion,UUID requestId,String criteria){}
  private ProjectRef project(String tenant,String id){return new ProjectRef(new TenantId(tenant),id);}
  @GetMapping("/{version}") public ApiResponse<RequirementCriteria> get(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID requirementId,@PathVariable long version){var p=project(tenantId,projectId);return ApiResponse.success(criteria.get(contexts.forProject(auth,p),p,requirementId,version));}

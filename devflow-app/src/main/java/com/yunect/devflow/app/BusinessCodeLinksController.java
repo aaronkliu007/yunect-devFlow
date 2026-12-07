@@ -6,9 +6,8 @@ import com.yunect.devflow.security.api.TenantId;
 import com.yunect.devflow.security.api.TrustedRequestContext;
 import com.yunect.devflow.test.api.TestCaseSearchPort;
 import com.yunect.devflow.design.api.DesignArtifactSearchPort;
-import com.yunect.devflow.code.internal.BusinessCodeLinkQuery;
+import com.yunect.devflow.code.api.BusinessCodeLinksPort;
 import java.util.*;
-import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 
@@ -20,21 +19,21 @@ import org.yunect.foundation.web.ApiResponse;
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/code-links")
 @ConditionalOnExpression("'${devflow.modules.code-reference.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
 public final class BusinessCodeLinksController {
-    private final BusinessCodeLinkQuery links; private final ProjectAccessPort access; private final ProjectContextFactory contexts;
+    private final BusinessCodeLinksPort links; private final ProjectAccessPort access; private final ProjectContextFactory contexts;
     private final ObjectProvider<RequirementReadPort> requirements; private final ObjectProvider<TestCaseSearchPort> cases; private final ObjectProvider<DesignArtifactSearchPort> designs;
-    private com.yunect.devflow.code.internal.GitLabPipelineEvents pipelines;
-    @org.springframework.beans.factory.annotation.Autowired(required=false) void setPipelines(com.yunect.devflow.code.internal.GitLabPipelineEvents pipelines){this.pipelines=pipelines;}
-    public BusinessCodeLinksController(DataSource ds,ProjectAccessPort access,ProjectContextFactory contexts,ObjectProvider<RequirementReadPort> requirements,ObjectProvider<TestCaseSearchPort> cases,ObjectProvider<DesignArtifactSearchPort> designs){this.links=new BusinessCodeLinkQuery(ds);this.access=access;this.contexts=contexts;this.requirements=requirements;this.cases=cases;this.designs=designs;}
+    private com.yunect.devflow.code.api.GitLabPipelineQueryPort pipelines;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) void setPipelines(com.yunect.devflow.code.api.GitLabPipelineQueryPort pipelines){this.pipelines=pipelines;}
+    public BusinessCodeLinksController(BusinessCodeLinksPort links,ProjectAccessPort access,ProjectContextFactory contexts,ObjectProvider<RequirementReadPort> requirements,ObjectProvider<TestCaseSearchPort> cases,ObjectProvider<DesignArtifactSearchPort> designs){this.links=links;this.access=access;this.contexts=contexts;this.requirements=requirements;this.cases=cases;this.designs=designs;}
     private long authorize(TrustedRequestContext actor,ProjectRef project,String type,UUID id,boolean edit){access.requireAccess(actor,project,ProjectAction.VIEW);switch(type){case "REQ" -> {if(edit)access.requireAccess(actor,project,ProjectAction.EDIT_REQUIREMENT);var port=requirements.getIfAvailable();if(port==null)throw new IllegalArgumentException("requirement module unavailable");return port.publicNumber(actor,project,id);}case "DESIGN" -> {if(edit)access.requireAccess(actor,project,ProjectAction.EDIT_REQUIREMENT);var port=designs.getIfAvailable();if(port==null)throw new IllegalArgumentException("design module unavailable");return port.publicNumber(actor,project,id);}case "CASE" -> {if(edit)access.requireAccess(actor,project,ProjectAction.MANAGE_TEST_CASES);var port=cases.getIfAvailable();if(port==null)throw new IllegalArgumentException("test case module unavailable");return port.publicNumber(actor,project,id);}default -> throw new IllegalArgumentException("invalid object type");}}
-    @GetMapping("/{type}/{id}/{linkId}/pipelines") public ApiResponse<com.yunect.devflow.code.internal.GitLabPipelineEvents.Page> pipelines(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable String type,@PathVariable UUID id,@PathVariable UUID linkId){if(pipelines==null)throw new IllegalArgumentException("pipeline events unavailable");var project=new ProjectRef(new TenantId(tenantId),projectId);var actor=contexts.forProject(auth,project);return ApiResponse.success(pipelines.forBusinessReference(project,type,id,linkId,links,()->authorize(actor,project,type,id,false)));}
-    @GetMapping("/{type}/{id}") public ApiResponse<BusinessCodeLinkQuery.Page> list(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable String type,@PathVariable UUID id,@RequestParam(required=false) UUID after,@RequestParam(defaultValue="50") int limit){
+    @GetMapping("/{type}/{id}/{linkId}/pipelines") public ApiResponse<com.yunect.devflow.code.api.GitLabPipelineQueryPort.Page> pipelines(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable String type,@PathVariable UUID id,@PathVariable UUID linkId){if(pipelines==null)throw new IllegalArgumentException("pipeline events unavailable");var project=new ProjectRef(new TenantId(tenantId),projectId);var actor=contexts.forProject(auth,project);return ApiResponse.success(pipelines.forBusinessReference(actor,project,type,id,linkId,links,()->authorize(actor,project,type,id,false)));}
+    @GetMapping("/{type}/{id}") public ApiResponse<BusinessCodeLinksPort.Page> list(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable String type,@PathVariable UUID id,@RequestParam(required=false) UUID after,@RequestParam(defaultValue="50") int limit){
         var project=new ProjectRef(new TenantId(tenantId),projectId);var actor=contexts.forProject(auth,project);authorize(actor,project,type,id,false);
-        var rows=links.list(project,type,id,after,limit);access.requireAccess(actor,project,ProjectAction.VIEW);return ApiResponse.success(rows);
+        var rows=links.list(actor,project,type,id,after,limit);access.requireAccess(actor,project,ProjectAction.VIEW);return ApiResponse.success(rows);
     }
-    public record ProjectEntry(String type, UUID objectId, long number, String title, long version, UUID parentId, Long parentVersion, BusinessCodeLinkQuery.Link link) {}
+    public record ProjectEntry(String type, UUID objectId, long number, String title, long version, UUID parentId, Long parentVersion, BusinessCodeLinksPort.Link link) {}
     public record ProjectResult(List<ProjectEntry> items, UUID nextCursor, boolean incomplete) { public ProjectResult { items=List.copyOf(items); } }
     @GetMapping("/project") public ApiResponse<ProjectResult> project(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam(required=false) UUID after,@RequestParam(defaultValue="50") int limit){
-        var project=new ProjectRef(new TenantId(tenantId),projectId);var actor=contexts.forProject(auth,project);access.requireAccess(actor,project,ProjectAction.VIEW);var page=links.projectPage(project,after,limit);var visible=new ArrayList<ProjectEntry>();boolean incomplete=false;
+        var project=new ProjectRef(new TenantId(tenantId),projectId);var actor=contexts.forProject(auth,project);access.requireAccess(actor,project,ProjectAction.VIEW);var page=links.projectPage(actor,project,after,limit);var visible=new ArrayList<ProjectEntry>();boolean incomplete=false;
         for(var row:page.items()){try{long number=authorize(actor,project,row.type(),row.objectId(),false);String title;long version;UUID parentId=null;Long parentVersion=null;
             switch(row.type()){
                 case "REQ" -> {var item=Objects.requireNonNull(requirements.getIfAvailable()).getCurrent(actor,project,row.objectId());title=item.title();version=item.version();}

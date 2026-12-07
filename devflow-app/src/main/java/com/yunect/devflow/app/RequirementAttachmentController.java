@@ -1,6 +1,7 @@
 package com.yunect.devflow.app;
 
 import com.yunect.devflow.attachment.internal.RequirementAttachmentService;
+import com.yunect.devflow.attachment.internal.RequirementAttachmentOperations;
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.security.api.TenantId;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
@@ -18,8 +19,8 @@ import java.util.UUID;
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/requirement-attachments")
 @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.requirement.api.enabled:false}' == 'true'")
 public final class RequirementAttachmentController {
- private final ProjectContextFactory contexts;private final RequirementAttachmentService files;
- public RequirementAttachmentController(ProjectContextFactory contexts,RequirementAttachmentService files){this.contexts=contexts;this.files=files;}
+ private final ProjectContextFactory contexts;private final RequirementAttachmentOperations files;
+ public RequirementAttachmentController(ProjectContextFactory contexts,RequirementAttachmentOperations files){this.contexts=contexts;this.files=files;}
  private ProjectRef project(String tenant,String id){return new ProjectRef(new TenantId(tenant),id);}
  public record DeleteInput(UUID requestId){}
  @PostMapping(consumes=MediaType.MULTIPART_FORM_DATA_VALUE)

@@ -1,6 +1,5 @@
 package com.yunect.devflow.app;
 import com.yunect.devflow.design.api.*;
-import com.yunect.devflow.design.internal.DesignArtifactService;
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.security.api.TenantId;
 import com.yunect.devflow.security.api.SubjectRef;
@@ -13,8 +12,8 @@ import org.yunect.foundation.web.ApiResponse;
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/design-artifacts")
 @ConditionalOnProperty(prefix="devflow.modules.design-artifact",name="enabled",havingValue="true")
 public final class DesignArtifactController {
- private final ProjectContextFactory contexts;private final DesignArtifactService artifacts;
- public DesignArtifactController(ProjectContextFactory contexts,DesignArtifactService artifacts){this.contexts=contexts;this.artifacts=artifacts;}
+ private final ProjectContextFactory contexts;private final DesignArtifactPort artifacts;
+ public DesignArtifactController(ProjectContextFactory contexts,DesignArtifactPort artifacts){this.contexts=contexts;this.artifacts=artifacts;}
  public record Input(UUID id,UUID requirementId,long requirementVersion,String title,String url,String notes){}
  public record Revision(long expectedVersion,UUID requirementId,long requirementVersion,String title,String url,String notes){}
  private ProjectRef project(String tenant,String id){return new ProjectRef(new TenantId(tenant),id);}

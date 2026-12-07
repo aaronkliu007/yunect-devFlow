@@ -1,6 +1,6 @@
 package com.yunect.devflow.app;
 import com.yunect.devflow.baseline.api.*;
-import com.yunect.devflow.baseline.internal.JdbcProjectBaseline;
+import com.yunect.devflow.baseline.api.ProjectBaselinePort;
 import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.security.api.*;
 import java.math.BigDecimal;
@@ -14,8 +14,8 @@ import org.yunect.foundation.web.ApiResponse;
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/baseline")
 @ConditionalOnExpression("'${devflow.modules.baseline.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
 public final class ProjectBaselineController {
- private final ProjectContextFactory contexts;private final JdbcProjectBaseline baselines;
- public ProjectBaselineController(ProjectContextFactory contexts,JdbcProjectBaseline baselines){this.contexts=contexts;this.baselines=baselines;}
+ private final ProjectContextFactory contexts;private final ProjectBaselinePort baselines;
+ public ProjectBaselineController(ProjectContextFactory contexts,ProjectBaselinePort baselines){this.contexts=contexts;this.baselines=baselines;}
  public record Input(UUID id,BigDecimal initialPersonDays,String approvalReference,String note){}
  public record View(ProjectBaseline baseline){}
  private ProjectRef project(String tenant,String id){return new ProjectRef(new TenantId(tenant),id);}

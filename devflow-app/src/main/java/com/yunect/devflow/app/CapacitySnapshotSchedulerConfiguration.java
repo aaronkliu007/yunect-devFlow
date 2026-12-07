@@ -11,7 +11,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.scheduling.annotation.*;
 @Configuration(proxyBeanMethods=false)
 @EnableScheduling
-@ConditionalOnExpression("'${devflow.modules.capacity.enabled:false}' == 'true' && '${devflow.modules.time.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.capacity.snapshot.enabled:false}' == 'true'")
+@ConditionalOnExpression("'${devflow.modules.capacity.enabled:false}' == 'true' && '${devflow.modules.time.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.capacity.snapshot.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
 @ConditionalOnProperty(prefix="devflow.capacity.snapshot.scheduler",name="enabled",havingValue="true")
 class CapacitySnapshotSchedulerConfiguration {
  private static final Logger LOG=LoggerFactory.getLogger(CapacitySnapshotSchedulerConfiguration.class);

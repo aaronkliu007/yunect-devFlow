@@ -16,7 +16,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
-@ConditionalOnExpression("'${devflow.modules.code-reference.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.gitlab.webhook.enabled:false}' == 'true'")
+@ConditionalOnExpression("'${devflow.modules.code-reference.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.gitlab.webhook.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
 @ConditionalOnProperty(prefix = "devflow.gitlab.auto-link", name = "enabled", havingValue = "true")
 class GitLabAutoLinkSchedulerConfiguration {
     private static final Logger LOG = LoggerFactory.getLogger(GitLabAutoLinkSchedulerConfiguration.class);

@@ -1,7 +1,6 @@
 package com.yunect.devflow.app;
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.requirement.api.*;
-import com.yunect.devflow.requirement.internal.RequirementTargetVersionService;
 import com.yunect.devflow.security.api.TenantId;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -12,8 +11,8 @@ import java.util.UUID;
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/requirements/{requirementId}/target-version")
 @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
 public final class RequirementTargetVersionController {
- private final ProjectContextFactory contexts;private final RequirementTargetVersionService targets;
- public RequirementTargetVersionController(ProjectContextFactory contexts,RequirementTargetVersionService targets){this.contexts=contexts;this.targets=targets;}
+ private final ProjectContextFactory contexts;private final RequirementTargetVersionPort targets;
+ public RequirementTargetVersionController(ProjectContextFactory contexts,RequirementTargetVersionPort targets){this.contexts=contexts;this.targets=targets;}
  private ProjectRef project(String tenant,String id){return new ProjectRef(new TenantId(tenant),id);}
  public record Input(long expectedRequirementRevision,long expectedLinkRevision,UUID requestId,UUID targetId,Long targetRevision){}
  @GetMapping public ApiResponse<RequirementTargetVersion> get(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID requirementId){var p=project(tenantId,projectId);return ApiResponse.success(targets.get(contexts.forProject(auth,p),p,requirementId));}

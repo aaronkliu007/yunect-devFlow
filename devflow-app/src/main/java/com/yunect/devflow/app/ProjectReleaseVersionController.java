@@ -1,6 +1,5 @@
 package com.yunect.devflow.app;
 import com.yunect.devflow.project.api.*;
-import com.yunect.devflow.project.internal.JdbcProjectReleaseVersion;
 import com.yunect.devflow.security.api.TenantId;
 import java.time.LocalDate;
 import java.util.UUID;
@@ -12,8 +11,8 @@ import org.yunect.foundation.web.ApiResponse;
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/versions")
 @ConditionalOnProperty(prefix="devflow.project.api",name="enabled",havingValue="true")
 public final class ProjectReleaseVersionController {
- private final ProjectContextFactory contexts;private final JdbcProjectReleaseVersion versions;
- public ProjectReleaseVersionController(ProjectContextFactory contexts,JdbcProjectReleaseVersion versions){this.contexts=contexts;this.versions=versions;}
+ private final ProjectContextFactory contexts;private final ProjectReleaseVersionService versions;
+ public ProjectReleaseVersionController(ProjectContextFactory contexts,ProjectReleaseVersionService versions){this.contexts=contexts;this.versions=versions;}
  private ProjectRef project(String tenant,String id){return new ProjectRef(new TenantId(tenant),id);}
  public record CreateInput(UUID id,String name,LocalDate plannedDate){}
  public record EditInput(UUID requestId,long expectedRevision,String name,LocalDate plannedDate){}

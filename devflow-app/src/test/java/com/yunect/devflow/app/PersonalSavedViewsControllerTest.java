@@ -23,4 +23,9 @@ class PersonalSavedViewsControllerTest {
  @Test void rejectsWritesForRevokedProject(){
   var ids=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var projects=mock(ProjectDirectoryPort.class);var views=mock(PersonalSavedViewsPort.class);var auth=mock(JwtAuthenticationToken.class);var user=new SubjectRef("iss","alice",true);var ref=new ProjectRef(new TenantId("t"),"p");when(ids.authenticatedSubject(auth)).thenReturn(user);when(contexts.forProject(auth,ref)).thenThrow(new SecurityException());var view=new View(UUID.randomUUID(),"我的项目",new Filters("all","t","p","ALL","ALL","all","original",""));var controller=new PersonalSavedViewsController(ids,contexts,projects,views,mock(ProjectIterationService.class));var request=new PersonalSavedViewsController.PutInput(0,UUID.randomUUID(),view);assertThrows(SecurityException.class,()->controller.put(auth,request));verifyNoInteractions(views);
  }
+ @Test void removesSavedViewsWhenProjectAccessChangesDuringCollection(){
+  var ids=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var projects=mock(ProjectDirectoryPort.class);var views=mock(PersonalSavedViewsPort.class);var auth=mock(JwtAuthenticationToken.class);var user=new SubjectRef("iss","alice",true);var ref=new ProjectRef(new TenantId("t"),"p");var ctx=new TrustedRequestContext(user,ref.tenantId(),"r");var view=new View(UUID.randomUUID(),"涉密项目",new Filters("all","t","p","ALL","ALL","all","original",""));
+  when(ids.authenticatedSubject(auth)).thenReturn(user);when(views.list(user)).thenReturn(new Snapshot(1,List.of(view)));when(contexts.forProject(auth,ref)).thenReturn(ctx).thenThrow(new ProjectAccessDeniedException("revoked"));
+  var result=new PersonalSavedViewsController(ids,contexts,projects,views,mock(ProjectIterationService.class)).collect(auth);assertTrue(result.items().isEmpty());assertFalse(result.incomplete());
+ }
 }

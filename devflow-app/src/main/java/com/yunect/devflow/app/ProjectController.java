@@ -5,6 +5,8 @@ import com.yunect.devflow.security.api.*;
 import com.yunect.devflow.security.oidc.OidcContextFactory;
 import java.util.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.yunect.devflow.security.local.LocalAccountStore;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.*;
 import org.yunect.foundation.web.ApiResponse;
@@ -17,10 +19,21 @@ public final class ProjectController {
     private final ProjectContextFactory projectContexts;
     private final ProjectDirectoryPort projects;
     private final ProjectAccessPort access;
+    private LocalAccountStore localAccounts;
+    private ProjectSubjectEligibilityPort eligibility;
+    @Autowired(required=false) void localDirectory(LocalAccountStore accounts,ProjectSubjectEligibilityPort eligibility){this.localAccounts=accounts;this.eligibility=eligibility;}
     public ProjectController(OidcContextFactory contexts, ProjectContextFactory projectContexts, ProjectDirectoryPort projects, ProjectAccessPort access) { this.contexts = contexts; this.projectContexts = projectContexts; this.projects = projects; this.access = access; }
     public record CreateInput(String projectId, String name) {}
     public record PermissionsInput(String issuer, String subject, Set<ProjectAction> permissions, Long expectedRevision) {}
     public record MemberInput(String issuer, String subject) {}
+    public record LocalNamesInput(List<UUID> ids) { }
+    @PostMapping("/{projectId}/members/local-names") public ApiResponse<Map<UUID,String>> localNames(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestBody LocalNamesInput input) {
+        if(input==null || input.ids()==null || input.ids().size()>100 || input.ids().stream().anyMatch(Objects::isNull))throw new IllegalArgumentException("invalid accounts");
+        var project=new ProjectRef(new TenantId(tenantId),projectId);var context=projectContexts.forProject(auth,project);access.requireAccess(context,project,ProjectAction.VIEW);
+        if(localAccounts==null||eligibility==null)return ApiResponse.success(Map.of());
+        var permitted=input.ids().stream().distinct().filter(id->eligibility.canView(new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,id.toString(),true),project)).toList();
+        var names=localAccounts.names(permitted);access.requireAccess(context,project,ProjectAction.VIEW);return ApiResponse.success(names);
+    }
     @GetMapping("/{projectId}/members/granted") public ApiResponse<ProjectGrantedMemberPage> grantedMembers(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam(required=false) String afterIssuer,@RequestParam(required=false) String afterSubject,@RequestParam(defaultValue="50") int limit) {
         if((afterIssuer==null)!=(afterSubject==null))throw new IllegalArgumentException("complete member cursor required");
         var project=new ProjectRef(new TenantId(tenantId),projectId);var cursor=afterIssuer==null?null:new ProjectMemberCursor(afterIssuer,afterSubject);
@@ -31,7 +44,16 @@ public final class ProjectController {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         if (purpose != null && !Set.of("verification", "testing", "requirement-acceptance", "work-item-return").contains(purpose)) throw new IllegalArgumentException("invalid member choice purpose");
         var context = projectContexts.forProject(auth, project);
-        return ApiResponse.success("work-item-return".equals(purpose) ? projects.searchMembersForWorkItemReturn(context, project, query) : purpose == null ? projects.searchMembers(context, project, query) : "testing".equals(purpose) ? projects.searchMembersForTesting(context, project, query) : "requirement-acceptance".equals(purpose) ? projects.searchMembersForRequirementAcceptance(context, project, query) : projects.searchMembersForVerification(context, project, query));
+        var found="work-item-return".equals(purpose) ? projects.searchMembersForWorkItemReturn(context, project, query) : purpose == null ? projects.searchMembers(context, project, query) : "testing".equals(purpose) ? projects.searchMembersForTesting(context, project, query) : "requirement-acceptance".equals(purpose) ? projects.searchMembersForRequirementAcceptance(context, project, query) : projects.searchMembersForVerification(context, project, query);
+        if(localAccounts==null || eligibility==null)return ApiResponse.success(found);
+        var ids=found.members().stream().filter(item->LocalSecurityConfiguration.LOCAL_ISSUER.equals(item.issuer())).map(item->{try{return UUID.fromString(item.subject());}catch(IllegalArgumentException invalid){return null;}}).filter(Objects::nonNull).toList();
+        var names=localAccounts.names(ids);var merged=new LinkedHashMap<String,ProjectMemberChoice>();
+        found.members().forEach(item->{String name=null;if(LocalSecurityConfiguration.LOCAL_ISSUER.equals(item.issuer()))try{name=names.get(UUID.fromString(item.subject()));}catch(IllegalArgumentException ignored){}merged.put(item.issuer()+"\0"+item.subject(),new ProjectMemberChoice(item.issuer(),item.subject(),name));});
+        var local=query==null || query.isBlank() || query.strip().length()>80?List.<LocalAccountStore.AccountChoice>of():localAccounts.search(query);ProjectAction action=switch(purpose==null?"":purpose){case "verification" -> ProjectAction.VERIFY_DEFECT;case "testing" -> ProjectAction.EXECUTE_TESTS;case "requirement-acceptance" -> ProjectAction.EDIT_REQUIREMENT;case "work-item-return" -> ProjectAction.UPDATE_WORK_ITEM;default -> null;};
+        for(var account:local){var subject=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,account.id().toString(),true);
+            if(action==null?eligibility.canView(subject,project):eligibility.canPerform(subject,project,action))merged.put(subject.issuer()+"\0"+subject.subject(),new ProjectMemberChoice(subject.issuer(),subject.subject(),account.username()));}
+        access.requireAccess(context,project,ProjectAction.VIEW);var rows=List.copyOf(merged.values());
+        return ApiResponse.success(new ProjectMemberChoices(rows.subList(0,Math.min(20,rows.size())),found.incomplete() || local.size()>100 || rows.size()>20));
     }
     @GetMapping("/{projectId}/my-permissions") public ApiResponse<Set<ProjectAction>> myPermissions(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);

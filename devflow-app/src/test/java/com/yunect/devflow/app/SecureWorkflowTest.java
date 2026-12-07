@@ -53,6 +53,92 @@ class SecureWorkflowTest {
         }
     }
 
+    private static final java.util.concurrent.atomic.AtomicBoolean tokenActive = new java.util.concurrent.atomic.AtomicBoolean(true);
+    private static final java.util.concurrent.atomic.AtomicBoolean identityAvailable = new java.util.concurrent.atomic.AtomicBoolean(true);
+    @TestConfiguration(proxyBeanMethods = false)
+    @Profile("live-oidc-test")
+    static class LiveTestPorts {
+        @Bean(destroyMethod = "close") TrustedOidcTransport liveOidcTransport() {
+            var transport = new TrustedOidcTransport(Map.of(URI.create(ISSUER), List.of()), Map.of(), host -> {
+                try { return new java.net.InetAddress[]{java.net.InetAddress.getByAddress(new byte[]{8, 8, 8, 8})}; }
+                catch (java.net.UnknownHostException exception) { throw new IllegalStateException(exception); }
+            });
+            var server = MockRestServiceServer.bindTo(transport.restTemplate()).ignoreExpectOrder(true).build();
+            server.expect(org.springframework.test.web.client.ExpectedCount.manyTimes(), requestTo(JWK))
+                    .andRespond(withSuccess(new JWKSet(key.toPublicJWK()).toString(), MediaType.APPLICATION_JSON));
+            server.expect(org.springframework.test.web.client.ExpectedCount.manyTimes(), requestTo(ISSUER + "/introspect"))
+                    .andRespond(request -> (identityAvailable.get()
+                            ? withSuccess(tokenActive.get() ? "{\"active\":true,\"sub\":\"alice\"}" : "{\"active\":false}", MediaType.APPLICATION_JSON)
+                            : org.springframework.test.web.client.response.MockRestResponseCreators.withServerError()).createResponse(request));
+            return transport;
+        }
+    }
+
+    @Test void liveTokenRevocationIsEnforcedByHttpSecurity() throws Exception {
+        key = new RSAKeyGenerator(2048).keyID("test").generate();
+        tokenActive.set(true);
+        identityAvailable.set(true);
+        var runner = new WebApplicationContextRunner().withUserConfiguration(DevFlowApplication.class, LiveTestPorts.class)
+                .withPropertyValues("spring.datasource.url=" + MYSQL.getJdbcUrl(), "spring.datasource.username=" + MYSQL.getUsername(),
+                        "spring.datasource.password=" + MYSQL.getPassword(), "spring.profiles.active=live-oidc-test",
+                        "yun.oidc.mode=resource-server", "yun.oidc.issuer=" + ISSUER, "yun.oidc.audience=devflow", "yun.oidc.jwk-set-uri=" + JWK,
+                        "devflow.identity.live-check.enabled=true", "devflow.identity.introspection-uri=" + ISSUER + "/introspect",
+                        "devflow.identity.introspection-client-id=client", "devflow.identity.introspection-client-secret=secret",
+                        "devflow.authorization.mode=database", "devflow.work-item.api.enabled=true", "devflow.project.api.enabled=true");
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            var tenant = new TenantId("live-token-tenant");
+            context.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "Test"));
+            var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
+            jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", tenant.value(), ISSUER, "alice", "ACTIVE");
+            jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "VIEW");
+            var mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(context.getBean(IdentityAvailabilityFilter.class))
+                    .apply(SecurityMockMvcConfigurers.springSecurity()).build();
+            var url = "/api/v1/tenants/live-token-tenant/projects/p/work-items";
+            String token = signedToken();
+            mvc.perform(get(url).header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+            tokenActive.set(false);
+            mvc.perform(get(url).header("Authorization", "Bearer " + token)).andExpect(status().isUnauthorized());
+            tokenActive.set(true);
+            identityAvailable.set(false);
+            mvc.perform(get(url).header("Authorization", "Bearer " + token)).andExpect(status().isServiceUnavailable());
+        });
+    }
+
+    @Test void embeddedHttpReturnsServiceUnavailableWhenIdentityIsDown() throws Exception {
+        key = new RSAKeyGenerator(2048).keyID("test").generate();
+        tokenActive.set(true);
+        identityAvailable.set(true);
+        try (var app = new org.springframework.boot.builder.SpringApplicationBuilder(DevFlowApplication.class, LiveTestPorts.class)
+                .properties(Map.ofEntries(
+                        Map.entry("server.address", "127.0.0.1"), Map.entry("server.port", "0"),
+                        Map.entry("spring.datasource.url", MYSQL.getJdbcUrl()), Map.entry("spring.datasource.username", MYSQL.getUsername()),
+                        Map.entry("spring.datasource.password", MYSQL.getPassword()), Map.entry("spring.profiles.active", "live-oidc-test"),
+                        Map.entry("yun.oidc.mode", "resource-server"), Map.entry("yun.oidc.issuer", ISSUER),
+                        Map.entry("yun.oidc.audience", "devflow"), Map.entry("yun.oidc.jwk-set-uri", JWK),
+                        Map.entry("devflow.identity.live-check.enabled", "true"), Map.entry("devflow.identity.introspection-uri", ISSUER + "/introspect"),
+                        Map.entry("devflow.identity.introspection-client-id", "client"), Map.entry("devflow.identity.introspection-client-secret", "secret"),
+                        Map.entry("devflow.authorization.mode", "database"), Map.entry("devflow.work-item.api.enabled", "true"),
+                        Map.entry("devflow.project.api.enabled", "true"))).run()) {
+            var tenant = new TenantId("live-http-tenant");
+            app.getBean(TenantRegistryAdminPort.class).register(new RegisterTenantCommand(tenant, "Test"));
+            var jdbc = new JdbcTemplate(app.getBean(DataSource.class));
+            jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)", tenant.value(), ISSUER, "alice", "ACTIVE");
+            jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "alice", "VIEW");
+            int port = ((org.springframework.boot.web.server.context.WebServerApplicationContext) app).getWebServer().getPort();
+            var request = java.net.http.HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/tenants/live-http-tenant/projects/p/work-items"))
+                    .header("Authorization", "Bearer " + signedToken()).GET().build();
+            var client = java.net.http.HttpClient.newHttpClient();
+            org.junit.jupiter.api.Assertions.assertEquals(200, client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).statusCode());
+            identityAvailable.set(false);
+            org.junit.jupiter.api.Assertions.assertEquals(503, client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).statusCode());
+            identityAvailable.set(true);
+            org.junit.jupiter.api.Assertions.assertEquals(200, client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).statusCode());
+            tokenActive.set(false);
+            org.junit.jupiter.api.Assertions.assertEquals(401, client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).statusCode());
+        }
+    }
+
     @Test void authenticatedWorkflowEnforcesMembershipAndProjectPermissions() throws Exception {
         key = new RSAKeyGenerator(2048).keyID("test").generate();
         var provider = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
@@ -523,7 +609,7 @@ class SecureWorkflowTest {
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "p", ISSUER, "bob", "VIEW");
                     jdbc.update("INSERT INTO project_catalog VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))", tenant.value(), "p", "测试项目", ISSUER, "alice");
                     var mvc = MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
-                    mvc.perform(get("/api/v1/tenants/work-only/projects/p/requirements/" + UUID.randomUUID())
+                    mvc.perform(delete("/api/v1/tenants/work-only/projects/p/requirements/" + UUID.randomUUID())
                             .header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isMethodNotAllowed()).andExpect(header().string("Allow", org.hamcrest.Matchers.containsString("PUT")))
                             .andExpect(jsonPath("$.success").value(false)).andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"));

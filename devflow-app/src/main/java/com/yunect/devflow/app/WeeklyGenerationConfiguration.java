@@ -14,7 +14,7 @@ import org.springframework.scheduling.annotation.*;
 
 @Configuration(proxyBeanMethods=false)
 @EnableScheduling
-@ConditionalOnExpression("'${devflow.modules.weekly.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true'")
+@ConditionalOnExpression("'${devflow.modules.weekly.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
 @ConditionalOnProperty(prefix="devflow.weekly.generation.scheduler",name="enabled",havingValue="true")
 class WeeklyGenerationConfiguration {
  private static final Logger LOG=LoggerFactory.getLogger(WeeklyGenerationConfiguration.class);

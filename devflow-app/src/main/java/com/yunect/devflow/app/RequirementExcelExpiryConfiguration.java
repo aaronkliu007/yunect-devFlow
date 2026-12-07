@@ -9,7 +9,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
-@ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
+@ConditionalOnExpression("('${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true') && '${devflow.data-isolation.mode:shared}' == 'shared'")
 @ConditionalOnProperty(prefix = "devflow.requirement.import.cleanup", name = "enabled", havingValue = "true", matchIfMissing = true)
 class RequirementExcelExpiryConfiguration {
     private final RequirementExcelImportService service;

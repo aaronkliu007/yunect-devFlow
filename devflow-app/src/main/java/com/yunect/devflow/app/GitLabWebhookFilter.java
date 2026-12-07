@@ -10,16 +10,20 @@ import tools.jackson.databind.json.JsonMapper;
 /** Narrow opt-in endpoint with its own credential, handled before the OIDC filter. */
 public final class GitLabWebhookFilter implements Filter {
  private static final int MAX_BODY=256*1024;
- private static final Pattern PATH=Pattern.compile("^/hooks/gitlab/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$");
- private final GitLabBindingService bindings;private final GitLabPushIngestor ingest;private final GitLabPipelineEvents pipelines;private final JsonMapper json=JsonMapper.builder().build();
+ private static final Pattern PATH=Pattern.compile("^/hooks/gitlab/(?:(?<tenant>[a-z0-9][a-z0-9_-]{0,63})/)?(?<binding>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$");
+ record Services(GitLabBindingService bindings,GitLabPushIngestor ingest,GitLabPipelineEvents pipelines){}
+ interface Resolver {Services resolve(String tenant,UUID id,String secret);}
+ private final Resolver resolver;private final JsonMapper json=JsonMapper.builder().build();
  public GitLabWebhookFilter(GitLabBindingService bindings,GitLabPushIngestor ingest){this(bindings,ingest,null);}
- public GitLabWebhookFilter(GitLabBindingService bindings,GitLabPushIngestor ingest,GitLabPipelineEvents pipelines){this.bindings=Objects.requireNonNull(bindings);this.ingest=Objects.requireNonNull(ingest);this.pipelines=pipelines;}
+ public GitLabWebhookFilter(GitLabBindingService bindings,GitLabPushIngestor ingest,GitLabPipelineEvents pipelines){Objects.requireNonNull(bindings);Objects.requireNonNull(ingest);this.resolver=(tenant,id,secret)->{if(tenant!=null)throw new SecurityException("invalid webhook credential");bindings.authenticate(id,secret);return new Services(bindings,ingest,pipelines);};}
+ GitLabWebhookFilter(Resolver resolver){this.resolver=Objects.requireNonNull(resolver);}
  private static String text(JsonNode n){if(n==null||!n.isTextual())throw new IllegalArgumentException("text required");return n.asText();}
  public void doFilter(ServletRequest raw,ServletResponse rawResponse,FilterChain chain)throws IOException,ServletException{
   if(!(raw instanceof HttpServletRequest req)||!(rawResponse instanceof HttpServletResponse res)){chain.doFilter(raw,rawResponse);return;}
   String uri=req.getRequestURI(),context=req.getContextPath();if(uri==null||!uri.startsWith(context+"/hooks/gitlab/")){chain.doFilter(raw,rawResponse);return;}var match=PATH.matcher(uri.substring(context.length()));res.setHeader("Cache-Control","no-store");if(!match.matches()){res.setStatus(404);return;}if(!"POST".equals(req.getMethod())){res.setHeader("Allow","POST");res.setStatus(405);return;}
-  UUID id=UUID.fromString(match.group(1));String secret=req.getHeader("X-Gitlab-Token");
-  try{bindings.authenticate(id,secret);}catch(SecurityException e){res.setStatus(403);return;}
+  UUID id=UUID.fromString(match.group("binding"));String secret=req.getHeader("X-Gitlab-Token");Services services;
+  try{services=resolver.resolve(match.group("tenant"),id,secret);}catch(SecurityException e){res.setStatus(403);return;}
+  var ingest=services.ingest();var pipelines=services.pipelines();
   String kind=req.getHeader("X-Gitlab-Event");if(!"Push Hook".equals(kind)&&!("Pipeline Hook".equals(kind)&&pipelines!=null)){res.setStatus(400);return;}
   String event=req.getHeader("webhook-id"),legacy=req.getHeader("Idempotency-Key");if(event!=null&&!event.isBlank()&&legacy!=null&&!legacy.isBlank()&&!event.equals(legacy)){res.setStatus(400);return;}if(event==null||event.isBlank())event=legacy;if(event==null||!event.matches("[A-Za-z0-9._:-]{1,128}")){res.setStatus(400);return;}
   String encoding=req.getHeader("Content-Encoding"),contentType=req.getContentType();if(encoding!=null&&!encoding.equalsIgnoreCase("identity")||contentType==null||!contentType.toLowerCase(Locale.ROOT).split(";",2)[0].trim().equals("application/json")){res.setStatus(415);return;}

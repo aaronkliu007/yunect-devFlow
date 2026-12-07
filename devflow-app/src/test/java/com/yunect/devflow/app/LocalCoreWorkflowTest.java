@@ -1,0 +1,341 @@
+package com.yunect.devflow.app;
+
+import com.yunect.devflow.security.api.TenantId;
+import com.yunect.devflow.security.local.LocalAccountStore;
+import com.yunect.devflow.security.local.LocalAccountBootstrap;
+import com.yunect.devflow.security.api.SubjectRef;
+import com.yunect.devflow.tenant.internal.JdbcTenantBootstrap;
+import java.util.UUID;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import org.yunect.foundation.security.Pbkdf2PasswordHasher;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@Testcontainers class LocalCoreWorkflowTest {
+ @Container static final MySQLContainer DB=new MySQLContainer("mysql:8.4.13").withDatabaseName("local_core").withUsername("local_core").withPassword("test_password");
+ @Test void localLoginSupportsProjectWorkAndLogoutWithoutIdentity() {
+  new WebApplicationContextRunner().withUserConfiguration(DevFlowApplication.class)
+   .withPropertyValues("spring.datasource.url="+DB.getJdbcUrl(),"spring.datasource.username="+DB.getUsername(),"spring.datasource.password="+DB.getPassword(),"spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
+     "devflow.local-auth.enabled=true","yun.oidc.mode=off","devflow.authorization.mode=database","devflow.project.api.enabled=true","devflow.work-item.api.enabled=true","devflow.requirement.api.enabled=true","devflow.modules.requirement.enabled=true","devflow.modules.test-management.enabled=true","devflow.modules.time.enabled=true","devflow.modules.release.enabled=true")
+   .run(context->{
+    assertThat(context).hasNotFailed();var source=context.getBean(DataSource.class);var id=UUID.randomUUID();
+    new LocalAccountBootstrap(source,new LocalAccountStore(source,new Pbkdf2PasswordHasher())).createFirst(id,"local-user","DevFlow-test-2026".toCharArray());
+    var tenant=new TenantId("local-team");new JdbcTenantBootstrap(source).createFirst(tenant,"Team",new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,id.toString(),true));
+    var jdbc=new JdbcTemplate(source);
+    var mvc=MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
+    var result=mvc.perform(post("/api/local-auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"local-user\",\"password\":\"DevFlow-test-2026\"}"))
+      .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    String token=com.jayway.jsonpath.JsonPath.read(result,"$.token");
+    mvc.perform(get("/api/local-auth/me").header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.issuer").value(LocalSecurityConfiguration.LOCAL_ISSUER)).andExpect(jsonPath("$.subject").value(id.toString()));
+    mvc.perform(get("/api/local-auth/me")).andExpect(status().isUnauthorized());
+    var memberResult=mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"username\":\"developer\",\"password\":\"DevFlow-test-2026\"}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+    String memberId=com.jayway.jsonpath.JsonPath.read(memberResult,"$.id");
+    var memberLogin=mvc.perform(post("/api/local-auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"developer\",\"password\":\"DevFlow-test-2026\"}"))
+      .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    String memberToken=com.jayway.jsonpath.JsonPath.read(memberLogin,"$.token");
+    mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"username\":\"intruder\",\"password\":\"DevFlow-test-2026\"}")).andExpect(status().isForbidden());
+    mvc.perform(post("/api/v1/tenants/local-team/projects").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"projectId\":\"project\",\"name\":\"First project\"}")).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates").param("query","devel").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].subject").value(memberId)).andExpect(jsonPath("$.result.items[0].displayName").value("developer"));
+    var outsider=UUID.randomUUID();new LocalAccountStore(source,new Pbkdf2PasswordHasher()).create(outsider,"outsider","DevFlow-test-2026".toCharArray());
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates").param("query","outsider").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates").param("query","devel").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/summary").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
+    mvc.perform(put("/api/v1/tenants/local-team/projects/project/members/permissions").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+memberId+"\",\"permissions\":[\"VIEW\"],\"expectedRevision\":0}")).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/summary").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/my/search/projects/batches").param("purpose","work-item").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+    mvc.perform(get("/api/v1/my/search/projects/batches").param("purpose","work-item").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].project.localId").value("project"));
+    mvc.perform(get("/api/v1/my/search/projects/batches").param("purpose","bad").header("Authorization","Bearer "+token)).andExpect(status().isBadRequest());
+    mvc.perform(post("/api/v1/tenants/local-team/projects/project/members/local-names").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"ids\":[\""+memberId+"\",\""+outsider+"\"]}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.['"+memberId+"']").value("developer"))
+      .andExpect(jsonPath("$.result.['"+outsider+"']").doesNotExist());
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("query","devel").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.members[0].subject").value(memberId)).andExpect(jsonPath("$.result.members[0].displayName").value("developer"));
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("query","devel").param("purpose","testing").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0));
+    var item=UUID.randomUUID();var url="/api/v1/tenants/local-team/projects/project/work-items";
+    mvc.perform(post(url).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+item+"\",\"title\":\"local task\"}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.id.value").value(item.toString()));
+    mvc.perform(get(url+"/"+item).header("Authorization","Bearer "+token)).andExpect(status().isOk());
+    // Completed items remain accessible and the exact completion request is replayable.
+    var recoveryTask=UUID.randomUUID();String recoveryPath=url+"/"+recoveryTask;
+    mvc.perform(post(url).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"id\":\""+recoveryTask+"\",\"title\":\"recovery task\"}")).andExpect(status().isOk());
+    mvc.perform(put(recoveryPath+"/assignee").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"expectedVersion\":1,\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+id+"\"}")).andExpect(status().isOk());
+    mvc.perform(patch(recoveryPath+"/status").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"expectedVersion\":2,\"status\":\"IN_PROGRESS\"}")).andExpect(status().isOk());
+    String completion="{\"expectedVersion\":3,\"status\":\"DONE\",\"requestId\":\""+UUID.randomUUID()+"\"}";
+    mvc.perform(patch(recoveryPath+"/status").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(completion)).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/my/work-items").header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[?(@.item.id.value == '"+recoveryTask+"')].item.status").value(org.hamcrest.Matchers.hasItem("DONE")));
+    mvc.perform(get(recoveryPath).header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.id.value").value(recoveryTask.toString())).andExpect(jsonPath("$.result.status").value("DONE"))
+      .andExpect(jsonPath("$.result.assigneeIssuer").value(LocalSecurityConfiguration.LOCAL_ISSUER)).andExpect(jsonPath("$.result.assigneeSubject").value(id.toString()));
+    mvc.perform(patch(recoveryPath+"/status").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(completion))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(4));
+    var blockedTask=UUID.randomUUID();String blockedPath=url+"/"+blockedTask;
+    mvc.perform(post(url).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"id\":\""+blockedTask+"\",\"title\":\"blocked local task\"}")).andExpect(status().isOk());
+    mvc.perform(patch(blockedPath+"/status").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"expectedVersion\":1,\"status\":\"BLOCKED\",\"reason\":\"waiting for dependency\",\"requestId\":\""+UUID.randomUUID()+"\"}")).andExpect(status().isOk());
+    String resumeBody="{\"expectedVersion\":2,\"status\":\"IN_PROGRESS\",\"reason\":\"dependency resolved\",\"requestId\":\""+UUID.randomUUID()+"\"}";
+    mvc.perform(patch(blockedPath+"/status").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(resumeBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("IN_PROGRESS"));
+    mvc.perform(patch(blockedPath+"/status").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(resumeBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(3));
+    mvc.perform(get(blockedPath+"/history").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result[1].reason").value("dependency resolved"));
+    var createdKey=mvc.perform(post("/api/local-auth/api-keys").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"name\":\"msgFlow\",\"scopes\":[\"work-items:read\"],\"validDays\":7}"))
+      .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+    String apiKey=com.jayway.jsonpath.JsonPath.read(createdKey,"$.secret");String keyId=com.jayway.jsonpath.JsonPath.read(createdKey,"$.id");
+    mvc.perform(get("/api/open/v1/me").header("X-API-Key",apiKey)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.accountId").value(id.toString())).andExpect(jsonPath("$.username").value("local-user"))
+      .andExpect(jsonPath("$.scopes[0]").value("work-items:read"));
+    mvc.perform(get("/api/open/v1/me").header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
+    var caseId=UUID.randomUUID();var casePath="/api/v1/tenants/local-team/projects/project/test-cases";
+    mvc.perform(post(casePath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"id\":\""+caseId+"\",\"title\":\"Login case\",\"steps\":\"Log in\",\"expected\":\"Success\"}")).andExpect(status().isOk());
+    var caseKeyResponse=mvc.perform(post("/api/local-auth/api-keys").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"name\":\"case reader\",\"scopes\":[\"test-cases:read\"],\"validDays\":7}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+    String caseKey=com.jayway.jsonpath.JsonPath.read(caseKeyResponse,"$.secret"),openCases="/api/open/v1/tenants/local-team/projects/project/test-cases";
+    mvc.perform(get(openCases+"/search").param("q","CASE-1").header("X-API-Key",caseKey)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(caseId.toString())).andExpect(jsonPath("$.result.items[0].code").value("CASE-00001"));
+    mvc.perform(get(openCases+"/"+caseId).header("X-API-Key",caseKey)).andExpect(status().isOk()).andExpect(jsonPath("$.result.title").value("Login case"));
+    mvc.perform(get(openCases+"/search").param("q","1").header("X-API-Key",apiKey)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/open/v1/tenants").header("X-API-Key",caseKey)).andExpect(status().isOk());
+    var guestHome=new TenantId("guest-home");context.getBean(com.yunect.devflow.tenant.api.TenantRegistryAdminPort.class).register(new com.yunect.devflow.tenant.api.RegisterTenantCommand(guestHome,"协作中心"));
+    jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)",guestHome.value(),LocalSecurityConfiguration.LOCAL_ISSUER,outsider.toString(),"ACTIVE");
+    var guestLogin=mvc.perform(post("/api/local-auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"outsider\",\"password\":\"DevFlow-test-2026\"}"))
+      .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    String guestToken=com.jayway.jsonpath.JsonPath.read(guestLogin,"$.token");
+    var guestKeyResponse=mvc.perform(post("/api/local-auth/api-keys").header("Authorization","Bearer "+guestToken).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"name\":\"guest\",\"scopes\":[\"work-items:read\"],\"validDays\":7}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+    String guestKey=com.jayway.jsonpath.JsonPath.read(guestKeyResponse,"$.secret"),invitationId=UUID.randomUUID().toString();
+    String invitationPath="/api/v1/tenants/local-team/projects/project/invitations";
+    mvc.perform(post(invitationPath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+invitationId+"\",\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+outsider+"\",\"homeTenant\":\"guest-home\",\"permissions\":[\"VIEW\"],\"expiresAt\":\""+java.time.Instant.now().plusSeconds(3600)+"\"}"))
+      .andExpect(status().isOk());
+    String invitedUrl="/api/open/v1/tenants/guest-home/invited-projects";
+    mvc.perform(get(invitedUrl).header("X-API-Key",guestKey)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+    mvc.perform(post("/api/v1/tenants/guest-home/invitations/local-team/project/"+invitationId+"/accept").header("Authorization","Bearer "+guestToken)).andExpect(status().isOk());
+    mvc.perform(get(invitedUrl).header("X-API-Key",guestKey)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].project.tenantId.value").value("local-team"))
+      .andExpect(jsonPath("$.result.items[0].project.localId").value("project"));
+    mvc.perform(get("/api/open/v1/tenants/local-team/invited-projects").header("X-API-Key",guestKey)).andExpect(status().isForbidden());
+    mvc.perform(get(invitedUrl).param("afterTenant","local-team").header("X-API-Key",guestKey)).andExpect(status().isBadRequest());
+    mvc.perform(post(invitationPath+"/"+invitationId+"/revoke").header("Authorization","Bearer "+token)).andExpect(status().isOk());
+    mvc.perform(get(invitedUrl).header("X-API-Key",guestKey)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+    mvc.perform(get("/api/open/v1/tenants").header("X-API-Key",apiKey)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[0].id.value").value("local-team"));
+    mvc.perform(get("/api/open/v1/tenants/local-team/projects").header("X-API-Key",apiKey)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[0].project.localId").value("project"));
+    mvc.perform(get("/api/open/v1/tenants/other/projects").header("X-API-Key",apiKey)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/open/v1/tenants").header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
+    var openSearch="/api/open/v1/tenants/local-team/projects/project/work-items/search";
+    mvc.perform(get(openSearch).param("q","TASK-1").header("X-API-Key",apiKey)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[0].id").value(item.toString())).andExpect(jsonPath("$.result.items[0].code").value("TASK-00001"));
+    var openCreate="/api/open/v1/tenants/local-team/projects/project/work-items";
+    var createdViaApi=UUID.randomUUID();String createBody="{\"id\":\""+createdViaApi+"\",\"title\":\"from msgFlow\",\"type\":\"TASK\"}";
+    mvc.perform(post(openCreate).header("X-API-Key",apiKey).contentType(MediaType.APPLICATION_JSON).content(createBody)).andExpect(status().isForbidden());
+    var writerResponse=mvc.perform(post("/api/local-auth/api-keys").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"name\":\"writer\",\"scopes\":[\"work-items:write\"],\"validDays\":7}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+    String writerKey=com.jayway.jsonpath.JsonPath.read(writerResponse,"$.secret");
+    mvc.perform(post(openCreate).header("X-API-Key",writerKey).contentType(MediaType.APPLICATION_JSON).content(createBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.id.value").value(createdViaApi.toString()));
+    mvc.perform(post(openCreate).header("X-API-Key",writerKey).contentType(MediaType.APPLICATION_JSON).content(createBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.id.value").value(createdViaApi.toString()));
+    mvc.perform(post(openCreate).header("X-API-Key",writerKey).contentType(MediaType.APPLICATION_JSON).content(createBody.replace("from msgFlow","different"))).andExpect(status().isConflict());
+    var memberWriter=mvc.perform(post("/api/local-auth/api-keys").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"name\":\"member writer\",\"scopes\":[\"work-items:write\"],\"validDays\":7}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+    String memberWriterKey=com.jayway.jsonpath.JsonPath.read(memberWriter,"$.secret");
+    mvc.perform(post(openCreate).header("X-API-Key",memberWriterKey).contentType(MediaType.APPLICATION_JSON).content(createBody)).andExpect(status().isForbidden());
+    mvc.perform(get(openSearch).param("q","TASK-1").header("X-API-Key",writerKey)).andExpect(status().isForbidden());
+    var listed=mvc.perform(get("/api/local-auth/api-keys").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.name == 'msgFlow')].status").value(org.hamcrest.Matchers.hasItem("ACTIVE"))).andReturn().getResponse().getContentAsString();
+    assertThat(listed).doesNotContain(apiKey).doesNotContain("keyHash");
+    var limitedKey=mvc.perform(post("/api/local-auth/api-keys").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"name\":\"other\",\"scopes\":[\"requirements:read\"],\"validDays\":7}"))
+      .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+    var openUrl="/api/open/v1/tenants/local-team/projects/project/work-items/"+item;
+    String requirementKey=com.jayway.jsonpath.JsonPath.read(limitedKey,"$.secret");
+    mvc.perform(get("/api/open/v1/tenants/local-team/projects").header("X-API-Key",requirementKey)).andExpect(status().isOk());
+    mvc.perform(get(openSearch).param("q","1").header("X-API-Key",requirementKey)).andExpect(status().isForbidden());
+    mvc.perform(get(openUrl).header("X-API-Key",requirementKey)).andExpect(status().isForbidden());
+    var requirement=UUID.randomUUID();var reqUrl="/api/v1/tenants/local-team/projects/project/requirements";
+    mvc.perform(post(reqUrl).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+requirement+"\",\"title\":\"local requirement\",\"description\":\"details\"}"))
+      .andExpect(status().isOk());
+    var child=UUID.randomUUID();
+    mvc.perform(post(reqUrl+"/"+requirement+"/manual-tasks").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"requirementVersion\":1,\"tasks\":[{\"id\":\""+child+"\",\"title\":\"implement requirement\"}]}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
+    mvc.perform(get(url+"/"+child+"/requirement-link").header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.link.requirementId").value(requirement.toString()));
+    var linkedCase=UUID.randomUUID();
+    mvc.perform(post(casePath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"id\":\""+linkedCase+"\",\"title\":\"acceptance case\",\"steps\":\"verify\",\"expected\":\"pass\",\"requirementId\":\""+requirement+"\",\"requirementVersion\":1}"))
+      .andExpect(status().isOk());
+    mvc.perform(get(reqUrl+"/"+requirement+"/test-cases").header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[0].id").value(linkedCase.toString()));
+    var execution=UUID.randomUUID();
+    mvc.perform(post(casePath+"/"+linkedCase+"/executions").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"id\":\""+execution+"\",\"caseVersion\":1,\"result\":\"PASS\",\"notes\":\"verified\"}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.result").value("PASS"));
+    mvc.perform(get(casePath+"/"+linkedCase+"/executions").header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result[0].id").value(execution.toString()));
+    var failure=UUID.randomUUID();var defect=UUID.randomUUID();var association=UUID.randomUUID();var defectPath=url+"/"+defect;
+    mvc.perform(post(casePath+"/"+linkedCase+"/executions").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"id\":\""+failure+"\",\"caseVersion\":1,\"result\":\"FAIL\",\"notes\":\"reproduced\"}")).andExpect(status().isOk());
+    mvc.perform(post(url).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"id\":\""+defect+"\",\"title\":\"failed acceptance\",\"type\":\"DEFECT\"}")).andExpect(status().isOk());
+    var defectLinks=casePath+"/"+linkedCase+"/executions/"+failure+"/defects";
+    mvc.perform(post(defectLinks).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"requestId\":\""+association+"\",\"defectId\":\""+defect+"\"}")).andExpect(status().isOk());
+    mvc.perform(get(defectPath+"/test-executions").header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[0].caseId").value(linkedCase.toString())).andExpect(jsonPath("$.result.items[0].result").value("FAIL"));
+    mvc.perform(put("/api/v1/tenants/local-team/projects/project/members/permissions").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+outsider+"\",\"permissions\":[\"VIEW\",\"VERIFY_DEFECT\"],\"expectedRevision\":0}")).andExpect(status().isForbidden());
+    mvc.perform(put("/api/v1/tenants/local-team/projects/project/members/permissions").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+memberId+"\",\"permissions\":[\"VIEW\",\"VERIFY_DEFECT\"],\"expectedRevision\":1}")).andExpect(status().isOk());
+    mvc.perform(put(defectPath+"/assignee").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"expectedVersion\":1,\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+id+"\"}")).andExpect(status().isOk());
+    mvc.perform(patch(defectPath+"/status").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"expectedVersion\":2,\"status\":\"IN_PROGRESS\"}")).andExpect(status().isOk());
+    mvc.perform(post(defectPath+"/submit-verification").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"expectedVersion\":3,\"reviewerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"reviewerSubject\":\""+memberId+"\"}")).andExpect(status().isOk());
+    mvc.perform(post(defectPath+"/verification").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"expectedVersion\":4,\"result\":\"FAIL\",\"notes\":\"still failing\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value(id.toString()));
+    mvc.perform(post(defectPath+"/submit-verification").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"expectedVersion\":5,\"reviewerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"reviewerSubject\":\""+memberId+"\"}")).andExpect(status().isOk());
+    mvc.perform(post(defectPath+"/verification").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"expectedVersion\":6,\"result\":\"PASS\",\"notes\":\"verified\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("DONE"));
+    mvc.perform(get(defectPath+"/verification").header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.length()").value(2));
+    var version=UUID.randomUUID();String versions="/api/v1/tenants/local-team/projects/project/versions";
+    mvc.perform(post(versions).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"id\":\""+version+"\",\"name\":\"v1.0\",\"plannedDate\":\"2026-12-31\"}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(1));
+    var milestone=UUID.randomUUID();String milestonePath="/api/v1/tenants/local-team/projects/project/milestones";
+    mvc.perform(post(milestonePath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"id\":\""+milestone+"\",\"name\":\"release checkpoint\",\"plannedDate\":\"2026-12-30\"}")).andExpect(status().isOk());
+    String versionLink=milestonePath+"/"+milestone+"/version",linkRequest=UUID.randomUUID().toString();
+    String linkBody="{\"requestId\":\""+linkRequest+"\",\"expectedRevision\":0,\"versionId\":\""+version+"\"}";
+    mvc.perform(put(versionLink).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(linkBody)).andExpect(status().isForbidden());
+    mvc.perform(put(versionLink).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(linkBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.versionId").value(version.toString()));
+    mvc.perform(put(versionLink).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(linkBody)).andExpect(status().isOk());
+    mvc.perform(get(versionLink+"/history").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(1));
+    mvc.perform(post(milestonePath+"/version-summaries").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content("{\"ids\":[\""+milestone+"\"]}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].versionName").value("v1.0"));
+    mvc.perform(put(reqUrl+"/"+requirement+"/target-version").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRequirementRevision\":1,\"expectedLinkRevision\":0,\"targetId\":\""+version+"\",\"targetRevision\":1}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.targetId").value(version.toString()));
+    mvc.perform(post(versions+"/"+version+"/reviews").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"requestId\":\""+UUID.randomUUID()+"\",\"versionRevision\":1,\"outcome\":\"APPROVED\",\"rationale\":\"test passed\",\"evidence\":\"verified execution\"}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.outcome").value("APPROVED"));
+    var entry=UUID.randomUUID();String time="/api/v1/tenants/local-team/projects/project/time-entries";
+    mvc.perform(post(time).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"id\":\""+entry+"\",\"workItemId\":\""+child+"\",\"workDate\":\"2026-12-03\",\"hours\":2,\"activity\":\"研发\",\"description\":\"implementation\"}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(entry.toString()));
+    mvc.perform(get(time).header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result[0].id").value(entry.toString()));
+    mvc.perform(post(versions+"/"+version+"/transition").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRevision\":1,\"target\":\"RELEASED\"}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("RELEASED"));
+    var openRequirement="/api/open/v1/tenants/local-team/projects/project/requirements/"+requirement;
+    var openRequirementSearch="/api/open/v1/tenants/local-team/projects/project/requirements/search";
+    mvc.perform(get(openRequirementSearch).param("q","REQ-1").header("X-API-Key",requirementKey)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[0].id").value(requirement.toString())).andExpect(jsonPath("$.result.items[0].code").value("REQ-00001"));
+    mvc.perform(get(openRequirementSearch).param("q","1").header("X-API-Key",apiKey)).andExpect(status().isForbidden());
+    mvc.perform(get(openRequirement).header("X-API-Key",apiKey)).andExpect(status().isForbidden());
+    mvc.perform(get(openRequirement).header("X-API-Key",requirementKey)).andExpect(status().isOk()).andExpect(jsonPath("$.result.title").value("local requirement"));
+    String openRequirementCreate="/api/open/v1/tenants/local-team/projects/project/requirements";
+    var openRequirementId=UUID.randomUUID();String openRequirementBody="{\"id\":\""+openRequirementId+"\",\"title\":\"external requirement\",\"description\":\"requested outcome\"}";
+    mvc.perform(post(openRequirementCreate).header("X-API-Key",requirementKey).contentType(MediaType.APPLICATION_JSON).content(openRequirementBody)).andExpect(status().isForbidden());
+    var requirementWriterResponse=mvc.perform(post("/api/local-auth/api-keys").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"name\":\"requirement writer\",\"scopes\":[\"requirements:write\"],\"validDays\":7}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+    String requirementWriter=com.jayway.jsonpath.JsonPath.read(requirementWriterResponse,"$.secret");String requirementWriterId=com.jayway.jsonpath.JsonPath.read(requirementWriterResponse,"$.id");
+    mvc.perform(post(openRequirement+"/discussion-link-access").header("X-API-Key",requirementKey)).andExpect(status().isForbidden());
+    mvc.perform(post(openRequirement+"/discussion-link-access").header("X-API-Key",requirementWriter)).andExpect(status().isNoContent());
+    mvc.perform(post(openRequirementCreate).header("X-API-Key",requirementWriter).contentType(MediaType.APPLICATION_JSON).content(openRequirementBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(openRequirementId.toString()));
+    mvc.perform(post(openRequirementCreate).header("X-API-Key",requirementWriter).contentType(MediaType.APPLICATION_JSON).content(openRequirementBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(1));
+    mvc.perform(post(openRequirementCreate).header("X-API-Key",requirementWriter).contentType(MediaType.APPLICATION_JSON).content(openRequirementBody.replace("requested outcome","different"))).andExpect(status().isConflict());
+    mvc.perform(post(openRequirementCreate).header("X-API-Key",requirementWriter).contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"missing id\",\"description\":\"x\"}")).andExpect(status().isBadRequest());
+    var memberReqKey=mvc.perform(post("/api/local-auth/api-keys").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"name\":\"member requirement writer\",\"scopes\":[\"requirements:write\"],\"validDays\":7}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+    String memberRequirementWriter=com.jayway.jsonpath.JsonPath.read(memberReqKey,"$.secret");
+    mvc.perform(post(openRequirement+"/discussion-link-access").header("X-API-Key",memberRequirementWriter)).andExpect(status().isForbidden());
+    mvc.perform(post(openRequirementCreate).header("X-API-Key",memberRequirementWriter).contentType(MediaType.APPLICATION_JSON).content(openRequirementBody)).andExpect(status().isForbidden());
+    mvc.perform(delete("/api/local-auth/api-keys/"+requirementWriterId).header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
+    mvc.perform(post(openRequirement+"/discussion-link-access").header("X-API-Key",requirementWriter)).andExpect(status().isUnauthorized());
+    mvc.perform(post(openRequirementCreate).header("X-API-Key",requirementWriter).contentType(MediaType.APPLICATION_JSON).content(openRequirementBody)).andExpect(status().isUnauthorized());
+    mvc.perform(get(openUrl).header("X-API-Key",apiKey)).andExpect(status().isOk()).andExpect(jsonPath("$.result.title").value("local task"));
+    mvc.perform(post(openUrl).header("X-API-Key",apiKey)).andExpect(status().isForbidden());
+    mvc.perform(get(openUrl).header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
+    jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action='VIEW'",tenant.value(),"project",LocalSecurityConfiguration.LOCAL_ISSUER,id.toString());
+    mvc.perform(get("/api/open/v1/tenants/local-team/projects").header("X-API-Key",apiKey)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items.length()").value(0));
+    mvc.perform(get(openRequirementSearch).param("q","1").header("X-API-Key",requirementKey)).andExpect(status().isForbidden());
+    mvc.perform(get(openCases+"/search").param("q","1").header("X-API-Key",caseKey)).andExpect(status().isForbidden());
+    mvc.perform(get(openSearch).param("q","1").header("X-API-Key",apiKey)).andExpect(status().isForbidden());
+    mvc.perform(get(openUrl).header("X-API-Key",apiKey)).andExpect(status().isForbidden());
+    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)",tenant.value(),"project",LocalSecurityConfiguration.LOCAL_ISSUER,id.toString(),"VIEW");
+    mvc.perform(get("/api/open/v1/tenants/other/projects/project/work-items/"+item).header("X-API-Key",apiKey)).andExpect(status().isForbidden());
+    mvc.perform(get(url+"/"+item).header("X-API-Key",apiKey)).andExpect(status().isUnauthorized());
+    mvc.perform(delete("/api/local-auth/api-keys/"+keyId).header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
+    mvc.perform(get("/api/open/v1/tenants").header("X-API-Key",apiKey)).andExpect(status().isUnauthorized());
+    mvc.perform(get(openUrl).header("X-API-Key",apiKey)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/v1/tenants/other/projects/project/work-items/"+item).header("Authorization","Bearer "+token)).andExpect(status().isForbidden());
+    var anotherLogin=mvc.perform(post("/api/local-auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"developer\",\"password\":\"DevFlow-test-2026\"}"))
+      .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    String secondMemberToken=com.jayway.jsonpath.JsonPath.read(anotherLogin,"$.token");
+    var memberKeyResponse=mvc.perform(post("/api/local-auth/api-keys").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"name\":\"member key\",\"scopes\":[\"work-items:read\"],\"validDays\":7}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+    String memberKey=com.jayway.jsonpath.JsonPath.read(memberKeyResponse,"$.secret");
+    var change="/api/local-auth/password";
+    mvc.perform(post(change).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content("{\"currentPassword\":\"wrong-password-123\",\"newPassword\":\"NewPassword-2027\"}"))
+      .andExpect(status().isBadRequest());
+    mvc.perform(post(change).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content("{\"currentPassword\":\"DevFlow-test-2026\",\"newPassword\":\"abcdefghijkl\"}"))
+      .andExpect(status().isBadRequest());
+    mvc.perform(get("/api/v1/my/tenants").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk());
+    mvc.perform(post(change).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content("{\"currentPassword\":\"DevFlow-test-2026\",\"newPassword\":\"NewPassword-2027\"}"))
+      .andExpect(status().isNoContent());
+    mvc.perform(get("/api/v1/my/tenants").header("Authorization","Bearer "+memberToken)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/v1/my/tenants").header("Authorization","Bearer "+secondMemberToken)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/open/v1/tenants").header("X-API-Key",memberKey)).andExpect(status().isOk());
+    mvc.perform(post("/api/local-auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"developer\",\"password\":\"DevFlow-test-2026\"}")).andExpect(status().isUnauthorized());
+    var relogin=mvc.perform(post("/api/local-auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"developer\",\"password\":\"NewPassword-2027\"}")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    String refreshedMemberToken=com.jayway.jsonpath.JsonPath.read(relogin,"$.token");
+    var memberDirectory="/api/v1/tenants/local-team/local-members";
+    mvc.perform(get(memberDirectory).header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.items[?(@.username == 'developer')].status").value(org.hamcrest.Matchers.contains("ACTIVE")));
+    mvc.perform(get(memberDirectory).header("Authorization","Bearer "+refreshedMemberToken)).andExpect(status().isForbidden());
+    mvc.perform(post(memberDirectory+"/"+id+"/suspend").header("Authorization","Bearer "+token)).andExpect(status().isBadRequest());
+    mvc.perform(post(memberDirectory+"/"+memberId+"/suspend").header("Authorization","Bearer "+refreshedMemberToken)).andExpect(status().isForbidden());
+    jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)","guest-home",LocalSecurityConfiguration.LOCAL_ISSUER,memberId,"ACTIVE");
+    mvc.perform(post(memberDirectory+"/"+memberId+"/suspend").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
+    mvc.perform(post(memberDirectory+"/"+memberId+"/suspend").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/summary").header("Authorization","Bearer "+refreshedMemberToken)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/open/v1/tenants/local-team/projects").header("X-API-Key",memberKey)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/my/tenants").header("Authorization","Bearer "+refreshedMemberToken)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[0].id.value").value("guest-home")).andExpect(jsonPath("$.result.items.length()").value(1));
+    mvc.perform(get(memberDirectory).header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.items[?(@.username == 'developer')].status").value(org.hamcrest.Matchers.contains("SUSPENDED")));
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_membership_events WHERE tenant_id=? AND subject_id=? AND action='SUSPENDED'",Integer.class,"local-team",memberId)).isEqualTo(1);
+    mvc.perform(post(memberDirectory+"/"+memberId+"/restore").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
+    mvc.perform(post(memberDirectory+"/"+memberId+"/restore").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/summary").header("Authorization","Bearer "+refreshedMemberToken)).andExpect(status().isOk());
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_membership_events WHERE tenant_id=? AND subject_id=? AND action='RESTORED'",Integer.class,"local-team",memberId)).isEqualTo(1);
+    mvc.perform(post("/api/local-auth/logout").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
+    mvc.perform(get(url+"/"+item).header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
+   });
+ }
+}

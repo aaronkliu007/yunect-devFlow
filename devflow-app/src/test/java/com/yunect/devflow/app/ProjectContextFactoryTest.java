@@ -19,7 +19,7 @@ class ProjectContextFactoryTest {
         TenantMembershipPort members = (subject, id) -> false;
         var oidc = new OidcContextFactory(registry, members);
         ProjectGuestAccessPort guests = (subject, candidate, action) -> subject.subject().equals("bob") && candidate.equals(project) && action == ProjectAction.VIEW;
-        var factory = new ProjectContextFactory(oidc, guests);
+        var factory = new DevFlowCoreConfiguration().projectContextFactory(oidc, guests);
         var jwt = Jwt.withTokenValue("test").header("alg", "RS256").issuer("https://identity.example.test")
                 .subject("bob").audience(List.of("devflow")).claim("client_id", "client").build();
         var auth = new JwtAuthenticationToken(jwt, List.of());

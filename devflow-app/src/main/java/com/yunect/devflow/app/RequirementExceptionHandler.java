@@ -8,7 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-@RestControllerAdvice(assignableTypes = {RequirementController.class, RequirementExcelImportController.class})
+@RestControllerAdvice(assignableTypes = {RequirementController.class, OpenRequirementController.class, RequirementExcelImportController.class})
 public final class RequirementExceptionHandler {
     @ExceptionHandler({ProjectAccessDeniedException.class, TenantAccessDeniedException.class, SecurityException.class})
     ResponseEntity<Void> denied() { return ResponseEntity.status(HttpStatus.FORBIDDEN).build(); }

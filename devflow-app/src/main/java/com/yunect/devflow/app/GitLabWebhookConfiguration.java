@@ -7,8 +7,9 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.*;
 import org.springframework.core.Ordered;
 @Configuration(proxyBeanMethods=false)
-@ConditionalOnExpression("'${devflow.modules.code-reference.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.gitlab.webhook.enabled:false}' == 'true'")
+@ConditionalOnExpression("'${devflow.modules.code-reference.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.gitlab.webhook.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
 public class GitLabWebhookConfiguration {
+ @Bean GitLabBindingService gitLabBindings(DataSource ds,ProjectAccessPort access){CodeReferenceSchemaMigrator.migrate(ds);return new GitLabBindingService(ds,access);}
  @Bean GitLabPushIngestor gitLabPushIngestor(DataSource ds,ProjectAccessPort access){CodeReferenceSchemaMigrator.migrate(ds);return new GitLabPushIngestor(ds,access);}
  @Bean GitLabEventQuery gitLabEventQuery(DataSource ds,ProjectAccessPort access){CodeReferenceSchemaMigrator.migrate(ds);return new GitLabEventQuery(ds,access);}
  @Bean GitLabPipelineEvents gitLabPipelineEvents(DataSource ds,ProjectAccessPort access){CodeReferenceSchemaMigrator.migrate(ds);return new GitLabPipelineEvents(ds,access);}

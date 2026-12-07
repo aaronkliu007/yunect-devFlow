@@ -7,6 +7,43 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class DevFlowApplication {
 
     public static void main(String[] args) {
+        if (java.util.Arrays.asList(args).contains("--devflow-reset-local-password")) {
+            if (args.length != 1) throw new IllegalArgumentException("password reset accepts no additional arguments");
+            LocalPasswordResetCommand.run(System.getenv(), System.console());
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--devflow-validate-resources")) {
+            if (args.length != 1) throw new IllegalArgumentException("resource validation accepts no additional arguments");
+            TenantModuleResourceValidation.run(new org.springframework.core.env.StandardEnvironment(),System.out);
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--devflow-bootstrap-tenant")) {
+            if (args.length != 1) throw new IllegalArgumentException("bootstrap accepts no additional arguments");
+            LocalTenantBootstrapCommand.run(System.getenv(), System.console());
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--devflow-bootstrap-account")) {
+            if (args.length != 1) throw new IllegalArgumentException("bootstrap accepts no additional arguments");
+            LocalAccountBootstrapCommand.run(System.getenv(), System.console());
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--devflow-migrate-tenant-modules")) {
+            if (args.length != 1) throw new IllegalArgumentException("tenant module migration accepts no additional arguments");
+            TenantModuleSchemaMigration.run(new org.springframework.core.env.StandardEnvironment(),System.out);
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--devflow-migrate-core")) {
+            if (args.length != 1) throw new IllegalArgumentException("core migration accepts no additional arguments");
+            CoreSchemaMigration.run(System.getenv());
+            return;
+        }
+        if (java.util.Arrays.stream(args).anyMatch(arg -> arg.startsWith("--devflow-migrate"))) {
+            if (args.length != 1 || !args[0].startsWith("--devflow-migrate="))
+                throw new IllegalArgumentException("invalid migration command");
+            var modules = CoreSchemaMigration.parseModules(args[0].substring("--devflow-migrate=".length()));
+            CoreSchemaMigration.run(System.getenv(), modules);
+            return;
+        }
         SpringApplication.run(DevFlowApplication.class, args);
     }
 }

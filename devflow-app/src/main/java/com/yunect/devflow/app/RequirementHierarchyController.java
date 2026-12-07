@@ -2,7 +2,7 @@ package com.yunect.devflow.app;
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.security.api.TenantId;
 import com.yunect.devflow.requirement.api.*;
-import com.yunect.devflow.requirement.internal.RequirementHierarchyService;
+import com.yunect.devflow.requirement.api.RequirementHierarchyPort;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.*;
@@ -12,8 +12,8 @@ import java.util.UUID;
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/requirements/{id}")
 @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' || '${devflow.api.enabled:false}' == 'true'")
 public final class RequirementHierarchyController {
- private final ProjectContextFactory contexts;private final RequirementHierarchyService tree;
- public RequirementHierarchyController(ProjectContextFactory contexts,RequirementHierarchyService tree){this.contexts=contexts;this.tree=tree;}
+ private final ProjectContextFactory contexts;private final RequirementHierarchyPort tree;
+ public RequirementHierarchyController(ProjectContextFactory contexts,RequirementHierarchyPort tree){this.contexts=contexts;this.tree=tree;}
  private ProjectRef project(String tenant,String id){return new ProjectRef(new TenantId(tenant),id);}
  public record ParentInput(UUID requestId,long expectedRequirementRevision,long expectedLinkRevision,UUID parentId){}
  public record ChildInput(UUID requestId,UUID childId,long expectedParentRevision,String title,String description){}

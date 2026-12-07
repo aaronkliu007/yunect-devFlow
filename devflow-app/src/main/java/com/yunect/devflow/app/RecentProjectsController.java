@@ -26,7 +26,11 @@ public final class RecentProjectsController {
   for(var key:recent.list(identities.authenticatedSubject(auth))){try{var project=new ProjectRef(new TenantId(key.tenant()),key.project());result.add(projects.get(contexts.forProject(auth,project),project));}
    catch(ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied){ /* 不返回已撤权项目 */ }
    catch(RuntimeException failure){incomplete=true;LOG.warn("Recent project lookup failed: {}",failure.getClass().getSimpleName());}}
-  return ApiResponse.success(new Result(result,incomplete));
+  var verified=new ArrayList<ProjectSummary>();
+  for(var item:result){try{var project=item.project();verified.add(projects.get(contexts.forProject(auth,project),project));}
+   catch(ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied){ /* 授权可能在汇总期间发生变化 */ }
+   catch(RuntimeException failure){incomplete=true;LOG.warn("Recent project recheck failed: {}",failure.getClass().getSimpleName());}}
+  return ApiResponse.success(new Result(verified,incomplete));
  }
  @PostMapping public ApiResponse<Boolean> visit(JwtAuthenticationToken auth,@RequestBody Input input){
   if(input==null)throw new IllegalArgumentException("project required");var project=new ProjectRef(new TenantId(input.tenant()),input.project());projects.get(contexts.forProject(auth,project),project);recent.visit(identities.authenticatedSubject(auth),input.tenant(),input.project());return ApiResponse.success(true);

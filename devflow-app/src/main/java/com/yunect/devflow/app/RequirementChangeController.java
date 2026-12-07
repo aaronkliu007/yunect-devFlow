@@ -1,8 +1,9 @@
 package com.yunect.devflow.app;
 import com.yunect.devflow.baseline.api.ProjectBaselineConflictException;
-import com.yunect.devflow.baseline.internal.JdbcProjectBaseline;
+import com.yunect.devflow.baseline.api.ProjectBaselinePort;
 import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.requirement.api.RequirementChange;
+import com.yunect.devflow.requirement.api.RequirementChangePort;
 import com.yunect.devflow.requirement.internal.*;
 import com.yunect.devflow.security.api.*;
 import java.math.BigDecimal;
@@ -16,8 +17,8 @@ import org.yunect.foundation.web.ApiResponse;
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/requirements/{requirementId}/changes")
 @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.modules.baseline.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true'")
 public final class RequirementChangeController {
- private final ProjectContextFactory contexts;private final RequirementChangeService changes;private final JdbcProjectBaseline baselines;private final ProjectAccessPort access;
- public RequirementChangeController(ProjectContextFactory contexts,RequirementChangeService changes,JdbcProjectBaseline baselines,ProjectAccessPort access){this.contexts=contexts;this.changes=changes;this.baselines=baselines;this.access=access;}
+ private final ProjectContextFactory contexts;private final RequirementChangePort changes;private final ProjectBaselinePort baselines;private final ProjectAccessPort access;
+ public RequirementChangeController(ProjectContextFactory contexts,RequirementChangePort changes,ProjectBaselinePort baselines,ProjectAccessPort access){this.contexts=contexts;this.changes=changes;this.baselines=baselines;this.access=access;}
  public record Input(UUID id,long requirementVersion,String description,String approvalReference,BigDecimal deltaPersonDays){}
  public record CancelInput(UUID requestId,String reason){}
  public record CompleteInput(UUID requestId,String note){}
