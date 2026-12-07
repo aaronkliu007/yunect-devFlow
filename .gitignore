@@ -9,3 +9,13 @@
 .env.*
 !.env.example
 
+# Local build / verification output (test snapshots, browser profiles, reports)
+**/build/
+**/.build-temp/
+
+# Agent scratch directories
+**/.codex-*/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
