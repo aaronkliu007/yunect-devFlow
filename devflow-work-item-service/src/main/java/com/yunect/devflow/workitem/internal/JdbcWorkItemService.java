@@ -20,6 +20,8 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
     private final ProjectSubjectEligibilityPort eligibility;
     private final RequirementReferenceVerifier requirements;
     private final TransactionTemplate transactions;
+    /** Comment handling lives in its own class; this service delegates for backwards compatibility. */
+    private final JdbcWorkItemCommentService comments;
     public JdbcWorkItemService(DataSource dataSource, ProjectAccessPort access) {
         this(dataSource, access, (subject, project) -> false);
     }
@@ -32,6 +34,7 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
         this.eligibility = Objects.requireNonNull(eligibility);
         this.requirements = Objects.requireNonNull(requirements);
         this.transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        this.comments = new JdbcWorkItemCommentService(jdbc, access, transactions);
     }
     @Override public WorkItemView create(TrustedRequestContext context, CreateWorkItemCommand command) {
         return create(context, new WorkItemId(UUID.randomUUID()), command);
@@ -603,42 +606,13 @@ public final class JdbcWorkItemService implements IdempotentWorkItemCommandServi
                 (rs,n) -> new WorkItemPlanHistoryEntry(rs.getLong(1), new WorkItemPlan(rs.getString(2), WorkItemPriority.valueOf(rs.getString(3)), rs.getObject(4, java.time.LocalDate.class), rs.getObject(5, java.time.LocalDate.class)), new WorkItemPlan(rs.getString(6), WorkItemPriority.valueOf(rs.getString(7)), rs.getObject(8, java.time.LocalDate.class), rs.getObject(9, java.time.LocalDate.class)), rs.getString(10), rs.getString(11), rs.getTimestamp(12, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), id.value().toString());
     }
     @Override public WorkItemComment addComment(TrustedRequestContext context, ProjectRef project, WorkItemId item, UUID id, String body) {
-        Objects.requireNonNull(project); Objects.requireNonNull(item); Objects.requireNonNull(id);
-        if (body == null || body.isBlank() || body.getBytes(StandardCharsets.UTF_8).length > 65535) throw new IllegalArgumentException("invalid comment");
-        access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
-        return transactions.execute(tx -> {
-            var exists = jdbc.queryForObject("SELECT COUNT(*) FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?", Integer.class, project.tenantId().value(), project.localId(), item.value().toString());
-            if (exists == null || exists != 1) throw new IllegalArgumentException("work item not found");
-            access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
-            try {
-                jdbc.update("INSERT INTO work_item_comments VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", project.tenantId().value(), project.localId(), item.value().toString(), id.toString(), body, context.subject().issuer(), context.subject().subject());
-            } catch (DuplicateKeyException ignored) { }
-            var row = jdbc.queryForObject("SELECT body,actor_issuer,actor_subject,created_at FROM work_item_comments WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? AND id=? FOR UPDATE",
-                (rs,n) -> new WorkItemComment(id, rs.getString(1), rs.getString(2), rs.getString(3), rs.getTimestamp(4, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), item.value().toString(), id.toString());
-            if (row == null || !body.equals(row.body()) || !context.subject().issuer().equals(row.actorIssuer()) || !context.subject().subject().equals(row.actorSubject())) throw new WorkItemConflictException();
-            return row;
-        });
+        return comments.addComment(context, project, item, id, body);
     }
     @Override public List<WorkItemComment> comments(TrustedRequestContext context, ProjectRef project, WorkItemId item) {
-        access.requireAccess(context, project, ProjectAction.VIEW);
-        return jdbc.query("SELECT id,body,actor_issuer,actor_subject,created_at FROM work_item_comments WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY created_at DESC,id DESC LIMIT 100",
-            (rs,n) -> new WorkItemComment(UUID.fromString(rs.getString(1)), rs.getString(2), rs.getString(3), rs.getString(4), rs.getTimestamp(5, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), project.tenantId().value(), project.localId(), item.value().toString());
+        return comments.comments(context, project, item);
     }
     @Override public WorkItemCommentPage commentPage(TrustedRequestContext context, ProjectRef project, WorkItemId item, UUID before, int limit) {
-        if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid page size");
-        access.requireAccess(context, project, ProjectAction.VIEW);
-        String tenant = project.tenantId().value(), projectId = project.localId(), itemId = item.value().toString();
-        if (before != null) {
-            Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM work_item_comments WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? AND id=?", Integer.class, tenant, projectId, itemId, before.toString());
-            if (exists == null || exists != 1) throw new IllegalArgumentException("invalid cursor");
-        }
-        String base = "SELECT id,body,actor_issuer,actor_subject,created_at FROM work_item_comments WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=?";
-        String position = before == null ? "" : " AND (created_at,id) < (SELECT created_at,id FROM work_item_comments WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? AND id=?)";
-        var args = before == null ? new Object[]{tenant, projectId, itemId, limit + 1} : new Object[]{tenant, projectId, itemId, tenant, projectId, itemId, before.toString(), limit + 1};
-        var rows = jdbc.query(base + position + " ORDER BY created_at DESC,id DESC LIMIT ?",
-            (rs,n) -> new WorkItemComment(UUID.fromString(rs.getString(1)), rs.getString(2), rs.getString(3), rs.getString(4), rs.getTimestamp(5, java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))).toInstant()), args);
-        var selected = rows.subList(0, Math.min(limit, rows.size()));
-        return new WorkItemCommentPage(selected, rows.size() > limit ? selected.getLast().id() : null);
+        return comments.commentPage(context, project, item, before, limit);
     }
     @Override public List<WorkItemStatusActivity> recentStatusChanges(TrustedRequestContext context, ProjectRef project, int limit) {
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid limit");
