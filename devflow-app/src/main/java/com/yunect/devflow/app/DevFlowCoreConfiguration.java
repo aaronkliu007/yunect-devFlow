@@ -24,8 +24,6 @@ import com.yunect.devflow.workitem.internal.JdbcWorkItemService;
 import com.yunect.devflow.workitem.internal.WorkItemSchemaMigrator;
 import com.yunect.devflow.workitem.api.WorkItemQueryService;
 import com.yunect.devflow.workitem.api.InitialWorkItemCreationService;
-import com.yunect.devflow.design.internal.DesignArtifactService;
-import com.yunect.devflow.design.internal.DesignArtifactSchemaMigrator;
 import com.yunect.devflow.test.internal.TestManagementService;
 import com.yunect.devflow.test.internal.TestManagementSchemaMigrator;
 import com.yunect.devflow.time.internal.JdbcTimeEntryService;
@@ -334,34 +332,6 @@ public class DevFlowCoreConfiguration {
         });
     }
 
-    @Bean
-    @ConditionalOnProperty(prefix = "devflow.modules.design-artifact", name = "enabled", havingValue = "true")
-    @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
-    DesignArtifactService designArtifactService(DataSource dataSource, ProjectAccessPort access, RequirementReadPort requirements, com.yunect.devflow.project.api.ProjectSubjectEligibilityPort eligibility) {
-        DesignArtifactSchemaMigrator.migrate(dataSource);
-        return new DesignArtifactService(dataSource,access,requirements::getVersion,eligibility);
-    }
-    @Bean
-    @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
-    com.yunect.devflow.attachment.internal.RequirementAttachmentService requirementAttachments(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements,Environment environment){
-        String root=environment.getRequiredProperty("devflow.attachments.local-root");if(root.isBlank() || !java.nio.file.Path.of(root).isAbsolute())throw new IllegalStateException("attachment storage root must be an absolute path");
-        long limit=environment.getProperty("devflow.attachments.max-bytes",Long.class,10485760L);
-        return new com.yunect.devflow.attachment.internal.RequirementAttachmentService(dataSource,java.nio.file.Path.of(root),limit,access,requirements::getVersion);
-    }
-    @Bean
-    @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.modules.test-management.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
-    com.yunect.devflow.attachment.internal.TestExecutionEvidenceService testExecutionEvidence(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.test.api.TestExecutionReadPort executions,Environment environment){
-        String root=environment.getRequiredProperty("devflow.attachments.local-root");if(root.isBlank() || !java.nio.file.Path.of(root).isAbsolute())throw new IllegalStateException("attachment storage root must be an absolute path");
-        long limit=environment.getProperty("devflow.attachments.max-bytes",Long.class,10485760L);
-        return new com.yunect.devflow.attachment.internal.TestExecutionEvidenceService(dataSource,java.nio.file.Path.of(root),limit,access,(actor,project,caseId,executionId)->executions.getExecution(actor,project,caseId,executionId));
-    }
-    @Bean
-    @ConditionalOnExpression("'${devflow.modules.attachments.enabled:false}' == 'true' && '${devflow.work-item.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
-    com.yunect.devflow.attachment.internal.WorkItemAttachmentService workItemAttachments(DataSource dataSource,ProjectAccessPort access,com.yunect.devflow.workitem.api.WorkItemQueryService workItems,Environment environment){
-        String root=environment.getRequiredProperty("devflow.attachments.local-root");if(root.isBlank() || !java.nio.file.Path.of(root).isAbsolute())throw new IllegalStateException("attachment storage root must be an absolute path");
-        long limit=environment.getProperty("devflow.attachments.max-bytes",Long.class,10485760L);
-        return new com.yunect.devflow.attachment.internal.WorkItemAttachmentService(dataSource,java.nio.file.Path.of(root),limit,access,(actor,project,id)->workItems.get(actor,project,new com.yunect.devflow.workitem.api.WorkItemId(id)));
-    }
     @Bean
     @ConditionalOnExpression("'${devflow.requirement.api.enabled:false}' == 'true' && '${devflow.project.api.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
     com.yunect.devflow.requirement.internal.RequirementTargetVersionService requirementTargetVersions(DataSource dataSource,ProjectAccessPort access,RequirementReadPort requirements,com.yunect.devflow.project.api.ProjectReleaseVersionReadPort versions){return new com.yunect.devflow.requirement.internal.RequirementTargetVersionService(dataSource,access,requirements,versions);}
