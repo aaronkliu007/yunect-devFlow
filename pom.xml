@@ -58,6 +58,9 @@
         <junit.version>6.0.3</junit.version>
         <maven.compiler.version>3.14.0</maven.compiler.version>
         <maven.surefire.version>3.5.3</maven.surefire.version>
+        <spotless.version>2.44.5</spotless.version>
+        <palantir-java-format.version>2.71.0</palantir-java-format.version>
+        <spotless.ratchetFrom>baseline-2026-12-07</spotless.ratchetFrom>
     </properties>
 
     <repositories>
@@ -119,6 +122,35 @@
                 </plugin>
             </plugins>
         </pluginManagement>
+        <plugins>
+            <!--
+              Formatting is adopted incrementally: only files changed since the ratchet ref are
+              formatted/checked, so legacy files are reformatted the first time they are touched.
+              Not bound to a lifecycle phase yet; run `mvn spotless:apply` before committing and
+              `mvn spotless:check` in CI (needs full git history, e.g. fetch-depth: 0).
+            -->
+            <plugin>
+                <groupId>com.diffplug.spotless</groupId>
+                <artifactId>spotless-maven-plugin</artifactId>
+                <version>${spotless.version}</version>
+                <inherited>true</inherited>
+                <configuration>
+                    <ratchetFrom>${spotless.ratchetFrom}</ratchetFrom>
+                    <java>
+                        <includes>
+                            <include>src/main/java/**/*.java</include>
+                            <include>src/test/java/**/*.java</include>
+                        </includes>
+                        <palantirJavaFormat>
+                            <version>${palantir-java-format.version}</version>
+                        </palantirJavaFormat>
+                        <removeUnusedImports/>
+                        <trimTrailingWhitespace/>
+                        <endWithNewline/>
+                    </java>
+                </configuration>
+            </plugin>
+        </plugins>
     </build>
 </project>
 
