@@ -22,8 +22,11 @@ import org.springframework.context.annotation.Configuration;
 class DesignArtifactModuleConfiguration {
 
     @Bean
-    DesignArtifactService designArtifactService(DataSource dataSource, ProjectAccessPort access,
-            RequirementReadPort requirements, ProjectSubjectEligibilityPort eligibility) {
+    DesignArtifactService designArtifactService(
+            DataSource dataSource,
+            ProjectAccessPort access,
+            RequirementReadPort requirements,
+            ProjectSubjectEligibilityPort eligibility) {
         DesignArtifactSchemaMigrator.migrate(dataSource);
         return new DesignArtifactService(dataSource, access, requirements::getVersion, eligibility);
     }
