@@ -49,6 +49,20 @@ public final class LocalAccountStore {
         } finally { Arrays.fill(copy,'\0'); }
     }
 
+    /** Resolve an active account under a caller-owned transaction after administrative authorization. */
+    public Optional<UUID> lockActiveByUsername(String username) {
+        if (!validUsername(username)) return Optional.empty();
+        var ids=jdbc.query("SELECT id FROM local_accounts WHERE BINARY username=BINARY ? AND status='ACTIVE' FOR UPDATE",
+                (rs,n)->UUID.fromString(rs.getString(1)),username);
+        return ids.stream().findFirst();
+    }
+
+    /** Resolve a login name only after the caller has checked directory access. */
+    public Optional<UUID> findByUsername(String username) {
+        if (!validUsername(username)) return Optional.empty();
+        return jdbc.query("SELECT id FROM local_accounts WHERE BINARY username=BINARY ?",(rs,n)->UUID.fromString(rs.getString(1)),username).stream().findFirst();
+    }
+
     /** Must be called in the session-issuance transaction so a password change cannot race login. */
     void lockForLogin(String username) {
         if(validUsername(username))jdbc.query("SELECT id FROM local_accounts WHERE username=? FOR UPDATE",rs->{},username);

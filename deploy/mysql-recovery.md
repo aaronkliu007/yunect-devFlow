@@ -1,5 +1,48 @@
 # DevFlow MySQL 备份与恢复（当前共享库模式）
 
+## 本地分库恢复点（实验）
+
+`isolated_restore_point.py` 可将**同一 Docker MySQL 实例**上的控制库、多个租户库和本地附件作为一组备份。它需要 Python 3、Docker CLI、容器内 MySQL 客户端和可硬链接的备份文件系统；不支持跨 MySQL 实例，不会备份账号授权、应用配置、密钥或外部对象存储。试点和生产启动保护仍然生效。
+
+在同一维护窗口先停止全部业务写入、后台任务、上传和 DDL，并由管理员核对库清单、备份权限与附件路径。同一租户的模块若使用不同数据库，必须分别列出；共用同一数据库的模块只列一次。控制库也必须列入。`tenant` 为控制库中的准确租户标识，同一租户可出现在多个不同数据库条目中；控制库的 `tenant` 为 `null`；`name` 是恢复时保持不变的逻辑标识，`database` 是该环境实际库名。命令会对照控制库登记的全部租户（包括停用租户），遗漏或多列租户时拒绝备份；此检查不能发现某租户漏列了模块数据库，也不能证明库名与租户、模块的对应关系，管理员必须逐项对照运行配置核实。清单不包含密码，例如 `source-map.json`：
+
+```json
+[
+  {"name": "control", "database": "devflow_control", "tenant": null},
+  {"name": "team_a_project", "database": "devflow_team_a_project", "tenant": "team-a"},
+  {"name": "team_a_work", "database": "devflow_team_a_work", "tenant": "team-a"},
+  {"name": "team_b", "database": "devflow_team_b", "tenant": "team-b"}
+]
+```
+
+可在运行机器使用与应用相同的配置和 profile，先生成一份不含密码的数据库清单。输出路径必须不存在；此命令只读连接数据库，不启动 Web 服务：
+
+```sh
+export DEVFLOW_BACKUP_INVENTORY_PATH=/secure/backups/source-map.json
+java -jar devflow-app.jar --devflow-backup-inventory
+```
+
+命令读取 `devflow.data-isolation.resources`，核对已启用租户所需模块的配置、所有已登记租户是否至少有资源，并通过实际连接核对控制库与配置资源的 MySQL `server_uuid`；同租户共享的库只输出一次。生成清单包含 `serverUuid` 和 `databases`，备份脚本会先核对 Docker 容器的 `server_uuid`，不一致时拒绝备份。手工编写的数组格式清单不含服务器标识，不会执行该校验。`server_uuid` 相同也不能证明服务器拓扑和数据状态一致，尤其是克隆或复制环境，仍须核对实际实例。生成后还应检查停用租户的所有历史模块库、未配置的历史库，以及资源配置是否与实际运行环境一致。清单只反映生成时加载的配置，不包含附件或模块与库的完整映射，也不验证数据库备份账号权限；资源变动后须重新生成并复核。输出不会覆盖已有文件。
+
+容器内的 `/run/secrets/backup.cnf` 应由运维安全提供，不能把密码写在命令行或清单里。路径仅为示例：
+
+```sh
+python3 deploy/isolated_restore_point.py backup devflow-mysql /run/secrets/backup.cnf source-map.json /data/devflow/attachments /secure/backups/point-001
+python3 deploy/isolated_restore_point.py verify /secure/backups/point-001
+```
+
+恢复点目录必须不存在、位于附件根目录之外；全部库和附件完成后才生成 `manifest.json`。校验值只能发现损坏，不能证明备份可信或停写已经完成；恢复时只能使用可信来源。
+
+恢复演练时，先在隔离环境创建各个**空数据库**和独占的空附件目录。使用相同的逻辑名和租户标识编写数组格式的 `target-map.json`，库名可改为演练库名；自动生成清单可取其 `databases` 数组并修改目标库名，目标映射不携带源服务器标识。必须覆盖恢复点中的全部库且目标库不得重复。运维须确保恢复全程无其他写入：
+
+```sh
+python3 deploy/isolated_restore_point.py restore devflow-mysql /run/secrets/restore.cnf target-map.json /secure/backups/point-001 /data/devflow/restore-attachments
+```
+
+命令先检查全部备份文件、映射、目标库及附件目录，再逐库导入、最后恢复附件。跨库恢复不是原子操作；导入或附件恢复过程中发生错误时，命令提示目标可能已部分写入。中途失败后应排查并重新准备所有空目标，不可直接对半恢复的库重试；强制终止或进程崩溃时也应按部分恢复处理。恢复后仍须配置独立账号及权限，并验证租户、需求、任务、工时与附件；不要直接覆盖线上库或自行切换生产。
+
+2026-12-10：使用临时 MySQL 8.4 容器验证两个数据库与附件的备份、校验和恢复，验证目标库非空时其他目标不被导入；另以模拟测试检查损坏备份及重复映射。未验证多实例、并发写入、旧数据转换或真实部署切换。
+
 本流程将一个 MySQL 数据库恢复到事先创建的**专用空库**，并可将本地附件目录恢复到专用空目录，不覆盖现有数据。不包含身份服务、部署配置或密钥，也不支持按租户或模块单独恢复。数据库脚本需要 Bash、MySQL 8 客户端、`gzip`、`sha256sum`、`awk` 和 `mktemp`；附件脚本需要 Python 3。两个备份输出均要求文件系统支持硬链接。
 
 ## 准备

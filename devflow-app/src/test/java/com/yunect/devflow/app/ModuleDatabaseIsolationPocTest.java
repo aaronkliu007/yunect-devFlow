@@ -688,6 +688,13 @@ class ModuleDatabaseIsolationPocTest {
         var contextFactory=org.mockito.Mockito.mock(ProjectContextFactory.class);
         var baselineAuth=org.mockito.Mockito.mock(org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken.class);
         org.mockito.Mockito.when(contextFactory.forProject(baselineAuth,projectA)).thenReturn(actorA);
+        var excessiveChange=java.util.UUID.randomUUID();
+        changeService.create(actorA,projectA,requirementId,excessiveChange,1,"excessive reduction","OA-REDUCE",new java.math.BigDecimal("-111.00"));
+        var guardedController=new RequirementChangeController(contextFactory,changeService,baselines,routedAccess);
+        assertThrows(com.yunect.devflow.baseline.api.ProjectBaselineConflictException.class,()->guardedController.start(baselineAuth,tenantA.value(),projectA.localId(),requirementId,excessiveChange));
+        assertEquals("PENDING",changeService.get(actorA,projectA,excessiveChange).status());
+        assertEquals("CANCELLED",changeService.cancel(actorA,projectA,excessiveChange,java.util.UUID.randomUUID(),"revised scope").status());
+        assertEquals(0,new java.math.BigDecimal("110.00").compareTo(baselines.ledger(actorA,projectA,null,10).currentPersonDays()));
         var uncertainBaseline=org.mockito.Mockito.mock(com.yunect.devflow.baseline.api.ProjectBaselinePort.class,org.mockito.AdditionalAnswers.delegatesTo(baselines));
         var firstBaselineResponse=new AtomicBoolean(true);
         org.mockito.Mockito.doAnswer(invocation->{
@@ -951,9 +958,15 @@ class ModuleDatabaseIsolationPocTest {
             resourceProperties.add(prefix+"max-pool-size=1");
         }
         var closedPool=new java.util.concurrent.atomic.AtomicReference<javax.sql.DataSource>();
+        try(var c=DriverManager.getConnection(MYSQL.getJdbcUrl(),"root",PASSWORD);var sql=c.createStatement()){
+            sql.execute("CREATE DATABASE `pocvalidation`");
+            sql.execute("CREATE TABLE `pocvalidation`.tenant_registry (tenant_id VARCHAR(255) NOT NULL,status VARCHAR(32) NOT NULL)");
+            sql.execute("INSERT INTO `pocvalidation`.tenant_registry VALUES ('tenant-a','ACTIVE'),('tenant-b','ACTIVE')");
+        }
         new org.springframework.boot.test.context.runner.ApplicationContextRunner()
                 .withUserConfiguration(TenantModuleCoreRoutingConfiguration.class)
                 .withPropertyValues(resourceProperties.toArray(String[]::new))
+                .withBean(javax.sql.DataSource.class, () -> source("pocvalidation","root"))
                 .withBean(TenantRegistryPort.class, () -> registry)
                 .withBean(TenantMembershipPort.class, () -> membership)
                 .withBean(TenantAdministrationPort.class, () -> tenantAdmin)
@@ -1337,6 +1350,8 @@ class ModuleDatabaseIsolationPocTest {
         var management=new com.yunect.devflow.tenant.internal.JdbcTenantMemberAdministration(control,admins);
         var ownerContext=new TrustedRequestContext(owner,tenant,"owner");var reviewerContext=new TrustedRequestContext(reviewer,tenant,"reviewer");
         var env=new org.springframework.mock.env.MockEnvironment()
+            .withProperty("spring.datasource.url",MYSQL.getJdbcUrl().replace("/poccontrol","/livectrl"))
+            .withProperty("spring.datasource.username","livectrl").withProperty("spring.datasource.password",PASSWORD)
             .withProperty("devflow.data-isolation.max-connections","3")
             .withProperty("devflow.data-isolation.resources[0].tenant",tenant.value()).withProperty("devflow.data-isolation.resources[0].module","project")
             .withProperty("devflow.data-isolation.resources[0].url",MYSQL.getJdbcUrl().replace("/poccontrol","/liveproj"))
@@ -1398,6 +1413,7 @@ class ModuleDatabaseIsolationPocTest {
         var process=new ProcessBuilder(javaPath,"-jar",jar,"--devflow-validate-resources").redirectErrorStream(true);
         var env=process.environment();env.keySet().removeIf(k->k.toUpperCase(java.util.Locale.ROOT).startsWith("DEVFLOW_DATA_ISOLATION_"));
         env.remove("JAVA_TOOL_OPTIONS");env.put("DEVFLOW_DATA_ISOLATION_MAX_CONNECTIONS","2");
+        env.put("SPRING_DATASOURCE_URL",jdbc.replace("/poccontrol","/livectrl"));env.put("SPRING_DATASOURCE_USERNAME","livectrl");env.put("SPRING_DATASOURCE_PASSWORD",PASSWORD);
         for(int i=0;i<2;i++){
             String prefix="DEVFLOW_DATA_ISOLATION_RESOURCES_"+i+"_";String schema=i==0||duplicate?"liveproj":"liverel";
             env.put(prefix+"TENANT","live-team");env.put(prefix+"MODULE",i==0?"project":"release");env.put(prefix+"URL",jdbc.replace("/poccontrol","/"+schema));

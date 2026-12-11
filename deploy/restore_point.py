@@ -17,6 +17,10 @@ import attachment_archive
 NAMES = ('database.sql.gz', 'attachments.tar.gz')
 
 
+class InsufficientMetadataPrivileges(ValueError):
+    """The restore account cannot reliably see every target database object."""
+
+
 def options(container, config, database):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', container):
         raise ValueError('invalid container name')
@@ -97,6 +101,27 @@ def verify(point):
     return manifest
 
 
+def empty_database_sql(database):
+    if not re.fullmatch(r'[A-Za-z0-9_]{1,64}', database):
+        raise ValueError('invalid database name')
+    # Require direct schema grants: global/role grants may contain partial revokes.
+    grantee = "CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(),'@',1)),'@',QUOTE(SUBSTRING_INDEX(CURRENT_USER(),'@',-1)))"
+    grants = ("SELECT COUNT(DISTINCT privilege_type) FROM information_schema.schema_privileges "
+              "WHERE grantee=" + grantee + " AND table_schema='" + database + "' "
+              "AND privilege_type IN ('CREATE','CREATE ROUTINE','EVENT')")
+    contents = ("(SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='" + database + "')+"
+                "(SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema='" + database + "')+"
+                "(SELECT COUNT(*) FROM information_schema.events WHERE event_schema='" + database + "')")
+    return ("SELECT IF((" + grants + ")=3, IF(EXISTS(SELECT 1 FROM information_schema.schemata WHERE schema_name='" + database + "'), "
+            + contents + ", -1), -2)")
+
+
+def is_empty_result(value):
+    if value.strip() == '-2':
+        raise InsufficientMetadataPrivileges('恢复账号须对每个目标库直接授予 CREATE、CREATE ROUTINE 和 EVENT 权限。')
+    return value.strip() == '0'
+
+
 def restore(container, config, database, point, target):
     command, client = options(container, config, database)
     point, target = Path(point), Path(target)
@@ -111,14 +136,11 @@ def restore(container, config, database, point, target):
     if inside_point:
         raise ValueError('attachment target must be outside the restore point')
     verify(point)  # Check the whole pair before writing either target.
-    sql = ("SELECT IF(EXISTS(SELECT 1 FROM information_schema.schemata WHERE schema_name='" + database + "'), "
-           "(SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='" + database + "')+"
-           "(SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema='" + database + "')+"
-           "(SELECT COUNT(*) FROM information_schema.events WHERE event_schema='" + database + "'), -1)")
+    sql = empty_database_sql(database)
     checked = subprocess.run(command + ['mysql', client, '--batch', '--skip-column-names', '-e', sql],
                              capture_output=True, text=True, check=True)
-    if checked.stdout.strip() != '0':
-        raise ValueError('target database is missing or not empty')
+    if not is_empty_result(checked.stdout):
+        raise ValueError('target database is missing, not empty, or direct metadata privileges are insufficient')
     import_command = ['docker', 'exec', '-i', container, 'mysql', client, database]
     with tempfile.TemporaryFile() as errors:
         process = subprocess.Popen(import_command, stdin=subprocess.PIPE, stderr=errors)
@@ -150,6 +172,9 @@ def main(args):
 if __name__ == '__main__':
     try:
         main(sys.argv[1:])
+    except InsufficientMetadataPrivileges as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(1)
     except (OSError, EOFError, ValueError, RuntimeError, subprocess.SubprocessError, tarfile.TarError, json.JSONDecodeError) as error:
         print(f'恢复点处理失败：{type(error).__name__}', file=sys.stderr)
         sys.exit(1)

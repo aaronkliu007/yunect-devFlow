@@ -1,0 +1,8 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>工作项分解界面检查</title></head><body><main id="app" style="max-width:1000px;margin:48px auto"></main><script type="module">
+import {createApp, h} from '/node_modules/vue/dist/vue.esm-bundler.js';
+import ManualDecomposition from '/src/components/ManualDecomposition.vue';
+import '/src/styles.css';
+const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`;
+window.fetch=async (_url,options)=>{const tasks=JSON.parse(options.body).tasks;return new Response(JSON.stringify({success:true,result:tasks.map((task,index)=>({id:task.id,outcome:index?'LINK_PENDING':'LINKED'}))}),{headers:{'Content-Type':'application/json'}})};
+createApp({render:()=>h(ManualDecomposition,{accessToken:token,tenant:'t',project:'p',requirement:{id:'r',version:1,title:'数据资源授权与跨项目协作处理'},onOpenWorkItem:()=>{document.title='已打开任务'}})}).mount('#app');
+</script></body></html>

@@ -11,6 +11,7 @@ public interface TenantMemberAdministrationPort {
     record Page(List<Member> items,String nextCursor) { public Page {items=List.copyOf(items);} }
     void addMember(TrustedRequestContext actor,TenantId tenant,SubjectRef member);
     Page list(TrustedRequestContext actor,TenantId tenant,String issuer,String after,int limit);
+    java.util.Optional<Member> find(TrustedRequestContext actor,TenantId tenant,SubjectRef member);
     void suspend(TrustedRequestContext actor,TenantId tenant,SubjectRef member);
     void restore(TrustedRequestContext actor,TenantId tenant,SubjectRef member);
 }

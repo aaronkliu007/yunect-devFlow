@@ -11,14 +11,16 @@ const testLabels:Record<string,string>={PASS:'通过',FAIL:'失败',BLOCKED:'阻
 const base=computed(()=>`/api/v1/tenants/${encodeURIComponent(props.selection.tenant)}/projects/${encodeURIComponent(props.selection.project)}`)
 const rows=ref<Event[]|null>(null),busy=ref(false),failed=ref<Source[]>([]);let generation=0
 const actorNames=ref<Record<string,string>>({})
+const actorNamesStatus=ref<'loading'|'ready'|'error'>('ready')
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-function actorName(row:Event):string {if(!row.actor)return '';if(row.actorIssuer==='https://devflow.local.invalid')return actorNames.value[row.actor] || '成员不可用';return !row.actorIssuer && uuid.test(row.actor)?'成员不可用':row.actor}
+function actorName(row:Event):string {if(!row.actor)return '';if(row.actorIssuer==='https://devflow.local.invalid'){const name=actorNames.value[row.actor];if(name)return name;return actorNamesStatus.value==='loading'?'成员名称加载中':actorNamesStatus.value==='error'?'成员名称暂不可用':'成员不可用'}return !row.actorIssuer && uuid.test(row.actor)?'成员不可用':row.actor}
 watch(()=>[props.active,props.accessToken,base.value,JSON.stringify((rows.value??[]).map(row=>[row.actorIssuer,row.actor]))],async(_value,_previous,onCleanup)=>{
- let current=true;onCleanup(()=>{current=false});actorNames.value={};const token=props.accessToken,url=base.value
+ let current=true;onCleanup(()=>{current=false});actorNames.value={};actorNamesStatus.value='ready';const token=props.accessToken,url=base.value
  if(!props.active || !token)return
  const ids=[...new Set((rows.value??[]).filter(row=>row.actorIssuer==='https://devflow.local.invalid' && uuid.test(row.actor)).map(row=>row.actor))]
  if(!ids.length)return
- try{const result=await workflowRequest<Record<string,string>>(token,`${url}/members/local-names`,'POST',{ids});if(current)actorNames.value=result}catch(error){if(!current)return;if(error instanceof WorkflowError && (error.status===401 || error.status===403)){generation++;rows.value=null;failed.value=[];busy.value=false;if(error.status===401)emit('session-expired');else emit('scope-denied')}}
+ actorNamesStatus.value='loading'
+ try{const result=await workflowRequest<Record<string,string>>(token,`${url}/members/local-names`,'POST',{ids});if(current){actorNames.value=result;actorNamesStatus.value='ready'}}catch(error){if(!current)return;if(error instanceof WorkflowError && (error.status===401 || error.status===403)){generation++;rows.value=null;failed.value=[];busy.value=false;if(error.status===401)emit('session-expired');else emit('scope-denied')}else actorNamesStatus.value='error'}
 })
 const sourceFilter=ref<Source|'all'>('all'),keyword=ref('')
 const visibleRows=computed(()=>{const term=keyword.value.trim().toLocaleLowerCase();return (rows.value??[]).filter(row=>(sourceFilter.value==='all'||row.source===sourceFilter.value)&&(!term||`${row.title} ${actorName(row)}`.toLocaleLowerCase().includes(term))).slice(0,20)})
@@ -30,7 +32,7 @@ function normalize(source:Source,input:unknown):Event[]{
   if(!page || !Array.isArray(page.items) || !(page.nextCursor===null || typeof page.nextCursor==='string'))throw new Error('invalid execution page')
   return page.items.map(row=>{
    if(typeof row?.id!=='string'||!row.id||typeof row.caseId!=='string'||!row.caseId||!Number.isSafeInteger(row.caseVersion)||row.caseVersion<1||typeof row.caseTitle!=='string'||!row.caseTitle||typeof row.result!=='string'||typeof row.executedAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?$/.test(row.executedAt)||!Number.isFinite(Date.parse(`${row.executedAt}Z`)))throw new Error('invalid execution')
-   return {source,id:row.id,caseId:row.caseId,version:row.caseVersion,revision:1,title:row.caseTitle,change:`执行${testLabels[row.result]??'结果异常'}`,actor:'',occurredAt:`${row.executedAt}Z`}
+   return {source,id:row.id,caseId:row.caseId,version:row.caseVersion,revision:1,title:row.caseTitle,change:`执行${testLabels[row.result]??'结果异常'}`,actor:typeof row.actorSubject==='string'?row.actorSubject:'',actorIssuer:typeof row.actorIssuer==='string'?row.actorIssuer:undefined,occurredAt:`${row.executedAt}Z`}
   })
  }
  if(!Array.isArray(input))throw new Error('invalid activity')

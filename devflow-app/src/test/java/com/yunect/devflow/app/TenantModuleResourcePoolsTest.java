@@ -5,6 +5,24 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TenantModuleResourcePoolsTest {
+ @Test void validationCommandReadsTheConfiguredApplicationFile(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+  java.nio.file.Files.writeString(directory.resolve("application.yml"), "spring:\n  datasource:\n    url: jdbc:h2:mem:config-check\n");
+  var previous=System.getProperty("spring.config.location");
+  try {
+   System.setProperty("spring.config.location", directory.toUri().toString());
+   var error=assertThrows(IllegalArgumentException.class,()->DevFlowApplication.main(new String[]{"--devflow-validate-resources"}));
+   assertEquals("a MySQL control database URL is required",error.getMessage());
+  } finally {if(previous==null)System.clearProperty("spring.config.location");else System.setProperty("spring.config.location",previous);}
+ }
+ @Test void migrationCommandReadsTheConfiguredApplicationFile(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+  java.nio.file.Files.writeString(directory.resolve("application.yml"), "devflow:\n  data-isolation:\n    mode: tenant-module\n");
+  var previous=System.getProperty("spring.config.location");
+  try {
+   System.setProperty("spring.config.location", directory.toUri().toString());
+   var error=assertThrows(IllegalArgumentException.class,()->DevFlowApplication.main(new String[]{"--devflow-migrate-tenant-modules"}));
+   assertEquals("invalid tenant resources",error.getMessage());
+  } finally {if(previous==null)System.clearProperty("spring.config.location");else System.setProperty("spring.config.location",previous);}
+ }
  @Test void rejectsDuplicateMappingsAndUnboundedPoolsBeforeOpeningConnections(){
   var a=new TenantModuleResourcePools.Spec("team","project","jdbc:mysql://127.0.0.1/test","user","secret",2);
   var b=new TenantModuleResourcePools.Spec("team","project","jdbc:mysql://127.0.0.1/other","user2","secret2",2);
@@ -21,6 +39,7 @@ class TenantModuleResourcePoolsTest {
   assertThrows(IllegalArgumentException.class,()->TenantModuleResourceValidation.run(new org.springframework.mock.env.MockEnvironment(),new java.io.PrintStream(output)));
   assertEquals("",output.toString(java.nio.charset.StandardCharsets.UTF_8));
   assertThrows(IllegalArgumentException.class,()->DevFlowApplication.main(new String[]{"--devflow-validate-resources","--server.port=1234"}));
+  assertThrows(IllegalArgumentException.class,()->DevFlowApplication.main(new String[]{"--devflow-check-readiness","--server.port=1234"}));
  }
  @Test void readsIndexedResourceNamesFromSystemEnvironment(){
   var env=new org.springframework.mock.env.MockEnvironment();

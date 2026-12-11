@@ -1,0 +1,1093 @@
+package com.yunect.devflow.app;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.yunect.devflow.project.internal.ProjectSchemaMigrator;
+import com.yunect.devflow.personal.internal.PersonalSchemaMigrator;
+import com.yunect.devflow.release.internal.ReleaseSchemaMigrator;
+import com.yunect.devflow.requirement.internal.RequirementSchemaMigrator;
+import com.yunect.devflow.security.api.*;
+import com.yunect.devflow.security.local.*;
+import com.yunect.devflow.test.internal.TestManagementSchemaMigrator;
+import com.yunect.devflow.time.internal.TimeSchemaMigrator;
+import com.yunect.devflow.workitem.internal.WorkItemSchemaMigrator;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.*;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+
+/** Runs the real local isolation profile; pilot and production remain gated. */
+@Testcontainers
+class TenantSharedCoreWebTest {
+    private static final String PASSWORD = "shared_web_test_password";
+
+    @Container
+    static final MySQLContainer DB = new MySQLContainer("mysql:8.4.13")
+            .withDatabaseName("sharedcontrol")
+            .withUsername("sharedcontrol")
+            .withPassword(PASSWORD);
+
+    private DriverManagerDataSource source(String schema, String user) {
+        return new DriverManagerDataSource(DB.getJdbcUrl().replace("/sharedcontrol", "/" + schema), user, PASSWORD);
+    }
+
+    private Set<String> tables(DataSource source) {
+        return new HashSet<>(new JdbcTemplate(source)
+                .queryForList(
+                        "SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE()",
+                        String.class));
+    }
+
+    @Test
+    void localAccountCreatesProjectAndCompletesTaskWithRestrictedModuleAccounts(@org.junit.jupiter.api.io.TempDir java.nio.file.Path configDir) throws Exception {
+        try (var admin = DriverManager.getConnection(DB.getJdbcUrl(), "root", PASSWORD);
+                var sql = admin.createStatement()) {
+            sql.execute("CREATE DATABASE shared_web");
+            sql.execute("CREATE USER 'shared_project'@'%' IDENTIFIED BY '" + PASSWORD + "'");
+            sql.execute("CREATE USER 'shared_work'@'%' IDENTIFIED BY '" + PASSWORD + "'");
+            sql.execute("CREATE USER 'shared_req'@'%' IDENTIFIED BY '" + PASSWORD + "'");
+            sql.execute("CREATE DATABASE shared_web_b");
+            sql.execute("CREATE USER 'control_runtime'@'%' IDENTIFIED BY '" + PASSWORD + "'");
+            sql.execute("CREATE USER 'shared_project_b'@'%' IDENTIFIED BY '" + PASSWORD + "'");
+            sql.execute("CREATE USER 'shared_work_b'@'%' IDENTIFIED BY '" + PASSWORD + "'");
+            sql.execute("CREATE USER 'shared_req_b'@'%' IDENTIFIED BY '" + PASSWORD + "'");
+            for (var user : List.of(
+                    "shared_test",
+                    "shared_time",
+                    "shared_release",
+                    "shared_capacity",
+                    "shared_personal",
+                    "shared_test_b",
+                    "shared_time_b",
+                    "shared_release_b", "shared_personal_b", "shared_capacity_b")) sql.execute("CREATE USER '" + user + "'@'%' IDENTIFIED BY '" + PASSWORD + "'");
+        }
+        var migration = source("shared_web", "root");
+        ProjectSchemaMigrator.migrate(migration);
+        var projectTables = tables(migration);
+        WorkItemSchemaMigrator.migrate(migration);
+        var workTables = tables(migration);
+        workTables.removeAll(projectTables);
+        var beforeRequirement = tables(migration);
+        RequirementSchemaMigrator.migrate(migration);
+        var requirementTables = tables(migration);
+        requirementTables.removeAll(beforeRequirement);
+        var beforeTest = tables(migration);
+        TestManagementSchemaMigrator.migrate(migration);
+        var testTables = tables(migration);
+        testTables.removeAll(beforeTest);
+        var beforeTime = tables(migration);
+        TimeSchemaMigrator.migrate(migration);
+        var timeTables = tables(migration);
+        timeTables.removeAll(beforeTime);
+        var beforeRelease = tables(migration);
+        ReleaseSchemaMigrator.migrate(migration);
+        var releaseTables = tables(migration);
+        releaseTables.removeAll(beforeRelease);
+        var beforePersonal = tables(migration);
+        PersonalSchemaMigrator.migrateTenant(migration);
+        var personalTables = tables(migration);
+        personalTables.removeAll(beforePersonal);
+        assertThat(personalTables).contains("personal_deferred_work")
+                .doesNotContain("workbench_preferences", "personal_order_heads");
+        var beforeCapacity = tables(migration);
+        com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.migrateTenant(migration);
+        var capacityTables = tables(migration);
+        capacityTables.removeAll(beforeCapacity);
+        var migrationB = source("shared_web_b", "root");
+        ProjectSchemaMigrator.migrate(migrationB);
+        WorkItemSchemaMigrator.migrate(migrationB);
+        RequirementSchemaMigrator.migrate(migrationB);
+        TestManagementSchemaMigrator.migrate(migrationB);
+        TimeSchemaMigrator.migrate(migrationB);
+        ReleaseSchemaMigrator.migrate(migrationB);
+        PersonalSchemaMigrator.migrateTenant(migrationB);
+        com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.migrateTenant(migrationB);
+        try (var admin = DriverManager.getConnection(DB.getJdbcUrl(), "root", PASSWORD);
+                var sql = admin.createStatement()) {
+            for (var table : projectTables)
+                if (!table.startsWith("flyway_"))
+                    sql.execute(
+                            "GRANT SELECT,INSERT,UPDATE,DELETE ON shared_web.`" + table + "` TO 'shared_project'@'%'");
+            for (var table : workTables)
+                if (!table.startsWith("flyway_"))
+                    sql.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON shared_web.`" + table + "` TO 'shared_work'@'%'");
+            for (var table : requirementTables)
+                if (!table.startsWith("flyway_"))
+                    sql.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON shared_web.`" + table + "` TO 'shared_req'@'%'");
+            for (var table : projectTables)
+                if (!table.startsWith("flyway_"))
+                    sql.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON shared_web_b.`" + table
+                            + "` TO 'shared_project_b'@'%'");
+            for (var table : workTables)
+                if (!table.startsWith("flyway_"))
+                    sql.execute(
+                            "GRANT SELECT,INSERT,UPDATE,DELETE ON shared_web_b.`" + table + "` TO 'shared_work_b'@'%'");
+            for (var table : requirementTables)
+                if (!table.startsWith("flyway_"))
+                    sql.execute(
+                            "GRANT SELECT,INSERT,UPDATE,DELETE ON shared_web_b.`" + table + "` TO 'shared_req_b'@'%'");
+            for (var schema : List.of("shared_web", "shared_web_b")) {
+                var suffix = schema.endsWith("_b") ? "_b" : "";
+                for (var entry : Map.of("shared_project", "flyway_project_schema_history",
+                                "shared_work", "flyway_workitem_schema_history",
+                                "shared_req", "flyway_requirement_schema_history",
+                                "shared_test", "flyway_test_management_history",
+                                "shared_time", "flyway_time_schema_history",
+                                "shared_release", "flyway_release_schema_history",
+                                "shared_personal", "flyway_personal_tenant_history",
+                                "shared_capacity", "flyway_capacity_tenant_history").entrySet())
+                    sql.execute("GRANT SELECT ON " + schema + ".`" + entry.getValue() + "` TO '"
+                            + entry.getKey() + suffix + "'@'%'");
+                for (var entry : Map.of(
+                                "shared_test", testTables, "shared_time", timeTables, "shared_release", releaseTables, "shared_personal", personalTables, "shared_capacity", capacityTables)
+                        .entrySet())
+                    for (var table : entry.getValue())
+                        if (!table.startsWith("flyway_"))
+                            sql.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON " + schema + ".`" + table + "` TO '"
+                                    + entry.getKey() + suffix + "'@'%'");
+            }
+        }
+        // Verify every migrated business table, not just one representative per module.
+        var moduleTables = Map.of(
+                "shared_project", projectTables, "shared_work", workTables,
+                "shared_req", requirementTables, "shared_test", testTables,
+                "shared_time", timeTables, "shared_release", releaseTables,
+                "shared_personal", personalTables, "shared_capacity", capacityTables);
+        var allBusinessTables = new HashSet<String>();
+        for (var owner : moduleTables.entrySet()) {
+            assertTrue(owner.getValue().stream().anyMatch(table -> !table.startsWith("flyway_")), owner.getKey());
+            for (var table : owner.getValue())
+                if (!table.startsWith("flyway_")) assertTrue(allBusinessTables.add(table), "duplicate table ownership: " + table);
+        }
+        var columns = new java.util.HashMap<String,String>();
+        var migrationJdbc = new JdbcTemplate(migration);
+        for (var table : allBusinessTables) {
+            var candidates = migrationJdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND extra NOT LIKE '%GENERATED%' ORDER BY ordinal_position", String.class, table);
+            assertFalse(candidates.isEmpty(), "no writable column: " + table);
+            columns.put(table, candidates.getFirst().replace("`", "``"));
+        }
+        for (var schema : List.of("shared_web", "shared_web_b")) {
+            String suffix = schema.endsWith("_b") ? "_b" : "";
+            String otherSchema = suffix.isEmpty() ? "shared_web_b" : "shared_web";
+            for (var owner : moduleTables.entrySet()) {
+                try (var connection = source(schema, owner.getKey() + suffix).getConnection();
+                     var sql = connection.createStatement()) {
+                    for (var table : owner.getValue()) {
+                        if (table.startsWith("flyway_")) continue;
+                        try (var own = sql.executeQuery("SELECT 1 FROM `" + table + "` LIMIT 0")) { assertNotNull(own); }
+                        assertEquals(0, sql.executeUpdate("UPDATE `" + table + "` SET `" + columns.get(table) + "`=`" + columns.get(table) + "` WHERE 1=0"));
+                        assertEquals(0, sql.executeUpdate("DELETE FROM `" + table + "` WHERE 1=0"));
+                        var denied = assertThrows(SQLException.class, () -> sql.executeQuery("SELECT 1 FROM `" + otherSchema + "`.`" + table + "` LIMIT 0"),
+                                owner.getKey() + " can read another tenant's " + table);
+                        assertTrue(denied.getErrorCode() == 1142 || denied.getErrorCode() == 1044, "unexpected MySQL error: " + denied.getErrorCode());
+                        for (var command : List.of("UPDATE `" + otherSchema + "`.`" + table + "` SET `" + columns.get(table) + "`=`" + columns.get(table) + "` WHERE 1=0", "DELETE FROM `" + otherSchema + "`.`" + table + "` WHERE 1=0")) {
+                            var writeDenied = assertThrows(SQLException.class, () -> sql.executeUpdate(command), owner.getKey() + " can modify another tenant's " + table);
+                            assertTrue(writeDenied.getErrorCode() == 1142 || writeDenied.getErrorCode() == 1044, "unexpected MySQL error: " + writeDenied.getErrorCode());
+                        }
+                    }
+                    for (var other : moduleTables.entrySet()) {
+                        if (owner.getKey().equals(other.getKey())) continue;
+                        for (var table : other.getValue()) {
+                            if (table.startsWith("flyway_")) continue;
+                            var denied = assertThrows(SQLException.class, () -> sql.executeQuery("SELECT 1 FROM `" + table + "` LIMIT 0"),
+                                    owner.getKey() + " can read " + other.getKey() + " table " + table);
+                            assertEquals(1142, denied.getErrorCode(), "unexpected MySQL error reading " + table);
+                            for (var command : List.of("UPDATE `" + table + "` SET `" + columns.get(table) + "`=`" + columns.get(table) + "` WHERE 1=0", "DELETE FROM `" + table + "` WHERE 1=0")) {
+                                var writeDenied = assertThrows(SQLException.class, () -> sql.executeUpdate(command), owner.getKey() + " can modify " + other.getKey() + " table " + table);
+                                assertEquals(1142, writeDenied.getErrorCode(), "unexpected MySQL error modifying " + table);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        var tenant = new TenantId("team");
+        var project = source("shared_web", "shared_project");
+        var work = source("shared_web", "shared_work");
+        var controlEnvironment = Map.of(
+                "SPRING_DATASOURCE_URL",
+                DB.getJdbcUrl(),
+                "SPRING_DATASOURCE_USERNAME",
+                DB.getUsername(),
+                "SPRING_DATASOURCE_PASSWORD",
+                PASSWORD,
+                "DEVFLOW_DATA_ISOLATION_MODE",
+                "tenant-module",
+                "DEVFLOW_MODULES_PERSONAL_WORKBENCH_ENABLED",
+                "true", "DEVFLOW_MODULES_CAPACITY_ENABLED", "true");
+        ControlSchemaMigration.run(controlEnvironment);
+        ControlSchemaMigration.run(controlEnvironment);
+        var controlTables = tables(source("sharedcontrol", DB.getUsername()));
+        assertThat(controlTables)
+                .contains("tenant_registry", "local_accounts", "workbench_preferences", "personal_order_heads")
+                .doesNotContain("project_grants", "work_items", "requirement_heads", "personal_deferred_work");
+        try (var admin = DriverManager.getConnection(DB.getJdbcUrl(), "root", PASSWORD); var sql = admin.createStatement()) {
+            for (var table : controlTables) {
+                var privileges = table.startsWith("flyway_") ? "SELECT" : "SELECT,INSERT,UPDATE,DELETE";
+                sql.execute("GRANT " + privileges + " ON sharedcontrol.`" + table + "` TO 'control_runtime'@'%'");
+            }
+        }
+        try (var c = source("sharedcontrol", "control_runtime").getConnection(); var sql = c.createStatement()) {
+            assertThrows(SQLException.class, () -> sql.execute("CREATE TABLE must_not_exist(id INT)"));
+        }
+        var resourceProperties = new ArrayList<String>();
+        resourceProperties.add("devflow.data-isolation.max-connections=16");
+        int index = 0;
+        for (var tenantName : List.of("team", "team-b")) {
+            var suffix = tenantName.equals("team-b") ? "_b" : "";
+            for (var entry : Map.of(
+                            "project",
+                            "shared_project",
+                            "work-item",
+                            "shared_work",
+                            "requirement",
+                            "shared_req",
+                            "test-management",
+                            "shared_test",
+                            "time",
+                            "shared_time",
+                            "release",
+                            "shared_release", "personal-workbench", "shared_personal", "capacity", "shared_capacity")
+                    .entrySet()) {
+                var prefix = "devflow.data-isolation.resources[" + index++ + "].";
+                resourceProperties.add(prefix + "tenant=" + tenantName);
+                resourceProperties.add(prefix + "module=" + entry.getKey());
+                resourceProperties.add(
+                        prefix + "url=" + DB.getJdbcUrl().replace("/sharedcontrol", "/shared_web" + suffix));
+                resourceProperties.add(prefix + "username=" + entry.getValue() + suffix);
+                resourceProperties.add(prefix + "password=" + PASSWORD);
+                resourceProperties.add(prefix + "max-pool-size=1");
+            }
+        }
+        var standaloneProperties = new ArrayList<>(resourceProperties);
+        standaloneProperties.addAll(List.of("devflow.data-isolation.mode=tenant-module", "devflow.project.api.enabled=true",
+                "devflow.work-item.api.enabled=true", "devflow.modules.requirement.enabled=true",
+                "devflow.modules.test-management.enabled=true", "devflow.modules.time.enabled=true",
+                "devflow.modules.release.enabled=true", "devflow.modules.capacity.enabled=true",
+                "devflow.modules.personal-workbench.enabled=true"));
+        java.nio.file.Files.write(configDir.resolve("application.properties"), standaloneProperties);
+        var standaloneEnvironment = new java.util.HashMap<>(controlEnvironment);
+        standaloneEnvironment.put("SPRING_CONFIG_LOCATION", configDir.toUri().toString());
+        new WebApplicationContextRunner()
+                .withUserConfiguration(DevFlowApplication.class)
+                .withPropertyValues(resourceProperties.toArray(String[]::new))
+                .withPropertyValues(
+                        "spring.profiles.active=isolation-dev",
+                        "server.address=127.0.0.1",
+                        "spring.datasource.url=" + DB.getJdbcUrl(),
+                        "spring.datasource.username=control_runtime",
+                        "spring.datasource.password=" + PASSWORD,
+                        "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
+                        "devflow.data-isolation.mode=tenant-module",
+                        "devflow.local-auth.enabled=true",
+                        "yun.oidc.mode=off",
+                        "devflow.authorization.mode=database",
+                        "devflow.api.enabled=true",
+                        "devflow.modules.ai-runtime.enabled=true",
+                        "devflow.project.api.enabled=true",
+                        "devflow.work-item.api.enabled=true",
+                        "devflow.requirement.api.enabled=true",
+                        "devflow.modules.requirement.enabled=true",
+                        "devflow.modules.test-management.enabled=true",
+                        "devflow.modules.time.enabled=true",
+                        "devflow.modules.release.enabled=true",
+                        "devflow.modules.capacity.enabled=true",
+                        "devflow.modules.personal-workbench.enabled=true")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(TenantModuleResourcePools.class);
+                    assertThat(context).doesNotHaveBean(AiWorkflowController.class);
+                    assertThat(context).doesNotHaveBean(com.yunect.devflow.ai.internal.JdbcAiRunStore.class);
+                    assertThat(context.getBean(AssemblyStatus.class).modules()).doesNotContain("ai-runtime");
+                    assertThat(context.getBean(AssemblyStatus.class).capabilities()).doesNotContain("ai-workflow");
+                    var control = context.getBean(DataSource.class);
+                    var jdbc = new JdbcTemplate(control);
+                    var environment = controlEnvironment;
+                    var firstAccountConsole = org.mockito.Mockito.mock(java.io.Console.class);
+                    org.mockito.Mockito.when(firstAccountConsole.readLine("登录名: "))
+                            .thenReturn("local-user");
+                    char[] firstPassword = "temporary-password-123".toCharArray();
+                    char[] firstConfirmation = "temporary-password-123".toCharArray();
+                    org.mockito.Mockito.when(firstAccountConsole.readPassword("初始密码（至少12个字符，包含字母和数字）: "))
+                            .thenReturn(firstPassword);
+                    org.mockito.Mockito.when(firstAccountConsole.readPassword("再次输入初始密码: "))
+                            .thenReturn(firstConfirmation);
+                    LocalAccountBootstrapCommand.run(environment, firstAccountConsole);
+                    for (char c : firstPassword) assertEquals('\0', c);
+                    for (char c : firstConfirmation) assertEquals('\0', c);
+                    var account = UUID.fromString(jdbc.queryForObject(
+                            "SELECT id FROM local_accounts WHERE username='local-user'", String.class));
+                    var firstTenantConsole = org.mockito.Mockito.mock(java.io.Console.class);
+                    org.mockito.Mockito.when(firstTenantConsole.readLine("本地账号登录名: "))
+                            .thenReturn("local-user");
+                    org.mockito.Mockito.when(firstTenantConsole.readLine("租户标识（小写字母、数字、下划线或连字符）: "))
+                            .thenReturn("team");
+                    org.mockito.Mockito.when(firstTenantConsole.readLine("租户名称: "))
+                            .thenReturn("Team");
+                    char[] missingResourcePassword = "temporary-password-123".toCharArray();
+                    char[] firstOwnerPassword = "temporary-password-123".toCharArray();
+                    org.mockito.Mockito.when(firstTenantConsole.readPassword("本地账号密码: "))
+                            .thenReturn(missingResourcePassword, firstOwnerPassword);
+                    assertThrows(IllegalStateException.class, () -> LocalTenantBootstrapCommand.run(environment, firstTenantConsole));
+                    for (char c : missingResourcePassword) assertEquals('\0', c);
+                    assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM tenant_registry WHERE tenant_id='team'", Integer.class));
+                    LocalTenantBootstrapCommand.run(standaloneEnvironment, firstTenantConsole);
+                    for (char c : firstOwnerPassword) assertEquals('\0', c);
+                    var accountConsole = org.mockito.Mockito.mock(java.io.Console.class);
+                    org.mockito.Mockito.when(accountConsole.readLine("登录名: ")).thenReturn("user-b");
+                    char[] accountPassword = "temporary-password-123".toCharArray(),
+                            confirmation = "temporary-password-123".toCharArray();
+                    org.mockito.Mockito.when(accountConsole.readPassword("初始密码（至少12个字符，包含字母和数字）: "))
+                            .thenReturn(accountPassword);
+                    org.mockito.Mockito.when(accountConsole.readPassword("再次输入初始密码: "))
+                            .thenReturn(confirmation);
+                    LocalAccountBootstrapCommand.runAdditional(environment, accountConsole);
+                    for (char c : accountPassword) assertEquals('\0', c);
+                    for (char c : confirmation) assertEquals('\0', c);
+                    var accountB = UUID.fromString(
+                            jdbc.queryForObject("SELECT id FROM local_accounts WHERE username='user-b'", String.class));
+                    assertEquals(
+                            0,
+                            jdbc.queryForObject(
+                                    "SELECT COUNT(*) FROM tenant_memberships WHERE subject_id=?",
+                                    Integer.class,
+                                    accountB.toString()));
+                    var console = org.mockito.Mockito.mock(java.io.Console.class);
+                    org.mockito.Mockito.when(console.readLine("本地账号登录名: ")).thenReturn("user-b");
+                    org.mockito.Mockito.when(console.readLine("租户标识（小写字母、数字、下划线或连字符）: "))
+                            .thenReturn("team-b");
+                    org.mockito.Mockito.when(console.readLine("租户名称: ")).thenReturn("Team B");
+                    char[] ownerPassword = "temporary-password-123".toCharArray();
+                    char[] wrongPassword = "incorrect-password-123".toCharArray();
+                    org.mockito.Mockito.when(console.readPassword("本地账号密码: ")).thenReturn(wrongPassword, ownerPassword);
+                    assertThrows(
+                            IllegalArgumentException.class,
+                            () -> LocalTenantBootstrapCommand.runAdditional(standaloneEnvironment, console));
+                    for (char c : wrongPassword) assertEquals('\0', c);
+                    assertEquals(
+                            0,
+                            jdbc.queryForObject(
+                                    "SELECT COUNT(*) FROM tenant_registry WHERE tenant_id='team-b'", Integer.class));
+                    LocalTenantBootstrapCommand.runAdditional(standaloneEnvironment, console);
+                    for (char c : ownerPassword) assertEquals('\0', c);
+                    var routing = new TenantModuleCoreRoutingConfiguration();
+                    var pools = context.getBean(TenantModuleResourcePools.class);
+                    assertThat(routing.tenantModuleDataSources(pools, control, context.getEnvironment())).isNotNull();
+                    var mvc = MockMvcBuilders.webAppContextSetup(context)
+                            .apply(SecurityMockMvcConfigurers.springSecurity())
+                            .build();
+                    var login = mvc.perform(post("/api/local-auth/login")
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"username\":\"local-user\",\"password\":\"temporary-password-123\"}"))
+                            .andExpect(status().isOk())
+                            .andReturn()
+                            .getResponse()
+                            .getContentAsString();
+                    String token = com.jayway.jsonpath.JsonPath.read(login, "$.token");
+                    var loginB = mvc.perform(post("/api/local-auth/login")
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"username\":\"user-b\",\"password\":\"temporary-password-123\"}"))
+                            .andExpect(status().isOk())
+                            .andReturn()
+                            .getResponse()
+                            .getContentAsString();
+                    String tokenB = com.jayway.jsonpath.JsonPath.read(loginB, "$.token");
+                    mvc.perform(put("/api/v1/my/capacity/records?date=2026-12-10")
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"requestId\":\"" + UUID.randomUUID()
+                                            + "\",\"expectedVersion\":0,\"standardHours\":8,\"leaveHours\":0,\"overtimeHours\":0,\"note\":\"\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get("/api/v1/my/capacity/records?date=2026-12-10")
+                                    .header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.record.standardHours").value(8));
+                    mvc.perform(post("/api/v1/tenants/team/projects")
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"projectId\":\"p\",\"name\":\"Project\"}"))
+                            .andExpect(status().isOk());
+                    var id = UUID.randomUUID();
+                    String path = "/api/v1/tenants/team/projects/p/work-items";
+                    mvc.perform(post(path)
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + id + "\",\"title\":\"Task\",\"type\":\"TASK\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(post("/api/v1/tenants/team-b/projects")
+                                    .header("Authorization", "Bearer " + tokenB)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"projectId\":\"p\",\"name\":\"Project B\"}"))
+                            .andExpect(status().isOk());
+                    String pathB = "/api/v1/tenants/team-b/projects/p/work-items";
+                    var requirement = UUID.randomUUID();
+                    var child = UUID.randomUUID();
+                    String reqA = "/api/v1/tenants/team/projects/p/requirements",
+                            reqB = "/api/v1/tenants/team-b/projects/p/requirements";
+                    mvc.perform(post(reqA)
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + requirement
+                                            + "\",\"title\":\"Requirement A\",\"description\":\"A\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(post(reqB)
+                                    .header("Authorization", "Bearer " + tokenB)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + requirement
+                                            + "\",\"title\":\"Requirement B\",\"description\":\"B\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(post(reqA + "/" + requirement + "/manual-tasks")
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"requirementVersion\":1,\"tasks\":[{\"id\":\"" + child
+                                            + "\",\"title\":\"Implement A\"}]}"))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
+                    mvc.perform(get(path + "/" + child + "/requirement-link")
+                                    .header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.link.requirementId").value(requirement.toString()));
+                    var caseId = UUID.randomUUID();
+                    var execution = UUID.randomUUID();
+                    String cases = "/api/v1/tenants/team/projects/p/test-cases";
+                    mvc.perform(post(cases)
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + caseId
+                                            + "\",\"title\":\"Acceptance\",\"steps\":\"verify\",\"expected\":\"pass\",\"requirementId\":\""
+                                            + requirement + "\",\"requirementVersion\":1}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(post(cases + "/" + caseId + "/executions")
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + execution
+                                            + "\",\"caseVersion\":1,\"result\":\"PASS\",\"notes\":\"verified\"}"))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.result").value("PASS"));
+                    mvc.perform(get(reqA + "/" + requirement + "/test-cases")
+                                    .header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.items[0].id").value(caseId.toString()));
+                    String casesB = "/api/v1/tenants/team-b/projects/p/test-cases";
+                    mvc.perform(post(casesB)
+                                    .header("Authorization", "Bearer " + tokenB)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + caseId
+                                            + "\",\"title\":\"Acceptance B\",\"steps\":\"verify\",\"expected\":\"pass\",\"requirementId\":\""
+                                            + requirement + "\",\"requirementVersion\":1}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get(reqB + "/" + requirement + "/test-cases")
+                                    .header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.items[0].title").value("Acceptance B"));
+                    // A second local user acts as a tester in tenant A without inheriting manager rights.
+                    mvc.perform(post("/api/v1/tenants/team/local-members/existing")
+                                    .header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"username\":\"user-b\"}"))
+                            .andExpect(status().isCreated());
+                    String membershipPermissions = "/api/v1/tenants/team/projects/p/members/permissions";
+                    String testerIdentity = "\"issuer\":\"" + LocalSecurityConfiguration.LOCAL_ISSUER
+                            + "\",\"subject\":\"" + accountB + "\"";
+                    mvc.perform(put(membershipPermissions).header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{" + testerIdentity + ",\"permissions\":[\"VIEW\",\"EXECUTE_TESTS\",\"VERIFY_DEFECT\",\"CREATE_WORK_ITEM\",\"UPDATE_WORK_ITEM\"],\"expectedRevision\":0}"))
+                            .andExpect(status().isOk());
+                    var developerResponse = mvc.perform(post("/api/v1/tenants/team/local-members").header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"username\":\"developer-c\",\"password\":\"temporary-password-123\"}"))
+                            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+                    String developer = com.jayway.jsonpath.JsonPath.read(developerResponse, "$.id");
+                    String developerIdentity = "\"issuer\":\"" + LocalSecurityConfiguration.LOCAL_ISSUER + "\",\"subject\":\"" + developer + "\"";
+                    mvc.perform(put(membershipPermissions).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{" + developerIdentity + ",\"permissions\":[\"VIEW\",\"UPDATE_WORK_ITEM\"],\"expectedRevision\":0}"))
+                            .andExpect(status().isOk());
+                    var developerLogin = mvc.perform(post("/api/local-auth/login").contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"username\":\"developer-c\",\"password\":\"temporary-password-123\"}"))
+                            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                    String developerToken = com.jayway.jsonpath.JsonPath.read(developerLogin, "$.token");
+                    mvc.perform(put(membershipPermissions).header("Authorization", "Bearer " + developerToken).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{" + developerIdentity + ",\"permissions\":[\"VIEW\",\"MANAGE_PROJECT\"],\"expectedRevision\":1}"))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(get(cases + "/" + caseId).header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.title").value("Acceptance"));
+                    var testerExecution = UUID.randomUUID();
+                    mvc.perform(post(cases + "/" + caseId + "/executions").header("Authorization", "Bearer " + tokenB)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + testerExecution + "\",\"caseVersion\":1,\"result\":\"PASS\",\"notes\":\"tester verified\"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.result").value("PASS"));
+                    mvc.perform(post(cases).header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + UUID.randomUUID() + "\",\"title\":\"unauthorized case\",\"steps\":\"x\",\"expected\":\"y\"}"))
+                            .andExpect(status().isForbidden());
+                    // A tester reports a failure, the developer fixes it, and the tester verifies twice.
+                    var failure = UUID.randomUUID();
+                    var defect = UUID.randomUUID();
+                    String defectPath = path + "/" + defect;
+                    mvc.perform(post(cases + "/" + caseId + "/executions").header("Authorization", "Bearer " + tokenB)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + failure + "\",\"caseVersion\":1,\"result\":\"FAIL\",\"notes\":\"reproduced\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get(cases + "/executions/project-page").param("result", "FAIL").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.items[?(@.id == '" + failure + "')].actorIssuer").value(org.hamcrest.Matchers.hasItem(LocalSecurityConfiguration.LOCAL_ISSUER)))
+                            .andExpect(jsonPath("$.result.items[?(@.id == '" + failure + "')].actorSubject").value(org.hamcrest.Matchers.hasItem(accountB.toString())));
+                    mvc.perform(post(path).header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + defect + "\",\"title\":\"Acceptance defect\",\"type\":\"DEFECT\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(put(defectPath + "/details").header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":1,\"description\":\"test failure\",\"reproduction\":\"verify\",\"expected\":\"pass\",\"actual\":\"failure\"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+                    mvc.perform(post(cases + "/" + caseId + "/executions/" + failure + "/defects")
+                                    .header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"requestId\":\"" + UUID.randomUUID() + "\",\"defectId\":\"" + defect + "\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get(defectPath + "/test-executions").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].executionId").value(failure.toString()))
+                            .andExpect(jsonPath("$.result.items[0].result").value("FAIL"));
+                    mvc.perform(put(defectPath + "/assignee").header("Authorization", "Bearer " + developerToken).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":2," + developerIdentity + "}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(patch(defectPath + "/status").header("Authorization", "Bearer " + developerToken).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":3,\"status\":\"IN_PROGRESS\"}"))
+                            .andExpect(status().isOk());
+                    String reviewer = "\"reviewerIssuer\":\"" + LocalSecurityConfiguration.LOCAL_ISSUER + "\",\"reviewerSubject\":\"" + accountB + "\"";
+                    mvc.perform(post(defectPath + "/submit-verification").header("Authorization", "Bearer " + developerToken).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":4," + reviewer + "}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(post(defectPath + "/verification").header("Authorization", "Bearer " + developerToken).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":5,\"result\":\"PASS\",\"notes\":\"unauthorized\"}"))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(post(defectPath + "/verification").header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":5,\"result\":\"FAIL\",\"notes\":\"still failing\"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value(developer));
+                    mvc.perform(post(defectPath + "/submit-verification").header("Authorization", "Bearer " + developerToken).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":6," + reviewer + "}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(post(defectPath + "/verification").header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":7,\"result\":\"PASS\",\"notes\":\"verified\"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("DONE"));
+                    mvc.perform(get(defectPath + "/verification").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
+                    mvc.perform(get(pathB + "/" + defect).header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isBadRequest());
+                    assertEquals(0, new JdbcTemplate(migrationB).queryForObject(
+                            "SELECT COUNT(*) FROM work_items WHERE id=?", Integer.class, defect.toString()));
+                    var testerKeyResponse = mvc.perform(post("/api/local-auth/api-keys").header("Authorization", "Bearer " + tokenB)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"name\":\"tester-reader\",\"scopes\":[\"test-cases:read\"],\"validDays\":7}"))
+                            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+                    String testerKey = com.jayway.jsonpath.JsonPath.read(testerKeyResponse, "$.secret");
+                    String testerOpenCase = "/api/open/v1/tenants/team/projects/p/test-cases/" + caseId;
+                    mvc.perform(get(testerOpenCase).header("X-API-Key", testerKey)).andExpect(status().isOk());
+                    mvc.perform(put(membershipPermissions).header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{" + testerIdentity + ",\"permissions\":[],\"expectedRevision\":1}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get(testerOpenCase).header("X-API-Key", testerKey)).andExpect(status().isForbidden());
+                    mvc.perform(get("/api/open/v1/tenants/team-b/projects/p/test-cases/" + caseId).header("X-API-Key", testerKey))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.title").value("Acceptance B"));
+                    mvc.perform(post(cases + "/" + caseId + "/executions").header("Authorization", "Bearer " + tokenB)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + UUID.randomUUID() + "\",\"caseVersion\":1,\"result\":\"PASS\",\"notes\":\"revoked\"}"))
+                            .andExpect(status().isForbidden());
+                    // Open API routes the same case UUID to the authenticated tenant and enforces key scope.
+                    var keyResponse = mvc.perform(post("/api/local-auth/api-keys")
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"name\":\"case-reader\",\"scopes\":[\"test-cases:read\"],\"validDays\":7}"))
+                            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+                    String caseKey = com.jayway.jsonpath.JsonPath.read(keyResponse, "$.secret");
+                    String caseKeyId = com.jayway.jsonpath.JsonPath.read(keyResponse, "$.id");
+                    String openCases = "/api/open/v1/tenants/team/projects/p/test-cases";
+                    mvc.perform(get(openCases + "/" + caseId).header("X-API-Key", caseKey))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.title").value("Acceptance"))
+                            .andExpect(jsonPath("$.result.code").value("CASE-00001"));
+                    mvc.perform(get(openCases + "/search").param("q", "1").header("X-API-Key", caseKey))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(caseId.toString()));
+                    mvc.perform(get("/api/open/v1/tenants/team-b/projects/p/test-cases/" + caseId).header("X-API-Key", caseKey))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(get("/api/open/v1/tenants/team/projects/p/requirements/" + requirement).header("X-API-Key", caseKey))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(delete("/api/local-auth/api-keys/" + caseKeyId).header("Authorization", "Bearer " + token))
+                            .andExpect(status().isNoContent());
+                    mvc.perform(get(openCases + "/" + caseId).header("X-API-Key", caseKey))
+                            .andExpect(status().isUnauthorized());
+                    mvc.perform(get(cases + "/" + caseId + "/executions").header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isForbidden());
+                    // Link an existing case without altering a test plan pinned to its earlier version.
+                    var existingCase = UUID.randomUUID();
+                    var plan = UUID.randomUUID();
+                    mvc.perform(post(cases).header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + existingCase + "\",\"title\":\"Existing case\",\"steps\":\"original steps\",\"expected\":\"original result\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(post(cases + "/plans").header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + plan + "\",\"title\":\"Regression\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(post(cases + "/plans/" + plan + "/cases").header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"caseId\":\"" + existingCase + "\",\"caseVersion\":1,\"expectedVersion\":1}"))
+                            .andExpect(status().isOk());
+                    String linkBody = "{\"expectedVersion\":1,\"title\":\"Existing case\",\"steps\":\"original steps\",\"expected\":\"original result\",\"requirementId\":\"" + requirement + "\",\"requirementVersion\":1}";
+                    mvc.perform(put(cases + "/" + existingCase).header("Authorization", "Bearer " + tokenB)
+                                    .contentType(MediaType.APPLICATION_JSON).content(linkBody))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(put(cases + "/" + existingCase).header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON).content(linkBody))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.version").value(2))
+                            .andExpect(jsonPath("$.result.requirementId").value(requirement.toString()));
+                    mvc.perform(get(cases + "/" + existingCase + "/versions/1").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.requirementId").doesNotExist())
+                            .andExpect(jsonPath("$.result.steps").value("original steps"));
+                    mvc.perform(get(cases + "/plans/" + plan + "/cases").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].caseVersion").value(1));
+                    mvc.perform(put(cases + "/" + existingCase).header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON).content(linkBody))
+                            .andExpect(status().isConflict());
+                    mvc.perform(get(reqA + "/" + requirement + "/test-cases/summary?version=1")
+                                    .header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.currentVersion").value(2));
+                    var version = UUID.randomUUID();
+                    String versions = "/api/v1/tenants/team/projects/p/versions";
+                    mvc.perform(post(versions)
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + version
+                                            + "\",\"name\":\"v1\",\"plannedDate\":\"2026-12-31\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(put(reqA + "/" + requirement + "/target-version")
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"requestId\":\"" + UUID.randomUUID()
+                                            + "\",\"expectedRequirementRevision\":1,\"expectedLinkRevision\":0,\"targetId\":\""
+                                            + version + "\",\"targetRevision\":1}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get(reqA + "/by-target-version/" + version).header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].title").value("Requirement A"));
+                    mvc.perform(get(reqA + "/lifecycle/batch").param("ids", requirement.toString()).header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result." + requirement + ".requirementVersion").value(1));
+                    mvc.perform(get(reqA + "/lifecycle/batch").param("ids", requirement.toString()).header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(
+                                    post(versions + "/" + version + "/reviews")
+                                            .header("Authorization", "Bearer " + token)
+                                            .contentType(MediaType.APPLICATION_JSON)
+                                            .content(
+                                                    "{\"requestId\":\"" + UUID.randomUUID()
+                                                            + "\",\"versionRevision\":1,\"outcome\":\"APPROVED\",\"rationale\":\"test passed\",\"evidence\":\"verified execution\"}"))
+                            .andExpect(status().isOk());
+                    String time = "/api/v1/tenants/team/projects/p/time-entries";
+                    var entry = UUID.randomUUID();
+                    mvc.perform(
+                                    post(time)
+                                            .header("Authorization", "Bearer " + token)
+                                            .contentType(MediaType.APPLICATION_JSON)
+                                            .content(
+                                                    "{\"id\":\"" + entry + "\",\"workItemId\":\"" + child
+                                                            + "\",\"workDate\":\"2026-12-03\",\"hours\":2,\"activity\":\"development\",\"description\":\"implementation\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get(time).header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result[0].id").value(entry.toString()));
+                    mvc.perform(get(time).header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(post(versions + "/" + version + "/transition")
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"requestId\":\"" + UUID.randomUUID()
+                                            + "\",\"expectedRevision\":1,\"target\":\"RELEASED\"}"))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.status").value("RELEASED"));
+                    mvc.perform(get(reqB + "/" + requirement).header("Authorization", "Bearer " + token))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(get(reqA + "/" + requirement).header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(get(path + "/" + child).header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(get(pathB + "/" + child).header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isBadRequest());
+                    mvc.perform(post(pathB)
+                                    .header("Authorization", "Bearer " + tokenB)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\"" + id + "\",\"title\":\"Task B\",\"type\":\"TASK\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get(pathB + "/" + id).header("Authorization", "Bearer " + token))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(get(path + "/" + id).header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(get(pathB + "/" + id).header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.title").value("Task B"))
+                            .andExpect(jsonPath("$.result.status").value("TODO"));
+                    mvc.perform(put(path + "/" + id + "/assignee")
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":1,\"issuer\":\""
+                                            + LocalSecurityConfiguration.LOCAL_ISSUER + "\",\"subject\":\"" + account
+                                            + "\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(patch(path + "/" + id + "/status")
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":2,\"status\":\"IN_PROGRESS\"}"))
+                            .andExpect(status().isOk());
+                    String blockedBody="{\"expectedVersion\":3,\"status\":\"BLOCKED\",\"reason\":\"waiting for interface\",\"requestId\":\""+UUID.randomUUID()+"\"}";
+                    mvc.perform(patch(path + "/" + id + "/status").header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON).content(blockedBody))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("BLOCKED"));
+                    mvc.perform(patch(path + "/" + id + "/status").header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON).content(blockedBody))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(4));
+                    mvc.perform(get("/api/v1/my/work-items").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.items[?(@.item.id.value == '"+id+"')].blockReason").value(org.hamcrest.Matchers.hasItem("waiting for interface")));
+                    mvc.perform(get(path + "/" + id + "/history").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result[?(@.to == 'BLOCKED')].reason").value(org.hamcrest.Matchers.contains("waiting for interface")));
+                    String resumedBody="{\"expectedVersion\":4,\"status\":\"IN_PROGRESS\",\"reason\":\"interface ready\",\"requestId\":\""+UUID.randomUUID()+"\"}";
+                    mvc.perform(patch(path + "/" + id + "/status").header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON).content(resumedBody))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(5));
+                    mvc.perform(get(path + "/" + id + "/history").header("Authorization", "Bearer " + tokenB)).andExpect(status().isForbidden());
+                    mvc.perform(patch(path + "/" + id + "/status")
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":5,\"status\":\"DONE\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get(path + "/" + id).header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.status").value("DONE"));
+                    mvc.perform(get(pathB + "/" + id).header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.title").value("Task B"))
+                            .andExpect(jsonPath("$.result.status").value("TODO"));
+                    // The same person can belong to two tenants. Same UUIDs must not collapse their work items.
+                    var lookupA="/api/v1/tenants/team/local-members/lookup";
+                    var lookupB="/api/v1/tenants/team-b/local-members/lookup";
+                    mvc.perform(get(lookupA).param("username","developer-c").header("Authorization","Bearer "+token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].status").value("ACTIVE"));
+                    mvc.perform(get(lookupB).param("username","developer-c").header("Authorization","Bearer "+tokenB))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+                    mvc.perform(get(lookupB).param("username","developer-c").header("Authorization","Bearer "+token))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(post("/api/v1/tenants/team-b/local-members/existing")
+                                    .header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"username\":\"local-user\"}"))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(post("/api/v1/tenants/team-b/local-members/existing")
+                                    .header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"username\":\"local-user\"}"))
+                            .andExpect(status().isCreated());
+                    mvc.perform(post("/api/v1/tenants/team-b/local-members/existing")
+                                    .header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"username\":\"local-user\"}"))
+                            .andExpect(status().isBadRequest());
+                    mvc.perform(post("/api/v1/tenants/team-b/local-members/existing")
+                                    .header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"username\":\"missing-user\"}"))
+                            .andExpect(status().isBadRequest());
+                    mvc.perform(get(pathB + "/" + id).header("Authorization", "Bearer " + token))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(put("/api/v1/tenants/team-b/projects/p/members/permissions")
+                                    .header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"issuer\":\"" + LocalSecurityConfiguration.LOCAL_ISSUER + "\",\"subject\":\"" + account
+                                            + "\",\"permissions\":[\"VIEW\"],\"expectedRevision\":0}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(put(pathB + "/" + id + "/assignee").header("Authorization", "Bearer " + tokenB)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":1,\"issuer\":\"" + LocalSecurityConfiguration.LOCAL_ISSUER
+                                            + "\",\"subject\":\"" + account + "\"}"))
+                            .andExpect(status().isOk());
+                    var preferences = "/api/v1/my/workbench/preferences";
+                    mvc.perform(put(preferences).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedRevision\":0,\"requestId\":\"" + UUID.randomUUID() + "\",\"preset\":\"developer\",\"order\":[\"work-items\"],\"hidden\":[]}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.preset").value("developer"));
+                    mvc.perform(get(preferences).header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.preset").value("default"));
+                    String defer = "/api/v1/my/deferred-work-items/team/p/" + id;
+                    mvc.perform(put(defer).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"deferred\":true,\"requestId\":\"" + UUID.randomUUID() + "\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get("/api/v1/my/work-items").header("Authorization", "Bearer " + token))
+                            .andDo(result -> { if (result.getResponse().getStatus() >= 500) throw new AssertionError("personal portfolio failed", result.getResolvedException()); })
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.items.length()").value(2))
+                            .andExpect(jsonPath("$.result.items[*].item.title").value(org.hamcrest.Matchers.containsInAnyOrder("Task", "Task B")))
+                            .andExpect(jsonPath("$.result.incomplete").value(false))
+                            .andExpect(jsonPath("$.result.items[?(@.item.title == 'Task')].deferred").value(org.hamcrest.Matchers.hasItem(true)))
+                            .andExpect(jsonPath("$.result.items[?(@.item.title == 'Task B')].deferred").value(org.hamcrest.Matchers.hasItem(false)));
+                    mvc.perform(put("/api/v1/my/work-item-order").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedRevision\":0,\"requestId\":\"" + UUID.randomUUID() + "\",\"items\":[{\"tenant\":\"team-b\",\"project\":\"p\",\"id\":\"" + id + "\"},{\"tenant\":\"team\",\"project\":\"p\",\"id\":\"" + id + "\"}]}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get("/api/v1/my/work-items").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.items[?(@.item.title == 'Task B')].manualRank").value(org.hamcrest.Matchers.hasItem(0)));
+                    mvc.perform(post("/api/v1/tenants/team-b/local-members/" + account + "/suspend")
+                                    .header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isNoContent());
+                    mvc.perform(get(lookupB).param("username","local-user").header("Authorization","Bearer "+tokenB))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].status").value("SUSPENDED"));
+                    mvc.perform(get(lookupA).param("username","local-user").header("Authorization","Bearer "+token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].status").value("ACTIVE"));
+                    mvc.perform(get("/api/v1/my/work-items").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1))
+                            .andExpect(jsonPath("$.result.items[0].item.title").value("Task"));
+                    jdbc.update(
+                            "UPDATE tenant_memberships SET status='SUSPENDED' WHERE tenant_id='team-b' AND subject_id=?",
+                            accountB.toString());
+                    mvc.perform(get(pathB + "/" + id).header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(get(path + "/" + id).header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.result.status").value("DONE"));
+                    try (var c = project.getConnection();
+                            var sql = c.createStatement()) {
+                        assertThrows(SQLException.class, () -> sql.executeQuery("SELECT * FROM work_items"));
+                    }
+                    try (var c = work.getConnection();
+                            var sql = c.createStatement()) {
+                        assertThrows(SQLException.class, () -> sql.executeQuery("SELECT * FROM project_grants"));
+                        assertThrows(SQLException.class, () -> sql.executeQuery("SELECT * FROM requirement_heads"));
+                        assertThrows(
+                                SQLException.class, () -> sql.executeQuery("SELECT * FROM shared_web_b.work_items"));
+                    }
+                    try (var c = source("shared_web", "shared_test").getConnection();
+                            var sql = c.createStatement()) {
+                        assertThrows(SQLException.class, () -> sql.executeQuery("SELECT * FROM work_items"));
+                        assertThrows(
+                                SQLException.class,
+                                () -> sql.executeQuery("SELECT * FROM shared_web_b.test_case_heads"));
+                    }
+                    try (var c = source("shared_web", "shared_time").getConnection();
+                            var sql = c.createStatement()) {
+                        assertThrows(SQLException.class, () -> sql.executeQuery("SELECT * FROM work_items"));
+                    }
+                    new JdbcTemplate(migrationB).update("UPDATE flyway_project_schema_history SET checksum=checksum+1 WHERE version='9'");
+                    var missing = assertThrows(IllegalStateException.class,
+                            () -> routing.tenantModuleDataSources(pools, control, context.getEnvironment()));
+                    assertThat(missing.getMessage()).contains("team-b", "project");
+                    new JdbcTemplate(migrationB).update("UPDATE flyway_project_schema_history SET checksum=checksum-1 WHERE version='9'");
+                    if (Boolean.getBoolean("devflow.browser-defect-test")) {
+                        mvc.perform(put(membershipPermissions).header("Authorization", "Bearer " + token)
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content("{" + testerIdentity + ",\"permissions\":[\"VIEW\",\"EXECUTE_TESTS\",\"VERIFY_DEFECT\",\"CREATE_WORK_ITEM\",\"UPDATE_WORK_ITEM\"],\"expectedRevision\":2}"))
+                                .andExpect(status().isOk());
+                    }
+                });
+        var launch = new ArrayList<String>();
+        standaloneProperties.forEach(property -> launch.add("--" + property));
+        launch.addAll(List.of("--spring.profiles.active=isolation-dev", "--server.address=127.0.0.1", "--server.port=0",
+                "--spring.main.banner-mode=off", "--spring.datasource.url=" + DB.getJdbcUrl(),
+                "--spring.datasource.username=control_runtime", "--spring.datasource.password=" + PASSWORD,
+                "--spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver", "--devflow.local-auth.enabled=true",
+                "--yun.oidc.mode=off", "--devflow.authorization.mode=database", "--devflow.api.enabled=true",
+                "--devflow.modules.ai-runtime.enabled=true", "--devflow.requirement.api.enabled=true"));
+        try (var app = new org.springframework.boot.builder.SpringApplicationBuilder(DevFlowApplication.class)
+                .run(launch.toArray(String[]::new))) {
+            int port = app.getEnvironment().getRequiredProperty("local.server.port", Integer.class);
+            var client = java.net.http.HttpClient.newHttpClient();
+            var origin = "http://127.0.0.1:" + port;
+            var anonymous = client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin + "/api/v1/tenants/team/projects")).GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(401, anonymous.statusCode());
+            var login = client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin + "/api/local-auth/login"))
+                    .header("Content-Type", "application/json").POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                            "{\"username\":\"local-user\",\"password\":\"temporary-password-123\"}")).build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, login.statusCode());
+            String token = com.jayway.jsonpath.JsonPath.read(login.body(), "$.token");
+            var create = client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin + "/api/v1/tenants/team/projects"))
+                    .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"projectId\":\"http-project\",\"name\":\"HTTP Project\"}")).build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, create.statusCode());
+            var list = client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin + "/api/v1/tenants/team/projects"))
+                    .header("Authorization", "Bearer " + token).GET().build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, list.statusCode());
+            assertTrue(list.body().contains("http-project"));
+            var denied = client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin + "/api/v1/tenants/team-b/projects"))
+                    .header("Authorization", "Bearer " + token).GET().build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(403, denied.statusCode());
+            if (Boolean.getBoolean("devflow.browser-core-test") || Boolean.getBoolean("devflow.browser-requirement-test") || Boolean.getBoolean("devflow.browser-defect-test") || Boolean.getBoolean("devflow.browser-block-test")) {
+                var directory = java.nio.file.Path.of(Objects.requireNonNull(System.getenv("DEVFLOW_BROWSER_CORE_DIR"))).toRealPath();
+                java.nio.file.Files.writeString(directory.resolve("ready"), Integer.toString(port), java.nio.file.StandardOpenOption.CREATE_NEW);
+                var timeout = System.nanoTime() + java.time.Duration.ofMinutes(10).toNanos();
+                while (!java.nio.file.Files.exists(directory.resolve("done")) && System.nanoTime() < timeout) Thread.sleep(200);
+                assertTrue(java.nio.file.Files.exists(directory.resolve("done")), "browser validation did not finish");
+                if (Boolean.getBoolean("devflow.browser-block-test")) {
+                    assertEquals(1, new JdbcTemplate(migration).queryForObject("SELECT COUNT(*) FROM work_items w JOIN work_item_history h ON h.item_id=w.id AND h.tenant_id=w.tenant_id AND h.project_id=w.project_id WHERE w.tenant_id='team' AND w.project_id='p' AND w.title='浏览器阻塞任务' AND w.status='BLOCKED' AND h.new_status='BLOCKED' AND h.reason='等待联调接口'",Integer.class));
+                    assertEquals(0, new JdbcTemplate(migrationB).queryForObject("SELECT COUNT(*) FROM work_items WHERE title='浏览器阻塞任务'",Integer.class));
+                }
+                if (Boolean.getBoolean("devflow.browser-core-test")) {
+                    assertEquals(1, new JdbcTemplate(migration).queryForObject(
+                            "SELECT COUNT(*) FROM work_items WHERE tenant_id='team' AND project_id='p' AND title='浏览器闭环任务'", Integer.class));
+                    assertEquals(0, new JdbcTemplate(migrationB).queryForObject(
+                            "SELECT COUNT(*) FROM work_items WHERE title='浏览器闭环任务'", Integer.class));
+                }
+                if (Boolean.getBoolean("devflow.browser-requirement-test")) {
+                    var own = new JdbcTemplate(migration);
+                    assertEquals(1, own.queryForObject("SELECT COUNT(*) FROM test_case_heads h JOIN test_case_versions v ON v.case_id=h.id AND v.version=h.current_version WHERE h.tenant_id='team' AND h.project_id='p' AND h.current_version=2 AND v.title='浏览器用例' AND v.requirement_id IS NOT NULL AND v.requirement_version=1", Integer.class));
+                    assertEquals(1, own.queryForObject("SELECT COUNT(*) FROM test_case_versions WHERE title='浏览器用例' AND version=1 AND requirement_id IS NULL", Integer.class));
+                    assertEquals(0, new JdbcTemplate(migrationB).queryForObject("SELECT COUNT(*) FROM test_case_versions WHERE title='浏览器用例'", Integer.class));
+                }
+                if (Boolean.getBoolean("devflow.browser-defect-test")) {
+                    assertEquals(1, new JdbcTemplate(migration).queryForObject(
+                            "SELECT COUNT(*) FROM work_items WHERE tenant_id='team' AND project_id='p' AND title='浏览器失败缺陷' AND creator_subject=(SELECT id FROM sharedcontrol.local_accounts WHERE username='user-b')", Integer.class));
+                    assertEquals(0, new JdbcTemplate(migrationB).queryForObject(
+                            "SELECT COUNT(*) FROM work_items WHERE title='浏览器失败缺陷'", Integer.class));
+                }
+            }
+        }
+        if (Boolean.getBoolean("devflow.isolated-jar-test")) verifyPackagedApplication(configDir);
+    }
+
+    private void verifyPackagedApplication(java.nio.file.Path configDir) throws Exception {
+        var jar = java.nio.file.Path.of("target", "devflow-app-1.0.0-SNAPSHOT.jar").toAbsolutePath();
+        assertTrue(java.nio.file.Files.isRegularFile(jar), "build the packaged JAR before running this test");
+        int port;
+        try (var socket = new java.net.ServerSocket(0, 0, java.net.InetAddress.getByName("127.0.0.1"))) {
+            port = socket.getLocalPort();
+        }
+        var executable = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        var processBuilder = new ProcessBuilder(executable, "-jar", jar.toString());
+        processBuilder.redirectErrorStream(true).redirectOutput(configDir.resolve("packaged-devflow.log").toFile());
+        var env = processBuilder.environment();
+        env.put("SPRING_CONFIG_LOCATION", configDir.toUri().toString());
+        env.put("SPRING_PROFILES_ACTIVE", "isolation-dev");
+        env.put("SERVER_ADDRESS", "127.0.0.1");
+        env.put("SERVER_PORT", Integer.toString(port));
+        env.put("SPRING_DATASOURCE_URL", DB.getJdbcUrl());
+        env.put("SPRING_DATASOURCE_USERNAME", "control_runtime");
+        env.put("SPRING_DATASOURCE_PASSWORD", PASSWORD);
+        env.put("SPRING_DATASOURCE_DRIVER_CLASS_NAME", "com.mysql.cj.jdbc.Driver");
+        env.put("DEVFLOW_LOCAL_AUTH_ENABLED", "true");
+        env.put("YUN_OIDC_MODE", "off");
+        env.put("DEVFLOW_AUTHORIZATION_MODE", "database");
+        env.put("DEVFLOW_API_ENABLED", "true");
+        env.put("DEVFLOW_MODULES_AI_RUNTIME_ENABLED", "true");
+        env.put("DEVFLOW_REQUIREMENT_API_ENABLED", "true");
+        var process = processBuilder.start();
+        try {
+            var client = java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(2)).build();
+            var origin = java.net.URI.create("http://127.0.0.1:" + port);
+            var deadline = System.nanoTime() + java.time.Duration.ofSeconds(120).toNanos();
+            boolean ready = false;
+            while (process.isAlive() && System.nanoTime() < deadline) {
+                try {
+                    client.send(java.net.http.HttpRequest.newBuilder(origin.resolve("/api/local-auth/login"))
+                            .timeout(java.time.Duration.ofSeconds(2)).GET().build(), java.net.http.HttpResponse.BodyHandlers.discarding());
+                    ready = true;
+                    break;
+                } catch (java.io.IOException ignored) { Thread.sleep(250); }
+            }
+            assertTrue(ready, "packaged DevFlow failed to start; inspect packaged-devflow.log in the test directory");
+            var login = client.send(java.net.http.HttpRequest.newBuilder(origin.resolve("/api/local-auth/login"))
+                    .header("Content-Type", "application/json").POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                            "{\"username\":\"local-user\",\"password\":\"temporary-password-123\"}")).build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, login.statusCode());
+            String token = com.jayway.jsonpath.JsonPath.read(login.body(), "$.token");
+            var me = client.send(java.net.http.HttpRequest.newBuilder(origin.resolve("/api/local-auth/me"))
+                    .header("Authorization", "Bearer " + token).GET().build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, me.statusCode());
+            String subject = com.jayway.jsonpath.JsonPath.read(me.body(), "$.subject");
+            var create = client.send(java.net.http.HttpRequest.newBuilder(origin.resolve("/api/v1/tenants/team/projects"))
+                    .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"projectId\":\"jar-project\",\"name\":\"JAR Project\"}")).build(),
+                    java.net.http.HttpResponse.BodyHandlers.discarding());
+            assertEquals(200, create.statusCode());
+            var list = client.send(java.net.http.HttpRequest.newBuilder(origin.resolve("/api/v1/tenants/team/projects"))
+                    .header("Authorization", "Bearer " + token).GET().build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, list.statusCode());
+            assertTrue(list.body().contains("jar-project"));
+            var requirement = UUID.randomUUID();
+            var task = UUID.randomUUID();
+            var caseId = UUID.randomUUID();
+            var execution = UUID.randomUUID();
+            var version = UUID.randomUUID();
+            String base = "/api/v1/tenants/team/projects/jar-project";
+            var created = postJson(client, origin, token, base + "/requirements",
+                    "{\"id\":\"" + requirement + "\",\"title\":\"JAR requirement\",\"description\":\"acceptance\"}");
+            assertEquals(200, created.statusCode());
+            var decomposition = postJson(client, origin, token, base + "/requirements/" + requirement + "/manual-tasks",
+                    "{\"requirementVersion\":1,\"tasks\":[{\"id\":\"" + task + "\",\"title\":\"Implement\"}]}");
+            assertEquals(200, decomposition.statusCode());
+            assertEquals("LINKED", com.jayway.jsonpath.JsonPath.read(decomposition.body(), "$.result[0].outcome"));
+            var taskDetails = client.send(java.net.http.HttpRequest.newBuilder(origin.resolve(base + "/work-items/" + task))
+                    .header("Authorization", "Bearer " + token).GET().build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, taskDetails.statusCode());
+            long taskVersion = ((Number) com.jayway.jsonpath.JsonPath.read(taskDetails.body(), "$.result.version")).longValue();
+            var assignment = sendJson(client, origin, token, "PUT", base + "/work-items/" + task + "/assignee",
+                    "{\"expectedVersion\":" + taskVersion + ",\"issuer\":\"https://devflow.local.invalid\",\"subject\":\"" + subject + "\"}");
+            assertEquals(200, assignment.statusCode());
+            taskVersion = ((Number) com.jayway.jsonpath.JsonPath.read(assignment.body(), "$.result.version")).longValue();
+            var started = sendJson(client, origin, token, "PATCH", base + "/work-items/" + task + "/status",
+                    "{\"expectedVersion\":" + taskVersion + ",\"status\":\"IN_PROGRESS\"}");
+            assertEquals(200, started.statusCode());
+            taskVersion = ((Number) com.jayway.jsonpath.JsonPath.read(started.body(), "$.result.version")).longValue();
+            var complete = sendJson(client, origin, token, "PATCH", base + "/work-items/" + task + "/status",
+                    "{\"expectedVersion\":" + taskVersion + ",\"status\":\"DONE\"}");
+            assertEquals(200, complete.statusCode());
+            assertEquals("DONE", com.jayway.jsonpath.JsonPath.read(complete.body(), "$.result.status"));
+            var newCase = postJson(client, origin, token, base + "/test-cases",
+                    "{\"id\":\"" + caseId + "\",\"title\":\"Acceptance\",\"steps\":\"verify\",\"expected\":\"pass\",\"requirementId\":\"" + requirement + "\",\"requirementVersion\":1}");
+            assertEquals(200, newCase.statusCode());
+            var result = postJson(client, origin, token, base + "/test-cases/" + caseId + "/executions",
+                    "{\"id\":\"" + execution + "\",\"caseVersion\":1,\"result\":\"PASS\",\"notes\":\"verified\"}");
+            assertEquals(200, result.statusCode());
+            assertEquals("PASS", com.jayway.jsonpath.JsonPath.read(result.body(), "$.result.result"));
+            var time = postJson(client, origin, token, base + "/time-entries",
+                    "{\"id\":\"" + UUID.randomUUID() + "\",\"workItemId\":\"" + task + "\",\"workDate\":\"2026-12-03\",\"hours\":2,\"activity\":\"development\",\"description\":\"implementation\"}");
+            assertEquals(200, time.statusCode());
+            assertEquals(200, postJson(client, origin, token, base + "/versions",
+                    "{\"id\":\"" + version + "\",\"name\":\"v1\",\"plannedDate\":\"2026-12-31\"}").statusCode());
+            var target = sendJson(client, origin, token, "PUT", base + "/requirements/" + requirement + "/target-version",
+                    "{\"requestId\":\"" + UUID.randomUUID() + "\",\"expectedRequirementRevision\":1,\"expectedLinkRevision\":0,\"targetId\":\"" + version + "\",\"targetRevision\":1}");
+            assertEquals(200, target.statusCode());
+            assertEquals(version.toString(), com.jayway.jsonpath.JsonPath.read(target.body(), "$.result.targetId"));
+            var review = postJson(client, origin, token, base + "/versions/" + version + "/reviews",
+                    "{\"requestId\":\"" + UUID.randomUUID() + "\",\"versionRevision\":1,\"outcome\":\"APPROVED\",\"rationale\":\"test passed\",\"evidence\":\"verified execution\"}");
+            assertEquals(200, review.statusCode());
+            var release = postJson(client, origin, token, base + "/versions/" + version + "/transition",
+                    "{\"requestId\":\"" + UUID.randomUUID() + "\",\"expectedRevision\":1,\"target\":\"RELEASED\"}");
+            assertEquals(200, release.statusCode());
+            assertEquals("RELEASED", com.jayway.jsonpath.JsonPath.read(release.body(), "$.result.status"));
+            var denied = client.send(java.net.http.HttpRequest.newBuilder(origin.resolve("/api/v1/tenants/team-b/projects"))
+                    .header("Authorization", "Bearer " + token).GET().build(), java.net.http.HttpResponse.BodyHandlers.discarding());
+            assertEquals(403, denied.statusCode());
+        } finally {
+            process.destroy();
+            if (!process.waitFor(15, java.util.concurrent.TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                process.waitFor();
+            }
+        }
+    }
+
+    private static java.net.http.HttpResponse<String> postJson(java.net.http.HttpClient client, java.net.URI origin,
+            String token, String path, String json) throws Exception {
+        return sendJson(client, origin, token, "POST", path, json);
+    }
+
+    private static java.net.http.HttpResponse<String> sendJson(java.net.http.HttpClient client, java.net.URI origin,
+            String token, String method, String path, String json) throws Exception {
+        return client.send(java.net.http.HttpRequest.newBuilder(origin.resolve(path)).header("Authorization", "Bearer " + token)
+                        .header("Content-Type", "application/json").method(method, java.net.http.HttpRequest.BodyPublishers.ofString(json)).build(),
+                java.net.http.HttpResponse.BodyHandlers.ofString());
+    }
+}

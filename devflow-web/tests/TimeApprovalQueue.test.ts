@@ -1,4 +1,4 @@
-import {fireEvent,render,screen} from '@testing-library/vue'
+import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import TimeApprovalQueue from '../src/components/TimeApprovalQueue.vue'
 import {writeApprovalRecovery,readApprovalRecovery} from '../src/timeApprovalRecovery'
@@ -19,6 +19,10 @@ it('clears previously visible entries when permission is revoked',async()=>{
 it('clears the queue on denied review while preserving the reviewer draft',async()=>{
  const row={entry:{id:'e',workItemId:{value:'w'},workDate:'2026-11-19',hours:2,activity:'研发',description:'敏感工作内容',version:1},actorIssuer:'issuer',actorSubject:'bob',approvalRevision:1};vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({status:'SUBMITTED',revision:1,entryVersion:1})).mockResolvedValueOnce({ok:false,status:403}))
  render(TimeApprovalQueue,{props:{accessToken:'token',tenant:'t',project:'p'}});await fireEvent.click(screen.getByRole('button',{name:'查看待审批工时'}));await fireEvent.click(await screen.findByRole('button',{name:'审阅 bob 的工时'}));await fireEvent.click(screen.getByRole('button',{name:'审批状态'}));await fireEvent.update(await screen.findByLabelText('审批说明'),'请补充工时说明');await fireEvent.click(screen.getByRole('button',{name:'退回'}));expect(await screen.findByText('权限已变化，无法查看待审批工时。')).toBeVisible();expect(screen.queryByText(/敏感工作内容/)).not.toBeInTheDocument();expect(screen.getByLabelText('未提交的审批说明')).toHaveValue('请补充工时说明')
+})
+
+it.each([409,423])('refreshes the approval queue after a batch conflict or lock (%s) is reviewed',async(status)=>{
+ const row={entry:{id:'a',workItemId:{value:'w'},workDate:'2026-11-19',hours:2,activity:'研发',description:'接口',version:1},actorIssuer:'issuer',actorSubject:'甲',approvalRevision:1};let queueCalls=0;vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('time-approval-queue')?ok({items:++queueCalls===1?[row]:[],nextCursor:null}):{ok:false,status}));render(TimeApprovalQueue,{props:{accessToken:'token',tenant:'t',project:'p'}});await fireEvent.click(screen.getByRole('button',{name:'查看待审批工时'}));await fireEvent.click(await screen.findByLabelText('选择 甲 的工时'));await fireEvent.click(screen.getByRole('button',{name:'批量审批'}));await fireEvent.click(screen.getByRole('button',{name:'确认批量通过'}));expect(await screen.findByText('0 条通过，1 条需核对。')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'关闭'}));await waitFor(()=>{expect(queueCalls).toBe(2);expect(screen.queryByLabelText('选择 甲 的工时')).not.toBeInTheDocument()})
 })
 
 it('approves selected entries separately and reports conflicts',async()=>{

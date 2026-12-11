@@ -1,6 +1,18 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import ManualDecomposition from '../src/components/ManualDecomposition.vue'
+it('keeps decomposition editable when a planned date is outside the supported range',async()=>{
+ const fetcher=vi.fn(async(_url:string,options:RequestInit)=>({ok:true,json:async()=>({success:true,result:JSON.parse(options.body as string).tasks.map((task:{id:string})=>({id:task.id,outcome:'LINKED'}))})}));vi.stubGlobal('fetch',fetcher)
+ render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'},planningEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('候选任务'),'接口');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.update(screen.getByLabelText('接口 计划完成'),'0999-01-01');await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}))
+ expect(screen.getByRole('alert')).toHaveTextContent('日期');expect(fetcher).not.toHaveBeenCalled();expect(screen.getByLabelText('接口 计划完成')).toBeEnabled()
+ await fireEvent.update(screen.getByLabelText('接口 计划完成'),'2026-12-15');await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));expect(await screen.findByText('已创建并关联')).toBeVisible()
+})
+it('does not fill candidate plans with an out-of-range batch date',async()=>{
+ render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'},planningEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('候选任务'),'接口\n测试');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.update(screen.getByLabelText('批量计划完成日期'),'0999-01-01');await fireEvent.click(screen.getByRole('button',{name:'填充未设置的完成日期'}))
+ expect(screen.getByRole('alert')).toHaveTextContent('日期');expect(screen.getByLabelText('接口 计划完成')).toHaveValue('');expect(screen.getByLabelText('测试 计划完成')).toHaveValue('')
+})
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); sessionStorage.clear() })
 
@@ -16,6 +28,9 @@ it('shows the selected member name before and after creating tasks without sendi
  await fireEvent.click(await screen.findByRole('button',{name:'选择任务负责人 林晓（https://devflow.local.invalid）'}))
  expect(screen.getByRole('button',{name:'为 实现接口 选择负责人'})).toHaveTextContent('林晓')
  await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));await screen.findByText('已创建并关联')
+ expect(screen.queryByRole('button',{name:'重试核对结果'})).toBeNull()
+ expect(screen.queryByText(/结果以逐项状态为准/)).toBeNull()
+ expect(screen.getByRole('button',{name:'结束并关闭'})).toBeEnabled()
  expect(screen.getByText(/林晓 · 未设开始/)).toBeVisible();expect(screen.queryByText(new RegExp(subject))).not.toBeInTheDocument()
  expect(submitted.tasks[0].planning).toEqual({assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:subject,startDate:null,dueDate:null})
 })
@@ -40,8 +55,37 @@ it('does not open a task while any decomposition outcome needs reconciliation',a
  render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'}}});await fireEvent.update(screen.getByLabelText('候选任务'),'接口任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));expect(await screen.findByText('已创建，关联待重试')).toBeVisible();expect(screen.queryByRole('button',{name:'打开任务 接口任务'})).not.toBeInTheDocument()
 })
 
+it.each(['LINKED','LINKED_SOURCE_CHANGED','LINKED_SOURCE_UNVERIFIED'])('opens a confirmed task in a partial result while retaining recovery data: %s',async outcome=>{
+ const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`
+ const key=`devflow:manual-tasks:${JSON.stringify(['issuer','alice','t','p','r'])}`
+ let first=''
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,options?:RequestInit)=>{const tasks=JSON.parse(options!.body as string).tasks;first=tasks[0].id;return {ok:true,json:async()=>({success:true,result:[{id:first,outcome},{id:tasks[1].id,outcome:'LINK_PENDING'}]})}}))
+ const view=render(ManualDecomposition,{props:{accessToken:token,tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'}}})
+ await fireEvent.update(screen.getByLabelText('候选任务'),'接口任务\n测试任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}))
+ const open=await screen.findByRole('button',{name:'打开任务 接口任务'});expect(screen.queryByRole('button',{name:'打开任务 测试任务'})).not.toBeInTheDocument()
+ await fireEvent.click(open);expect(view.emitted('open-work-item')?.[0]).toEqual([first]);expect(sessionStorage.getItem(key)).toContain('LINK_PENDING')
+})
+
+it('does not leave a partial result when recovery data cannot be stored',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,options?:RequestInit)=>{const tasks=JSON.parse(options!.body as string).tasks;return {ok:true,json:async()=>({success:true,result:[{id:tasks[0].id,outcome:'LINKED'},{id:tasks[1].id,outcome:'LINK_PENDING'}]})}}))
+ const view=render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'}}})
+ await fireEvent.update(screen.getByLabelText('候选任务'),'接口任务\n测试任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}))
+ expect(await screen.findByText(/当前会话无法保存重试信息/)).toBeVisible();expect(screen.queryByRole('button',{name:'打开任务 接口任务'})).not.toBeInTheDocument();expect(view.emitted('open-work-item')).toBeUndefined()
+})
+
 it('shows a link conflict and lets the user inspect the existing work item',async()=>{
  const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});let taskId='';const fetcher=vi.fn(async(url:string,options?:RequestInit)=>{if(options?.method==='POST'){taskId=JSON.parse(options.body as string).tasks[0].id;return ok([{id:taskId,outcome:'LINK_CONFLICT'}])}if(url.endsWith('/requirement-link'))return ok({link:{requirementId:'other',requirementVersion:1}});return ok({id:{value:taskId}})});vi.stubGlobal('fetch',fetcher);render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'}}});await fireEvent.update(screen.getByLabelText('候选任务'),'接口任务');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));expect(await screen.findByText('关联冲突，请检查现有工作项')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'核对已有任务'}));expect(await screen.findByText('查询时已存在 · 已关联其他需求')).toBeVisible();expect(fetcher.mock.calls.filter(([,options])=>options?.method==='POST')).toHaveLength(1)
+})
+
+it('sets missing due dates together without overwriting schedules or partially applying conflicts',async()=>{
+ let submitted:any;const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(_url:string,options?:RequestInit)=>{submitted=JSON.parse(options!.body as string);return ok(submitted.tasks.map((task:any)=>({id:task.id,outcome:'LINKED'})))}))
+ render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'},planningEnabled:true}});await fireEvent.update(screen.getByLabelText('候选任务'),'接口\n前端\n测试');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.update(screen.getByLabelText('接口 计划完成'),'2026-12-12');await fireEvent.update(screen.getByLabelText('测试 计划开始'),'2026-12-20');await fireEvent.update(screen.getByLabelText('批量计划完成日期'),'2026-12-15');await fireEvent.click(screen.getByRole('button',{name:'填充未设置的完成日期'}));expect(screen.getByRole('alert')).toHaveTextContent('不能早于任务的计划开始日期');expect(screen.getByLabelText('前端 计划完成')).toHaveValue('');await fireEvent.update(screen.getByLabelText('批量计划完成日期'),'2026-12-21');await fireEvent.click(screen.getByRole('button',{name:'填充未设置的完成日期'}));expect(screen.getByLabelText('接口 计划完成')).toHaveValue('2026-12-12');expect(screen.getByLabelText('前端 计划完成')).toHaveValue('2026-12-21');expect(screen.getByLabelText('测试 计划完成')).toHaveValue('2026-12-21');await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));await screen.findAllByText('已创建并关联');expect(submitted.tasks.map((task:any)=>task.planning.dueDate)).toEqual(['2026-12-12','2026-12-21','2026-12-21'])
+})
+
+it('assigns only unassigned tasks together and submits their selected owners',async()=>{
+ let submitted:{tasks:{title:string;planning:{assigneeIssuer:string|null;assigneeSubject:string|null}}[]}|undefined
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{if(url.includes('/members/choices'))return ok({members:[{issuer:'local',subject:'alice',displayName:'小林'},{issuer:'local',subject:'bob',displayName:'小陈'}],incomplete:false});submitted=JSON.parse(options!.body as string);return ok(submitted!.tasks.map((item:any)=>({id:item.id,outcome:'LINKED'})))}))
+ render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'},planningEnabled:true}});await fireEvent.update(screen.getByLabelText('候选任务'),'接口\n前端\n测试');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'为 接口 选择负责人'}));await fireEvent.click(screen.getByRole('button',{name:'搜索任务负责人'}));await fireEvent.click(await screen.findByRole('button',{name:'选择任务负责人 小林（local）'}));await fireEvent.click(screen.getByRole('button',{name:'为未指定任务选择负责人'}));await fireEvent.click(screen.getByRole('button',{name:'搜索任务负责人'}));await fireEvent.click(await screen.findByRole('button',{name:'选择任务负责人 小陈（local）'}));expect(screen.getByRole('button',{name:'为 接口 选择负责人'})).toHaveTextContent('小林');expect(screen.getByRole('button',{name:'为 前端 选择负责人'})).toHaveTextContent('小陈');expect(screen.getByRole('button',{name:'为 测试 选择负责人'})).toHaveTextContent('小陈');await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}));await screen.findAllByText('已创建并关联');expect(submitted?.tasks.map(item=>[item.title,item.planning.assigneeSubject])).toEqual([['接口','alice'],['前端','bob'],['测试','bob']])
 })
 
 it('edits, removes and adds preview tasks without losing the other task schedule',async()=>{

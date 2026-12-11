@@ -11,6 +11,34 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class TenantModuleWorkItemAssemblyTest {
+    @Test void rejectsEnabledApisWhenTheirBusinessModulesAreDisabled() {
+        var configuration=new DevFlowCoreConfiguration();
+        var planner=new com.yunect.devflow.module.api.ProductAssemblyPlanner(new com.yunect.devflow.module.api.ModuleAssemblyValidator());
+        for (var module : List.of("project","work-item","requirement")) {
+            var env=new org.springframework.mock.env.MockEnvironment()
+                    .withProperty("devflow.modules."+module+".enabled","false")
+                    .withProperty("devflow."+module+".api.enabled","true");
+            var error=org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,()->configuration.assemblyPlan(planner,env));
+            assertThat(error.getMessage()).contains("devflow."+module+".api.enabled", "devflow.modules."+module+".enabled");
+        }
+    }
+    @Test void permitsDisabledBusinessModulesWhenTheirApisAreDisabled() {
+        var configuration=new DevFlowCoreConfiguration();
+        var planner=new com.yunect.devflow.module.api.ProductAssemblyPlanner(new com.yunect.devflow.module.api.ModuleAssemblyValidator());
+        var env=new org.springframework.mock.env.MockEnvironment()
+                .withProperty("devflow.modules.project.enabled","false")
+                .withProperty("devflow.modules.work-item.enabled","false")
+                .withProperty("devflow.modules.requirement.enabled","false");
+        assertThat(configuration.assemblyPlan(planner,env).startupOrder())
+                .doesNotContain("project","work-item","requirement");
+    }
+    @Test void isolatedAiIsRejectedBeforeAnyControlDatabaseMigration() {
+        var control = org.mockito.Mockito.mock(javax.sql.DataSource.class);
+        var env = new org.springframework.mock.env.MockEnvironment().withProperty("devflow.data-isolation.mode", "tenant-module");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> new DevFlowCoreConfiguration().aiRunStore(control, null, null, env));
+        org.mockito.Mockito.verifyNoInteractions(control);
+    }
     @Test void disabledWorkItemModuleDoesNotPublishWorkItemPorts() {
         new ApplicationContextRunner().withUserConfiguration(TenantModuleCoreRoutingConfiguration.class)
                 .withPropertyValues("devflow.data-isolation.mode=tenant-module", "devflow.modules.work-item.enabled=false")

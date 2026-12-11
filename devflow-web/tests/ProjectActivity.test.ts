@@ -7,6 +7,25 @@ const task={itemId:{value:'i'},title:'修复任务',type:'TASK',version:2,from:'
 const requirement={id:'r',version:2,title:'客户登记',revision:1,from:'PLANNED',to:'IN_PROGRESS',actorSubject:'产品',occurredAt:'2026-11-20T09:00:00Z'}
 const execution={id:'e',caseId:'c',caseVersion:3,caseTitle:'登录测试',result:'PASS',executedAt:'2026-11-20T10:00:00'}
 afterEach(()=>vi.unstubAllGlobals())
+it('shows a loading state until the local actor name resolves',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000';let finish!:(value:unknown)=>void
+ const fetcher=vi.fn(async(url:string)=>url.endsWith('/members/local-names')?new Promise(resolve=>{finish=resolve}):ok([{...task,actorIssuer:'https://devflow.local.invalid',actorSubject:id}]));vi.stubGlobal('fetch',fetcher)
+ render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:false}})
+ expect(await screen.findByText(/成员名称加载中/)).toBeVisible();expect(screen.queryByText(/成员不可用/)).toBeNull()
+ finish(ok({[id]:'林晓'}));expect(await screen.findByText(/林晓 ·/)).toBeVisible()
+})
+it('distinguishes a temporary name lookup failure from an unavailable member',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000'
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/members/local-names')?{ok:false,status:503}:ok([{...task,actorIssuer:'https://devflow.local.invalid',actorSubject:id}])))
+ render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:true,requirementEnabled:false}})
+ expect(await screen.findByText(/成员名称暂不可用/)).toBeVisible();expect(screen.queryByText(/成员不可用/)).toBeNull()
+})
+it('shows the local tester on test activity when the service provides its identity',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000'
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/members/local-names')?ok({[id]:'测试人员'}):ok({items:[{...execution,actorIssuer:'https://devflow.local.invalid',actorSubject:id}],nextCursor:null})))
+ render(ProjectActivity,{props:{accessToken:'token',selection,active:true,workEnabled:false,requirementEnabled:false,testEnabled:true}})
+ expect(await screen.findByText(/测试人员 ·/)).toBeVisible()
+})
 it('resolves local actors only for the matching identity source and searches by the displayed name',async()=>{
  const id='123e4567-e89b-42d3-a456-426614174000'
  const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{

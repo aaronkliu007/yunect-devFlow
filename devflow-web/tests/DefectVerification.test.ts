@@ -10,6 +10,30 @@ it('only offers verification outcomes permitted by project workflow', () => {
 })
 const ok = (result: unknown) => ({ ok: true, json: async () => ({ success: true, result }) })
 afterEach(() => vi.unstubAllGlobals())
+it('retains notes and asks for reconciliation when the verification response does not match',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({id:{value:'other'},status:'DONE',version:3})).mockResolvedValueOnce(ok({id:{value:'i'},status:'DONE',version:3})))
+ const view=render(DefectVerification,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'i',status:'READY_FOR_TEST',version:2,canVerify:true,canUpdate:false}})
+ await fireEvent.update(screen.getByLabelText('复测说明'),'保存成功');await fireEvent.click(screen.getByRole('button',{name:'复测通过'}))
+ expect(await screen.findByRole('alert')).toHaveTextContent('结果尚未确认')
+ expect(screen.getByLabelText('复测说明')).toHaveValue('保存成功');expect(view.emitted('changed')).toBeUndefined()
+ expect(screen.getByRole('button',{name:'复测通过'})).toBeDisabled()
+ await fireEvent.click(screen.getByRole('button',{name:'查看最新状态'}))
+ await waitFor(()=>expect(view.emitted('changed')?.[0]).toEqual([{id:{value:'i'},status:'DONE',version:3}]))
+})
+it('shows local reviewer names and hides unresolved internal identifiers',async()=>{
+ const id='11111111-1111-1111-1111-111111111111',missing='22222222-2222-2222-2222-222222222222';const issuer='https://devflow.local.invalid';const rows=[{version:1,result:'PASS',notes:'通过',actorIssuer:issuer,actorSubject:id,occurredAt:'2026-12-11T00:00:00Z'},{version:2,result:'FAIL',notes:'重测',actorIssuer:issuer,actorSubject:missing,occurredAt:'2026-12-11T00:00:00Z'}]
+ const mock=vi.fn(async(url:string)=>url.endsWith('/local-names')?ok({[id]:'测试人员'}):ok(rows));vi.stubGlobal('fetch',mock)
+ render(DefectVerification,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'i',status:'DONE',version:2,canVerify:false,canUpdate:false}});await fireEvent.click(screen.getByRole('button',{name:'查看复测记录'}));expect(await screen.findByText(/测试人员/)).toBeVisible();expect(screen.getByText(/成员名称暂不可用/)).toBeVisible();expect(screen.queryByText(new RegExp(id))).not.toBeInTheDocument();expect(String(mock.mock.calls[1]?.[0])).toContain('/projects/p/members/local-names')
+})
+it('discards delayed reviewer names after switching projects',async()=>{
+ const id='11111111-1111-1111-1111-111111111111';let finish!:(value:ReturnType<typeof ok>)=>void
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/local-names')?await new Promise<ReturnType<typeof ok>>(resolve=>{finish=resolve}):ok([{version:1,result:'PASS',notes:'原项目',actorIssuer:'https://devflow.local.invalid',actorSubject:id,occurredAt:'2026-12-11T00:00:00Z'}])))
+ const view=render(DefectVerification,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'i',status:'DONE',version:2,canVerify:false,canUpdate:false}});await fireEvent.click(screen.getByRole('button',{name:'查看复测记录'}));await waitFor(()=>expect(finish).toBeTypeOf('function'));await view.rerender({project:'other'});finish(ok({[id]:'旧项目成员'}));await waitFor(()=>expect(screen.queryByText(/旧项目成员|原项目/)).not.toBeInTheDocument())
+})
+it('clears verification history when reviewer lookup is forbidden',async()=>{
+ const id='11111111-1111-1111-1111-111111111111';vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/local-names')?{ok:false,status:403}:ok([{version:1,result:'PASS',notes:'受限记录',actorIssuer:'https://devflow.local.invalid',actorSubject:id,occurredAt:'2026-12-11T00:00:00Z'}])))
+ render(DefectVerification,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'i',status:'DONE',version:2,canVerify:false,canUpdate:false}});await fireEvent.click(screen.getByRole('button',{name:'查看复测记录'}));expect(await screen.findByRole('alert')).toBeVisible();expect(screen.queryByText(/受限记录/)).not.toBeInTheDocument()
+})
 it('keeps verification notes and requests updated workflow rules after rejection',async()=>{
  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce({ok:false,status:400}))
  const view=render(DefectVerification,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'i',status:'READY_FOR_TEST',version:2,canVerify:true,canUpdate:false}})

@@ -17,7 +17,7 @@ const path=computed(()=>`/api/v1/tenants/${encodeURIComponent(props.selection.te
 const canManage=computed(()=>props.selection.permissions?.includes('MANAGE_PROJECT')===true)
 const rows=ref<Iteration[]|null>(null),cursor=ref<string|null>(null),busy=ref(false),error=ref(''),notice=ref('')
 const creating=ref(false),editing=ref<Iteration|null>(null),name=ref(''),start=ref(''),end=ref(''),requestId=ref<string|null>(null),changing=ref<{row:Iteration;target:'ACTIVE'|'COMPLETED'|'CANCELLED'}|null>(null)
-const savedCreate=ref(false),storageWarning=ref(false)
+const savedCreate=ref(false),storageWarning=ref(false),refreshOnReturn=ref(false)
 function createKey():string|null{const id=recoveryIdentity(props.accessToken);return id?`devflow:iteration-create:${JSON.stringify([id.issuer,id.subject,props.selection.tenant,props.selection.project])}`:null}
 function checkSaved():void{try{const key=createKey();savedCreate.value=!!key&&!!sessionStorage.getItem(key)}catch{savedCreate.value=false}}
 async function restoreCreate():Promise<void>{
@@ -51,7 +51,7 @@ const {numbers:workNumbers,unavailable:workNumbersUnavailable}=useObjectNumbers(
 function workCode(item:WorkItemRef):string{const number=workNumbers.value[item.id];return number && (item.type==='TASK'||item.type==='DEFECT')?`${item.type==='DEFECT'?'BUG':'TASK'}-${String(number).padStart(5,'0')}`:''}
 async function load(more=false):Promise<void>{
  if(!props.active||!props.accessToken||busy.value||dirty.value||(more&&!cursor.value))return
- const token=props.accessToken,base=path.value,seq=generation,before=more?cursor.value:null;busy.value=true;error.value=''
+ const token=props.accessToken,base=path.value,seq=generation,before=more?cursor.value:null;if(!more)refreshOnReturn.value=false;busy.value=true;error.value=''
  try{const page=await workflowRequest<Page<Iteration,string>>(token,`${base}${before?`?after=${encodeURIComponent(before)}`:''}`);if(seq!==generation||token!==props.accessToken||base!==path.value)return
   if(!Array.isArray(page?.items)||!(page.nextCursor===null||(typeof page.nextCursor==='string'&&!!page.nextCursor&&page.nextCursor!==before)))throw new Error('invalid page')
   const previous=more?rows.value??[]:[],seen=new Set(previous.map(row=>row.id));if(page.items.some(row=>!row.id||seen.has(row.id)||!row.name||!labels[row.status]||!Number.isSafeInteger(row.revision)||row.revision<1||!row.startDate||!row.endDate||(seen.add(row.id),false)))throw new Error('invalid page')
@@ -59,7 +59,8 @@ async function load(more=false):Promise<void>{
  }catch(e){if(seq===generation)fail(e)}finally{if(seq===generation)busy.value=false}
 }
 watch(()=>[props.accessToken,path.value],()=>{generation++;invalidateSummary();rows.value=null;cursor.value=null;history.value=null;historyId.value='';references.value=null;referencesCursor.value=null;workReferences.value=null;workReferencesCursor.value=null;workSummary.value=null;workSummaryError.value=false;requirementSummary.value=null;requirementSummaryError.value=false;creating.value=false;editing.value=null;changing.value=null;requestId.value=null;name.value='';start.value='';end.value='';busy.value=false;error.value='';notice.value='';storageWarning.value=false;checkSaved();if(props.active)void load()},{immediate:true})
-watch(()=>props.active,value=>{if(!value){generation++;invalidateSummary();busy.value=false;history.value=null;historyCursor.value=null;references.value=null;referencesCursor.value=null;workReferences.value=null;workReferencesCursor.value=null;workSummary.value=null;workSummaryError.value=false;requirementSummary.value=null;requirementSummaryError.value=false}if(value && rows.value===null)void load()})
+watch(()=>props.active,value=>{if(!value){refreshOnReturn.value=true;generation++;invalidateSummary();busy.value=false;history.value=null;historyCursor.value=null;references.value=null;referencesCursor.value=null;workReferences.value=null;workReferencesCursor.value=null;workSummary.value=null;workSummaryError.value=false;requirementSummary.value=null;requirementSummaryError.value=false}if(value && rows.value===null && !dirty.value)void load()})
+watch([()=>props.active,dirty,busy,refreshOnReturn],([active,isDirty,isBusy,pending])=>{if(active && pending && !isDirty && !isBusy){rows.value=null;cursor.value=null;void load()}})
 function begin(row?:Iteration):void{if(busy.value||dirty.value||savedCreate.value||!canManage.value)return;creating.value=!row;editing.value=row??null;name.value=row?.name??'';start.value=row?.startDate??'';end.value=row?.endDate??'';error.value='';notice.value=''}
 function cancel():void{if(busy.value||requestId.value)return;creating.value=false;editing.value=null;changing.value=null;name.value='';start.value='';end.value='';error.value=''}
 async function save():Promise<void>{

@@ -2,6 +2,17 @@ import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import WeeklyReport from '../src/components/WeeklyReport.vue'
 afterEach(()=>vi.unstubAllGlobals())
+it('resolves a saved local report owner to a readable name',async()=>{
+ const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/policy')?ok({policy:{required:true,ownerIssuer:'https://devflow.local.invalid',ownerSubject:id,version:1}}):url.endsWith('/members/local-names')?ok({[id]:'李明'}):ok({report:null,snapshot:null})))
+ render(WeeklyReport,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','MANAGE_PROJECT']},active:true,initialWeek:'2026-11-16'}})
+ expect(await screen.findByText(/周报负责人：李明/)).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'设置'}));expect(screen.getByText('负责人：李明')).toBeVisible()
+})
+it('distinguishes members with the same name when selecting a report owner',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const fetcher=vi.fn(async(url:string,init?:RequestInit)=>url.includes('/members/choices?')?ok({members:[{issuer:'local',subject:'alice-id',displayName:'李明'},{issuer:'local',subject:'bob-id',displayName:'李明'}],incomplete:false}):init?.method==='PUT'?ok({required:true,ownerIssuer:'local',ownerSubject:'bob-id',version:1}):url.endsWith('/policy')?ok({policy:null}):ok({report:null,snapshot:null}));vi.stubGlobal('fetch',fetcher)
+ render(WeeklyReport,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','MANAGE_PROJECT']},active:true,initialWeek:'2026-11-16'}})
+ await screen.findByText('本周期尚无正式快照。');await fireEvent.click(screen.getByRole('button',{name:'设置'}));await fireEvent.update(screen.getByLabelText('搜索周报负责人'),'李明');await fireEvent.click(screen.getByRole('button',{name:'搜索'}));await fireEvent.click(await screen.findByRole('button',{name:/李明.*bob-id/}))
+ expect(screen.getByText(/负责人：李明/)).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'保存策略'}));await waitFor(()=>expect(fetcher.mock.calls.some(([,init])=>init?.method==='PUT'&&JSON.parse(String(init.body)).ownerSubject==='bob-id')).toBe(true))
+})
 it('shows frozen data and saves a responsible member draft',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
  const report={id:'r',state:'DRAFT',version:1,summary:'',risks:'',snapshotId:'s'}

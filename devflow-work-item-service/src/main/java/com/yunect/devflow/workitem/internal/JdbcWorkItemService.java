@@ -394,6 +394,14 @@ public final class JdbcWorkItemService
     }
 
     @Override
+    public long unassignedUnfinishedCount(TrustedRequestContext context, ProjectRef project) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        Long count=jdbc.queryForObject("SELECT COUNT(*) FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND assignee_issuer IS NULL AND assignee_subject IS NULL AND BINARY status IN ('TODO','IN_PROGRESS','BLOCKED','READY_FOR_TEST')",Long.class,project.tenantId().value(),project.localId());
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return Objects.requireNonNull(count);
+    }
+
+    @Override
     public UnknownStatusPage unknownStatusItems(
             TrustedRequestContext context, ProjectRef project, WorkItemType type, UUID after, int limit) {
         access.requireAccess(context, project, ProjectAction.VIEW);
@@ -673,6 +681,7 @@ public final class JdbcWorkItemService
         }
         if (criteria.unfinished())
             filter.append(" AND BINARY status IN ('TODO','IN_PROGRESS','BLOCKED','READY_FOR_TEST')");
+        if (criteria.unassigned()) filter.append(" AND assignee_issuer IS NULL AND assignee_subject IS NULL");
         if (criteria.assigneeIssuer() != null) {
             filter.append(" AND BINARY assignee_issuer=BINARY ? AND BINARY assignee_subject=BINARY ?");
             args.add(criteria.assigneeIssuer());

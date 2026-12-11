@@ -18,6 +18,22 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void unassignedMetricCountsOnlyVisibleProjectUnfinishedItems() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var actor=new SubjectRef("issuer","metric-owner",true);var tenant=new TenantId("unassigned-metric");var project=new ProjectRef(tenant,"p");var other=new ProjectRef(tenant,"other");var ctx=new TrustedRequestContext(actor,tenant,"r");
+        access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));access.grant(actor,other,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM));var service=new JdbcWorkItemService(ds,access,(subject,scope)->true);
+        service.create(ctx,new CreateWorkItemCommand(project,"未分派任务"));service.create(ctx,new CreateWorkItemCommand(project,"未分派缺陷",WorkItemType.DEFECT));var assigned=service.create(ctx,new CreateWorkItemCommand(project,"已分派"));service.assign(ctx,project,assigned.id(),1,actor);
+        var done=service.create(ctx,new CreateWorkItemCommand(project,"已完成"));service.transition(ctx,project,done.id(),1,WorkItemStatus.IN_PROGRESS);service.transition(ctx,project,done.id(),2,WorkItemStatus.DONE);service.create(ctx,new CreateWorkItemCommand(other,"其他项目"));
+        var unknown=service.create(ctx,new CreateWorkItemCommand(project,"状态异常"));
+        new org.springframework.jdbc.core.JdbcTemplate(ds).update("UPDATE work_items SET status='todo' WHERE id=?",unknown.id().value().toString());
+        var filter=new WorkItemFilter(null,null,null,null,null,null,null,null,null,true,true);
+        var matching=service.searchWorkItems(ctx,project,filter,null,10).items();
+        assertEquals(2,service.unassignedUnfinishedCount(ctx,project));
+        assertEquals(service.unassignedUnfinishedCount(ctx,project),matching.size());
+        assertEquals(Set.of("未分派任务","未分派缺陷"),matching.stream().map(WorkItemView::title).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(1,service.unassignedUnfinishedCount(ctx,other));access.revoke(actor,project);assertThrows(ProjectAccessDeniedException.class,()->service.unassignedUnfinishedCount(ctx,project));
+    }
+
     @Test void publicNumbersCoverTasksAndDefectsAndRespectProjectScope() {
         var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
         var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var actor=new SubjectRef("issuer","number-owner",true);var tenant=new TenantId("number-test");var project=new ProjectRef(tenant,"p");var other=new ProjectRef(tenant,"other");var ctx=new TrustedRequestContext(actor,tenant,"r");

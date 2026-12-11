@@ -1,7 +1,35 @@
-import {fireEvent,render,screen} from '@testing-library/vue'
+import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import ProjectMilestones from '../src/components/ProjectMilestones.vue'
 afterEach(()=>vi.unstubAllGlobals())
+it('ignores a late milestone list response after leaving and returning',async()=>{
+ let finish!:(value:unknown)=>void;const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const fetcher=vi.fn().mockReturnValueOnce(new Promise(resolve=>{finish=resolve})).mockResolvedValueOnce(ok([{id:'m',name:'当前结果',plannedDate:'2026-12-01',status:'PLANNED',revision:1}]))
+ vi.stubGlobal('fetch',fetcher);const view=render(ProjectMilestones,{props:{accessToken:'token',active:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']}}})
+ await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(1));await view.rerender({active:false});await view.rerender({active:true});expect(await screen.findByText('当前结果')).toBeVisible();finish(ok([{id:'old',name:'过期结果',plannedDate:'2026-12-01',status:'PLANNED',revision:1}]));await new Promise(resolve=>setTimeout(resolve,0));expect(screen.queryByText('过期结果')).toBeNull()
+})
+it('returns to the applied milestone search without applying the edited search text',async()=>{
+ const row={id:'m',name:'上线验收',plannedDate:'2026-12-01',status:'PLANNED',revision:1},ok=(items:unknown[])=>({ok:true,json:async()=>({success:true,result:{items,nextDate:null,nextId:null}})})
+ const fetcher=vi.fn().mockResolvedValueOnce(ok([row])).mockResolvedValueOnce(ok([row])).mockResolvedValueOnce(ok([{...row,name:'更新的验收'}]));vi.stubGlobal('fetch',fetcher)
+ const view=render(ProjectMilestones,{props:{accessToken:'token',active:true,paginationEnabled:true,serverFilterEnabled:true,searchEnabled:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']}}})
+ await screen.findByText('上线验收');await fireEvent.update(screen.getByLabelText('搜索里程碑'),'验收');await fireEvent.click(screen.getByRole('button',{name:'搜索里程碑'}));await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));await fireEvent.update(screen.getByLabelText('搜索里程碑'),'尚未搜索')
+ await view.rerender({active:false});await view.rerender({active:true});expect(await screen.findByText('更新的验收')).toBeVisible();expect(screen.getByDisplayValue('尚未搜索')).toBeVisible();expect(decodeURIComponent(fetcher.mock.calls[2]![0] as string)).toContain('keyword=验收')
+})
+it('preserves a milestone draft across navigation and refreshes after it is cancelled',async()=>{
+ const row={id:'m1',name:'旧里程碑',plannedDate:'2026-12-01',status:'PLANNED',revision:1},ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const fetcher=vi.fn().mockResolvedValueOnce(ok([row])).mockResolvedValueOnce(ok([{...row,name:'新里程碑',revision:2}]))
+ vi.stubGlobal('fetch',fetcher);const view=render(ProjectMilestones,{props:{accessToken:'token',active:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','MANAGE_PROJECT']}}})
+ await screen.findByText('旧里程碑');await fireEvent.click(screen.getByRole('button',{name:'编辑里程碑 旧里程碑'}));await fireEvent.update(screen.getByLabelText('里程碑名称'),'未保存草稿')
+ await view.rerender({active:false});await view.rerender({active:true});expect(screen.getByDisplayValue('未保存草稿')).toBeVisible();expect(fetcher).toHaveBeenCalledTimes(1)
+ await fireEvent.click(screen.getByRole('button',{name:'取消'}));expect(await screen.findByText('新里程碑')).toBeVisible()
+})
+it('keeps the same request pending when a milestone save finishes off page',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});let finish!:(value:unknown)=>void
+ const fetcher=vi.fn().mockResolvedValueOnce(ok([])).mockReturnValueOnce(new Promise(resolve=>{finish=resolve})).mockResolvedValueOnce(ok([{id:'m',name:'新里程碑',plannedDate:'2026-12-01',status:'PLANNED',revision:1}]))
+ vi.stubGlobal('fetch',fetcher);const view=render(ProjectMilestones,{props:{accessToken:'token',active:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','MANAGE_PROJECT']}}})
+ await screen.findByText('暂无里程碑。');await fireEvent.click(screen.getByRole('button',{name:'新建里程碑'}));await fireEvent.update(screen.getByLabelText('里程碑名称'),'新里程碑');await fireEvent.update(screen.getByLabelText('里程碑计划日期'),'2026-12-01');await fireEvent.click(screen.getByRole('button',{name:'保存'}))
+ await view.rerender({active:false});expect(screen.getByDisplayValue('新里程碑')).toBeVisible();finish(ok({id:'m'}));await waitFor(()=>expect(screen.queryByLabelText('里程碑名称')).toBeNull());await view.rerender({active:true});expect(await screen.findByText('新里程碑')).toBeVisible();expect(fetcher).toHaveBeenCalledTimes(3)
+})
 it('labels the time scale and tells users when the roadmap is incomplete',async()=>{
  const items=[{id:'a',name:'启动',plannedDate:'2026-12-01',status:'PLANNED',revision:1},{id:'b',name:'交付',plannedDate:'2026-12-11',status:'PLANNED',revision:1}];vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items,nextDate:'2026-12-11',nextId:'b'}})}));
  render(ProjectMilestones,{props:{accessToken:'token',active:true,paginationEnabled:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']}}});await screen.findByText('启动');await fireEvent.click(screen.getByRole('button',{name:'路线图'}));expect(screen.getByLabelText('路线图时间刻度')).toHaveTextContent('2026-12-01');expect(screen.getByText('路线图仅包含已加载的里程碑。')).toBeVisible();

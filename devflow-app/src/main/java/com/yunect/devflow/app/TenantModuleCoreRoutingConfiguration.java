@@ -74,7 +74,18 @@ class TenantModuleCoreRoutingConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(TenantModuleDataSources.class)
-    TenantModuleDataSources tenantModuleDataSources(TenantModuleResourcePools pools) {
+    TenantModuleDataSources tenantModuleDataSources(TenantModuleResourcePools pools, javax.sql.DataSource control, Environment environment) {
+        MySqlTenantResourceValidator.validateControl(control, pools.sources().resourcesForMigration());
+        var resources = pools.sources().resourcesForMigration();
+        var required = TenantResourceCoverage.validate(control, resources.keySet(), environment);
+        for (var key : required) {
+            try {
+                TenantModuleSchemaReadiness.verify(key.module(), resources.get(key));
+            } catch (RuntimeException failure) {
+                throw new IllegalStateException("tenant module schema not ready: tenant=" + key.tenant().value()
+                        + " module=" + key.module(), failure);
+            }
+        }
         return pools.sources();
     }
 

@@ -3,6 +3,28 @@ import {afterEach,expect,it,vi} from 'vitest'
 import WorkItemBulkPlan from '../src/components/WorkItemBulkPlan.vue'
 const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
 afterEach(()=>vi.unstubAllGlobals())
+it('distinguishes same-named members and submits the selected identity',async()=>{
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({members:[{issuer:'local',subject:'alice-id',displayName:'李明'},{issuer:'local',subject:'bob-id',displayName:'李明'}],incomplete:false})).mockResolvedValueOnce(ok({id:{value:'a'},version:3,assigneeIssuer:null,assigneeSubject:null})).mockResolvedValueOnce(ok({id:{value:'a'},version:4}));vi.stubGlobal('fetch',fetcher)
+ render(WorkItemBulkPlan,{props:{accessToken:'token',tenant:'t',project:'p',items:[{id:'a',title:'任务一'}]}})
+ await fireEvent.update(screen.getByLabelText('批量操作'),'ASSIGNEE');await fireEvent.click(screen.getByRole('button',{name:'查询成员'}))
+ await fireEvent.click(await screen.findByRole('button',{name:/选择负责人 李明.*bob-id/}));expect(screen.getByText(/已选择：李明/)).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'应用到已选 1 项'}));await screen.findByText(/已更新/);expect(JSON.parse(fetcher.mock.calls[2]![1].body as string)).toMatchObject({issuer:'local',subject:'bob-id'})
+})
+it('does not start a bulk update with a date outside the supported database range',async()=>{
+ const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher)
+ render(WorkItemBulkPlan,{props:{accessToken:'token',tenant:'t',project:'p',items:[{id:'a',title:'任务一'},{id:'b',title:'任务二'}]}})
+ await fireEvent.update(screen.getByLabelText('批量结束日期操作'),'SET');await fireEvent.update(screen.getByLabelText('批量计划结束'),'0999-01-01')
+ expect(screen.getByRole('button',{name:'应用到已选 2 项'})).toBeDisabled();expect(fetcher).not.toHaveBeenCalled()
+ await fireEvent.update(screen.getByLabelText('批量计划结束'),'1000-01-01');expect(screen.getByRole('button',{name:'应用到已选 2 项'})).toBeEnabled()
+})
+it('requests a list refresh when a batch write is uncertain and stops remaining items',async()=>{
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({version:3,plan:{title:'任务一',priority:'LOW',startDate:null,dueDate:null}})).mockRejectedValueOnce(new Error('network'));vi.stubGlobal('fetch',fetcher)
+ const view=render(WorkItemBulkPlan,{props:{accessToken:'token',tenant:'t',project:'p',items:[{id:'a',title:'任务一'},{id:'b',title:'任务二'}]}});await fireEvent.update(screen.getByLabelText('批量优先级'),'HIGH');await fireEvent.click(screen.getByRole('button',{name:'应用到已选 2 项'}));expect(await screen.findByText(/结果未确认/)).toBeVisible();expect(screen.getByText(/未执行/)).toBeVisible();expect(fetcher).toHaveBeenCalledTimes(2);expect(view.emitted('changed')).toHaveLength(1)
+})
+it('requests a list refresh after a version conflict even if nothing else changed',async()=>{
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({version:3,plan:{title:'任务一',priority:'LOW',startDate:null,dueDate:null}})).mockResolvedValueOnce({ok:false,status:409});vi.stubGlobal('fetch',fetcher)
+ const view=render(WorkItemBulkPlan,{props:{accessToken:'token',tenant:'t',project:'p',items:[{id:'a',title:'任务一'}]}});await fireEvent.update(screen.getByLabelText('批量优先级'),'HIGH');await fireEvent.click(screen.getByRole('button',{name:'应用到已选 1 项'}));expect(await screen.findByText(/版本冲突/)).toBeVisible();expect(view.emitted('changed')).toHaveLength(1)
+})
 it('updates each selected priority without changing the existing plan and reports conflicts',async()=>{
  const fetcher=vi.fn().mockResolvedValueOnce(ok({version:3,plan:{title:'任务一',priority:'LOW',startDate:'2026-11-01',dueDate:'2026-11-30'}})).mockResolvedValueOnce(ok({id:'a'})).mockResolvedValueOnce(ok({version:4,plan:{title:'任务二',priority:'LOW',startDate:null,dueDate:null}})).mockResolvedValueOnce({ok:false,status:409});vi.stubGlobal('fetch',fetcher)
  render(WorkItemBulkPlan,{props:{accessToken:'token',tenant:'t',project:'p',items:[{id:'a',title:'任务一'},{id:'b',title:'任务二'}]}});await fireEvent.update(screen.getByLabelText('批量优先级'),'HIGH');await fireEvent.click(screen.getByRole('button',{name:'应用到已选 2 项'}));expect(await screen.findByText('任务一')).toBeVisible();expect(await screen.findByText(/版本冲突/)).toBeVisible();expect(JSON.parse(fetcher.mock.calls[1]![1].body as string)).toEqual({expectedVersion:3,title:'任务一',priority:'HIGH',startDate:'2026-11-01',dueDate:'2026-11-30'})

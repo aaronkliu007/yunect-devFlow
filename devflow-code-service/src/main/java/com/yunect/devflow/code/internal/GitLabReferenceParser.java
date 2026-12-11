@@ -3,7 +3,7 @@ import java.util.*;
 import java.util.regex.Pattern;
 /** Parse explicit references; callers choose which kinds are safe to resolve. */
 public final class GitLabReferenceParser {
- private static final Pattern MARKER=Pattern.compile("(?<![\\p{L}\\p{N}_])#([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?![\\p{L}\\p{N}_-])");
+ private static final Pattern MARKER=Pattern.compile("(?<![\\p{L}&&[^\\p{IsHan}]])(?<![\\p{N}_])#([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?![\\p{L}&&[^\\p{IsHan}]])(?![\\p{N}_-])");
  private static final Pattern NUMBER=Pattern.compile("(?<![\\p{L}\\p{N}_])#([1-9][0-9]{0,18})(?![\\p{L}\\p{N}_-])");
  private static final Pattern CODE=Pattern.compile("(?i)(?<![\\p{L}&&[^\\p{IsHan}]])(?<![\\p{N}_#-])#?(REQ|TASK|BUG|CASE|DESIGN)-([0-9]{1,19})(?![\\p{L}&&[^\\p{IsHan}]])(?![\\p{N}_-])");
  public record Result(List<UUID> ids,boolean truncated){public Result{ids=List.copyOf(ids);}}

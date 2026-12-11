@@ -1,7 +1,7 @@
 export function validDueDate(value:string|null|undefined):value is string {
  if(!value)return false
  const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value);if(!match)return false
- const year=Number(match[1]),month=Number(match[2]),day=Number(match[3]);const date=new Date(year,month-1,day)
+ const year=Number(match[1]),month=Number(match[2]),day=Number(match[3]);if(year<1000)return false;const date=new Date(year,month-1,day)
  return date.getFullYear()===year && date.getMonth()===month-1 && date.getDate()===day
 }
 export function localDate(now:number):string {

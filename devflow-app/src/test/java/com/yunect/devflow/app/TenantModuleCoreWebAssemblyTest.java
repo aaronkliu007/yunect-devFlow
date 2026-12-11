@@ -54,6 +54,11 @@ class TenantModuleCoreWebAssemblyTest {
     }
 
     @Test void realApplicationRoutesCoreHttpOperationsToSeparateProjectAndWorkStores() throws Exception {
+        ControlSchemaMigration.run(Map.of(
+                "DEVFLOW_DATA_ISOLATION_MODE", "tenant-module",
+                "SPRING_DATASOURCE_URL", DB.getJdbcUrl(),
+                "SPRING_DATASOURCE_USERNAME", DB.getUsername(),
+                "SPRING_DATASOURCE_PASSWORD", PASSWORD));
         for(String schema:new String[]{"webproject","webwork"}) {
             try(var admin=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var sql=admin.createStatement()) {
                 sql.execute("CREATE DATABASE `"+schema+"`");
@@ -93,8 +98,39 @@ class TenantModuleCoreWebAssemblyTest {
                             .andExpect(status().isOk());
                     mvc.perform(get(path+"/"+id).header("Authorization","Bearer "+token))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.title").value("讨论转工作项"));
+                    String transition="{\"expectedVersion\":1,\"status\":\"IN_PROGRESS\",\"requestId\":\""+UUID.randomUUID()+"\"}";
+                    for(int attempt=0;attempt<2;attempt++) {
+                        mvc.perform(patch(path+"/"+id+"/status").header("Authorization","Bearer "+token)
+                                        .contentType(MediaType.APPLICATION_JSON).content(transition))
+                                .andExpect(status().isOk()).andExpect(jsonPath("$.result.id.value").value(id.toString()))
+                                .andExpect(jsonPath("$.result.status").value("IN_PROGRESS"))
+                                .andExpect(jsonPath("$.result.version").value(2));
+                    }
                     assertThat(new JdbcTemplate(work).queryForObject("SELECT count(*) FROM work_items WHERE id=?",Integer.class,id.toString())).isEqualTo(1);
                     assertThat(new JdbcTemplate(project).queryForObject("SELECT count(*) FROM project_catalog WHERE project_id='p'",Integer.class)).isEqualTo(1);
+                    var assigned=UUID.randomUUID();
+                    mvc.perform(post(path).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\""+assigned+"\",\"title\":\"自动排期任务\",\"type\":\"TASK\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(put(path+"/"+assigned+"/assignee").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":1,\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+account+"\"}"))
+                            .andExpect(status().isOk());
+                    var ackRequest="{\"assignmentVersion\":2,\"requestId\":\""+UUID.randomUUID()+"\"}";
+                    for(int attempt=0;attempt<2;attempt++)mvc.perform(post(path+"/"+assigned+"/acknowledgement").header("Authorization","Bearer "+token)
+                                    .contentType(MediaType.APPLICATION_JSON).content(ackRequest))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.acknowledged").value(true));
+                    var expectedDue=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(1);
+                    while(expectedDue.getDayOfWeek()==java.time.DayOfWeek.SATURDAY || expectedDue.getDayOfWeek()==java.time.DayOfWeek.SUNDAY)expectedDue=expectedDue.plusDays(1);
+                    mvc.perform(get(path+"/"+assigned+"/plan").header("Authorization","Bearer "+token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.plan.dueDate").value(expectedDue.toString()))
+                            .andExpect(jsonPath("$.result.version").value(3));
+                    mvc.perform(patch(path+"/"+assigned+"/status").header("Authorization","Bearer "+token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedVersion\":3,\"status\":\"IN_PROGRESS\",\"requestId\":\""+UUID.randomUUID()+"\"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(4));
+                    mvc.perform(get(path+"/"+assigned+"/plan").header("Authorization","Bearer "+token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.plan.dueDate").value(expectedDue.toString()))
+                            .andExpect(jsonPath("$.result.version").value(4));
                     mvc.perform(get(path+"/"+id)).andExpect(status().isUnauthorized());
                 });
     }

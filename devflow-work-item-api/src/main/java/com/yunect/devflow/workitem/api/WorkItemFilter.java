@@ -1,6 +1,7 @@
 package com.yunect.devflow.workitem.api;
 
-public record WorkItemFilter(WorkItemType type, WorkItemStatus status, String assigneeIssuer, String assigneeSubject, String keyword, java.util.UUID iterationId, WorkItemPriority priority, java.time.LocalDate dueFrom, java.time.LocalDate dueTo, boolean unfinished) {
+public record WorkItemFilter(WorkItemType type, WorkItemStatus status, String assigneeIssuer, String assigneeSubject, String keyword, java.util.UUID iterationId, WorkItemPriority priority, java.time.LocalDate dueFrom, java.time.LocalDate dueTo, boolean unfinished, boolean unassigned) {
+    public WorkItemFilter(WorkItemType type, WorkItemStatus status, String issuer, String subject, String keyword, java.util.UUID iteration, WorkItemPriority priority, java.time.LocalDate from, java.time.LocalDate to, boolean unfinished) { this(type,status,issuer,subject,keyword,iteration,priority,from,to,unfinished,false); }
     public WorkItemFilter(WorkItemType type, WorkItemStatus status, String issuer, String subject, String keyword, java.util.UUID iteration, WorkItemPriority priority, java.time.LocalDate from, java.time.LocalDate to) { this(type,status,issuer,subject,keyword,iteration,priority,from,to,false); }
     public WorkItemFilter(WorkItemType type, WorkItemStatus status, String assigneeIssuer, String assigneeSubject, String keyword, java.util.UUID iterationId, WorkItemPriority priority) { this(type,status,assigneeIssuer,assigneeSubject,keyword,iterationId,priority,null,null); }
     public WorkItemFilter(WorkItemType type, WorkItemStatus status, String assigneeIssuer, String assigneeSubject, String keyword) { this(type,status,assigneeIssuer,assigneeSubject,keyword,null,null); }
@@ -8,6 +9,7 @@ public record WorkItemFilter(WorkItemType type, WorkItemStatus status, String as
     public WorkItemFilter {
         if (unfinished && status != null) throw new IllegalArgumentException("status and unfinished are mutually exclusive");
         assigneeIssuer = clean(assigneeIssuer); assigneeSubject = clean(assigneeSubject); keyword = clean(keyword);
+        if (unassigned && (assigneeIssuer != null || assigneeSubject != null)) throw new IllegalArgumentException("unassigned and assignee are mutually exclusive");
         if ((assigneeIssuer == null) != (assigneeSubject == null)) throw new IllegalArgumentException("complete assignee identity required");
         if (assigneeIssuer != null && (assigneeIssuer.length() > 255 || assigneeSubject.length() > 255)) throw new IllegalArgumentException("assignee identity too long");
         if (keyword != null && keyword.length() > 120) throw new IllegalArgumentException("keyword too long");

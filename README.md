@@ -23,7 +23,7 @@
 
 - 根 POM 当前锁定 Foundation `0.1.0-rc.18`（2026-12-07 升级，与 msgFlow 对齐；后端全量测试 631 项通过、7 项跳过）；模型适配的真实服务验收尚未完成。
 - DevFlow 已有本地账号、会话、API Key、首个租户初始化和本地成员管理的实现，使用说明见 [Open API 与本地账号](docs/integrations/devflow-open-api.md)。OIDC 为可选接入，真实身份服务联调以及本地认证与 OIDC 并存尚未完成。内存授权仅供开发使用。
-- 应用当前只支持共享数据库组合；租户×模块分库路由仍为未接入的原型，`pilot`、`prod`、`production` 配置在满足隔离要求前会拒绝启动。不能将本地测试环境视为已具备试点隔离或正式交付条件。
+- 租户×模块分库路由可通过 `isolation-dev` profile 在本地集成验证，要求本地认证、数据库授权和 MySQL；`pilot`、`prod`、`production` 仍在满足隔离要求前拒绝启动。不能将本地测试环境视为已具备试点隔离或正式交付条件。
 - 独立的租户模块库迁移入口及其本地验证范围见[租户模块数据库迁移入口](docs/architecture/2026-12-04-tenant-module-migration.md)；它不会解除分库模式启动保护。
 - 早期全量测试结果对应历史源码快照，不能证明当前工作区通过全量回归；当前能力与验证边界以具体实施记录为准。真实部署、数据库恢复及身份服务联调仍待验收。
 - 个人工作台提供跨项目聚合与持久化配置，但可见数据取决于当前授权和启用的模块；聚合达到上限或来源失败时可能不完整，尚未完成大规模性能及正式身份环境验收。
@@ -54,6 +54,7 @@ DevFlow 只消费 Foundation 发布的、业务无关的公共能力。若现有
 7. [TAPD AI 研究与 DevFlow AI 原生协作规划](docs/product/02-TAPD-AI研究与DevFlow能力规划.md)
 8. [AI 协作本地验证说明](docs/AI协作本地验证.md)
 9. [Open API 与本地账号](docs/integrations/devflow-open-api.md)
+   - [GitLab 提交与业务对象关联](docs/integrations/gitlab-code-linking.md)
 10. [数据归属清单](docs/architecture/2026-12-02-data-ownership-inventory.md)
 11. 当前桌面原型：[V8](docs/prototypes/devflow-desktop-v8.html)；历史版本见 [archive](docs/prototypes/archive/README.md)
 

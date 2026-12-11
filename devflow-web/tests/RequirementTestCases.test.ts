@@ -31,6 +31,55 @@ it('only offers case creation to test case managers',async()=>{
  const view=render(RequirementTestCases,{props:{...props,selection:{...props.selection,permissions:['VIEW','MANAGE_TEST_CASES']}}});await fireEvent.click(screen.getByRole('button',{name:'新建测试用例'}));expect(view.emitted('create')).toHaveLength(1);await view.rerender({selection:{...props.selection,permissions:['VIEW']}});expect(screen.queryByRole('button',{name:'新建测试用例'})).not.toBeInTheDocument()
 })
 
+it('only offers linking existing cases to test case managers',async()=>{
+ const view=render(RequirementTestCases,{props:{...props,selection:{...props.selection,permissions:['VIEW','MANAGE_TEST_CASES']}}})
+ await fireEvent.click(screen.getByRole('button',{name:'关联已有用例'}));expect(screen.getByRole('button',{name:'搜索用例'})).toBeVisible()
+ await view.rerender({selection:{...props.selection,permissions:['VIEW']}});expect(screen.queryByRole('button',{name:'关联已有用例'})).toBeNull()
+})
+
+it('refreshes linked cases after an existing case is linked',async()=>{
+ const fetcher=vi.fn().mockResolvedValue(ok({items:[{id:'c1',version:3,title:'已有用例',requirementVersion:3}],nextCursor:null}));vi.stubGlobal('fetch',fetcher)
+ render(RequirementTestCases,{props:{...props,selection:{...props.selection,permissions:['VIEW','MANAGE_TEST_CASES']}},global:{stubs:{RequirementLinkExistingCase:{template:'<button @click="$emit(\'linked\')">模拟关联</button>'}}}})
+ await fireEvent.click(screen.getByRole('button',{name:'关联已有用例'}));await fireEvent.click(screen.getByRole('button',{name:'模拟关联'}))
+ expect(await screen.findByRole('button',{name:'打开测试用例 已有用例'})).toBeVisible()
+})
+
+it('refreshes again when a case is linked during an existing list request',async()=>{
+ let finish!:(value:unknown)=>void
+ const fetcher=vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve})).mockResolvedValueOnce(ok({items:[{id:'c1',version:2,title:'刚关联的用例',requirementVersion:3}],nextCursor:null}))
+ vi.stubGlobal('fetch',fetcher)
+ render(RequirementTestCases,{props:{...props,selection:{...props.selection,permissions:['VIEW','MANAGE_TEST_CASES']}},global:{stubs:{RequirementLinkExistingCase:{template:'<button @click="$emit(\'linked\')">模拟关联</button>'}}}})
+ await fireEvent.click(screen.getByRole('button',{name:'关联已有用例'}))
+ await fireEvent.click(screen.getByRole('button',{name:'查看关联测试用例'}))
+ await fireEvent.click(screen.getByRole('button',{name:'模拟关联'}))
+ finish(ok({items:[],nextCursor:null}))
+ expect(await screen.findByRole('button',{name:'打开测试用例 刚关联的用例'})).toBeVisible()
+ expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
+it('does not replay a pending refresh after access is denied',async()=>{
+ let finish!:(value:unknown)=>void
+ const fetcher=vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+ vi.stubGlobal('fetch',fetcher)
+ const view=render(RequirementTestCases,{props:{...props,selection:{...props.selection,permissions:['VIEW','MANAGE_TEST_CASES']}},global:{stubs:{RequirementLinkExistingCase:{template:'<button @click="$emit(\'linked\')">模拟关联</button>'}}}})
+ await fireEvent.click(screen.getByRole('button',{name:'关联已有用例'}));await fireEvent.click(screen.getByRole('button',{name:'查看关联测试用例'}));await fireEvent.click(screen.getByRole('button',{name:'模拟关联'}))
+ finish({ok:false,status:403})
+ await waitFor(()=>expect(view.emitted('access-denied')?.[0]).toEqual([403]))
+ expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('drops a pending refresh when the selected requirement changes',async()=>{
+ let finish!:(value:unknown)=>void
+ const fetcher=vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+ vi.stubGlobal('fetch',fetcher)
+ const view=render(RequirementTestCases,{props:{...props,selection:{...props.selection,permissions:['VIEW','MANAGE_TEST_CASES']}},global:{stubs:{RequirementLinkExistingCase:{template:'<button @click="$emit(\'linked\')">模拟关联</button>'}}}})
+ await fireEvent.click(screen.getByRole('button',{name:'关联已有用例'}));await fireEvent.click(screen.getByRole('button',{name:'查看关联测试用例'}));await fireEvent.click(screen.getByRole('button',{name:'模拟关联'}))
+ await view.rerender({requirement:{id:'r2',version:1}});finish(ok({items:[],nextCursor:null}))
+ await new Promise(resolve=>setTimeout(resolve,0))
+ expect(fetcher).toHaveBeenCalledTimes(1)
+ expect(screen.getByRole('button',{name:'查看关联测试用例'})).toBeEnabled()
+})
+
 it('disables case creation while the requirement workspace is busy',async()=>{
  const view=render(RequirementTestCases,{props:{...props,selection:{...props.selection,permissions:['VIEW','MANAGE_TEST_CASES']},createBlocked:true}});expect(screen.getByRole('button',{name:'新建测试用例'})).toBeDisabled();await view.rerender({createBlocked:false});expect(screen.getByRole('button',{name:'新建测试用例'})).toBeEnabled()
 })

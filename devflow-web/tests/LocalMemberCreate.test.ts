@@ -2,6 +2,59 @@ import { fireEvent,render,screen,waitFor } from '@testing-library/vue'
 import { afterEach,expect,it,vi } from 'vitest'
 import LocalMemberCreate from '../src/components/LocalMemberCreate.vue'
 afterEach(()=>vi.unstubAllGlobals())
+it('looks up a member by exact login name without paging through the directory',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+ const fetcher=vi.fn(async(path:string)=>{
+  if(path==='/api/v1/my/tenants')return {ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})}
+  if(path.endsWith('/capability'))return {ok:true,json:async()=>({canManage:true})}
+  if(path.includes('/lookup?'))return {ok:true,json:async()=>({items:[{id:'1',username:'developer',status:'SUSPENDED'}],nextCursor:null})}
+  return {ok:true,json:async()=>({items:[],nextCursor:null})}
+ })
+ vi.stubGlobal('fetch',fetcher);render(LocalMemberCreate,{props:{accessToken:'token'}})
+ await screen.findByLabelText('登录名');await fireEvent.click(screen.getByRole('button',{name:'成员列表'}))
+ await fireEvent.update(screen.getByLabelText('查找登录名'),'developer');await fireEvent.click(screen.getByRole('button',{name:'查找'}))
+ expect(await screen.findByText('developer')).toBeVisible();expect(screen.getByText('已停用')).toBeVisible()
+ expect(fetcher).toHaveBeenCalledWith('/api/v1/tenants/t/local-members/lookup?username=developer',expect.anything())
+})
+it.each(['network','server','invalid-response'])('warns that member creation may have succeeded after %s',async failure=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+ vi.stubGlobal('fetch',vi.fn(async(path:string,options?:RequestInit)=>{
+  if(path==='/api/v1/my/tenants')return {ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})}
+  if(path.endsWith('/capability'))return {ok:true,json:async()=>({canManage:true})}
+  if(options?.method==='POST'){
+   if(failure==='network')throw new TypeError('network')
+   if(failure==='server')return {ok:false,status:503}
+   return {ok:true,status:201,json:async()=>{throw new Error('invalid json')}}
+  }
+  return {ok:true,json:async()=>({items:[{id:'1',username:'developer',status:'ACTIVE'}],nextCursor:null})}
+ }))
+ render(LocalMemberCreate,{props:{accessToken:'token'}})
+ await screen.findByLabelText('登录名');await fireEvent.update(screen.getByLabelText('登录名'),'developer');await fireEvent.update(screen.getByLabelText('初始密码'),'DevFlow-2026');await fireEvent.click(screen.getByRole('button',{name:'创建账号'}))
+ await screen.findByText(/结果未确认/)
+ expect(screen.getByText(/成员列表/,{selector:'p'})).toHaveTextContent('重试前')
+ await fireEvent.click(screen.getByRole('button',{name:'成员列表'}));expect(await screen.findByText('developer')).toBeVisible()
+})
+it.each([{status:503,expected:'添加结果未确认'},{status:400,expected:'添加失败'}])('distinguishes an uncertain add from a rejected add ($status)',async({status,expected})=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>{
+  if(path==='/api/v1/my/tenants')return {ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})}
+  if(path.endsWith('/capability'))return {ok:true,json:async()=>({canManage:true})}
+  return {ok:false,status}
+ }))
+ render(LocalMemberCreate,{props:{accessToken:'token'}})
+ await screen.findByLabelText('登录名');await fireEvent.update(screen.getByLabelText('添加方式'),'existing');await fireEvent.update(screen.getByLabelText('登录名'),'developer');await fireEvent.click(screen.getByRole('button',{name:'添加到租户'}))
+ expect(await screen.findByText(new RegExp(expected))).toBeVisible()
+})
+it('adds an existing account without asking for or sending its password',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+ const fetcher=vi.fn(async(path:string)=>{if(path==='/api/v1/my/tenants')return {ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})};if(path.endsWith('/capability'))return {ok:true,json:async()=>({canManage:true})};return {ok:true,status:201,json:async()=>({id:'1',username:'developer'})}})
+ vi.stubGlobal('fetch',fetcher);render(LocalMemberCreate,{props:{accessToken:'token'}})
+ await screen.findByLabelText('登录名');await fireEvent.update(screen.getByLabelText('添加方式'),'existing')
+ expect(screen.queryByLabelText('初始密码')).not.toBeInTheDocument()
+ await fireEvent.update(screen.getByLabelText('登录名'),'developer');await fireEvent.click(screen.getByRole('button',{name:'添加到租户'}))
+ await screen.findByText(/账号 developer 已加入当前租户/)
+ expect(fetcher).toHaveBeenCalledWith('/api/v1/tenants/t/local-members/existing',expect.objectContaining({method:'POST',body:JSON.stringify({username:'developer'})}))
+})
 it('lets a tenant administrator create a local member',async()=>{
  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
  const fetcher=vi.fn(async(path:string,options?:RequestInit)=>{if(path==='/api/v1/my/tenants')return {ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})};if(path.endsWith('/capability'))return {ok:true,json:async()=>({canManage:true})};return {ok:true,status:201,json:async()=>({id:'1',username:JSON.parse(String(options?.body)).username})}})

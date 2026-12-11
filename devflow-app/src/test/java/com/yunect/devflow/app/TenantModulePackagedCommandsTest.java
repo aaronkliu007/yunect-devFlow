@@ -1,0 +1,158 @@
+package com.yunect.devflow.app;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.DriverManager;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.io.TempDir;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import org.testcontainers.images.builder.Transferable;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Opt-in: build the executable jar first, then exercise its real command entry points. */
+@Testcontainers
+@EnabledIfSystemProperty(named="devflow.packaged-commands-test", matches="true")
+class TenantModulePackagedCommandsTest {
+    private static final String PASSWORD = "temporary_command_test_password";
+    @Container static final MySQLContainer DB = new MySQLContainer("mysql:8.4.13")
+            .withDatabaseName("command_control").withUsername("command_control").withPassword(PASSWORD);
+
+    @Test void jarReadsConfigAndMigratesTheVerifiedTenantDatabase(@TempDir Path directory) throws Exception {
+        try (var connection = DriverManager.getConnection(DB.getJdbcUrl(), "root", PASSWORD);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE command_tenant");
+            statement.execute("CREATE USER 'command_runtime'@'%' IDENTIFIED BY '" + PASSWORD + "'");
+            statement.execute("CREATE USER 'command_migrate'@'%' IDENTIFIED BY '" + PASSWORD + "'");
+            statement.execute("GRANT SELECT ON command_tenant.* TO 'command_runtime'@'%'");
+            statement.execute("GRANT ALL ON command_tenant.* TO 'command_migrate'@'%'");
+            statement.execute("CREATE TABLE command_control.tenant_registry (tenant_id VARCHAR(64) PRIMARY KEY, status VARCHAR(16))");
+            statement.execute("INSERT INTO command_control.tenant_registry VALUES ('team','ACTIVE')");
+        }
+        var jar = Path.of("target", "devflow-app-1.0.0-SNAPSHOT.jar").toAbsolutePath();
+        assertTrue(Files.isRegularFile(jar), "Build the executable jar before running this test");
+        var tenantUrl = DB.getJdbcUrl().replace("/command_control", "/command_tenant");
+        var config = """
+            spring:
+              datasource:
+                url: '%s'
+                username: command_control
+                password: '%s'
+            devflow:
+              backup:
+                inventory-path: '%s'
+              modules:
+                work-item:
+                  enabled: false
+              data-isolation:
+                mode: tenant-module
+                max-connections: 1
+                resources:
+                  - tenant: team
+                    module: project
+                    url: '%s'
+                    username: command_runtime
+                    password: '%s'
+                    max-pool-size: 1
+              migration:
+                verify-runtime-targets: true
+                max-connections: 1
+                resources:
+                  - tenant: team
+                    module: project
+                    url: '%s'
+                    username: command_migrate
+                    password: '%s'
+                    max-pool-size: 1
+            """.formatted(DB.getJdbcUrl(), PASSWORD, directory.resolve("inventory.json").toString().replace("\\", "/"), tenantUrl, PASSWORD, tenantUrl, PASSWORD);
+        Files.writeString(directory.resolve("application.yml"), config);
+        run(jar, directory, "--devflow-validate-resources", "Tenant resource identity check passed");
+        run(jar, directory, "--devflow-backup-inventory", "");
+        var inventory = Files.readString(directory.resolve("inventory.json"), StandardCharsets.UTF_8);
+        var parsed = tools.jackson.databind.json.JsonMapper.builder().build().readTree(inventory);
+        assertTrue(parsed.get("serverUuid").asString().matches("[0-9a-f-]{36}"));
+        assertEquals(2, parsed.get("databases").size());
+        assertTrue(inventory.contains("command_control"));
+        assertTrue(inventory.contains("command_tenant"));
+        assertTrue(inventory.contains("team"));
+        assertFalse(inventory.contains(PASSWORD));
+        run(jar, directory, "--devflow-migrate-tenant-modules", "Module schema migrations completed");
+        run(jar, directory, "--devflow-migrate-tenant-modules", "Module schema migrations completed");
+        try (var connection = DriverManager.getConnection(tenantUrl, "command_runtime", PASSWORD);
+             var statement = connection.prepareStatement("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?")) {
+            statement.setString(1, "project_catalog");
+            try (var result = statement.executeQuery()) { assertTrue(result.next()); assertEquals(1, result.getInt(1)); }
+        }
+        try (var connection = DriverManager.getConnection(DB.getJdbcUrl(), "root", PASSWORD);
+             var sql = connection.createStatement()) {
+            sql.execute("CREATE DATABASE restored_control");
+            sql.execute("CREATE DATABASE restored_tenant");
+            sql.execute("CREATE TABLE command_tenant.backup_check (id INT PRIMARY KEY)");
+            sql.execute("INSERT INTO command_tenant.backup_check VALUES (42)");
+        }
+        DB.copyFileToContainer(Transferable.of("[client]\nuser=root\npassword=" + PASSWORD + "\n", 0600), "/tmp/backup-test.cnf");
+        var source = Files.createDirectory(directory.resolve("attachments"));
+        Files.writeString(source.resolve("example.txt"), "attachment", StandardCharsets.UTF_8);
+        var target = Files.createDirectory(directory.resolve("restored-attachments"));
+        var point = directory.resolve("restore-point");
+        runBackupTool(directory, "backup", DB.getContainerId(), "/tmp/backup-test.cnf", directory.resolve("inventory.json"), source, point);
+        var databases = parsed.get("databases");
+        var targets = new java.util.ArrayList<java.util.Map<String, Object>>();
+        for (var entry : databases) {
+            boolean isControl = entry.get("tenant").isNull();
+            var item = new java.util.LinkedHashMap<String, Object>();
+            item.put("name", entry.get("name").asString());
+            item.put("database", isControl ? "restored_control" : "restored_tenant");
+            item.put("tenant", isControl ? null : entry.get("tenant").asString());
+            targets.add(item);
+        }
+        var targetMap = directory.resolve("target-map.json");
+        Files.write(targetMap, tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsBytes(targets));
+        runBackupTool(directory, "restore", DB.getContainerId(), "/tmp/backup-test.cnf", targetMap, point, target);
+        assertEquals("attachment", Files.readString(target.resolve("example.txt"), StandardCharsets.UTF_8));
+        try (var connection = DriverManager.getConnection(DB.getJdbcUrl(), "root", PASSWORD);
+             var sql = connection.createStatement();
+             var result = sql.executeQuery("SELECT id FROM restored_tenant.backup_check")) {
+            assertTrue(result.next()); assertEquals(42, result.getInt(1)); assertFalse(result.next());
+        }
+    }
+
+    private static void runBackupTool(Path directory, String action, String container, String cnf, Path mapping, Path source, Path target) throws Exception {
+        var python = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win") ? "python" : "python3";
+        var script = Path.of("..", "deploy", "isolated_restore_point.py").toAbsolutePath().normalize();
+        var log = directory.resolve("backup-" + action + ".log");
+        var builder = new ProcessBuilder(python, script.toString(), action, container, cnf, mapping.toString(), source.toString(), target.toString())
+                .redirectErrorStream(true).redirectOutput(log.toFile());
+        builder.environment().put("PYTHONIOENCODING", "utf-8");
+        var process = builder.start();
+        try {
+            assertTrue(process.waitFor(60, TimeUnit.SECONDS), "Backup command timed out");
+            assertEquals(0, process.exitValue(), () -> "Backup command failed: " + readLog(log));
+        } finally { if (process.isAlive()) process.destroyForcibly(); }
+    }
+    private static String readLog(Path log) {
+        try { return Files.readString(log, StandardCharsets.UTF_8); }
+        catch (java.io.IOException failure) { return "log unavailable"; }
+    }
+
+    private static void run(Path jar, Path directory, String command, String expected) throws Exception {
+        var java = Path.of(System.getProperty("java.home"), "bin", System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java");
+        var output = directory.resolve(command.substring(2) + ".log");
+        var builder = new ProcessBuilder(java.toString(), "-Dspring.config.location=" + directory.toUri(), "-jar", jar.toString(), command)
+                .redirectErrorStream(true).redirectOutput(output.toFile());
+        builder.environment().keySet().removeIf(key -> { var k=key.toUpperCase(Locale.ROOT); return k.startsWith("DEVFLOW_") || k.startsWith("SPRING_") || k.equals("JAVA_TOOL_OPTIONS"); });
+        var process = builder.start();
+        try {
+            assertTrue(process.waitFor(60, TimeUnit.SECONDS), "Packaged command timed out: " + command);
+            var log = Files.readString(output, StandardCharsets.UTF_8);
+            assertFalse(log.contains(PASSWORD), "Command output exposed credentials");
+            assertEquals(0, process.exitValue(), "Packaged command failed: " + command + "\n" + log);
+            assertTrue(log.contains(expected), "Expected success output missing: " + command);
+        } finally { if (process.isAlive()) process.destroyForcibly(); }
+    }
+}

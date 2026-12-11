@@ -4,7 +4,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 
 const props = defineProps<{ accessToken: string; allowSelection?: () => boolean; discoverTenants?: boolean; active?: boolean }>()
-const emit = defineEmits<{ 'session-expired': []; select: [value: { tenant: string; project: string; name: string; permissions?: string[] }] }>()
+const emit = defineEmits<{ 'session-expired': []; select: [value: { tenant: string; project: string; name: string; permissions?: string[] }]; 'permissions-changed': [scope: { tenant:string; project:string }] }>()
 type Action = 'VIEW' | 'CREATE_WORK_ITEM' | 'UPDATE_WORK_ITEM' | 'VERIFY_DEFECT' | 'MANAGE_TEST_CASES' | 'EXECUTE_TESTS' | 'EDIT_REQUIREMENT' | 'MANAGE_PROJECT' | 'LOG_TIME' | 'VIEW_PROJECT_TIME' | 'MANAGE_PROJECT_TIME' | 'VIEW_PROJECT_BASELINE' | 'MANAGE_PROJECT_BASELINE'
 type Project = { project: { localId: string }; name: string }
 type ProjectPage = { items: Project[]; nextCursor: string | null }
@@ -29,6 +29,16 @@ const options: { value: Action; label: string }[] = [
   { value: 'MANAGE_PROJECT_BASELINE', label: '建立项目基线（需同时授予查看项目基线）' },
   { value: 'MANAGE_PROJECT', label: '管理项目成员' },
 ]
+const permissionTemplates:Record<string,Action[]>={
+  developer:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM','LOG_TIME'],
+  tester:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM','VERIFY_DEFECT','MANAGE_TEST_CASES','EXECUTE_TESTS','LOG_TIME'],
+  'test-manager':['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM','VERIFY_DEFECT','MANAGE_TEST_CASES','EXECUTE_TESTS','LOG_TIME'],
+  'technical-manager':['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM','LOG_TIME','VIEW_PROJECT_TIME','VIEW_PROJECT_BASELINE'],
+  product:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM','EDIT_REQUIREMENT','LOG_TIME'],
+  manager:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM','EDIT_REQUIREMENT','MANAGE_PROJECT','LOG_TIME','VIEW_PROJECT_TIME','MANAGE_PROJECT_TIME','VIEW_PROJECT_BASELINE','MANAGE_PROJECT_BASELINE'],
+}
+const permissionTemplate=ref('')
+const invitePermissionTemplate=ref('')
 const tenant = ref(''); const projectId = ref(''); const name = ref('')
 type TenantChoices = { items: { id: { value: string }; name: string }[]; incomplete: boolean }
 const tenants = ref<TenantChoices | null>(null)
@@ -60,6 +70,8 @@ function restoreInvite(token:string,owner:string,project:string):void{try{const 
 const inviteDirty = computed(() => !!pendingInvite.value || !!sharedInvite.value || !!inviteIssuer.value || !!inviteSubject.value || !!inviteHome.value || !!inviteExpiry.value || inviteActions.value.length !== 1 || inviteActions.value[0] !== 'VIEW')
 const memberConflict = ref(false)
 const memberDirty = computed(() => memberConflict.value || (!!member.value && (actions.value.length !== member.value.permissions.length || actions.value.some(action => !member.value?.permissions.includes(action)))))
+function applyPermissionTemplate():void {if(!member.value || busy.value || !permissionTemplates[permissionTemplate.value])return;if(memberDirty.value && !window.confirm('应用模板将替换当前未保存的权限选择，确定继续？'))return;actions.value=[...permissionTemplates[permissionTemplate.value]!];error.value=''}
+function applyInvitePermissionTemplate():void {if(busy.value || pendingInvite.value || !permissionTemplates[invitePermissionTemplate.value])return;if((inviteActions.value.length !== 1 || inviteActions.value[0] !== 'VIEW') && !window.confirm('应用模板将替换当前邀请权限选择，确定继续？'))return;inviteActions.value=[...permissionTemplates[invitePermissionTemplate.value]!];error.value=''}
 const base = computed(() => `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects`)
 const selectedPath = computed(() => `/api/v1/tenants/${encodeURIComponent(selectedTenant.value)}/projects/${encodeURIComponent(selected.value?.project.localId ?? '')}`)
 const canQuery = computed(() => !!props.accessToken && !!tenant.value.trim() && !busy.value && !pendingCreate.value)
@@ -188,6 +200,7 @@ async function saveMember(): Promise<void> {
     })
     if (generation !== tenantGeneration || token !== props.accessToken || path !== selectedPath.value) return
     member.value = result; actions.value = [...result.permissions]; notice.value = '成员权限已保存'; changes.value = null;granted.value=null;grantedCursor.value=null
+    emit('permissions-changed', { tenant: selectedTenant.value, project: selected.value.project.localId })
   } catch (cause) {
     if (generation !== tenantGeneration || token !== props.accessToken || path !== selectedPath.value) return
     if (cause instanceof WorkflowError && cause.status === 409) { member.value = null; memberConflict.value = true; error.value = '成员权限已发生变化，请重新查询并核对后保存。' }
@@ -321,8 +334,9 @@ const invitationStatus=(item:Invitation):string=>item.status==='REVOKED'?'已撤
         <p v-if="candidatesIncomplete" class="workspace-meta">结果较多，请输入更完整的账号。</p><p v-if="candidates && !candidates.length">没有找到匹配的成员。</p><ul v-if="candidates?.length" class="requirement-linked-list"><li v-for="candidate in candidates" :key="JSON.stringify([candidate.issuer,candidate.subject])"><button class="record-title-button" type="button" :aria-label="`选择成员 ${candidate.displayName || identityText(candidate.subject,candidate.issuer)}`" @click="chooseCandidate(candidate)">{{ candidate.displayName || identityText(candidate.subject,candidate.issuer) }}</button></li></ul>
         <div class="workspace-row"><label>身份签发方<input v-model="issuer" aria-label="成员身份签发方" :disabled="busy || memberDirty" /></label><label>账号标识<input v-model="subject" aria-label="成员账号标识" :disabled="busy || memberDirty" /></label></div>
         <button class="button button-secondary" type="button" :disabled="!canQuery || !issuer.trim() || !subject.trim() || (memberDirty && !memberConflict)" @click="queryMember">查询成员权限</button>
+        <div class="workspace-row member-template"><label>权限模板<select v-model="permissionTemplate" aria-label="项目权限模板" :disabled="!member || busy"><option value="">请选择</option><option value="developer">开发</option><option value="tester">测试</option><option value="technical-manager">技术经理</option><option value="test-manager">测试经理</option><option value="product">产品经理</option><option value="manager">项目经理</option></select></label><button class="button button-secondary" type="button" :disabled="!member || busy || !permissionTemplate" @click="applyPermissionTemplate">应用权限模板</button></div>
         <fieldset class="project-permissions" :disabled="!member || busy"><legend>权限</legend><label v-for="option in options" :key="option.value"><input v-model="actions" type="checkbox" :value="option.value" /> {{ option.label }}</label></fieldset>
-        <p class="workspace-meta">选择任何权限时需包含“查看项目”；全部取消表示移除该成员的项目权限。</p>
+        <p class="workspace-meta">模板可调整，保存后生效；授予权限须包含“查看项目”，全部取消则移除项目权限。</p>
         <div class="review-actions"><button class="button button-primary" type="button" :disabled="!member || !canQuery" @click="saveMember">保存成员权限</button><button v-if="memberDirty" class="button button-secondary" type="button" :disabled="busy" @click="discardMemberEdits">撤销未保存的更改</button><button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadHistory">查看授权记录</button></div>
         <div v-if="changes" class="workspace-history"><p>最近 100 条授权记录</p><p v-if="!changes.length">暂无授权变更记录。</p><ul v-else><li v-for="(change,index) in changes" :key="index"><span>{{ new Date(change.occurredAt).toLocaleString() }} · {{ identityText(change.actorSubject, change.actorIssuer) }} → {{ identityText(change.targetSubject, change.targetIssuer) }}：{{ actionText(change.previousPermissions) }} → {{ actionText(change.permissions) }}</span></li></ul></div>
         <details :open="inviteExpanded" @toggle="inviteExpanded=($event.target as HTMLDetailsElement).open"><summary>跨中心邀请</summary><div class="workspace-form">
@@ -330,6 +344,7 @@ const invitationStatus=(item:Invitation):string=>item.status==='REVOKED'?'已撤
           <label>受邀人信息<textarea v-model="sharedInvite" aria-label="粘贴受邀人信息" rows="2" maxlength="2048" :disabled="busy || !!pendingInvite" /></label><button class="button button-secondary" type="button" :disabled="busy || !!pendingInvite || !sharedInvite.trim()" @click="fillInvite">填充受邀人</button>
           <div class="workspace-row"><label>身份签发方<input v-model="inviteIssuer" aria-label="受邀人身份签发方" :disabled="busy || !!pendingInvite" /></label><label>账号标识<input v-model="inviteSubject" aria-label="受邀人账号标识" :disabled="busy || !!pendingInvite" /></label></div>
           <div class="workspace-row"><label>所属租户<input v-model="inviteHome" aria-label="受邀人所属租户" :disabled="busy || !!pendingInvite" /></label><label>有效期至<input v-model="inviteExpiry" aria-label="邀请有效期至" type="datetime-local" :disabled="busy || !!pendingInvite" /></label></div>
+          <div class="workspace-row member-template"><label>权限模板<select v-model="invitePermissionTemplate" aria-label="邀请权限模板" :disabled="busy || !!pendingInvite"><option value="">请选择</option><option value="developer">开发</option><option value="tester">测试</option><option value="technical-manager">技术经理</option><option value="test-manager">测试经理</option><option value="product">产品经理</option><option value="manager">项目经理</option></select></label><button class="button button-secondary" type="button" :disabled="busy || !!pendingInvite || !invitePermissionTemplate" @click="applyInvitePermissionTemplate">应用邀请权限模板</button></div>
           <fieldset class="project-permissions" :disabled="busy || !!pendingInvite"><legend>授予的项目权限</legend><label v-for="option in options" :key="option.value"><input v-model="inviteActions" type="checkbox" :aria-label="`邀请权限：${option.label}`" :value="option.value" :disabled="option.value === 'VIEW'" /> {{ option.label }}</label></fieldset>
           <div class="review-actions"><button class="button button-primary" type="button" :disabled="!canQuery" @click="createInvite">{{ pendingInvite ? '重试创建邀请' : '创建邀请' }}</button><button v-if="inviteDirty && !pendingInvite" class="button button-secondary" type="button" :disabled="busy" @click="clearInvite">清空邀请内容</button><button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadSent()">查看已发邀请</button><button v-if="pendingInvite && !busy" class="button button-secondary" type="button" @click="abandonInviteRetry">放弃本地重试</button></div>
           <p v-if="pendingInvite" class="workspace-meta">创建结果尚未确认，请重试核对；确认前无法切换项目。</p>

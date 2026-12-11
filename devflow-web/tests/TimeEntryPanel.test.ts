@@ -1,6 +1,44 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import TimeEntryPanel from '../src/components/TimeEntryPanel.vue'
+import { localDate } from '../src/planDates'
+it('defaults a new time entry to today without creating a draft',async()=>{
+ const props={accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:true};const view=render(TimeEntryPanel,{props})
+ expect(screen.getByLabelText('工作日期')).toHaveValue(localDate(Date.now()));expect(view.emitted('dirty-change')?.slice(-1)[0]).toEqual([false])
+ await fireEvent.update(screen.getByLabelText('工作日期'),'2026-11-19');expect(view.emitted('dirty-change')?.slice(-1)[0]).toEqual([true])
+})
+it('preserves a selected registration date instead of replacing it with today',()=>{
+ const view=render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:true,registrationOnly:true,initialRegistrationDate:'2026-11-19'}})
+ expect(screen.getByLabelText('工作日期')).toHaveValue('2026-11-19');expect(view.emitted('dirty-change')?.slice(-1)[0]).toEqual([false])
+})
+it('resolves every visible personal time item when a title request overlaps pagination',async()=>{
+ const current='11111111-1111-1111-1111-111111111111',first='22222222-2222-2222-2222-222222222222',second='33333333-3333-3333-3333-333333333333'
+ const row=(id:string)=>({entry:{id,workItemId:{value:id},workDate:'2026-12-11',hours:2,activity:'研发',description:'开发',version:1,voided:false}})
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});let resolveFirst!:(value:ReturnType<typeof ok>)=>void;let titleCalls=0
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.includes('/work-items/titles')){if(++titleCalls===1)return await new Promise<ReturnType<typeof ok>>(resolve=>{resolveFirst=resolve});const q=new URL(url,'http://localhost').searchParams.getAll('ids');return ok(Object.fromEntries(q.map(id=>[id,id===first?'第一项':'第二项'])))}return url.includes('before=')?ok({items:[row(second)],nextCursor:null}):ok({items:[row(first)],nextCursor:'next'})}))
+ render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:current,title:'当前工作项',canLog:true}})
+ await fireEvent.click(screen.getByRole('button',{name:'查看我的登记记录'}));await screen.findByRole('button',{name:'加载更多工时'});await fireEvent.click(screen.getByRole('button',{name:'加载更多工时'}))
+ expect(await screen.findByText('（工作项 第一项）')).toBeVisible();expect(await screen.findByText('（工作项 第二项）')).toBeVisible()
+ resolveFirst(ok({[first]:'旧名称'}));await waitFor(()=>expect(screen.queryByText('（工作项 旧名称）')).not.toBeInTheDocument())
+})
+it('keeps loading personal work item names when opening an entry history',async()=>{
+ const current='11111111-1111-1111-1111-111111111111',other='22222222-2222-2222-2222-222222222222'
+ const row={entry:{id:'entry-1',workItemId:{value:other},workDate:'2026-12-11',hours:2,activity:'研发',description:'开发',version:1,voided:false}};const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});let resolveTitle!:(value:ReturnType<typeof ok>)=>void
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/work-items/titles')?await new Promise<ReturnType<typeof ok>>(resolve=>{resolveTitle=resolve}):url.endsWith('/history')?ok([]):ok({items:[row],nextCursor:null})))
+ render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:current,title:'当前工作项',canLog:true}});await fireEvent.click(screen.getByRole('button',{name:'查看我的登记记录'}));await fireEvent.click(await screen.findByRole('button',{name:'工时历史 entry-1'}));await screen.findByText('暂无变更记录。')
+ resolveTitle(ok({[other]:'缺陷修复'}));expect(await screen.findByText('（工作项 缺陷修复）')).toBeVisible()
+})
+it('shows readable work item names in personal time records',async()=>{
+ const current='11111111-1111-1111-1111-111111111111',other='22222222-2222-2222-2222-222222222222'
+ const row=(id:string)=>({entry:{id,workItemId:{value:id},workDate:'2026-12-11',hours:2,activity:'研发',description:'开发',version:1,voided:false}})
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/work-items/titles')?ok({[other]:'缺陷修复'}):ok({items:[row(current),row(other)],nextCursor:null})))
+ render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:current,title:'接口联调',canLog:true}})
+ await fireEvent.click(screen.getByRole('button',{name:'查看我的登记记录'}))
+ expect(await screen.findByText('（工作项 接口联调）')).toBeVisible()
+ expect(await screen.findByText('（工作项 缺陷修复）')).toBeVisible()
+ expect(screen.queryByText(new RegExp(current))).not.toBeInTheDocument()
+})
 it('restores an uncertain local time registration after a new session',async()=>{
  const first='a'.repeat(43),next='b'.repeat(43),issuer='https://devflow.local.invalid',subject='123e4567-e89b-42d3-a456-426614174000'
  sessionStorage.setItem('devflow:local-token',first);sessionStorage.setItem('devflow:local-identity',JSON.stringify({issuer,subject}))
@@ -258,7 +296,7 @@ it('does not retry another users pending time entry after an account switch', as
   await fireEvent.click(screen.getByRole('button', { name: '登记工时' })); expect(await screen.findByRole('alert')).toBeVisible()
   await view.rerender({ accessToken: token('bob') })
   expect(screen.queryByRole('button', { name: '重试登记' })).not.toBeInTheDocument()
-  expect(screen.getByLabelText('工作日期')).toHaveValue('')
+  expect(screen.getByLabelText('工作日期')).toHaveValue(localDate(Date.now()))
   expect(mock).toHaveBeenCalledTimes(1)
 })
 it('clears an unsaved correction when switching to a different user',async()=>{

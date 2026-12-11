@@ -7,14 +7,43 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class DevFlowApplication {
 
     public static void main(String[] args) {
+        if (java.util.Arrays.asList(args).contains("--devflow-audit-read-isolation")) {
+            if (args.length != 1) throw new IllegalArgumentException("read isolation audit accepts no additional arguments");
+            TenantReadIsolationAudit.run(LocalTenantBootstrapCommand.loadConfiguration(System.getenv()), System.out);
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--devflow-backup-inventory")) {
+            if (args.length != 1) throw new IllegalArgumentException("backup inventory accepts no additional arguments");
+            try { BackupResourceInventory.run(LocalTenantBootstrapCommand.loadConfiguration(System.getenv())); }
+            catch (Exception exception) { throw new IllegalStateException("backup inventory generation failed", exception); }
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--devflow-provision-account")) {
+            if (args.length != 1)
+                throw new IllegalArgumentException("account provisioning accepts no additional arguments");
+            LocalAccountBootstrapCommand.runAdditional(System.getenv(), System.console());
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--devflow-provision-tenant")) {
+            if (args.length != 1)
+                throw new IllegalArgumentException("tenant provisioning accepts no additional arguments");
+            LocalTenantBootstrapCommand.runAdditional(System.getenv(), System.console());
+            return;
+        }
         if (java.util.Arrays.asList(args).contains("--devflow-reset-local-password")) {
             if (args.length != 1) throw new IllegalArgumentException("password reset accepts no additional arguments");
             LocalPasswordResetCommand.run(System.getenv(), System.console());
             return;
         }
+        if (java.util.Arrays.asList(args).contains("--devflow-check-readiness")) {
+            if (args.length != 1) throw new IllegalArgumentException("readiness check accepts no additional arguments");
+            TenantReadinessPreflight.run(LocalTenantBootstrapCommand.loadConfiguration(System.getenv()), System.out);
+            return;
+        }
         if (java.util.Arrays.asList(args).contains("--devflow-validate-resources")) {
-            if (args.length != 1) throw new IllegalArgumentException("resource validation accepts no additional arguments");
-            TenantModuleResourceValidation.run(new org.springframework.core.env.StandardEnvironment(),System.out);
+            if (args.length != 1)
+                throw new IllegalArgumentException("resource validation accepts no additional arguments");
+            TenantModuleResourceValidation.run(LocalTenantBootstrapCommand.loadConfiguration(System.getenv()), System.out);
             return;
         }
         if (java.util.Arrays.asList(args).contains("--devflow-bootstrap-tenant")) {
@@ -28,8 +57,15 @@ public class DevFlowApplication {
             return;
         }
         if (java.util.Arrays.asList(args).contains("--devflow-migrate-tenant-modules")) {
-            if (args.length != 1) throw new IllegalArgumentException("tenant module migration accepts no additional arguments");
-            TenantModuleSchemaMigration.run(new org.springframework.core.env.StandardEnvironment(),System.out);
+            if (args.length != 1)
+                throw new IllegalArgumentException("tenant module migration accepts no additional arguments");
+            TenantModuleSchemaMigration.run(LocalTenantBootstrapCommand.loadConfiguration(System.getenv()), System.out);
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--devflow-migrate-control")) {
+            if (args.length != 1)
+                throw new IllegalArgumentException("control migration accepts no additional arguments");
+            ControlSchemaMigration.run(System.getenv());
             return;
         }
         if (java.util.Arrays.asList(args).contains("--devflow-migrate-core")) {

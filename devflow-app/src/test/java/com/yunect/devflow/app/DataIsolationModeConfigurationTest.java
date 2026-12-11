@@ -8,6 +8,50 @@ class DataIsolationModeConfigurationTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(DeploymentSecurityConfiguration.class);
 
+    @Test void applicationReportsDisabledModuleBeforeCreatingDependentBeans() {
+        for (var module : new String[]{"project", "work-item", "requirement"}) {
+            new ApplicationContextRunner().withUserConfiguration(DevFlowApplication.class)
+                    .withPropertyValues("devflow." + module + ".api.enabled=true",
+                            "devflow.modules." + module + ".enabled=false")
+                    .run(context -> assertThat(context).hasFailed().getFailure()
+                            .hasMessageContaining("devflow." + module + ".api.enabled")
+                            .hasMessageContaining("devflow.modules." + module + ".enabled"));
+        }
+    }
+
+    @Test void isolatedLocalProfileRequiresLocalAuthAndNeverOpensPilotOrProduction() {
+        var isolation = new ApplicationContextRunner().withUserConfiguration(DataIsolationModeConfiguration.class)
+                .withPropertyValues("spring.profiles.active=isolation-dev", "devflow.data-isolation.mode=tenant-module",
+                        "devflow.local-auth.enabled=true", "yun.oidc.mode=off",
+                        "devflow.authorization.mode=database", "spring.datasource.url=jdbc:mysql://localhost/devflow",
+                        "server.address=127.0.0.1");
+        isolation.run(context -> assertThat(context).hasNotFailed());
+        isolation.withPropertyValues("devflow.local-auth.enabled=false").run(context -> assertThat(context).hasFailed());
+        isolation.withPropertyValues("devflow.authorization.mode=memory").run(context -> assertThat(context).hasFailed());
+        isolation.withPropertyValues("yun.oidc.mode=resource-server").run(context -> assertThat(context).hasFailed());
+        isolation.withPropertyValues("spring.datasource.url=jdbc:h2:mem:test").run(context -> assertThat(context).hasFailed());
+        for (var profile : new String[]{"pilot", "prod", "production"})
+            isolation.withPropertyValues("spring.profiles.active=isolation-dev," + profile).run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test void localIsolationRequiresLoopbackForApplicationAndSeparateManagementServer() {
+        var local = new ApplicationContextRunner().withUserConfiguration(DataIsolationModeConfiguration.class)
+                .withPropertyValues("spring.profiles.active=isolation-dev", "devflow.data-isolation.mode=tenant-module",
+                        "devflow.local-auth.enabled=true", "yun.oidc.mode=off",
+                        "devflow.authorization.mode=database", "spring.datasource.url=jdbc:mysql://localhost/devflow");
+        local.run(context -> assertThat(context).hasFailed());
+        for (var address : new String[]{"0.0.0.0", "::", "192.168.1.1", "localhost"})
+            local.withPropertyValues("server.address=" + address).run(context -> assertThat(context).hasFailed());
+        for (var address : new String[]{"127.0.0.1", "::1"})
+            local.withPropertyValues("server.address=" + address).run(context -> assertThat(context).hasNotFailed());
+        local.withPropertyValues("server.address=127.0.0.1", "management.server.port=8081")
+                .run(context -> assertThat(context).hasFailed());
+        local.withPropertyValues("server.address=127.0.0.1", "management.server.port=8081", "management.server.address=0.0.0.0")
+                .run(context -> assertThat(context).hasFailed());
+        local.withPropertyValues("server.address=127.0.0.1", "management.server.port=8081", "management.server.address=127.0.0.1")
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
     @Test void sharedModeIsTheOnlyCurrentlyImplementedMode() {
         var isolation = new ApplicationContextRunner().withUserConfiguration(DataIsolationModeConfiguration.class);
         isolation.run(context -> assertThat(context).hasNotFailed());

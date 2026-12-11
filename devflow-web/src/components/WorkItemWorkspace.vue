@@ -62,18 +62,18 @@ const project = ref('')
 const title = ref('')
 const itemType = ref<ItemType>('TASK'); const typeFilter = ref<'ALL' | ItemType>('ALL')
 const appliedFilter = ref<'ALL' | ItemType>('ALL')
-type ItemFilters = { type: 'ALL' | ItemType; priority: 'ALL' | Priority; status: 'ALL' | 'UNFINISHED' | Status; issuer: string; subject: string; keyword: string; iteration: string; dueFrom: string; dueTo: string }
+type ItemFilters = { type: 'ALL' | ItemType; priority: 'ALL' | Priority; status: 'ALL' | 'UNFINISHED' | Status; issuer: string; subject: string; keyword: string; iteration: string; dueFrom: string; dueTo: string; unassigned?: boolean }
 type ProjectMember = { issuer: string; subject: string; displayName?:string|null }
 const newPriority=ref<Priority>('NORMAL');const newAssignee=ref<ProjectMember|null>(null),newStart=ref(''),newDue=ref(''),newMemberQuery=ref(''),newMembers=ref<ProjectMember[]|null>(null),newMembersIncomplete=ref(false),choosingNewMember=ref(false),createPlanned=ref<boolean|null>(null)
 const iterationFilter=ref(''); const iterationFallback=ref<{id:string;name:string}|null>(null); const iterationChoices=ref<{id:string;name:string}[]|null>(null); const iterationChoiceCursor=ref<string|null>(null); const iterationLoading=ref(false)
 const priorityFilter=ref<'ALL'|Priority>('ALL');
 const dueFromFilter=ref(''); const dueToFilter=ref('')
-const statusFilter = ref<'ALL' | 'UNFINISHED' | Status>('ALL'); const issuerFilter = ref(''); const subjectFilter = ref(''); const keywordFilter = ref('')
+const statusFilter = ref<'ALL' | 'UNFINISHED' | Status>('ALL'); const issuerFilter = ref(''); const subjectFilter = ref(''); const keywordFilter = ref(''); const unassignedFilter = ref(false)
 const appliedCriteria = ref<ItemFilters>({ type: 'ALL', priority: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '', iteration: '', dueFrom: '', dueTo: '' })
 const memberQuery = ref(''); const memberChoices = ref<ProjectMember[] | null>(null); const membersIncomplete = ref(false)
 const assignmentMemberQuery = ref(''); const assignmentMemberChoices = ref<ProjectMember[] | null>(null); const assignmentMembersIncomplete = ref(false)
 const blockingId = ref<string | null>(null); const blockReason = ref(''); const blockMode=ref<'block'|'resume'>('block'); const statusPending=ref<{expectedVersion:number;status:Status;reason:string;requestId:string}|null>(null);const statusUncertain=ref(false)
-const filtersPending = computed(() => dueFromFilter.value !== appliedCriteria.value.dueFrom || dueToFilter.value !== appliedCriteria.value.dueTo || priorityFilter.value !== appliedCriteria.value.priority || statusFilter.value !== appliedCriteria.value.status || issuerFilter.value.trim() !== appliedCriteria.value.issuer || subjectFilter.value.trim() !== appliedCriteria.value.subject || keywordFilter.value.trim() !== appliedCriteria.value.keyword || iterationFilter.value !== appliedCriteria.value.iteration || typeFilter.value !== appliedCriteria.value.type)
+const filtersPending = computed(() => unassignedFilter.value !== !!appliedCriteria.value.unassigned || dueFromFilter.value !== appliedCriteria.value.dueFrom || dueToFilter.value !== appliedCriteria.value.dueTo || priorityFilter.value !== appliedCriteria.value.priority || statusFilter.value !== appliedCriteria.value.status || issuerFilter.value.trim() !== appliedCriteria.value.issuer || subjectFilter.value.trim() !== appliedCriteria.value.subject || keywordFilter.value.trim() !== appliedCriteria.value.keyword || iterationFilter.value !== appliedCriteria.value.iteration || typeFilter.value !== appliedCriteria.value.type)
 const requestId = ref<string | null>(null)
 const createUncertain=ref(false),createStorageWarning=ref(false),createRestored=ref(false),createRecoveryBlocked=ref(false)
 const items = ref<Item[] | null>(null)
@@ -105,8 +105,11 @@ const detailsId = ref<string | null>(null); const detailVersion = ref(0); const 
 const detailHistoryId = ref<string | null>(null); const detailEvents = ref<DetailEvent[]>([])
 const detailConflict = ref(false); const latestDetails = ref<DetailView | null>(null)
 const detailsDirty = computed(() => !!editDetails.value && !!originalDetails.value && JSON.stringify(editDetails.value) !== JSON.stringify(originalDetails.value))
-const planId = ref<string | null>(null); const planVersion = ref(0); const originalPlan = ref<PlanForm | null>(null); const editPlan = ref<PlanForm | null>(null)
+const planId = ref<string | null>(null); const planReturnDetailId=ref<string|null>(null); const planVersion = ref(0); const originalPlan = ref<PlanForm | null>(null); const editPlan = ref<PlanForm | null>(null)
 const planHistoryId = ref<string | null>(null); const planEvents = ref<PlanEvent[]>([]); const planCache = ref<Record<string, PlanView['plan']>>({})
+const acknowledgementRefreshRequired = ref(false)
+const acknowledgementEstimateRefresh = ref(0)
+const acknowledgedPlan = ref<{id:string;dueDate:string|null}|null>(null)
 const planDirty = computed(() => !!editPlan.value && !!originalPlan.value && JSON.stringify(editPlan.value) !== JSON.stringify(originalPlan.value))
 const planConflict = ref(false); const latestPlan = ref<PlanView | null>(null); const recoveredDraft = ref(''); const reauthenticationRequired = ref(false)
 const commentsId = ref<string | null>(null); const comments = ref<Comment[]>([]); const commentBody = ref(''); const commentRequestId = ref<string | null>(null)
@@ -159,9 +162,9 @@ function restoreQuickStatus(token:string):void {
     quickPending.value={itemId:value.itemId,request:{expectedVersion:value.request.expectedVersion,status:value.request.status,requestId:value.request.requestId,...(value.request.reason === undefined ? {} : {reason:value.request.reason})}}
   } catch { /* Ignore malformed or unavailable storage. */ }
 }
-const canQuery = computed(() => !bulkDirty.value && !createRecoveryBlocked.value && !linkUpgrade.value && !quickPending.value && !attachmentDirty.value && !hierarchyDirty.value && !codeDirty.value && !targetVersionDirty.value && !iterationDirty.value && !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value && !reauthenticationRequired.value)
+const canQuery = computed(() => !acknowledgementRefreshRequired.value && !bulkDirty.value && !createRecoveryBlocked.value && !linkUpgrade.value && !quickPending.value && !attachmentDirty.value && !hierarchyDirty.value && !codeDirty.value && !targetVersionDirty.value && !iterationDirty.value && !!props.accessToken && !!tenant.value.trim() && !!project.value.trim() && !busy.value && !reauthenticationRequired.value)
 const canCreate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('CREATE_WORK_ITEM'))
-const canUpdate = computed(() => !props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM'))
+const canUpdate = computed(() => !acknowledgementRefreshRequired.value && (!props.selection?.permissions || props.selection.permissions.includes('UPDATE_WORK_ITEM')))
 type PendingCreate={id:string;title:string;type:ItemType;planned:boolean;assignee:ProjectMember|null;startDate:string;dueDate:string;priority?:Priority}
 function createStorageKey(token:string):string|null{const id=recoveryIdentity(token);return id && tenant.value.trim() && project.value.trim() ? `devflow:work-item-create:${JSON.stringify([id.issuer,id.subject,tenant.value.trim(),project.value.trim()])}` : null}
 function persistCreate(key:string|null,value:PendingCreate):void { try {if(!key)throw new Error();sessionStorage.setItem(key,JSON.stringify(value));createStorageWarning.value=false}catch{createStorageWarning.value=true} }
@@ -191,7 +194,7 @@ const estimateDirty = ref(false); const estimateDraft = ref<string | null>(null)
 const verificationDirty = ref(false); const verificationDraft = ref<string | null>(null)
 const returnDirty=ref(false);const returnDraft=ref<string|null>(null);const acknowledgementRefreshKey=ref(0);const acknowledgementPending=ref(false)
 const handoffId = ref<string | null>(null); const handoffDirty = ref(false); const handoffDraft = ref<string | null>(null)
-const filteredItems = computed(() => items.value?.filter(item => (viewMode.value==='tree' && item.id.value===detailsId.value) || appliedCriteria.value.type === 'ALL' || (item.type ?? 'TASK') === appliedCriteria.value.type) ?? [])
+const filteredItems = computed(() => items.value?.filter(item => item.id.value===planId.value || item.id.value===detailsId.value || ((appliedCriteria.value.type === 'ALL' || (item.type ?? 'TASK') === appliedCriteria.value.type) && (!appliedCriteria.value.unassigned || (!item.assigneeIssuer && !item.assigneeSubject)))) ?? [])
 const externalTasksChanged = ref(false)
 watch(items,()=>{if(viewMode.value==='list' || detailsId.value)treeNeedsRefresh.value=true})
 function showView(mode:'list'|'tree'):void {if(!canSwitchProject() || detailsId.value)return;viewMode.value=mode;if(mode==='tree' && treeNeedsRefresh.value){treeNeedsRefresh.value=false;void nextTick(()=>treeView.value?.refresh())}}
@@ -208,6 +211,19 @@ function estimateChanged(result: { id: { value: string }; version: number }): vo
   items.value = items.value?.map(item => item.id.value === result.id.value ? { ...item, ...result } : item) ?? null
   if (detailsId.value === result.id.value && !detailsDirty.value) detailVersion.value = result.version
   if (planId.value === result.id.value && !planDirty.value) planVersion.value = result.version
+}
+async function refreshAfterAcknowledgement(item:Item):Promise<void>{
+ if(busy.value || detailsId.value!==item.id.value)return
+ acknowledgementRefreshRequired.value=true;busy.value=true;error.value='';const current=captureRequestScope(),token=props.accessToken,base=`${path.value}/${encodeURIComponent(item.id.value)}`,planOpen=planId.value===item.id.value
+ try{
+  const [updated,details,plan]=await Promise.all([workflowRequest<Item>(token,base),workflowRequest<DetailView>(token,`${base}/details`),workflowRequest<PlanView>(token,`${base}/plan`)])
+  if(!current() || detailsId.value!==item.id.value)return
+  if(updated?.id?.value!==item.id.value || !Number.isSafeInteger(updated.version) || updated.version<1 || details?.version!==updated.version || !details.details || plan?.version!==updated.version || !plan.plan || (plan.plan.dueDate!==null && !validDueDate(plan.plan.dueDate)))throw Error('inconsistent work item version')
+  items.value=items.value?.map(row=>row.id.value===item.id.value?updated:row)??null;detailVersion.value=updated.version;originalDetails.value={...details.details};editDetails.value={...details.details};detailConflict.value=false;latestDetails.value=null
+  planCache.value={...planCache.value,[item.id.value]:plan.plan};acknowledgedPlan.value={id:item.id.value,dueDate:plan.plan.dueDate}
+  if(planOpen){planVersion.value=plan.version;originalPlan.value={title:plan.plan.title,priority:plan.plan.priority,startDate:plan.plan.startDate??'',dueDate:plan.plan.dueDate??''};editPlan.value={...originalPlan.value};planConflict.value=false;latestPlan.value=null}
+  acknowledgementRefreshRequired.value=false;acknowledgementEstimateRefresh.value++
+ }catch(cause){if(current() && detailsId.value===item.id.value && cause instanceof WorkflowError && [401,403].includes(cause.status)){acknowledgementRefreshRequired.value=false;failed(cause)}}finally{if(current())busy.value=false}
 }
 function verificationChanged(result: { id: { value: string }; status: string; version: number }): void {
   items.value = items.value?.map(item => item.id.value === result.id.value ? { ...item, ...result, status: result.status as Status } : item) ?? null
@@ -237,7 +253,7 @@ async function openAssigned(id: string, timeEdit?: PersonalTimeEdit, timeRegistr
       items.value = [...(items.value ?? []).filter(entry=>entry.id.value!==id),item]
       detailsId.value = null
     } else {
-      typeFilter.value = 'ALL'; priorityFilter.value = 'ALL'; dueFromFilter.value = ''; dueToFilter.value = ''; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''; iterationFilter.value = ''
+      typeFilter.value = 'ALL'; priorityFilter.value = 'ALL'; dueFromFilter.value = ''; dueToFilter.value = ''; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; unassignedFilter.value = false; keywordFilter.value = ''; iterationFilter.value = ''
       appliedFilter.value = 'ALL'; appliedCriteria.value = { type: 'ALL', priority: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '', iteration: '', dueFrom: '', dueTo: '' }
       items.value = [item]; itemCursor.value = null; detailsId.value = null
     }
@@ -245,7 +261,7 @@ async function openAssigned(id: string, timeEdit?: PersonalTimeEdit, timeRegistr
     if (detailsId.value === id) {
       if (props.timeEnabled && props.selection?.permissions?.includes('LOG_TIME') && ((timeEdit && timeEdit.entry.workItemId.value === id) || timeRegistration)) { initialTimeEdit.value = timeEdit ?? null; initialRegistrationDate.value=timeRegistration?registrationDate??null:null; timeFocusPending.value=timeRegistration; timeItem.value = item }
       if(submitVerification && props.defectVerificationEnabled && canUpdate.value && item.type==='DEFECT' && item.status==='IN_PROGRESS') handoffId.value=item.id.value
-      notice.value = (submitVerification && handoffId.value!==item.id.value) || (reviewDefect && (!props.defectVerificationEnabled || !props.selection?.permissions?.includes('VERIFY_DEFECT') || item.type!=='DEFECT' || item.status!=='READY_FOR_TEST')) ? '缺陷状态或权限已变化，请核对后处理。' : timeRegistration ? (fromPersonalTime ? '关闭后返回我的工时。' : '关闭后返回工作台。') : ''; return true
+      notice.value = (submitVerification && handoffId.value!==item.id.value) || (reviewDefect && (!props.defectVerificationEnabled || !props.selection?.permissions?.includes('VERIFY_DEFECT') || item.type!=='DEFECT' || item.status!=='READY_FOR_TEST')) ? '缺陷状态或权限已变化，请核对后处理。' : timeRegistration ? (fromPersonalTime ? '关闭后返回我的工时。' : '关闭后返回工作台。') : ''; if(!props.active)refreshOnReturn=false; return true
     }
     if(treeEphemeralId){items.value=items.value?.filter(entry=>entry.id.value!==treeEphemeralId) ?? null;treeEphemeralId=null}
     return false
@@ -257,14 +273,14 @@ function openProjectTime(range:{from:string;to:string;activity?:string;activeOnl
   if(!canSwitchProject() || !props.timeEnabled || !props.selection?.permissions?.includes('VIEW_PROJECT_TIME'))return false
   closeDetails(false);timeItem.value=null;initialProjectTimeRange.value=range;projectTimeEpoch.value++;projectTimeOpen.value=true;return true
 }
-function showSummary(type: 'ALL' | ItemType, status: 'ALL' | 'UNFINISHED' | Status, iteration?:{id:string;name:string}): boolean {
+function showSummary(type: 'ALL' | ItemType, status: 'ALL' | 'UNFINISHED' | Status, iteration?:{id:string;name:string}, unassigned=false): boolean {
   if (!canSwitchProject() || !canQuery.value || (iteration && !props.iterationEnabled)) return false
-  closeDetails(false); viewMode.value='list'; typeFilter.value=type; priorityFilter.value='ALL'; dueFromFilter.value=''; dueToFilter.value=''; statusFilter.value=status; issuerFilter.value=''; subjectFilter.value=''; keywordFilter.value=''; iterationFallback.value=iteration ?? null; iterationFilter.value=iteration?.id ?? '';  memberQuery.value=''; memberChoices.value=null; membersIncomplete.value=false; items.value=null; itemCursor.value=null
+  closeDetails(false); viewMode.value='list'; typeFilter.value=type; priorityFilter.value='ALL'; dueFromFilter.value=''; dueToFilter.value=''; statusFilter.value=status; issuerFilter.value=''; subjectFilter.value=''; unassignedFilter.value=unassigned; keywordFilter.value=''; iterationFallback.value=iteration ?? null; iterationFilter.value=iteration?.id ?? '';  memberQuery.value=''; memberChoices.value=null; membersIncomplete.value=false; items.value=null; itemCursor.value=null
   void refresh(); return true
 }
 function openCreate(type:ItemType='TASK'):boolean { if(!props.selection || !canCreate.value || !canSwitchProject())return false;closeDetails(false);viewMode.value='list';itemType.value=type;createOpen.value=true;return true }
 function focusDefectReview():void { document.querySelector<HTMLTextAreaElement>('.detail-panel .defect-verification textarea[aria-label="复测说明"]:not(:disabled)')?.focus() }
-defineExpose({ focusDefectReview, canSwitchProject, isBulkRunning:()=>bulkDirty.value, notifyExternalTasks, openAssigned, showSummary, openProjectTime, openCreate, wasOpenDenied: () => lastOpenDenied })
+defineExpose({ focusDefectReview, openPersonalPlan, canSwitchProject, isBulkRunning:()=>bulkDirty.value, notifyExternalTasks, openAssigned, showSummary, openProjectTime, openCreate, currentDetailId:()=>detailsId.value, wasOpenDenied: () => lastOpenDenied })
 watch([tenant, project], () => { timeReturnRange.value=null; bulkSelected.value=[]; externalTaskGeneration++; externalTasksChanged.value = false; timeItem.value = null; projectTimeOpen.value = false })
 watch([tenant, project], () => { timeReturnRange.value=null; bulkSelected.value=[]; if(createRecoveryBlocked.value){createRecoveryBlocked.value=false;busy.value=false;error.value=''} items.value = null; itemCursor.value = null; requirementChoices.value = []; requirementChoiceCursor.value = null; memberChoices.value = null; membersIncomplete.value = false; memberQuery.value = ''; commentsId.value = null; comments.value = []; commentCursor.value = null; historyId.value = null; assignmentHistoryId.value = null; links.value = {}; latestRequirements.value={}; linkUpgrade.value=null; linkHistoryId.value = null; detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; planId.value = null; editPlan.value = null; originalPlan.value = null; planCache.value = {}; planHistoryId.value = null })
 watch(() => props.selection, value => {
@@ -338,7 +354,7 @@ function failed(cause: unknown): void {
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
 let queryScopeGeneration=0
-watch(()=>[props.accessToken,path.value],()=>{queryScopeGeneration++;iterationChoices.value=null;iterationChoiceCursor.value=null;iterationFilter.value='';iterationLoading.value=false}, {flush:'sync'})
+watch(()=>[props.accessToken,path.value],()=>{queryScopeGeneration++;planReturnDetailId.value=null;acknowledgementRefreshRequired.value=false;acknowledgedPlan.value=null;iterationChoices.value=null;iterationChoiceCursor.value=null;iterationFilter.value='';iterationLoading.value=false}, {flush:'sync'})
 function captureRequestScope():()=>boolean { const token=props.accessToken, pathAtStart=path.value, generation=queryScopeGeneration; return ()=>generation===queryScopeGeneration && token===props.accessToken && pathAtStart===path.value }
 async function refresh(): Promise<void> {
   if (!canQuery.value || detailSwitchBlocked.value || requestId.value || assigningId.value || linkingId.value || blockingId.value || detailsDirty.value || planDirty.value || commentDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value || returnDirty.value || acknowledgementPending.value) return
@@ -350,7 +366,7 @@ async function refresh(): Promise<void> {
 }
 function clearFilters(): void {
   if (!canQuery.value || detailSwitchBlocked.value || requestId.value || assigningId.value || linkingId.value || blockingId.value || detailsDirty.value || planDirty.value || commentDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value || returnDirty.value || acknowledgementPending.value) return
-  typeFilter.value = 'ALL'; priorityFilter.value = 'ALL'; dueFromFilter.value = ''; dueToFilter.value = ''; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; keywordFilter.value = ''; iterationFilter.value = ''
+  typeFilter.value = 'ALL'; priorityFilter.value = 'ALL'; dueFromFilter.value = ''; dueToFilter.value = ''; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; unassignedFilter.value = false; keywordFilter.value = ''; iterationFilter.value = ''
   memberQuery.value = ''; memberChoices.value = null; membersIncomplete.value = false
   void refresh()
 }
@@ -385,17 +401,17 @@ function chooseAssignee(member: ProjectMember): void {
   assigneeIssuer.value = member.issuer; assigneeSubject.value = member.subject; assignmentMemberChoices.value = null
 }
 function chooseFilterMember(member: ProjectMember): void {
-  issuerFilter.value = member.issuer; subjectFilter.value = member.subject; memberChoices.value = null
+  unassignedFilter.value = false; issuerFilter.value = member.issuer; subjectFilter.value = member.subject; memberChoices.value = null
 }
 async function loadFirstItems(token=props.accessToken, requestPath=path.value, scope=queryScopeGeneration, savedCriteria?:ItemFilters): Promise<boolean> {
-  const criteria: ItemFilters = savedCriteria ?? { type: typeFilter.value, priority: props.priorityFilterEnabled && props.plannedListEnabled ? priorityFilter.value : 'ALL', status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), keyword: keywordFilter.value.trim(), iteration: iterationFilter.value, dueFrom: props.dueDateFilterEnabled && props.plannedListEnabled ? dueFromFilter.value : '', dueTo: props.dueDateFilterEnabled && props.plannedListEnabled ? dueToFilter.value : '' }
+  const criteria: ItemFilters = savedCriteria ?? { type: typeFilter.value, priority: props.priorityFilterEnabled && props.plannedListEnabled ? priorityFilter.value : 'ALL', status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), unassigned: unassignedFilter.value, keyword: keywordFilter.value.trim(), iteration: iterationFilter.value, dueFrom: props.dueDateFilterEnabled && props.plannedListEnabled ? dueFromFilter.value : '', dueTo: props.dueDateFilterEnabled && props.plannedListEnabled ? dueToFilter.value : '' }
   if (criteria.dueFrom && criteria.dueTo && criteria.dueFrom > criteria.dueTo) throw new Error('计划完成日期起不能晚于结束日期。')
   if (!!criteria.issuer !== !!criteria.subject) throw new Error('筛选负责人时，请同时填写身份签发方和账号标识。')
   if(props.plannedListEnabled){
     const page=await workflowRequest<PlannedPage>(token,`${requestPath}/planned-page?${itemFilterParams(criteria)}`)
     if(scope!==queryScopeGeneration || props.accessToken!==token || path.value!==requestPath)return false
     items.value=page.items.map(entry=>entry.item);itemCursor.value=page.nextCursor;planCache.value=Object.fromEntries(page.items.map(entry=>[entry.item.id.value,{title:entry.item.title,priority:entry.priority,startDate:entry.startDate,dueDate:entry.dueDate}]))
-  } else if (criteria.type === 'ALL' && criteria.status === 'ALL' && !criteria.issuer && !criteria.keyword && !criteria.iteration) {
+  } else if (criteria.type === 'ALL' && criteria.status === 'ALL' && !criteria.issuer && !criteria.unassigned && !criteria.keyword && !criteria.iteration) {
     const rows = await workflowRequest<Item[]>(token, requestPath)
     if (scope!==queryScopeGeneration || props.accessToken!==token || path.value!==requestPath) return false
     if (!Array.isArray(rows)) throw new Error('工作项列表数据格式异常，请重试。')
@@ -406,6 +422,7 @@ async function loadFirstItems(token=props.accessToken, requestPath=path.value, s
     if (!Array.isArray(page?.items)) throw new Error('工作项列表数据格式异常，请重试。')
     items.value = page.items; itemCursor.value = page.nextCursor
   }
+  bulkSelected.value = bulkSelected.value.filter(id => items.value?.some(item => item.id.value === id))
   appliedFilter.value = criteria.type
   appliedCriteria.value = criteria
   restoreQuickStatus(token)
@@ -417,6 +434,7 @@ function itemFilterParams(criteria: ItemFilters): string {
   if (criteria.priority !== 'ALL' && props.priorityFilterEnabled && props.plannedListEnabled) query.set('priority',criteria.priority)
   if (criteria.status === 'UNFINISHED') query.set('unfinished', 'true')
   else if (criteria.status !== 'ALL') query.set('status', criteria.status)
+  if (criteria.unassigned) query.set('unassigned', 'true')
   if (criteria.issuer) { query.set('assigneeIssuer', criteria.issuer); query.set('assigneeSubject', criteria.subject) }
   if (criteria.keyword) query.set('keyword', criteria.keyword)
   if (criteria.iteration) query.set('iterationId',criteria.iteration)
@@ -452,13 +470,13 @@ watch(() => props.accessToken, (token, previous) => {
 })
 watch(()=>[props.accessToken,tenant.value,project.value,props.active,JSON.stringify(props.selection?.permissions ?? null)],()=>{void restoreCreate()},{immediate:true})
 watch(busy,(current,previous)=>{if(previous && !current && !createRecoveryBlocked.value && !requestId.value && !title.value.trim())void restoreCreate()})
-async function loadOnEntry(): Promise<void> {
+async function loadOnEntry(reapply=false): Promise<void> {
   if (!props.active || !props.selection || !canQuery.value || items.value || !canSwitchProject()) return
   const requestPath = path.value; const token = props.accessToken; const scope=queryScopeGeneration
   const key = JSON.stringify([requestPath, token])
   if (automaticAttempt === key) return
   automaticAttempt = key
-  const criteria: ItemFilters = { type: typeFilter.value, priority: props.priorityFilterEnabled && props.plannedListEnabled ? priorityFilter.value : 'ALL', status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), keyword: keywordFilter.value.trim(), iteration: iterationFilter.value, dueFrom: props.dueDateFilterEnabled && props.plannedListEnabled ? dueFromFilter.value : '', dueTo: props.dueDateFilterEnabled && props.plannedListEnabled ? dueToFilter.value : '' }
+  const criteria: ItemFilters = reapply ? {...appliedCriteria.value} : { type: typeFilter.value, priority: props.priorityFilterEnabled && props.plannedListEnabled ? priorityFilter.value : 'ALL', status: statusFilter.value, issuer: issuerFilter.value.trim(), subject: subjectFilter.value.trim(), unassigned: unassignedFilter.value, keyword: keywordFilter.value.trim(), iteration: iterationFilter.value, dueFrom: props.dueDateFilterEnabled && props.plannedListEnabled ? dueFromFilter.value : '', dueTo: props.dueDateFilterEnabled && props.plannedListEnabled ? dueToFilter.value : '' }
   busy.value = true; error.value = ''
   try {
     if (!!criteria.issuer !== !!criteria.subject) throw new Error('筛选负责人时，请同时填写身份签发方和账号标识。')
@@ -467,7 +485,12 @@ async function loadOnEntry(): Promise<void> {
     if (scope===queryScopeGeneration && path.value === requestPath && props.accessToken === token) failed(cause)
   } finally { if(scope===queryScopeGeneration && path.value===requestPath && props.accessToken===token)busy.value = false }
 }
-watch(() => [props.active, props.selection?.tenant, props.selection?.project, props.accessToken, busy.value], () => { void loadOnEntry() }, { immediate: true })
+let refreshOnReturn=false
+watch(()=>props.active,(active,previous)=>{if(previous && !active)refreshOnReturn=true},{flush:'sync'})
+watch(() => [props.active, props.selection?.tenant, props.selection?.project, props.accessToken, busy.value, canSwitchProject()], () => {
+  if(props.active && refreshOnReturn && canSwitchProject() && canQuery.value){refreshOnReturn=false;items.value=null;itemCursor.value=null;automaticAttempt='';void loadOnEntry(true);return}
+  void loadOnEntry()
+}, { immediate: true })
 async function loadOlderItems(): Promise<void> {
   if (!canQuery.value || !itemCursor.value || externalTasksChanged.value || detailSwitchBlocked.value || commentDirty.value || detailsDirty.value || planDirty.value || assigningId.value || linkingId.value || blockingId.value) return
   const token=props.accessToken,requestPath=path.value,scope=queryScopeGeneration
@@ -536,6 +559,7 @@ async function searchNewMembers():Promise<void> {
 }
 async function create(): Promise<void> {
   if (!canQuery.value || !canCreate.value || !title.value.trim() || createBlocked.value) return
+  if([newStart.value,newDue.value].some(value=>value && !validDueDate(value))){error.value='请输入 1000-01-01 至 9999-12-31 的有效日期。';return}
   if(newStart.value && newDue.value && newDue.value<newStart.value){error.value='计划完成日期不能早于开始日期。';return}
   if(choosingNewMember.value)return
   if(newPriority.value!=='NORMAL' && !props.standaloneInitialPriorityEnabled){error.value='当前服务不支持创建时设置优先级。';return}
@@ -657,6 +681,7 @@ async function saveAssignee(item: Item, clear = false): Promise<void> {
     if(!isCurrent())return
     items.value = items.value?.map(value => value.id.value === updated.id.value ? updated : value) ?? []
     assigningId.value = null; assignmentHistoryId.value = null; notice.value = '负责人已更新'
+    if (appliedCriteria.value.unassigned && (updated.assigneeIssuer || updated.assigneeSubject)) notifyExternalTasks({tenant:tenant.value.trim(),project:project.value.trim()})
   } catch (cause) { if(!isCurrent())return;
     if (cause instanceof WorkflowError && cause.status === 409) {
       try { await refreshItem(item); if(!isCurrent())return; assigningId.value = null; error.value = '工作项已被更新，已显示最新结果，请核对后重新分派。' } catch (refreshError) { if(isCurrent())failed(refreshError) }
@@ -851,7 +876,8 @@ async function openDetails(item: Item, opener?: HTMLElement, isCurrentExternal:(
 function closeDetails(refreshIteration=true): void {
   if (busy.value || linkUpgrade.value || attachmentDirty.value || hierarchyDirty.value || codeDirty.value || targetVersionDirty.value || iterationDirty.value || detailsDirty.value || planDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value || returnDirty.value || acknowledgementPending.value) return
   if (timeItem.value?.id.value === detailsId.value) timeItem.value = null
-  detailsId.value = null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; handoffId.value = null
+  if(acknowledgementRefreshRequired.value){items.value=items.value?.filter(item=>item.id.value!==detailsId.value)??null;acknowledgementRefreshRequired.value=false;notice.value='已接手，请刷新列表以获取最新工作项。'}
+  detailsId.value = null; acknowledgedPlan.value=null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; handoffId.value = null
   if(iterationChanged.value){iterationChanged.value=false;if(appliedCriteria.value.iteration && viewMode.value==='list'){if(refreshIteration && canSwitchProject())void refreshAppliedIteration();else notifyExternalTasks({tenant:tenant.value.trim(),project:project.value.trim()})}}
   if(treeEphemeralId){items.value=items.value?.filter(entry=>entry.id.value!==treeEphemeralId) ?? null;treeEphemeralId=null}
   if(viewMode.value==='tree' && treeNeedsRefresh.value){treeNeedsRefresh.value=false;void nextTick(()=>treeView.value?.refresh())}
@@ -915,19 +941,29 @@ async function showDetailHistory(item: Item): Promise<void> {
 async function openPlan(item: Item): Promise<void> {
   if (!canQuery.value || requestId.value || assigningId.value || linkingId.value) return
   if (detailsDirty.value || planDirty.value || verificationDirty.value || handoffDirty.value || returnDirty.value || acknowledgementPending.value) { error.value = '请先保存或放弃当前修改。'; return }
-  if (planId.value === item.id.value) { planId.value = null; editPlan.value = null; originalPlan.value = null; return }
+  if (planId.value === item.id.value) { planId.value = null; planReturnDetailId.value=null; editPlan.value = null; originalPlan.value = null; return }
   const isCurrent=captureRequestScope()
   busy.value = true; error.value = ''; notice.value = ''
   try {
     const result = await workflowRequest<PlanView>(props.accessToken, `${path.value}/${encodeURIComponent(item.id.value)}/plan`)
     if(!isCurrent())return
-    planId.value = item.id.value; planVersion.value = result.version; planCache.value = { ...planCache.value, [item.id.value]: result.plan }
+    planId.value = item.id.value; planReturnDetailId.value=null; planVersion.value = result.version; planCache.value = { ...planCache.value, [item.id.value]: result.plan }
     originalPlan.value = { title: result.plan.title, priority: result.plan.priority, startDate: result.plan.startDate ?? '', dueDate: result.plan.dueDate ?? '' }
     editPlan.value = { ...originalPlan.value }; planHistoryId.value = null; planConflict.value = false; latestPlan.value = null
   } catch (cause) { if(!isCurrent())return; failed(cause) } finally { if(isCurrent())busy.value = false }
 }
+async function adjustAcknowledgedPlan(item:Item):Promise<void>{
+ if(!canUpdate.value || !canQuery.value || detailSwitchBlocked.value || detailsId.value!==item.id.value)return
+ closeDetails(false);if(detailsId.value)return
+ viewMode.value='list';if(!items.value?.some(row=>row.id.value===item.id.value))items.value=[item,...(items.value??[])]
+ if(planId.value!==item.id.value)await openPlan(item)
+ if(planId.value===item.id.value){planReturnDetailId.value=item.id.value;await nextTick();document.querySelector<HTMLInputElement>('input[aria-label="计划结束日期"]')?.focus()}
+}
+async function openPersonalPlan(id:string):Promise<boolean>{const item=items.value?.find(row=>row.id.value===id);if(!item || !canUpdate.value || detailsId.value!==id)return false;await adjustAcknowledgedPlan(item);return planId.value===id}
+async function returnToPlanDetail(item:Item):Promise<void>{if(busy.value||planDirty.value||planReturnDetailId.value!==item.id.value)return;planId.value=null;planReturnDetailId.value=null;editPlan.value=null;originalPlan.value=null;planHistoryId.value=null;await openDetails(item)}
 async function savePlan(item: Item): Promise<void> {
   if (!canQuery.value || !canUpdate.value || planId.value !== item.id.value || !editPlan.value || planConflict.value || detailsDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value || returnDirty.value || acknowledgementPending.value) return
+  if ([editPlan.value.startDate,editPlan.value.dueDate].some(value=>value && !validDueDate(value))) { error.value='请输入 1000-01-01 至 9999-12-31 的有效日期。'; return }
   if (!editPlan.value.title.trim() || (editPlan.value.startDate && editPlan.value.dueDate && editPlan.value.dueDate < editPlan.value.startDate)) { error.value = '请填写标题，且结束日期不能早于开始日期。'; return }
   const isCurrent=captureRequestScope()
   busy.value = true; error.value = ''; notice.value = ''
@@ -940,6 +976,7 @@ async function savePlan(item: Item): Promise<void> {
     planVersion.value = updated.version; if (detailsId.value === item.id.value && !detailsDirty.value) detailVersion.value = updated.version
     editPlan.value.title = updated.title; originalPlan.value = { ...editPlan.value }; planConflict.value = false; latestPlan.value = null
     planCache.value = { ...planCache.value, [item.id.value]: { title: updated.title, priority: editPlan.value.priority, startDate: editPlan.value.startDate || null, dueDate: editPlan.value.dueDate || null } }
+    if(acknowledgedPlan.value?.id===item.id.value)acknowledgedPlan.value={id:item.id.value,dueDate:editPlan.value.dueDate || null}
     if (appliedCriteria.value.priority !== 'ALL' || appliedCriteria.value.dueFrom || appliedCriteria.value.dueTo || appliedCriteria.value.keyword) notifyExternalTasks({tenant:tenant.value.trim(),project:project.value.trim()})
     planHistoryId.value = null; notice.value = '计划已保存'
   } catch (cause) { if(!isCurrent())return;
@@ -990,7 +1027,7 @@ async function showPlanHistory(item: Item): Promise<void> {
       </div>
       <label v-if="canCreate">工作项类型<select v-model="itemType" aria-label="工作项类型" :disabled="busy || !!requestId"><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
       <label v-if="canCreate">工作项标题<input v-model="title" aria-label="工作项标题" :disabled="busy || !!requestId" maxlength="255" required /></label>
-      <template v-if="canCreate && ((standaloneInitialPlanEnabled && canUpdate) || createPlanned || newAssignee || newStart || newDue || newPriority!=='NORMAL')"><div class="new-work-plan"><label v-if="standaloneInitialPriorityEnabled || newPriority!=='NORMAL'">优先级<select v-model="newPriority" aria-label="新工作项优先级" :disabled="busy || !!requestId || !standaloneInitialPriorityEnabled || !canUpdate"><option value="LOW">低</option><option value="NORMAL">普通</option><option value="HIGH">高</option><option value="URGENT">紧急</option></select></label><div class="new-work-assignee"><span>负责人</span><button class="button button-secondary" type="button" aria-label="选择新工作项负责人" :title="newAssignee?.issuer" :disabled="busy || !!requestId || !standaloneInitialPlanEnabled || !canUpdate" @click="searchNewMembers">{{newAssignee?.displayName || newAssignee?.subject || '选择负责人'}}</button></div><label>计划开始<input v-model="newStart" type="date" aria-label="新工作项计划开始" :disabled="busy || !!requestId || !standaloneInitialPlanEnabled || !canUpdate" /></label><label>计划完成<input v-model="newDue" type="date" aria-label="新工作项计划完成" :disabled="busy || !!requestId || !standaloneInitialPlanEnabled || !canUpdate" /></label></div><div v-if="choosingNewMember" class="workspace-form"><label>搜索项目成员<input v-model="newMemberQuery" aria-label="搜索新工作项负责人" :disabled="busy" @keydown.enter.prevent="searchNewMembers" /></label><button type="button" class="button button-secondary" :disabled="busy" @click="searchNewMembers">搜索</button><div class="review-actions"><button v-for="member in newMembers" :key="JSON.stringify([member.issuer,member.subject])" type="button" class="button button-secondary" :title="member.issuer" :aria-label="`新建负责人 ${member.displayName || member.subject}`" @click="newAssignee=member;choosingNewMember=false">{{member.displayName || member.subject}}</button><button type="button" class="button button-secondary" @click="newAssignee=null;choosingNewMember=false">暂不分派</button><button type="button" class="button button-secondary" @click="choosingNewMember=false">取消选择</button></div><p v-if="newMembers && !newMembers.length">没有找到项目成员。</p><p v-if="newMembersIncomplete">成员结果不完整，请输入更精确的名称。</p></div></template><p v-if="(createPlanned || newAssignee || newStart || newDue || newPriority!=='NORMAL') && (!standaloneInitialPlanEnabled || !canUpdate || (newPriority!=='NORMAL' && !standaloneInitialPriorityEnabled))" class="workspace-alert" role="status">当前权限或服务能力已变化，暂不能提交带计划的创建请求。 <button v-if="!requestId" type="button" class="button button-secondary" @click="newAssignee=null;newStart='';newDue='';newPriority='NORMAL';choosingNewMember=false">清除计划</button></p>
+      <template v-if="canCreate && ((standaloneInitialPlanEnabled && canUpdate) || createPlanned || newAssignee || newStart || newDue || newPriority!=='NORMAL')"><div class="new-work-plan"><label v-if="standaloneInitialPriorityEnabled || newPriority!=='NORMAL'">优先级<select v-model="newPriority" aria-label="新工作项优先级" :disabled="busy || !!requestId || !standaloneInitialPriorityEnabled || !canUpdate"><option value="LOW">低</option><option value="NORMAL">普通</option><option value="HIGH">高</option><option value="URGENT">紧急</option></select></label><div class="new-work-assignee"><span>负责人</span><button class="button button-secondary" type="button" aria-label="选择新工作项负责人" :title="newAssignee?.issuer" :disabled="busy || !!requestId || !standaloneInitialPlanEnabled || !canUpdate" @click="searchNewMembers">{{newAssignee?.displayName || newAssignee?.subject || '选择负责人'}}</button></div><label>计划开始<input v-model="newStart" type="date" min="1000-01-01" max="9999-12-31" aria-label="新工作项计划开始" :disabled="busy || !!requestId || !standaloneInitialPlanEnabled || !canUpdate" /></label><label>计划完成<input v-model="newDue" type="date" min="1000-01-01" max="9999-12-31" aria-label="新工作项计划完成" :disabled="busy || !!requestId || !standaloneInitialPlanEnabled || !canUpdate" /></label></div><div v-if="choosingNewMember" class="workspace-form"><label>搜索项目成员<input v-model="newMemberQuery" aria-label="搜索新工作项负责人" :disabled="busy" @keydown.enter.prevent="searchNewMembers" /></label><button type="button" class="button button-secondary" :disabled="busy" @click="searchNewMembers">搜索</button><div class="review-actions"><button v-for="member in newMembers" :key="JSON.stringify([member.issuer,member.subject])" type="button" class="button button-secondary" :title="member.issuer" :aria-label="`新建负责人 ${member.displayName || member.subject}`" @click="newAssignee=member;choosingNewMember=false">{{member.displayName || member.subject}}</button><button type="button" class="button button-secondary" @click="newAssignee=null;choosingNewMember=false">暂不分派</button><button type="button" class="button button-secondary" @click="choosingNewMember=false">取消选择</button></div><p v-if="newMembers && !newMembers.length">没有找到项目成员。</p><p v-if="newMembersIncomplete">成员结果不完整，请输入更精确的名称。</p></div></template><p v-if="(createPlanned || newAssignee || newStart || newDue || newPriority!=='NORMAL') && (!standaloneInitialPlanEnabled || !canUpdate || (newPriority!=='NORMAL' && !standaloneInitialPriorityEnabled))" class="workspace-alert" role="status">当前权限或服务能力已变化，暂不能提交带计划的创建请求。 <button v-if="!requestId" type="button" class="button button-secondary" @click="newAssignee=null;newStart='';newDue='';newPriority='NORMAL';choosingNewMember=false">清除计划</button></p>
       <div class="review-actions">
         <button v-if="canCreate" class="button button-primary" type="submit" :disabled="!canQuery || !title.trim() || createBlocked || choosingNewMember || !!((createPlanned || newAssignee || newStart || newDue || newPriority!=='NORMAL') && (!standaloneInitialPlanEnabled || !canUpdate || (newPriority!=='NORMAL' && !standaloneInitialPriorityEnabled)))">{{ busy ? '处理中…' : requestId ? '重试创建' : '创建工作项' }}</button>
         <button v-if="!compact" class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending || detailSwitchBlocked" @click="refresh">查看工作项</button>
@@ -1015,7 +1052,8 @@ async function showPlanHistory(item: Item): Promise<void> {
       <label v-if="priorityFilterEnabled && plannedListEnabled">优先级 <select v-model="priorityFilter" aria-label="项目工作项优先级筛选" :disabled="!canQuery || !canSwitchProject()"><option value="ALL">全部优先级</option><option value="URGENT">紧急</option><option value="HIGH">高</option><option value="NORMAL">普通</option><option value="LOW">低</option></select></label><label>筛选类型 <select v-model="typeFilter" aria-label="筛选工作项类型" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending || detailSwitchBlocked"><option value="ALL">全部</option><option value="TASK">任务</option><option value="DEFECT">缺陷</option></select></label>
       <div v-if="dueDateFilterEnabled && plannedListEnabled" class="workspace-row"><label>计划完成从<input v-model="dueFromFilter" type="date" aria-label="计划完成日期起" :disabled="!canQuery || !canSwitchProject()" /></label><label>至<input v-model="dueToFilter" type="date" aria-label="计划完成日期止" :disabled="!canQuery || !canSwitchProject()" /></label></div>
       <div class="workspace-row"><label>状态<select v-model="statusFilter" aria-label="工作项状态筛选" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending || detailSwitchBlocked"><option value="ALL">全部状态</option><option value="UNFINISHED">未完成</option><option value="TODO">待处理</option><option value="IN_PROGRESS">进行中</option><option value="BLOCKED">已阻塞</option><option value="READY_FOR_TEST">待复测</option><option value="DONE">已完成</option></select></label><label>关键字<input v-model="keywordFilter" aria-label="工作项关键字" maxlength="120" @keydown.enter.prevent="refresh" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending || detailSwitchBlocked" /></label></div>
-      <div v-if="!compact" class="workspace-row"><label>筛选：身份签发方<input v-model="issuerFilter" aria-label="负责人身份签发方筛选" maxlength="255" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending || detailSwitchBlocked" /></label><label>筛选：负责人账号<input v-model="subjectFilter" aria-label="负责人账号筛选" maxlength="255" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending || detailSwitchBlocked" /></label></div>
+      <div v-if="!compact" class="workspace-row"><label>筛选：身份签发方<input v-model="issuerFilter" aria-label="负责人身份签发方筛选" maxlength="255" :disabled="unassignedFilter || busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending || detailSwitchBlocked" /></label><label>筛选：负责人账号<input v-model="subjectFilter" aria-label="负责人账号筛选" maxlength="255" :disabled="unassignedFilter || busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending || detailSwitchBlocked" /></label></div>
+      <label class="work-unassigned-filter"><input v-model="unassignedFilter" type="checkbox" aria-label="仅显示未分派" :disabled="!canQuery || !canSwitchProject()" @change="if(unassignedFilter){issuerFilter='';subjectFilter='';memberChoices=null}" /> 仅显示未分派</label>
       <div class="workspace-row"><label>搜索负责人<input v-model="memberQuery" aria-label="搜索负责人" maxlength="120" :disabled="busy || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending || detailSwitchBlocked" /></label><button class="button button-secondary" type="button" :disabled="!canQuery || !!requestId || !!assigningId || !!linkingId || !!blockingId || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending || detailSwitchBlocked" @click="searchMembers">搜索项目成员</button></div>
       <div v-if="memberChoices" class="workspace-history"><p v-if="!memberChoices.length && !membersIncomplete">没有找到可选成员。</p><p v-if="membersIncomplete">结果较多，请输入更完整的账号或身份来源缩小范围。</p><div class="review-actions"><button v-for="member in memberChoices" :key="JSON.stringify([member.issuer, member.subject])" class="button button-secondary member-choice" type="button" :aria-label="`选择成员 ${member.displayName || member.subject}（${member.issuer}）`" :title="member.issuer" @click="chooseFilterMember(member)">{{ member.displayName || member.subject }} · {{ member.issuer }}</button></div></div>
       <p v-if="compact && subjectFilter" class="workspace-meta" :title="issuerFilter">负责人：{{ subjectFilter }}</p>
@@ -1052,8 +1090,8 @@ async function showPlanHistory(item: Item): Promise<void> {
         <div v-if="planId === item.id.value && editPlan" class="workspace-form">
           <label>标题<input v-model="editPlan.title" aria-label="计划标题" :disabled="busy || !canUpdate || detailsDirty" maxlength="255" /></label>
           <label>优先级<select v-model="editPlan.priority" aria-label="优先级" :disabled="busy || !canUpdate || detailsDirty"><option value="LOW">低</option><option value="NORMAL">普通</option><option value="HIGH">高</option><option value="URGENT">紧急</option></select></label>
-          <div class="workspace-row"><label>计划开始日期<input v-model="editPlan.startDate" aria-label="计划开始日期" type="date" :disabled="busy || !canUpdate || detailsDirty" /></label><label>计划结束日期<input v-model="editPlan.dueDate" aria-label="计划结束日期" type="date" :disabled="busy || !canUpdate || detailsDirty" /></label></div>
-          <div class="review-actions"><button v-if="canUpdate" class="button button-primary" type="button" :disabled="busy || !planDirty || planConflict || detailsDirty" @click="savePlan(item)">保存计划</button><button v-if="planDirty" class="button button-secondary" type="button" :disabled="busy" @click="editPlan = originalPlan ? { ...originalPlan } : null">放弃计划修改</button><button class="button button-secondary" type="button" :disabled="busy || planDirty" @click="showPlanHistory(item)">查看计划记录</button><button v-if="planConflict" class="button button-secondary" type="button" :disabled="busy" @click="loadLatestPlan(item)">查看最新计划</button></div>
+          <div class="workspace-row"><label>计划开始日期<input v-model="editPlan.startDate" min="1000-01-01" max="9999-12-31" aria-label="计划开始日期" type="date" :disabled="busy || !canUpdate || detailsDirty" /></label><label>计划结束日期<input v-model="editPlan.dueDate" min="1000-01-01" max="9999-12-31" aria-label="计划结束日期" type="date" :disabled="busy || !canUpdate || detailsDirty" /></label></div>
+          <div class="review-actions"><button v-if="canUpdate" class="button button-primary" type="button" :disabled="busy || !planDirty || planConflict || detailsDirty" @click="savePlan(item)">保存计划</button><button v-if="planReturnDetailId===item.id.value" class="button button-secondary" type="button" :disabled="busy || planDirty" @click="returnToPlanDetail(item)">返回详情</button><button v-if="planDirty" class="button button-secondary" type="button" :disabled="busy" @click="editPlan = originalPlan ? { ...originalPlan } : null">放弃计划修改</button><button class="button button-secondary" type="button" :disabled="busy || planDirty" @click="showPlanHistory(item)">查看计划记录</button><button v-if="planConflict" class="button button-secondary" type="button" :disabled="busy" @click="loadLatestPlan(item)">查看最新计划</button></div>
           <div v-if="latestPlan" class="workspace-history"><p>最新计划（第 {{ latestPlan.version }} 版）</p><p>{{ latestPlan.plan.title }} · {{ priorityText(latestPlan.plan.priority) }} · {{ latestPlan.plan.startDate ?? '未定' }} 至 {{ latestPlan.plan.dueDate ?? '未定' }}</p><p>你未修改的字段会采用最新值；双方都修改的字段保留你的草稿，保存时会覆盖最新值，请先核对。</p><button class="button button-secondary" type="button" :disabled="busy" @click="rebasePlan">基于最新版本继续编辑</button></div>
         </div>
         <div v-if="commentsId === item.id.value" class="workspace-form"><p>评论</p><template v-if="canUpdate"><label>评论内容<textarea v-model="commentBody" aria-label="评论内容" :disabled="busy || !!commentRequestId" rows="3" /></label><button class="button button-primary" type="button" :disabled="!canQuery || !commentBody.trim()" @click="addComment(item)">{{ commentRequestId ? '重试发表评论' : '发表评论' }}</button><p v-if="commentRequestId">提交结果尚未确认，请重试以避免重复发表。</p></template><p v-if="!comments.length">暂无评论。</p><div v-for="comment in comments" :key="comment.id" class="work-item-events"><p>{{ comment.actorSubject }} · {{ new Date(comment.createdAt).toLocaleString() }}</p><p>{{ comment.body }}</p></div><button v-if="commentCursor" class="button button-secondary" type="button" :disabled="!canQuery" @click="loadOlderComments(item)">加载更早评论</button></div>
@@ -1077,10 +1115,12 @@ async function showPlanHistory(item: Item): Promise<void> {
           <RequirementIteration v-if="iterationEnabled && selection" :access-token="accessToken" :selection="selection" :requirement="{ id: item.id.value, version: detailVersion }" kind="work-item" :blocked="busy || !!linkUpgrade || attachmentDirty || hierarchyDirty || codeDirty || targetVersionDirty || detailsDirty || planDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending" @dirty-change="iterationDirty = $event" @draft-change="iterationDraft = $event" @changed="iterationChanged=true" @access-denied="iterationDenied" />
           <WorkItemReturn v-if="returnEnabled" :handoff-details-enabled="returnHandoffDetailsEnabled" :transfer-enabled="transferEnabled" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="item.id.value" :blocked="busy || !!linkUpgrade || attachmentDirty || acknowledgementPending || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty" @dirty-change="returnDirty=$event" @draft-change="returnDraft=$event" @changed="(_version,kind)=>returned(item,kind)" @access-denied="failed(new WorkflowError($event))" />
           <p v-if="returnEnabled && acknowledgementPending" class="workspace-meta" role="status">请先核对接手结果，再退回工作项。</p>
-          <WorkItemAcknowledgement v-if="acknowledgementEnabled" :refresh-key="acknowledgementRefreshKey" :history-enabled="acknowledgementHistoryEnabled" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="item.id.value" :blocked="busy || !!linkUpgrade || attachmentDirty || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty" @pending-change="acknowledgementPending=$event" @access-denied="failed(new WorkflowError($event))" />
-          <WorkItemEstimate v-if="estimateEnabled" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="item.id.value" :can-update="canUpdate" :can-view-actual="!!timeEnabled && !!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :blocked="busy || !!linkUpgrade || attachmentDirty || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || timeDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending" @dirty-change="estimateDirty = $event" @draft-change="estimateDraft = $event" @changed="estimateChanged" @session-expired="emit('session-expired')" />
+          <WorkItemAcknowledgement v-if="acknowledgementEnabled" :refresh-key="acknowledgementRefreshKey" :history-enabled="acknowledgementHistoryEnabled" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="item.id.value" :blocked="busy || !!linkUpgrade || attachmentDirty || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || commentDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty" @confirmed="refreshAfterAcknowledgement(item)" @pending-change="acknowledgementPending=$event" @access-denied="failed(new WorkflowError($event))" />
+          <span v-if="acknowledgedPlan?.id===item.id.value" class="workspace-meta" role="status">计划完成：{{acknowledgedPlan.dueDate || '未设置'}}</span><button v-if="canUpdate" class="button button-secondary" type="button" :disabled="!canQuery || detailSwitchBlocked" @click="adjustAcknowledgedPlan(item)">调整计划</button>
+          <span v-if="acknowledgementRefreshRequired && !busy" class="workspace-alert" role="alert">已接手，但工作项刷新失败，请重试。 <button class="button button-secondary" type="button" @click="refreshAfterAcknowledgement(item)">重试刷新工作项</button></span>
+          <WorkItemEstimate v-if="estimateEnabled" :key="`${item.id.value}:${acknowledgementEstimateRefresh}`" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="item.id.value" :can-update="canUpdate" :can-view-actual="!!timeEnabled && !!selection?.permissions?.includes('VIEW_PROJECT_TIME')" :blocked="busy || !!linkUpgrade || attachmentDirty || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || timeDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending" @dirty-change="estimateDirty = $event" @draft-change="estimateDraft = $event" @changed="estimateChanged" @session-expired="emit('session-expired')" />
           <DefectVerification @workflow-stale="loadWorkflowRules" v-if="defectVerificationEnabled && item.type === 'DEFECT'" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :work-item-id="item.id.value" :status="item.status" :version="item.version" :assignee-issuer="item.assigneeIssuer" :assignee-subject="item.assigneeSubject" :can-verify="!!selection?.permissions?.includes('VERIFY_DEFECT')" :can-update="canUpdate" :allow-pass="allowed(item,'DONE')" :allow-return="allowed(item,'IN_PROGRESS')" :blocked="busy || !!linkUpgrade || attachmentDirty || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || timeDirty || estimateDirty || handoffDirty || returnDirty || acknowledgementPending" @dirty-change="verificationDirty = $event" @draft-change="verificationDraft = $event" @changed="verificationChanged" @session-expired="emit('session-expired')" />
-          <DefectTestReferences v-if="testReferencesEnabled && item.type === 'DEFECT' && selection" :access-token="accessToken" :selection="selection" :defect-id="item.id.value" :blocked="!canSwitchProject()" @open="emit('open-test-execution',{...$event,defectId:item.id.value})" @scope-denied="failed(new WorkflowError(403))" @session-expired="emit('session-expired')" />
+          <DefectTestReferences v-if="testReferencesEnabled && item.type === 'DEFECT' && selection" :access-token="accessToken" :selection="selection" :defect-id="item.id.value" :blocked="!canSwitchProject()" :read-blocked="busy" :auto-load="item.status === 'READY_FOR_TEST'" @open="emit('open-test-execution',{...$event,defectId:item.id.value})" @scope-denied="failed(new WorkflowError(403))" @session-expired="emit('session-expired')" />
           <UnknownStatusRepairHistory v-if="statusRepairEnabled" :access-token="accessToken" :tenant="tenant.trim()" :project="project.trim()" :item-id="item.id.value" :active="active" :blocked="busy" @access-denied="failed(new WorkflowError($event))" />
           <label>工作说明<textarea v-model="editDetails.description" aria-label="工作说明" :disabled="busy || !!linkUpgrade || attachmentDirty || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || !canUpdate || planDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending" rows="3" /></label>
           <template v-if="item.type === 'DEFECT'"><label>复现步骤<textarea v-model="editDetails.reproduction" aria-label="复现步骤" :disabled="busy || attachmentDirty || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || !canUpdate || planDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending" rows="3" /></label><label>期望结果<textarea v-model="editDetails.expected" aria-label="期望结果" :disabled="busy || attachmentDirty || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || !canUpdate || planDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending" rows="2" /></label><label>实际结果<textarea v-model="editDetails.actual" aria-label="实际结果" :disabled="busy || attachmentDirty || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || !canUpdate || planDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending" rows="2" /></label></template>

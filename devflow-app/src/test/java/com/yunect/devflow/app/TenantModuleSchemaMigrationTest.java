@@ -30,7 +30,25 @@ class TenantModuleSchemaMigrationTest {
         var text=new ByteArrayOutputStream();var output=new PrintStream(text,true,java.nio.charset.StandardCharsets.UTF_8);
         var env=new org.springframework.mock.env.MockEnvironment().withProperty("devflow.data-isolation.mode","tenant-module").withProperty("devflow.migration.max-connections","3");
         String[][] specs={{"tenant-a","requirement","migration_a_req"},{"tenant-b","requirement","migration_b_req"},{"tenant-a","work-item","migration_a_work"}};
-        for(int i=0;i<specs.length;i++){String prefix="devflow.migration.resources["+i+"].";env.withProperty(prefix+"tenant",specs[i][0]).withProperty(prefix+"module",specs[i][1]).withProperty(prefix+"url",DB.getJdbcUrl().replace("/migration_control","/"+specs[i][2])).withProperty(prefix+"username",specs[i][2]).withProperty(prefix+"password",PASSWORD).withProperty(prefix+"max-pool-size","1");}
+        env.withProperty("devflow.migration.verify-runtime-targets","true").withProperty("devflow.data-isolation.max-connections","3");
+        for(int i=0;i<specs.length;i++){
+            try(var connection=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var statement=connection.createStatement()) {
+                statement.execute("CREATE USER 'runtime_"+i+"'@'%' IDENTIFIED BY '"+PASSWORD+"'");
+                statement.execute("GRANT SELECT ON `"+specs[i][2]+"`.* TO 'runtime_"+i+"'@'%'");
+            }
+            String prefix="devflow.migration.resources["+i+"].",runtime="devflow.data-isolation.resources["+i+"].";
+            env.withProperty(prefix+"tenant",specs[i][0]).withProperty(prefix+"module",specs[i][1]).withProperty(prefix+"url",DB.getJdbcUrl().replace("/migration_control","/"+specs[i][2])).withProperty(prefix+"username",specs[i][2]).withProperty(prefix+"password",PASSWORD).withProperty(prefix+"max-pool-size","1");
+            env.withProperty(runtime+"tenant",specs[i][0]).withProperty(runtime+"module",specs[i][1]).withProperty(runtime+"url",DB.getJdbcUrl().replace("/migration_control","/"+specs[i][2])).withProperty(runtime+"username","runtime_"+i).withProperty(runtime+"password",PASSWORD).withProperty(runtime+"max-pool-size","1");
+        }
+        try(var connection=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var statement=connection.createStatement()) {
+            statement.execute("CREATE DATABASE `wrong_target`");
+            statement.execute("GRANT SELECT ON `wrong_target`.* TO 'runtime_0'@'%'");
+        }
+        env.withProperty("devflow.data-isolation.resources[0].url",DB.getJdbcUrl().replace("/migration_control","/wrong_target"));
+        assertThrows(IllegalStateException.class,()->TenantModuleSchemaMigration.run(env,output));
+        assertEquals(0,table(aReq,"requirement_heads"));
+        assertEquals(0,table(aWork,"work_items"));
+        env.withProperty("devflow.data-isolation.resources[0].url",DB.getJdbcUrl().replace("/migration_control","/migration_a_req"));
         TenantModuleSchemaMigration.run(env,output);TenantModuleSchemaMigration.run(env,output);
         assertEquals(1,table(aReq,"requirement_heads"));assertEquals(1,table(bReq,"requirement_heads"));assertEquals(0,table(aWork,"requirement_heads"));
         assertEquals(1,table(aWork,"work_items"));assertEquals(0,table(aReq,"work_items"));assertFalse(text.toString(java.nio.charset.StandardCharsets.UTF_8).contains(PASSWORD));

@@ -36,8 +36,10 @@ public class LocalSecurityConfiguration {
     static final String LOCAL_ISSUER="https://devflow.local.invalid";
 
     @Bean @ConditionalOnMissingBean(LocalAccountStore.class)
-    LocalAccountStore localAccounts(DataSource source) {
-        LocalAccountSchema.migrate(source);
+    LocalAccountStore localAccounts(DataSource source, Environment environment) {
+        if ("tenant-module".equals(environment.getProperty("devflow.data-isolation.mode", "shared")))
+            ControlSchemaReadiness.verify(source, "classpath:db/migration/local_auth", "flyway_local_auth_schema_history");
+        else LocalAccountSchema.migrate(source);
         return new LocalAccountStore(source,new Pbkdf2PasswordHasher());
     }
 

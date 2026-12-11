@@ -68,6 +68,19 @@ public class DevFlowCoreConfiguration {
 
     @Bean
     AssemblyPlan assemblyPlan(ProductAssemblyPlanner planner, Environment environment) {
+        for (var module : List.of("project", "work-item", "requirement")) {
+            var apiFlag="devflow."+module+".api.enabled";
+            var moduleFlag="devflow.modules."+module+".enabled";
+            boolean defaultModule=!"requirement".equals(module);
+            if (environment.getProperty(apiFlag, Boolean.class, false)
+                    && !environment.getProperty(moduleFlag, Boolean.class, defaultModule))
+                throw new IllegalStateException(apiFlag+" requires "+moduleFlag+"=true");
+        }
+        if ("tenant-module".equals(environment.getProperty("devflow.data-isolation.mode", "shared"))
+                && environment.getProperty("devflow.modules.ai-runtime.enabled", Boolean.class, false)) {
+            org.slf4j.LoggerFactory.getLogger(DevFlowCoreConfiguration.class)
+                    .warn("AI runtime disabled: tenant-isolated AI storage is not yet available");
+        }
         return planner.plan(moduleSelections(environment));
     }
 
@@ -87,7 +100,8 @@ public class DevFlowCoreConfiguration {
             capabilities.add("standalone-work-item-initial-plan");
             capabilities.add("standalone-work-item-initial-priority");
         }
-        if (environment.getProperty("devflow.api.enabled", Boolean.class, false)) capabilities.add("ai-workflow");
+        if (environment.getProperty("devflow.api.enabled", Boolean.class, false)
+                && plan.startupOrder().contains("ai-runtime")) capabilities.add("ai-workflow");
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false))
             capabilities.add("public-object-numbers");
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) {
@@ -307,6 +321,7 @@ public class DevFlowCoreConfiguration {
             capabilities.add("test-case-requirement-filter");
             capabilities.add("test-case-requirement-version-filter");
             capabilities.add("test-plan-execution-summary");
+            if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("release-test-plans");
             capabilities.add("test-plan-case-search");
             capabilities.add("test-plan-search");
             capabilities.add("test-plan-cancel");
@@ -548,8 +563,11 @@ public class DevFlowCoreConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.capacity", name = "enabled", havingValue = "true")
-    com.yunect.devflow.capacity.api.PersonalCapacityRecordPort personalCapacityRecords(DataSource dataSource) {
-        com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.migrate(dataSource);
+    com.yunect.devflow.capacity.api.PersonalCapacityRecordPort personalCapacityRecords(DataSource dataSource, Environment environment) {
+        if ("tenant-module".equals(environment.getProperty("devflow.data-isolation.mode", "shared"))) {
+            com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.requireSplitCompatible(dataSource);
+            ControlSchemaReadiness.verify(dataSource, "classpath:db/migration/capacity_global", "flyway_capacity_global_history");
+        } else com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.migrate(dataSource);
         return new com.yunect.devflow.capacity.internal.PersonalCapacityRecordService(dataSource);
     }
 
@@ -603,15 +621,15 @@ public class DevFlowCoreConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.personal-workbench", name = "enabled", havingValue = "true")
-    com.yunect.devflow.personal.internal.WorkbenchPreferencesService workbenchPreferences(DataSource dataSource) {
-        com.yunect.devflow.personal.internal.PersonalSchemaMigrator.migrate(dataSource);
+    com.yunect.devflow.personal.internal.WorkbenchPreferencesService workbenchPreferences(DataSource dataSource, Environment environment) {
+        preparePersonalSchema(dataSource, environment);
         return new com.yunect.devflow.personal.internal.WorkbenchPreferencesService(dataSource);
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.personal-workbench", name = "enabled", havingValue = "true")
-    com.yunect.devflow.personal.internal.RecentProjectsService recentProjects(DataSource dataSource) {
-        com.yunect.devflow.personal.internal.PersonalSchemaMigrator.migrate(dataSource);
+    com.yunect.devflow.personal.internal.RecentProjectsService recentProjects(DataSource dataSource, Environment environment) {
+        preparePersonalSchema(dataSource, environment);
         return new com.yunect.devflow.personal.internal.RecentProjectsService(dataSource);
     }
 
@@ -625,16 +643,22 @@ public class DevFlowCoreConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.personal-workbench", name = "enabled", havingValue = "true")
-    com.yunect.devflow.personal.internal.PersonalWorkOrderService personalWorkOrder(DataSource dataSource) {
-        com.yunect.devflow.personal.internal.PersonalSchemaMigrator.migrate(dataSource);
+    com.yunect.devflow.personal.internal.PersonalWorkOrderService personalWorkOrder(DataSource dataSource, Environment environment) {
+        preparePersonalSchema(dataSource, environment);
         return new com.yunect.devflow.personal.internal.PersonalWorkOrderService(dataSource);
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.personal-workbench", name = "enabled", havingValue = "true")
-    com.yunect.devflow.personal.internal.PersonalSavedViewsService personalSavedViews(DataSource dataSource) {
-        com.yunect.devflow.personal.internal.PersonalSchemaMigrator.migrate(dataSource);
+    com.yunect.devflow.personal.internal.PersonalSavedViewsService personalSavedViews(DataSource dataSource, Environment environment) {
+        preparePersonalSchema(dataSource, environment);
         return new com.yunect.devflow.personal.internal.PersonalSavedViewsService(dataSource);
+    }
+
+    private static void preparePersonalSchema(DataSource source, Environment environment) {
+        if ("tenant-module".equals(environment.getProperty("devflow.data-isolation.mode", "shared")))
+            ControlSchemaReadiness.verify(source, "classpath:db/migration/personal_global", "flyway_personal_global_history");
+        else com.yunect.devflow.personal.internal.PersonalSchemaMigrator.migrate(source);
     }
 
     @Bean
@@ -975,8 +999,10 @@ public class DevFlowCoreConfiguration {
     }
 
     @Bean
-    JdbcTenantRegistryRepository tenantRegistry(DataSource dataSource) {
-        TenantSchemaMigrator.migrate(dataSource);
+    JdbcTenantRegistryRepository tenantRegistry(DataSource dataSource, Environment environment) {
+        if ("tenant-module".equals(environment.getProperty("devflow.data-isolation.mode", "shared")))
+            ControlSchemaReadiness.verify(dataSource, "classpath:db/migration/tenant", "flyway_schema_history");
+        else TenantSchemaMigrator.migrate(dataSource);
         return new JdbcTenantRegistryRepository(dataSource);
     }
 
@@ -1016,7 +1042,7 @@ public class DevFlowCoreConfiguration {
                 || (environment.getProperty("devflow.modules.personal-workbench.enabled", Boolean.class, false)
                         && !plan.startupOrder().containsAll(List.of("security", "tenant", "personal-workbench")))
                 || (environment.getProperty("devflow.api.enabled", Boolean.class, false)
-                        && !plan.startupOrder().containsAll(List.of("project", "requirement", "ai-runtime")))
+                        && !plan.startupOrder().containsAll(List.of("project", "requirement")))
                 || (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)
                         && !plan.startupOrder().containsAll(List.of("project", "work-item")))
                 || (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)
@@ -1100,19 +1126,24 @@ public class DevFlowCoreConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.ai-runtime", name = "enabled", havingValue = "true")
-    JdbcAiRunStore aiRunStore(DataSource dataSource, AssemblyPlan plan, JdbcTenantRegistryRepository tenantRegistry) {
+    @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
+    JdbcAiRunStore aiRunStore(DataSource dataSource, AssemblyPlan plan, JdbcTenantRegistryRepository tenantRegistry, Environment environment) {
+        if ("tenant-module".equals(environment.getProperty("devflow.data-isolation.mode", "shared")))
+            throw new IllegalStateException("AI runtime does not yet support tenant-isolated storage");
         AiSchemaMigrator.migrate(dataSource);
         return new JdbcAiRunStore(dataSource);
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.ai-runtime", name = "enabled", havingValue = "true")
+    @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
     AiRunService aiRunService(ProjectAccessPort projectAccess, JdbcAiRunStore store, SourceAccessPort sourceAccess) {
         return new AiRunService(projectAccess, store, sourceAccess);
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.ai-runtime", name = "enabled", havingValue = "true")
+    @ConditionalOnExpression("'${devflow.data-isolation.mode:shared}' == 'shared'")
     @ConditionalOnMissingBean(SourceAccessPort.class)
     SourceContentPort requirementSourceAccess(RequirementReadPort requirements) {
         return (context, project, source) -> {
@@ -1180,7 +1211,8 @@ public class DevFlowCoreConfiguration {
         var aiRuntime = selection(
                 module("ai-runtime", requires("project"), requires("requirement")),
                 ModuleRole.BUSINESS,
-                environment.getProperty("devflow.modules.ai-runtime.enabled", Boolean.class, false));
+                environment.getProperty("devflow.modules.ai-runtime.enabled", Boolean.class, false)
+                        && "shared".equals(environment.getProperty("devflow.data-isolation.mode", "shared")));
         var testManagement = selection(
                 module("test-management", requires("project")),
                 ModuleRole.BUSINESS,

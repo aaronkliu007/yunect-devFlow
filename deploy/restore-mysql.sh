@@ -13,7 +13,7 @@ expected=$(cat -- "$input.sha256")
 actual=$(sha256sum -- "$input" | awk '{print $1}')
 [[ "$actual" == "$expected" ]] || { echo '备份校验失败' >&2; exit 2; }
 gzip -t -- "$input"
-state=$(mysql --defaults-extra-file="$config" --batch --skip-column-names -e "SELECT IF(EXISTS(SELECT 1 FROM information_schema.schemata WHERE schema_name='$database'), (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$database')+(SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema='$database')+(SELECT COUNT(*) FROM information_schema.events WHERE event_schema='$database'), -1)")
-[[ "$state" == 0 ]] || { echo '目标数据库不存在或不为空，拒绝恢复' >&2; exit 2; }
+state=$(mysql --defaults-extra-file="$config" --batch --skip-column-names -e "SELECT IF((SELECT COUNT(DISTINCT privilege_type) FROM information_schema.schema_privileges WHERE grantee=CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(),'@',1)),'@',QUOTE(SUBSTRING_INDEX(CURRENT_USER(),'@',-1))) AND table_schema='$database' AND privilege_type IN ('CREATE','CREATE ROUTINE','EVENT'))=3, IF(EXISTS(SELECT 1 FROM information_schema.schemata WHERE schema_name='$database'), (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$database')+(SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema='$database')+(SELECT COUNT(*) FROM information_schema.events WHERE event_schema='$database'), -1), -2)")
+[[ "$state" == 0 ]] || { echo '目标库不存在、不为空或账号缺少直接授予的元数据检查权限，拒绝恢复' >&2; exit 2; }
 gzip -dc -- "$input" | mysql --defaults-extra-file="$config" "$database"
 echo '数据库已导入空目标库，请验证数据和权限。'

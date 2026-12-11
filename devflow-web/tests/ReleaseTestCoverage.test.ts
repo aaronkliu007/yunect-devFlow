@@ -6,6 +6,15 @@ afterEach(()=>vi.unstubAllGlobals())
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 const props={accessToken:'token',selection:{tenant:'t',project:'p',name:'项目'},version:{id:'v1',name:'V1',revision:1},active:true,requirementEnabled:true,workEnabled:false,testCoverageEnabled:true}
 
+it('opens an uncovered requirement from the checked coverage results',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/requirements/by-target-version/')?ok({items:[{id:'r1',version:2,title:'客户登录'},{id:'r2',version:1,title:'客户注册'}],nextCursor:null}):url.includes('/requirements/r1/test-cases/summary')?ok({currentVersion:0,olderVersion:1,newerVersion:0,unknownVersion:0}):url.includes('/requirements/r2/test-cases/summary')?ok({currentVersion:0,olderVersion:0,newerVersion:0,unknownVersion:1}):ok({revision:1})))
+ const view=render(ReleaseReadiness,{props:props as any})
+ await fireEvent.click(await screen.findByRole('button',{name:'无当前版本用例 1 项'}))
+ await fireEvent.click(screen.getByRole('button',{name:'打开需求 客户登录'}))
+ expect(view.emitted('open-requirement')?.[0]).toEqual([{id:'r1',version:2,title:'客户登录'}])
+ expect(screen.queryByRole('button',{name:'打开需求 客户注册'})).toBeNull()
+})
+
 it('shows current requirement-version test coverage without claiming execution passed',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
   if(url.includes('/requirements/by-target-version/'))return ok({items:[{id:'r1',version:2},{id:'r2',version:3}],nextCursor:null})

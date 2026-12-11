@@ -112,7 +112,7 @@ async function localLogout(): Promise<void> {
   try {
     const response=await fetch('/api/local-auth/logout',{method:'POST',headers:{Authorization:`Bearer ${accessToken.value}`}})
     if (!response.ok && response.status !== 401) throw new Error('logout failed')
-    sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity'); accessToken.value = ''; viewState.value = 'login'
+    sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity'); accessToken.value = ''; window.history.replaceState(null,'',`${window.location.pathname}${window.location.search}#/my-work`); viewState.value = 'login'
   } catch { localError.value = '退出失败，请重试。' }
 }
 

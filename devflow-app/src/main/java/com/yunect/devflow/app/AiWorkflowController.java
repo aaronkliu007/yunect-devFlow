@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.*;
@@ -20,6 +21,7 @@ import org.yunect.foundation.web.ApiResponse;
 @RestController
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}")
 @ConditionalOnProperty(prefix = "devflow.api", name = "enabled", havingValue = "true")
+@ConditionalOnExpression("'${devflow.modules.ai-runtime.enabled:false}' == 'true' && '${devflow.data-isolation.mode:shared}' == 'shared'")
 public final class AiWorkflowController {
     private final ProjectContextFactory contexts;
     private final AiRunService runs;

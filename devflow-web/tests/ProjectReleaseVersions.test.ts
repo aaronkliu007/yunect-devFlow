@@ -10,6 +10,38 @@ it('does not restore an in-flight version list after number access is revoked',a
  const version={id:'v1',name:'V1',status:'PLANNED',revision:1};let deny!:(value:unknown)=>void,finish!:(value:unknown)=>void;const denied=new Promise(resolve=>{deny=resolve}),delayed=new Promise(resolve=>{finish=resolve});vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.includes('/requirements/public-numbers'))return denied;if(url.includes('/requirements/by-target-version/'))return ok({items:[{id:'r',title:'需求',version:1}],nextCursor:null});if(url.includes('/work-items/by-target-version/'))return delayed;return ok({items:[version],nextCursor:null})}));const view=render(ProjectReleaseVersions,{props:{...props,publicNumberEnabled:true,requirementReferencesEnabled:true,workItemReferencesEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看关联需求 V1'}));await screen.findByText('需求');await fireEvent.click(screen.getByRole('button',{name:'查看关联工作项 V1'}));deny({ok:false,status:403});await waitFor(()=>expect(view.emitted('access-denied')).toHaveLength(1));finish(ok({items:[{id:'x',title:'不应恢复的任务',type:'TASK',status:'TODO'}],nextCursor:null}));await new Promise(resolve=>setTimeout(resolve,0));expect(screen.queryByText('不应恢复的任务')).not.toBeInTheDocument();expect(screen.queryByText('V1')).not.toBeInTheDocument()
 })
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+it.each(['list','detail'])('clears version data when release test access is revoked during %s',async deniedAt=>{
+ const version={id:'v1',name:'保密版本',status:'PLANNED',revision:1}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url.endsWith('/versions'))return ok({items:[version],nextCursor:null})
+  if(url.endsWith('/versions/v1'))return ok(version)
+  if(url.endsWith('/versions/v1/test-plans'))return deniedAt==='list'?{ok:false,status:403}:ok([{id:'p1',title:'回归测试',status:'ACTIVE',version:1}])
+  if(url.endsWith('/execution-summary'))return ok({total:1,pending:1,blocked:0,passed:0,failed:0,skipped:0,cancelled:0,unknown:0})
+  if(url.includes('/assignments/page'))return {ok:false,status:403}
+  throw Error(url)
+ }))
+ const view=render(ProjectReleaseVersions,{props:{...props,selection:{...props.selection,permissions:['VIEW']},testPlansEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'发布检查 保密版本'}))
+ if(deniedAt==='detail')await fireEvent.click(await screen.findByRole('button',{name:'查看执行明细 回归测试'}))
+ await waitFor(()=>expect(view.emitted('access-denied')).toEqual([[403,expect.any(String)]]))
+ expect(screen.queryByText('保密版本')).not.toBeInTheDocument()
+})
+it('refreshes versions when returning to the page',async()=>{
+ const version={id:'v1',name:'旧版本',status:'PLANNED',revision:1}
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[version],nextCursor:null})).mockResolvedValueOnce(ok({items:[{...version,name:'已更新版本',revision:2}],nextCursor:null}))
+ vi.stubGlobal('fetch',fetcher);const view=render(ProjectReleaseVersions,{props});await screen.findByText('旧版本')
+ await view.rerender({active:false});await view.rerender({active:true})
+ expect(await screen.findByText('已更新版本')).toBeVisible();expect(screen.queryByText('旧版本')).toBeNull()
+})
+it('preserves a version draft on return and refreshes after cancellation',async()=>{
+ const version={id:'v1',name:'旧版本',status:'PLANNED',revision:1}
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[version],nextCursor:null})).mockResolvedValueOnce(ok({items:[{...version,name:'已更新版本',revision:2}],nextCursor:null}))
+ vi.stubGlobal('fetch',fetcher);const view=render(ProjectReleaseVersions,{props});await screen.findByText('旧版本')
+ await fireEvent.click(screen.getByRole('button',{name:'编辑版本 旧版本'}));await fireEvent.update(screen.getByLabelText('版本名称'),'未保存草稿')
+ await view.rerender({active:false});await view.rerender({active:true})
+ expect(screen.getByDisplayValue('未保存草稿')).toBeVisible();expect(fetcher).toHaveBeenCalledTimes(1)
+ await fireEvent.click(screen.getByRole('button',{name:'取消'}));expect(await screen.findByText('已更新版本')).toBeVisible()
+})
 it('opens only enabled release review capabilities',async()=>{
  const version={id:'v1',name:'V1',status:'PLANNED',revision:1}
  const fetcher=vi.fn(async(url:string)=>url.endsWith('/review-summary')?ok({versionRevision:1,pending:0,approved:0,rejected:0,cancelled:0,unknown:0,oldPending:0}):ok({items:url.endsWith('/versions')?[version]:[],nextCursor:null,next:null}))
@@ -63,11 +95,11 @@ it('clears version work items on access denial while loading another page',async
 })
 it('ignores a late access failure after leaving versions and allows a fresh query',async()=>{
  const version={id:'v1',name:'V1',status:'PLANNED',revision:1};let finish!:(value:unknown)=>void
- const mock=vi.fn().mockResolvedValueOnce(ok({items:[version],nextCursor:null})).mockReturnValueOnce(new Promise(resolve=>{finish=resolve})).mockResolvedValueOnce(ok({items:[{id:'w1',title:'当前任务',type:'TASK',status:'TODO'}],nextCursor:null}))
+ const mock=vi.fn().mockResolvedValueOnce(ok({items:[version],nextCursor:null})).mockReturnValueOnce(new Promise(resolve=>{finish=resolve})).mockResolvedValueOnce(ok({items:[version],nextCursor:null})).mockResolvedValueOnce(ok({items:[{id:'w1',title:'当前任务',type:'TASK',status:'TODO'}],nextCursor:null}))
  vi.stubGlobal('fetch',mock);const view=render(ProjectReleaseVersions,{props:{...props,workItemReferencesEnabled:true}})
  await fireEvent.click(await screen.findByRole('button',{name:'查看关联工作项 V1'}))
  await view.rerender({active:false});await view.rerender({active:true})
- await fireEvent.click(screen.getByRole('button',{name:'查看关联工作项 V1'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'查看关联工作项 V1'}))
  expect(await screen.findByText('当前任务')).toBeVisible()
  finish({ok:false,status:403});await new Promise(resolve=>setTimeout(resolve,0))
  expect(view.emitted('access-denied')).toBeUndefined();expect(screen.getByText('当前任务')).toBeVisible()
@@ -114,6 +146,16 @@ it('checks release scope across pages without claiming approval',async()=>{
  const fetcher=vi.fn(async(url:string)=>{if(url.endsWith('/versions'))return ok({items:[version],nextCursor:null});if(url.endsWith('/versions/v1'))return ok(version);if(url.includes('/requirements/by-target-version/'))return ok({items:[{id:'r1',version:1,title:'需求'}],nextCursor:null});if(url.includes('/work-items/by-target-version/')&&url.includes('after=w1'))return ok({items:[{id:'w2',title:'阻塞缺陷',type:'DEFECT',status:'BLOCKED'}],nextCursor:null});if(url.includes('/work-items/by-target-version/'))return ok({items:[{id:'w1',title:'开发任务',type:'TASK',status:'TODO'}],nextCursor:'w1'});throw Error(url)})
  vi.stubGlobal('fetch',fetcher);render(ProjectReleaseVersions,{props:{...props,requirementReferencesEnabled:true,workItemReferencesEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'发布检查 V1'}));expect(await screen.findByText('未完成任务 1')).toBeVisible();expect(screen.getByText('未关闭缺陷 1')).toBeVisible();expect(screen.getByText('阻塞事项 1')).toBeVisible();expect(screen.getByText('关联需求 1')).toBeVisible();expect(screen.getByText(/不能代替发布评审/)).toBeVisible()
 })
+it('opens a pending requirement from the release acceptance check',async()=>{
+ const version={id:'v1',name:'V1',status:'PLANNED',revision:1},requirement={id:'r1',version:1,title:'客户授权需求'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.endsWith('/versions'))return ok({items:[version],nextCursor:null});if(url.endsWith('/versions/v1'))return ok(version);if(url.includes('/requirements/by-target-version/'))return ok({items:[requirement],nextCursor:null});if(url.includes('/requirements/public-numbers'))return ok({r1:23});if(url.includes('/requirements/lifecycle/batch'))return ok({r1:{requirementVersion:1,lifecycle:{status:'READY_FOR_ACCEPTANCE',acceptedRequirementVersion:null,acceptanceOutdated:false}}});throw Error(url)}))
+ const view=render(ProjectReleaseVersions,{props:{...props,requirementReferencesEnabled:true,acceptanceEnabled:true,publicNumberEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'发布检查 V1'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'待验收或处理中 1'}))
+ expect(await screen.findByText('REQ-00023')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'打开需求 客户授权需求'}))
+ expect(view.emitted('open-requirement')?.[0]).toEqual([requirement])
+})
 it('does not infer release scope when one source is unavailable',async()=>{
  const version={id:'v1',name:'V1',status:'PLANNED',revision:1};vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.endsWith('/versions'))return ok({items:[version],nextCursor:null});if(url.endsWith('/versions/v1'))return ok(version);if(url.includes('/requirements/by-target-version/'))throw Error('offline');if(url.includes('/work-items/by-target-version/'))return ok({items:[],nextCursor:null});throw Error(url)}))
  render(ProjectReleaseVersions,{props:{...props,requirementReferencesEnabled:true,workItemReferencesEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'发布检查 V1'}));expect(await screen.findByText('关联需求 不可用')).toBeVisible();expect(screen.getByText('未完成任务 0')).toBeVisible()
@@ -143,4 +185,20 @@ it('shows current review and unfinished work when confirming release',async()=>{
  const version={id:'v1',name:'V1',status:'PLANNED',revision:1}
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.endsWith('/versions'))return ok({items:[version],nextCursor:null});if(url.endsWith('/versions/v1'))return ok(version);if(url.endsWith('/review-summary'))return ok({versionRevision:1,pending:2,approved:1,rejected:0,cancelled:0,unknown:0,oldPending:0});if(url.includes('/work-items/by-target-version/'))return ok({items:[{id:'w1',type:'TASK',status:'TODO'}],nextCursor:null});throw Error(url)}))
  render(ProjectReleaseVersions,{props:{...props,releaseAssignmentEnabled:true,workItemReferencesEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'标记版本已发布 V1'}));expect(await screen.findByText('待评审 2')).toBeVisible();expect(screen.getByText('未完成任务 1')).toBeVisible();expect(screen.getByRole('button',{name:'确认'})).toBeEnabled();await fireEvent.click(screen.getByRole('button',{name:'取消'}));expect(screen.queryByText('待评审 2')).not.toBeInTheDocument()
+})
+
+it('forwards a test result selected from release readiness',async()=>{
+ const version={id:'v1',name:'V1',status:'PLANNED',revision:1}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url.endsWith('/versions/v1/test-plans'))return ok([{id:'plan',title:'回归',status:'ACTIVE',version:1}])
+  if(url.endsWith('/plans/plan/execution-summary'))return ok({total:1,pending:0,blocked:0,passed:0,failed:1,skipped:0,cancelled:0,unknown:0})
+  if(url.includes('/plans/plan/assignments/page'))return ok({items:[{id:'a',caseId:'case-1',caseVersion:1,title:'登录故障',assigneeSubject:'tester',status:'COMPLETED',outcome:'FAIL',executionId:'run-1'}],nextCursor:null})
+  if(url.endsWith('/versions/v1'))return ok(version)
+  if(url.endsWith('/versions'))return ok({items:[version],nextCursor:null})
+  throw Error(url)
+ }))
+ const view=render(ProjectReleaseVersions,{props:{...props,selection:{...props.selection,permissions:['VIEW','MANAGE_PROJECT','MANAGE_TEST_CASES']},testPlansEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'发布检查 V1'}))
+ await screen.findByText(/失败 1/);await fireEvent.click(screen.getByRole('button',{name:'查看执行明细 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'查看测试结果 登录故障'}))
+ expect(view.emitted('open-execution')?.[0]).toEqual([{caseId:'case-1',executionId:'run-1',planId:'plan',versionId:'v1'}])
 })

@@ -1,6 +1,7 @@
 package com.yunect.devflow.test.internal;
 
 import com.yunect.devflow.project.api.*;
+import com.yunect.devflow.test.api.TestPlan;
 import com.yunect.devflow.project.internal.InMemoryProjectAccessService;
 import com.yunect.devflow.security.api.*;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Testcontainers
 class TestManagementServiceTest {
+    @Test void releasePlanLinksAreScopedAndIdempotent() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword()); TestManagementSchemaMigrator.migrate(ds);
+        var user=new SubjectRef("issuer","version-plan",true); var tenant=new TenantId("version-plan"); var project=new ProjectRef(tenant,"p"); var other=new ProjectRef(tenant,"other"); var actor=new TrustedRequestContext(user,tenant,"r");
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard()); access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES)); access.grant(user,other,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES));
+        var service=new TestManagementService(ds,access,(a,p,id,v)->{}); var plan=UUID.randomUUID(); var version=UUID.randomUUID(); service.createPlan(actor,project,plan,"回归测试");
+        service.linkReleasePlan(actor,project,version,plan); service.linkReleasePlan(actor,project,version,plan);
+        assertEquals(List.of(plan),service.releasePlans(actor,project,version).stream().map(TestPlan::id).toList());
+        var reader=new SubjectRef("issuer","release-reader",true);var readerContext=new TrustedRequestContext(reader,tenant,"reader");access.grant(reader,project,Set.of(ProjectAction.VIEW));
+        assertEquals(List.of(plan),service.releasePlans(readerContext,project,version).stream().map(TestPlan::id).toList());
+        assertEquals(0,service.planExecutionSummary(readerContext,project,plan).total());
+        assertTrue(service.planAssignmentsPage(readerContext,project,plan,null,10).items().isEmpty());
+        assertThrows(ProjectAccessDeniedException.class,()->service.unlinkReleasePlan(readerContext,project,version,plan));
+        access.revoke(reader,project);assertThrows(ProjectAccessDeniedException.class,()->service.releasePlans(readerContext,project,version));
+        assertTrue(service.releasePlans(actor,other,version).isEmpty()); assertThrows(RuntimeException.class,()->service.linkReleasePlan(actor,other,version,plan));
+        service.unlinkReleasePlan(actor,project,version,plan); assertTrue(service.releasePlans(actor,project,version).isEmpty());
+        access.revoke(user,project); assertThrows(ProjectAccessDeniedException.class,()->service.releasePlans(actor,project,version));
+    }
     @Test void rollsBackDefectUnlinkWhenFinalPermissionCheckFails() {
         var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);
         var user=new SubjectRef("issuer","unlink-rollback-user",true);var tenant=new TenantId("unlink-rollback");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(user,tenant,"r");
@@ -47,7 +65,7 @@ class TestManagementServiceTest {
         var count=new org.springframework.jdbc.core.JdbcTemplate(ds).queryForObject("SELECT COUNT(*) FROM test_execution_defect_links WHERE request_id=?",Integer.class,request.toString());assertEquals(0,count);
     }
     @Test void malformedExecutionResultsRemainUnknownInCountsAndFilters(){
-        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);var user=new SubjectRef("issuer","case-test",true);var tenant=new TenantId("result-case");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES,ProjectAction.EXECUTE_TESTS));var service=new TestManagementService(ds,access,(a,p,id,v)->{});var id=UUID.randomUUID();service.create(actor,project,id,"测试","步骤","预期",null,null);var valid=UUID.randomUUID();var invalid=UUID.randomUUID();service.execute(actor,project,id,valid,1,"PASS","");service.execute(actor,project,id,invalid,1,"FAIL","说明");new org.springframework.jdbc.core.JdbcTemplate(ds).update("UPDATE test_executions SET result='pass' WHERE id=?",invalid.toString());var counts=service.executionCounts(actor,project);assertEquals(1L,counts.get("PASS"));assertEquals(1L,counts.get("UNKNOWN"));assertEquals(valid,service.projectExecutions(actor,project,"PASS",null,10).items().getFirst().id());assertEquals(invalid,service.projectExecutions(actor,project,"UNKNOWN",null,10).items().getFirst().id());assertEquals(1,service.myExecutionsPage(actor,project,null,10,"PASS").items().size());
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);var user=new SubjectRef("issuer","case-test",true);var tenant=new TenantId("result-case");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES,ProjectAction.EXECUTE_TESTS));var service=new TestManagementService(ds,access,(a,p,id,v)->{});var id=UUID.randomUUID();service.create(actor,project,id,"测试","步骤","预期",null,null);var valid=UUID.randomUUID();var invalid=UUID.randomUUID();service.execute(actor,project,id,valid,1,"PASS","");service.execute(actor,project,id,invalid,1,"FAIL","说明");new org.springframework.jdbc.core.JdbcTemplate(ds).update("UPDATE test_executions SET result='pass' WHERE id=?",invalid.toString());var counts=service.executionCounts(actor,project);assertEquals(1L,counts.get("PASS"));assertEquals(1L,counts.get("UNKNOWN"));assertEquals(valid,service.projectExecutions(actor,project,"PASS",null,10).items().getFirst().id());var executionActor=service.projectExecutions(actor,project,"PASS",null,10).items().getFirst();assertEquals("issuer",executionActor.actorIssuer());assertEquals("case-test",executionActor.actorSubject());assertEquals(invalid,service.projectExecutions(actor,project,"UNKNOWN",null,10).items().getFirst().id());assertEquals(1,service.myExecutionsPage(actor,project,null,10,"PASS").items().size());
     }
     @Test void malformedAssignmentAndExecutionDoNotCountAsKnownPlanResults(){
         var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);var user=new SubjectRef("issuer","plan-case",true);var tenant=new TenantId("plan-status-case");var project=new ProjectRef(tenant,"p");var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES,ProjectAction.EXECUTE_TESTS));var eligible=new ProjectSubjectEligibilityPort(){public boolean canView(SubjectRef s,ProjectRef p){return true;}public boolean canPerform(SubjectRef s,ProjectRef p,ProjectAction a){return true;}};var service=new TestManagementService(ds,access,(a,p,id,v)->{},eligible);var caseId=UUID.randomUUID();service.create(actor,project,caseId,"测试","步骤","预期",null,null);var plan=UUID.randomUUID();service.createPlan(actor,project,plan,"测试计划");service.addPlanCase(actor,project,plan,caseId,1,1);service.dispatchPlan(actor,project,plan,UUID.randomUUID(),2,user,null);var assignment=service.myAssignments(actor,project).getFirst();var execution=UUID.randomUUID();service.executeAssignment(actor,project,assignment.id(),execution,"PASS","");var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);jdbc.update("UPDATE test_executions SET result='pass' WHERE id=?",execution.toString());var summary=service.planExecutionSummary(actor,project,plan);assertEquals(0,summary.passed());assertEquals(1,summary.unknown());jdbc.update("UPDATE test_assignments SET status='pending',execution_id=NULL WHERE id=?",assignment.id().toString());summary=service.planExecutionSummary(actor,project,plan);assertEquals(0,summary.pending());assertEquals(1,summary.unknown());assertTrue(service.myAssignments(actor,project).isEmpty());assertTrue(service.myAssignmentsPage(actor,project,null,10).items().isEmpty());
@@ -365,11 +383,11 @@ class TestManagementServiceTest {
         assertTrue(service.myAssignments(testerContext,project).isEmpty());
         var request=UUID.randomUUID(); var dispatched=service.dispatchPlan(actor,project,id,request,5,tester,java.time.LocalDate.parse("2026-11-25"));
         assertEquals("ACTIVE",dispatched.status()); assertEquals(dispatched,service.dispatchPlan(actor,project,id,request,5,tester,java.time.LocalDate.parse("2026-11-25")));
-        var summary=service.planExecutionSummary(actor,project,id); assertEquals(2,summary.pending()); assertEquals(0,summary.passed()); assertEquals(0,summary.cancelled()); assertThrows(ProjectAccessDeniedException.class,()->service.planExecutionSummary(testerContext,project,id));
+        var summary=service.planExecutionSummary(actor,project,id); assertEquals(2,summary.pending()); assertEquals(0,summary.passed()); assertEquals(0,summary.cancelled()); assertEquals(2,service.planExecutionSummary(testerContext,project,id).pending());
         assertEquals(2,service.myAssignments(testerContext,project).size()); assertTrue(service.myAssignments(testerContext,project).stream().allMatch(a->a.caseVersion()==1));
         assertTrue(service.myAssignmentsPage(testerContext,project,null,100).items().stream().allMatch(a->id.equals(a.planId()) && "回归测试".equals(a.planTitle())));
         assertEquals(2,service.planAssignments(actor,project,id).size());
-        assertThrows(ProjectAccessDeniedException.class,()->service.planAssignments(testerContext,project,id));
+        assertEquals(2,service.planAssignments(testerContext,project,id).size());
         var original=service.myAssignments(testerContext,project).getFirst();
         var detail=service.myAssignment(testerContext,project,original.id()); assertEquals(id,detail.planId()); assertEquals("回归测试",detail.planTitle());
         var replacement=new SubjectRef("issuer","plan-replacement",true); access.grant(replacement,project,Set.of(ProjectAction.VIEW,ProjectAction.EXECUTE_TESTS));

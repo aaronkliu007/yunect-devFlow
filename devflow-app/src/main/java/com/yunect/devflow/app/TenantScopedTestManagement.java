@@ -66,6 +66,9 @@ final class TenantScopedTestManagement implements TestManagementPort {
     @Override public List<TestAssignment> myAssignments(TrustedRequestContext actor, ProjectRef project) { return delegate(actor, project).myAssignments(actor, project); }
     @Override public TestAssignmentPage myAssignmentsPage(TrustedRequestContext actor, ProjectRef project, UUID after, int limit) { return delegate(actor, project).myAssignmentsPage(actor, project, after, limit); }
     @Override public TestAssignment myAssignment(TrustedRequestContext actor, ProjectRef project, UUID id) { return delegate(actor, project).myAssignment(actor, project, id); }
+    @Override public void linkReleasePlan(TrustedRequestContext actor,ProjectRef project,UUID version,UUID plan) { delegate(actor,project).linkReleasePlan(actor,project,version,plan); }
+    @Override public void unlinkReleasePlan(TrustedRequestContext actor,ProjectRef project,UUID version,UUID plan) { delegate(actor,project).unlinkReleasePlan(actor,project,version,plan); }
+    @Override public List<TestPlan> releasePlans(TrustedRequestContext actor,ProjectRef project,UUID version) { return delegate(actor,project).releasePlans(actor,project,version); }
     @Override public TestPlan createPlan(TrustedRequestContext actor, ProjectRef project, UUID id, String title) { return delegate(actor, project).createPlan(actor, project, id, title); }
     @Override public TestPlanPage plans(TrustedRequestContext actor, ProjectRef project, UUID after, int limit) { return delegate(actor, project).plans(actor, project, after, limit); }
     @Override public TestPlanPage plans(TrustedRequestContext actor, ProjectRef project, UUID after, int limit, String keyword, String status) { return delegate(actor, project).plans(actor, project, after, limit, keyword, status); }

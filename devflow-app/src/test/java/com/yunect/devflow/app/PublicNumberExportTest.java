@@ -28,7 +28,7 @@ class PublicNumberExportTest {
   var contexts=mock(ProjectContextFactory.class);var tests=mock(TestManagementService.class);var auth=mock(JwtAuthenticationToken.class);
   var project=new ProjectRef(new TenantId("t"),"p");var context=new TrustedRequestContext(new SubjectRef("issuer","alice",true),project.tenantId(),"request");var caseId=UUID.randomUUID();var runId=UUID.randomUUID();
   when(contexts.forProject(auth,project)).thenReturn(context);
-  when(tests.projectExecutions(context,project,"ALL",null,100,null,null,null)).thenReturn(new TestHistoryPage<>(List.of(new TestManagementService.ProjectExecution(runId,caseId,1,"用例","PASS",java.time.LocalDateTime.of(2026,1,1,12,0))),null));
+  when(tests.projectExecutions(context,project,"ALL",null,100,null,null,null)).thenReturn(new TestHistoryPage<>(List.of(new TestManagementService.ProjectExecution(runId,caseId,1,"用例","PASS",java.time.LocalDateTime.of(2026,1,1,12,0),"issuer","user")),null));
   when(tests.publicNumbers(context,project,List.of(caseId))).thenReturn(Map.of(caseId,123L));
   var csv=new String(new TestManagementController(contexts,tests).exportExecutions(auth,"t","p","ALL",null,null,null).getBody(),StandardCharsets.UTF_8);
   assertTrue(csv.contains("CASE-00123"));assertTrue(csv.contains(caseId.toString()));assertTrue(csv.contains(runId.toString()));

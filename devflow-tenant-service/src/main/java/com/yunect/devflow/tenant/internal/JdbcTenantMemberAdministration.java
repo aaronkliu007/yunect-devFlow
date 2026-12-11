@@ -29,6 +29,11 @@ public final class JdbcTenantMemberAdministration implements TenantMemberAdminis
         var rows=jdbc.query("SELECT m.subject_id,m.status,EXISTS(SELECT 1 FROM tenant_administrators a WHERE BINARY a.tenant_id=BINARY m.tenant_id AND BINARY a.issuer=BINARY m.issuer AND BINARY a.subject_id=BINARY m.subject_id AND a.enabled=TRUE) FROM tenant_memberships m WHERE BINARY m.tenant_id=BINARY ? AND BINARY m.issuer=BINARY ? AND (? IS NULL OR BINARY m.subject_id>BINARY ?) ORDER BY BINARY m.subject_id LIMIT ?",(rs,n)->new Member(rs.getString(1),rs.getString(2),rs.getBoolean(3)),tenant.value(),issuer,after,after,limit+1);
         administrators.requireAdministrator(actor,tenant);var page=rows.subList(0,Math.min(limit,rows.size()));return new Page(page,rows.size()>limit?page.getLast().subject():null);
     }
+    @Override public java.util.Optional<Member> find(TrustedRequestContext actor,TenantId tenant,SubjectRef member){
+        Objects.requireNonNull(member);administrators.requireAdministrator(actor,tenant);
+        var rows=jdbc.query("SELECT m.subject_id,m.status,EXISTS(SELECT 1 FROM tenant_administrators a WHERE BINARY a.tenant_id=BINARY m.tenant_id AND BINARY a.issuer=BINARY m.issuer AND BINARY a.subject_id=BINARY m.subject_id AND a.enabled=TRUE) FROM tenant_memberships m WHERE BINARY m.tenant_id=BINARY ? AND BINARY m.issuer=BINARY ? AND BINARY m.subject_id=BINARY ?",(rs,n)->new Member(rs.getString(1),rs.getString(2),rs.getBoolean(3)),tenant.value(),member.issuer(),member.subject());
+        administrators.requireAdministrator(actor,tenant);return rows.stream().findFirst();
+    }
     @Override public void suspend(TrustedRequestContext actor,TenantId tenant,SubjectRef member){
         changeStatus(actor,tenant,member,"SUSPENDED","SUSPENDED");
     }

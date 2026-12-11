@@ -392,6 +392,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .project-members { border-top: 1px solid #dbe4ef; padding-top: 14px; }
 .project-members .member-search { display: flex; align-items: end; flex-wrap: wrap; max-width: 600px; }
 .project-members .member-search label { flex: 1 1 220px; min-width: 0; }
+.project-members .member-template { display: flex; align-items: end; flex-wrap: wrap; max-width: 420px; }
+.project-members .member-template label { flex: 1 1 180px; min-width: 0; }
 .project-members .requirement-linked-list li strong { min-width: 0; overflow-wrap: anywhere; }
 .project-members > p { color: #61728a; }
 .project-permissions { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; border: 1px solid #dbe4ef; border-radius: 8px; }
@@ -439,6 +441,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .product-shell .compact-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin: .8rem 0; }
 .product-shell .compact-filters > label, .product-shell .compact-filters .workspace-row > label { flex: 0 1 180px; font-weight: 500; }
 .product-shell .compact-filters .workspace-row { display: contents; }
+.workspace-form label.work-unassigned-filter, .product-shell .compact-filters > label.work-unassigned-filter { display: inline-flex; align-items: center; flex: 0 0 auto; gap: .4rem; white-space: nowrap; }
+.workspace-form label.work-unassigned-filter input { width: auto; min-width: 0; margin: 0; padding: 0; }
 .product-shell .compact-filters input, .product-shell .compact-filters select { min-height: 34px; padding: .4rem .55rem; }
 .product-shell .compact-filters .review-actions { margin: 0; }
 .product-shell .compact-filters .workspace-history { flex: 1 0 100%; }
@@ -538,6 +542,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .personal-time-table th:nth-child(7) { width: 7%; }
 .personal-time-table th:nth-child(8) { width: 14%; }
 .personal-time-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.portfolio-table .personal-time-actions .button { min-height: 28px; padding: 3px 5px; font-size: .8rem; font-weight: 500; }
+.portfolio-table .personal-time-actions .personal-quick-start { flex: 0 1 auto; }
 .portfolio-filters { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
 .portfolio-filters button { border: 0; border-radius: 4px; background: transparent; color: #576b84; padding: 6px 12px; cursor: pointer; }
 .portfolio-filters button.active { background: #eaf2ff; color: #1769e8; }
@@ -756,6 +762,9 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 
 .manual-task-row > span:first-child { flex: 1 1 250px; min-width: 0; overflow-wrap: anywhere; }
 .manual-task-row > .review-actions { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.workspace-form[aria-label="需求任务分解"] { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.workspace-form[aria-label="需求任务分解"] > .workspace-history { min-width: 0; }
+.manual-task-row > .review-actions, .manual-bulk-date { align-items: end; }
 
 .iteration-summary { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 0; color: var(--text-secondary, #68778d); }
 .iteration-summary strong { color: var(--text-primary, #24334d); }

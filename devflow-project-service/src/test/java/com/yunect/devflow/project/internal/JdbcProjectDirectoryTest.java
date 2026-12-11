@@ -65,6 +65,8 @@ class JdbcProjectDirectoryTest {
         allowed.set(true);
         assertEquals("交付项目", directory.create(ctx, project, "交付项目").name());
         assertTrue(directory.memberPermissions(ctx, project, alice).permissions().contains(ProjectAction.LOG_TIME));
+        assertTrue(directory.memberPermissions(ctx, project, alice).permissions().containsAll(Set.of(ProjectAction.VIEW_PROJECT_BASELINE, ProjectAction.MANAGE_PROJECT_BASELINE)));
+        assertFalse(directory.memberPermissions(ctx, project, bob).permissions().contains(ProjectAction.VIEW_PROJECT_BASELINE));
         assertEquals("交付项目", directory.create(ctx, project, "交付项目").name());
         assertThrows(ProjectConflictException.class, () -> directory.create(ctx, project, "不同名称"));
         assertEquals(1, directory.list(ctx, tenant).size());
@@ -105,6 +107,11 @@ class JdbcProjectDirectoryTest {
         assertEquals("交付项目", directory.list(ctx, tenant).getFirst().name());
         assertEquals("另一个中心项目", directory.list(otherContext, otherTenant).getFirst().name());
         assertThrows(IllegalArgumentException.class, () -> directory.replacePermissions(ctx, project, alice, Set.of(ProjectAction.VIEW), 0));
+        var reduced = new java.util.HashSet<>(directory.memberPermissions(ctx, project, alice).permissions());
+        reduced.remove(ProjectAction.VIEW_PROJECT_BASELINE); reduced.remove(ProjectAction.MANAGE_PROJECT_BASELINE);
+        directory.replacePermissions(ctx, project, alice, reduced, 0);
+        directory.create(ctx, project, "交付项目");
+        assertFalse(directory.memberPermissions(ctx, project, alice).permissions().contains(ProjectAction.VIEW_PROJECT_BASELINE));
         allowed.set(false);
         assertThrows(TenantAccessDeniedException.class, () -> directory.list(ctx, tenant));
     }

@@ -45,6 +45,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     var memberLogin=mvc.perform(post("/api/local-auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"developer\",\"password\":\"DevFlow-test-2026\"}"))
       .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
     String memberToken=com.jayway.jsonpath.JsonPath.read(memberLogin,"$.token");
+    mvc.perform(get("/api/v1/tenants/local-team/local-members/lookup").param("username","developer").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].username").value("developer")).andExpect(jsonPath("$.items[0].status").value("ACTIVE"));
+    mvc.perform(get("/api/v1/tenants/local-team/local-members/lookup").param("username","developer").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/tenants/local-team/local-members/lookup").param("username","missing").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
     mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON)
       .content("{\"username\":\"intruder\",\"password\":\"DevFlow-test-2026\"}")).andExpect(status().isForbidden());
     mvc.perform(post("/api/v1/tenants/local-team/projects").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
@@ -52,6 +57,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates").param("query","devel").header("Authorization","Bearer "+token))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].subject").value(memberId)).andExpect(jsonPath("$.result.items[0].displayName").value("developer"));
     var outsider=UUID.randomUUID();new LocalAccountStore(source,new Pbkdf2PasswordHasher()).create(outsider,"outsider","DevFlow-test-2026".toCharArray());
+    mvc.perform(get("/api/v1/tenants/local-team/local-members/lookup").param("username","outsider").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates").param("query","outsider").header("Authorization","Bearer "+token))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates").param("query","devel").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
@@ -180,6 +187,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
       .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
     mvc.perform(get(url+"/"+child+"/requirement-link").header("Authorization","Bearer "+token)).andExpect(status().isOk())
       .andExpect(jsonPath("$.result.link.requirementId").value(requirement.toString()));
+    // A decomposition can include individually chosen and batch-selected owners in one request.
+    var individual=UUID.randomUUID();var batchFirst=UUID.randomUUID();var batchSecond=UUID.randomUUID();
+    String initialPlan="\"assigneeIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"startDate\":null,\"dueDate\":null";
+    String batchBody="{\"requirementVersion\":1,\"tasks\":[{\"id\":\""+individual+"\",\"title\":\"接口\",\"planning\":{"+initialPlan+",\"assigneeSubject\":\""+id+"\"}},{\"id\":\""+batchFirst+"\",\"title\":\"前端\",\"planning\":{"+initialPlan+",\"assigneeSubject\":\""+memberId+"\"}},{\"id\":\""+batchSecond+"\",\"title\":\"测试\",\"planning\":{"+initialPlan+",\"assigneeSubject\":\""+memberId+"\"}}]}";
+    String batchUrl=reqUrl+"/"+requirement+"/manual-tasks";
+    mvc.perform(post(batchUrl).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(batchBody)).andExpect(status().isForbidden());
+    for(int attempt=0;attempt<2;attempt++)mvc.perform(post(batchUrl).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(batchBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED")).andExpect(jsonPath("$.result[1].outcome").value("LINKED")).andExpect(jsonPath("$.result[2].outcome").value("LINKED"));
+    mvc.perform(get(url+"/"+individual).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value(id.toString()));
+    for(var batchId:java.util.List.of(batchFirst,batchSecond)){
+     mvc.perform(get(url+"/"+batchId).header("Authorization","Bearer "+memberToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value(memberId));
+     mvc.perform(get(url+"/"+batchId+"/requirement-link").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.link.requirementId").value(requirement.toString()));
+    }
+    mvc.perform(get(url+"/page").param("unassigned","true").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[?(@.id.value == '"+child+"')].id.value").value(org.hamcrest.Matchers.hasItem(child.toString())))
+      .andExpect(jsonPath("$.result.items[?(@.id.value == '"+batchFirst+"')].id.value").isEmpty());
+    mvc.perform(get(url+"/planned-page").param("unassigned","true").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[?(@.item.id.value == '"+batchFirst+"')].item.id.value").isEmpty());
+    mvc.perform(get(url+"/page").param("unassigned","true").param("assigneeIssuer",LocalSecurityConfiguration.LOCAL_ISSUER).param("assigneeSubject",memberId).header("Authorization","Bearer "+memberToken)).andExpect(status().isBadRequest());
+    var unassignedCsv=mvc.perform(get(url+"/export.csv").param("unassigned","true").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+    assertThat(unassignedCsv).contains("implement requirement").doesNotContain(batchFirst.toString());
     var linkedCase=UUID.randomUUID();
     mvc.perform(post(casePath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"id\":\""+linkedCase+"\",\"title\":\"acceptance case\",\"steps\":\"verify\",\"expected\":\"pass\",\"requirementId\":\""+requirement+"\",\"requirementVersion\":1}"))
@@ -247,6 +274,27 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(entry.toString()));
     mvc.perform(get(time).header("Authorization","Bearer "+token)).andExpect(status().isOk())
       .andExpect(jsonPath("$.result[0].id").value(entry.toString()));
+    // A second review with an old queue revision must not approve the entry twice.
+    mvc.perform(put("/api/v1/tenants/local-team/projects/project/members/permissions").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+memberId+"\",\"permissions\":[\"VIEW\",\"VERIFY_DEFECT\",\"VIEW_PROJECT_TIME\",\"MANAGE_PROJECT_TIME\"],\"expectedRevision\":2}")).andExpect(status().isOk());
+    var secondReviewerResult=mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"username\":\"reviewer-two\",\"password\":\"DevFlow-test-2026\"}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+    String secondReviewerId=com.jayway.jsonpath.JsonPath.read(secondReviewerResult,"$.id");
+    var secondLogin=mvc.perform(post("/api/local-auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"reviewer-two\",\"password\":\"DevFlow-test-2026\"}")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    String secondToken=com.jayway.jsonpath.JsonPath.read(secondLogin,"$.token");
+    mvc.perform(put("/api/v1/tenants/local-team/projects/project/members/permissions").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+secondReviewerId+"\",\"permissions\":[\"VIEW\",\"VIEW_PROJECT_TIME\",\"MANAGE_PROJECT_TIME\"],\"expectedRevision\":0}")).andExpect(status().isOk());
+    String approval=time+"/"+entry+"/approval",queue="/api/v1/tenants/local-team/projects/project/time-approval-queue";
+    mvc.perform(post(approval).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"entryVersion\":1,\"expectedRevision\":0,\"requestId\":\""+UUID.randomUUID()+"\",\"action\":\"SUBMIT\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("SUBMITTED"));
+    mvc.perform(get(queue).header("Authorization","Bearer "+memberToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].entry.id").value(entry.toString()));
+    mvc.perform(get(queue).header("Authorization","Bearer "+secondToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].entry.id").value(entry.toString()));
+    String review="{\"ownerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"ownerSubject\":\""+id+"\",\"entryVersion\":1,\"expectedRevision\":1,\"requestId\":\""+UUID.randomUUID()+"\",\"action\":\"APPROVE\"}";
+    mvc.perform(post(approval).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(review)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("APPROVED"));
+    mvc.perform(post(approval).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(review)).andExpect(status().isOk());
+    String staleReview="{\"ownerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"ownerSubject\":\""+id+"\",\"entryVersion\":1,\"expectedRevision\":1,\"requestId\":\""+UUID.randomUUID()+"\",\"action\":\"APPROVE\"}";
+    mvc.perform(post(approval).header("Authorization","Bearer "+secondToken).contentType(MediaType.APPLICATION_JSON).content(staleReview)).andExpect(status().isConflict());
+    mvc.perform(get(queue).header("Authorization","Bearer "+secondToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
     mvc.perform(post(versions+"/"+version+"/transition").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRevision\":1,\"target\":\"RELEASED\"}"))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("RELEASED"));
@@ -322,6 +370,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(post(memberDirectory+"/"+memberId+"/suspend").header("Authorization","Bearer "+refreshedMemberToken)).andExpect(status().isForbidden());
     jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,?)","guest-home",LocalSecurityConfiguration.LOCAL_ISSUER,memberId,"ACTIVE");
     mvc.perform(post(memberDirectory+"/"+memberId+"/suspend").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
+    mvc.perform(get(memberDirectory+"/lookup").param("username","developer").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].status").value("SUSPENDED"));
     mvc.perform(post(memberDirectory+"/"+memberId+"/suspend").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/summary").header("Authorization","Bearer "+refreshedMemberToken)).andExpect(status().isForbidden());
     mvc.perform(get("/api/open/v1/tenants/local-team/projects").header("X-API-Key",memberKey)).andExpect(status().isForbidden());

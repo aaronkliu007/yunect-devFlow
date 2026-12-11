@@ -2,6 +2,104 @@ import { fireEvent, render, screen, within, waitFor } from '@testing-library/vue
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 import { createApp } from 'vue'
+it('opens a task plan from its completion date in the personal workbench',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'接口开发',status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:'2026-12-14'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/my-permissions')?['VIEW','UPDATE_WORK_ITEM']:{items:[item],incomplete:false}})})))
+ const view=render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,planEditingEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'调整计划完成日期 接口开发'}))
+ expect(view.emitted('open-plan')).toHaveLength(1)
+})
+it('shows dates without an edit action for read-only members',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'只读事项',status:'TODO',type:'TASK'},dueDate:'2026-12-14'}
+ const fetcher=vi.fn(async(url:string)=>url.endsWith('/my-permissions')?({ok:true,json:async()=>({success:true,result:['VIEW']})}):({ok:true,json:async()=>({success:true,result:{items:[item],incomplete:false}})}));vi.stubGlobal('fetch',fetcher)
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,planEditingEnabled:true}})
+ expect(await screen.findByText('2026-12-14')).toBeVisible();await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.endsWith('/my-permissions'))).toBe(true));expect(screen.queryByRole('button',{name:'调整计划完成日期 只读事项'})).toBeNull()
+})
+it('keeps the date visible and hides the plan action when permission lookup fails',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'待核对权限',status:'TODO',type:'TASK'},dueDate:'2026-12-14'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/my-permissions')?({ok:false,status:503}):({ok:true,json:async()=>({success:true,result:{items:[item],incomplete:false}})})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,planEditingEnabled:true}})
+ expect(await screen.findByText('2026-12-14')).toBeVisible();await waitFor(()=>expect(screen.getByText('计划权限暂不可用，请刷新')).toBeVisible());expect(screen.queryByRole('button',{name:'调整计划完成日期 待核对权限'})).toBeNull()
+})
+it('combines failed plan and time permission lookups into one notice',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'待核对权限',status:'TODO',type:'TASK'},dueDate:null}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/my-permissions')?({ok:false,status:503}):({ok:true,json:async()=>({success:true,result:{items:[item],incomplete:false}})})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,planEditingEnabled:true,timeEnabled:true}})
+ expect(await screen.findByText('工时和计划权限暂不可用，请刷新')).toBeVisible();expect(screen.queryByText('计划权限暂不可用，请刷新')).toBeNull();expect(screen.queryByText('工时权限暂不可用，请刷新')).toBeNull()
+})
+it('removes only the project whose access is revoked during plan permission lookup',async()=>{
+ const entry=(project:string,title:string)=>({project:{project:{tenantId:{value:'t'},localId:project},name:project},item:{id:{value:project},title,status:'TODO',type:'TASK'},dueDate:null})
+ let deny!:(value:unknown)=>void;const revoked=new Promise(resolve=>{deny=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/projects/revoked/my-permissions')?revoked:url.endsWith('/my-permissions')?({ok:true,json:async()=>({success:true,result:['VIEW','UPDATE_WORK_ITEM']})}):({ok:true,json:async()=>({success:true,result:{items:[entry('revoked','失权项目任务'),entry('allowed','正常项目任务')],incomplete:false}})})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,planEditingEnabled:true}})
+ expect(await screen.findByText('失权项目任务')).toBeVisible();expect(await screen.findByRole('button',{name:'调整计划完成日期 正常项目任务'})).toBeVisible()
+ deny({ok:false,status:403});expect(await screen.findByText('项目权限已变化，请刷新工作台。')).toBeVisible();expect(screen.queryByText('失权项目任务')).toBeNull();expect(screen.getByText('正常项目任务')).toBeVisible()
+})
+it('does not claim today focus is empty when prioritization data is unavailable',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
+ const items=[{project,item:{id:{value:'1'},title:'待核对事项',status:'TODO',type:'TASK'},priority:null}]
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items,incomplete:false}})}))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true}})
+ await screen.findByText('待核对事项');await fireEvent.click(screen.getByRole('button',{name:'今日重点'}))
+ expect(screen.getByText('部分工作项的计划日期或优先级不可用，重点列表可能不完整。')).toBeVisible()
+ expect(screen.queryByText('当前筛选条件下没有工作项。')).not.toBeInTheDocument()
+ await fireEvent.click(screen.getByRole('button',{name:'未完成'}))
+ expect(screen.getByRole('button',{name:'处理 待核对事项'})).toBeVisible()
+})
+it('keeps a just accepted task actionable and shows the updated planned date',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'刚接手任务',status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:null,acknowledged:false}
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>url.endsWith('/acknowledgement')?ok(options?.method==='POST'?{assignmentVersion:2,acknowledged:true,acknowledgedAt:'2026-11-20T08:00:00Z',canAcknowledge:false}:{assignmentVersion:2,acknowledged:false,acknowledgedAt:null,canAcknowledge:true}):url.endsWith('/plan')?ok({version:3,plan:{dueDate:'2099-11-23'}}):ok({items:[item],incomplete:false})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,acknowledgementEnabled:true,quickStartEnabled:true}})
+ await screen.findByText('刚接手任务');await fireEvent.click(screen.getByRole('button',{name:'今日重点'}));await fireEvent.click(screen.getByRole('button',{name:'接手 刚接手任务'}));await fireEvent.click(await screen.findByRole('button',{name:'确认接手'}))
+ expect(await screen.findByRole('button',{name:'开始处理 刚接手任务'})).toBeVisible()
+ expect(await screen.findByText('2099-11-23')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'未完成'}));await fireEvent.click(screen.getByRole('button',{name:'今日重点'}))
+ expect(screen.queryByRole('button',{name:'处理 刚接手任务'})).toBeNull()
+})
+it('surfaces pending handoffs in today focus without treating accepted or completed items as pending',async()=>{
+ vi.spyOn(Date,'now').mockReturnValue(new Date(2026,10,20,12).getTime())
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
+ const entry=(id:string,title:string,status:string,acknowledged:boolean)=>({project,item:{id:{value:id},title,status,type:'TASK'},priority:'NORMAL',dueDate:null,acknowledged})
+ const items=[entry('1','新分派任务','TODO',false),entry('2','已接手任务','TODO',true),entry('3','已完成任务','DONE',false),entry('4','阻塞任务','BLOCKED',true)]
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items,incomplete:false}})}))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,acknowledgementEnabled:true}})
+ await screen.findByText('新分派任务');await fireEvent.click(screen.getByRole('button',{name:'今日重点'}))
+ const rows=within(screen.getByRole('table',{name:'分配给我的工作项'})).getAllByRole('row').slice(1)
+ expect(rows.map(row=>within(row).getByRole('button',{name:/^处理 /}).getAttribute('aria-label'))).toEqual(['处理 阻塞任务','处理 新分派任务'])
+})
+it('includes defects awaiting retest in today focus after urgent deadlines and blocked work',async()=>{
+ vi.spyOn(Date,'now').mockReturnValue(new Date(2026,10,20,12).getTime())
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
+ const entry=(id:string,title:string,status:string,type:string,dueDate:string|null=null)=>({project,item:{id:{value:id},title,status,type},priority:'NORMAL',dueDate,deferred:false})
+ const items=[entry('1','待复测缺陷','READY_FOR_TEST','DEFECT'),entry('2','阻塞事项','BLOCKED','TASK'),entry('3','逾期事项','TODO','TASK','2026-11-19'),entry('4','普通事项','TODO','TASK'),entry('5','已完成缺陷','DONE','DEFECT')]
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items,incomplete:false}})}))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,defectVerificationEnabled:true}})
+ await screen.findByText('普通事项');await fireEvent.click(screen.getByRole('button',{name:'今日重点'}))
+ const rows=within(screen.getByRole('table',{name:'分配给我的工作项'})).getAllByRole('row').slice(1)
+ expect(rows.map(row=>within(row).getByRole('button',{name:/^处理 /}).getAttribute('aria-label'))).toEqual(['处理 逾期事项','处理 阻塞事项','处理 待复测缺陷'])
+ expect(within(rows[2]!).getByRole('button',{name:'复测 待复测缺陷'})).toBeEnabled()
+})
+it('resolves the local handoff author in the personal workbench',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000',project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'转交任务',status:'TODO',type:'TASK'},acknowledged:false,handoffKind:'TRANSFER'},ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/returns/availability')?ok({currentReturn:{version:2,kind:'TRANSFER',actorIssuer:'https://devflow.local.invalid',actorSubject:id,reason:'继续处理'}}):url.endsWith('/members/local-names')?ok({[id]:'张三'}):url.endsWith('/acknowledgement')?ok({assignmentVersion:2,acknowledged:false,acknowledgedAt:null,canAcknowledge:true}):ok({items:[item],incomplete:false})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,acknowledgementEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'接手 转交任务'}));expect(await screen.findByText('交接人：张三')).toBeVisible();expect(screen.queryByText(`交接人：${id}`)).toBeNull()
+})
+it('clears handoff details if author name lookup detects revoked project access',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000',project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'受限交接',status:'TODO',type:'TASK'},acknowledged:false,handoffKind:'TRANSFER'},ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/returns/availability')?ok({currentReturn:{version:2,kind:'TRANSFER',actorIssuer:'https://devflow.local.invalid',actorSubject:id,reason:'敏感交接'}}):url.endsWith('/members/local-names')?{ok:false,status:403}:url.endsWith('/acknowledgement')?ok({assignmentVersion:2,acknowledged:false,acknowledgedAt:null,canAcknowledge:true}):ok({items:[item],incomplete:false})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,acknowledgementEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'接手 受限交接'}));expect(await screen.findByText('项目权限已变化，请刷新工作台。')).toBeVisible();expect(screen.queryByText('转交说明：敏感交接')).toBeNull();expect(screen.queryByRole('region',{name:'工作项接手确认'})).toBeNull()
+})
+it('keeps handoff usable when the author directory is temporarily unavailable',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000',project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'转交任务',status:'TODO',type:'TASK'},acknowledged:false,handoffKind:'TRANSFER'},ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/returns/availability')?ok({currentReturn:{version:2,kind:'TRANSFER',actorIssuer:'https://devflow.local.invalid',actorSubject:id,reason:'继续处理'}}):url.endsWith('/members/local-names')?{ok:false,status:503}:url.endsWith('/acknowledgement')?ok({assignmentVersion:2,acknowledged:false,acknowledgedAt:null,canAcknowledge:true}):ok({items:[item],incomplete:false})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,acknowledgementEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'接手 转交任务'}));expect(await screen.findByText('交接人：成员名称暂不可用')).toBeVisible();expect(await screen.findByRole('button',{name:'确认接手'})).toBeEnabled()
+})
+it('ignores a late handoff author result after the confirmation panel closes',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000',project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'转交任务',status:'TODO',type:'TASK'},acknowledged:false,handoffKind:'TRANSFER'},ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});let finish!:(value:unknown)=>void
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/returns/availability')?ok({currentReturn:{version:2,kind:'TRANSFER',actorIssuer:'https://devflow.local.invalid',actorSubject:id,reason:'继续处理'}}):url.endsWith('/members/local-names')?new Promise(resolve=>{finish=resolve}):url.endsWith('/acknowledgement')?ok({assignmentVersion:2,acknowledged:false,acknowledgedAt:null,canAcknowledge:true}):ok({items:[item],incomplete:false})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,acknowledgementEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'接手 转交任务'}));await screen.findByText('交接人：成员名称加载中');await fireEvent.click(screen.getByRole('button',{name:'关闭接手确认'}));finish(ok({[id]:'迟到的姓名'}));await new Promise(resolve=>setTimeout(resolve,0));expect(screen.queryByText('交接人：迟到的姓名')).toBeNull()
+})
 it('recovers a pending item saved in the previous project-scoped format',async()=>{
  const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`,key=`devflow.quick-status.v1:${JSON.stringify(['issuer','alice','t','p'])}`
  sessionStorage.setItem(key,JSON.stringify({itemId:'1',request:{status:'DONE',expectedVersion:2,requestId:'c088b515-7639-4af0-a91e-6b3f0e370ad1'}}))

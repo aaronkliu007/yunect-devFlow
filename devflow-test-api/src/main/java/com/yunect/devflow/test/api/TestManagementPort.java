@@ -9,7 +9,7 @@ import java.util.*;
 
 /** Public contract for the complete project test workflow. */
 public interface TestManagementPort extends TestAssignmentQueryPort, TestReviewQueryPort, TestExecutionReadPort, TestCaseSearchPort, RequirementTestCasePort, TestExecutionMetricsPort, PersonalTestExecutionPort {
-    record ProjectExecution(UUID id, UUID caseId, long caseVersion, String caseTitle, String result, LocalDateTime executedAt) {}
+    record ProjectExecution(UUID id, UUID caseId, long caseVersion, String caseTitle, String result, LocalDateTime executedAt, String actorIssuer, String actorSubject) {}
     long publicNumber(TrustedRequestContext actor,ProjectRef project,UUID id);
     Map<UUID,Long> publicNumbers(TrustedRequestContext actor,ProjectRef project,List<UUID> ids);
     UUID findByPublicNumber(TrustedRequestContext actor,ProjectRef project,long number);
@@ -48,6 +48,9 @@ public interface TestManagementPort extends TestAssignmentQueryPort, TestReviewQ
     List<TestAssignment> myAssignments(TrustedRequestContext actor, ProjectRef project);
     TestAssignmentPage myAssignmentsPage(TrustedRequestContext actor, ProjectRef project, UUID after, int limit);
     TestAssignment myAssignment(TrustedRequestContext actor, ProjectRef project, UUID id);
+    void linkReleasePlan(TrustedRequestContext actor, ProjectRef project, UUID versionId, UUID planId);
+    void unlinkReleasePlan(TrustedRequestContext actor, ProjectRef project, UUID versionId, UUID planId);
+    List<TestPlan> releasePlans(TrustedRequestContext actor, ProjectRef project, UUID versionId);
     TestPlan createPlan(TrustedRequestContext actor, ProjectRef project, UUID id, String title);
     TestPlanPage plans(TrustedRequestContext actor, ProjectRef project, UUID after, int limit);
     TestPlanPage plans(TrustedRequestContext actor, ProjectRef project, UUID after, int limit, String keyword, String status);

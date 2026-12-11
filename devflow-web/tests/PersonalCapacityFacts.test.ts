@@ -35,3 +35,9 @@ it('shows visible project time without presenting it as capacity',async()=>{
 it('allows adding time to a project that already has recorded hours',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目甲'};vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,status:200,json:async()=>({success:true,result:url.includes('/plans?')?{items:[{project,plannedHours:8}],incomplete:false}:{date:'2026-11-22',reportedHours:4,scopeIncomplete:false,attendanceAvailable:false,reportingComplete:false,projects:[{project,reportedHours:4}]}})})));const view=render(PersonalCapacityFacts,{props:{accessToken:'token',active:true,plansEnabled:true,registerEnabled:true}});await fireEvent.click(screen.getByRole('button',{name:'查看当天项目工时'}));await fireEvent.update(screen.getByLabelText('项目工时日期'),'2026-11-22');await fireEvent.click(screen.getByRole('button',{name:'查询'}));await fireEvent.click(await screen.findByRole('button',{name:'登记 项目甲 的工时'}));expect(view.emitted('register-date')?.[0]).toEqual(['2026-11-22',{tenant:'t',project:'p',name:'项目甲'}])
 })
+it('disables project registration while an existing time draft is being edited',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目甲'}
+ vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,status:200,json:async()=>({success:true,result:{date:'2026-11-22',reportedHours:4,scopeIncomplete:false,projects:[{project,reportedHours:4}]}})})))
+ const view=render(PersonalCapacityFacts,{props:{accessToken:'token',active:true,registerEnabled:true,registrationBlocked:true}});await fireEvent.click(screen.getByRole('button',{name:'查看当天项目工时'}));await fireEvent.update(screen.getByLabelText('项目工时日期'),'2026-11-22');await fireEvent.click(screen.getByRole('button',{name:'查询'}))
+ const button=await screen.findByRole('button',{name:'登记 项目甲 的工时'});expect(button).toBeDisabled();await view.rerender({registrationBlocked:false});expect(button).toBeEnabled()
+})

@@ -30,6 +30,7 @@ final class LocalTenantMemberController {
         this.identities=identities;this.admins=admins;this.memberships=memberships;this.accounts=new LocalAccountStore(source,new Pbkdf2PasswordHasher());this.transactions=new TransactionTemplate(new DataSourceTransactionManager(source));
     }
     record Input(String username,char[] password) { @Override public String toString(){return "Input[redacted]";} }
+    record ExistingInput(String username) { }
     record Created(UUID id,String username) { }
     record Capability(boolean canManage) { }
     record Member(UUID id,String username,String status,boolean administrator) { }
@@ -50,6 +51,18 @@ final class LocalTenantMemberController {
             return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(new Created(id,input.username()));
         } finally {Arrays.fill(input.password(),'\0');}
     }
+    @PostMapping("/existing") ResponseEntity<Created> addExisting(JwtAuthenticationToken auth,@PathVariable String tenantId,@RequestBody ExistingInput input){
+        if(input==null || input.username()==null)throw new IllegalArgumentException("invalid account");
+        var tenant=new TenantId(tenantId);var actor=identities.create(auth,tenant,UUID.randomUUID().toString());
+        var id=transactions.execute(status->{
+            admins.requireAdministrator(actor,tenant);
+            var account=accounts.lockActiveByUsername(input.username()).orElseThrow(()->new IllegalArgumentException("account unavailable"));
+            try{memberships.addMember(actor,tenant,new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,account.toString(),true));}
+            catch(org.springframework.dao.DuplicateKeyException duplicate){throw new IllegalArgumentException("member already exists");}
+            return account;
+        });
+        return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(new Created(id,input.username()));
+    }
     @GetMapping ResponseEntity<MemberPage> list(JwtAuthenticationToken auth,@PathVariable String tenantId,@RequestParam(required=false) String after,@RequestParam(defaultValue="50") int limit){
         var tenant=new TenantId(tenantId);var actor=identities.create(auth,tenant,UUID.randomUUID().toString());
         var page=memberships.list(actor,tenant,LocalSecurityConfiguration.LOCAL_ISSUER,after,limit);
@@ -57,6 +70,14 @@ final class LocalTenantMemberController {
         var rows=page.items().stream().map(item->{var id=UUID.fromString(item.subject());return new Member(id,names.getOrDefault(id,"账号不可用"),item.status(),item.administrator());}).toList();
         admins.requireAdministrator(actor,tenant);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new MemberPage(rows,page.nextCursor()));
+    }
+    @GetMapping("/lookup") ResponseEntity<MemberPage> lookup(JwtAuthenticationToken auth,@PathVariable String tenantId,@RequestParam String username){
+        var tenant=new TenantId(tenantId);var actor=identities.create(auth,tenant,UUID.randomUUID().toString());
+        admins.requireAdministrator(actor,tenant);
+        var found=accounts.findByUsername(username).flatMap(id->memberships.find(actor,tenant,new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,id.toString(),true))
+            .map(member->new Member(id,username,member.status(),member.administrator())));
+        admins.requireAdministrator(actor,tenant);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new MemberPage(found.stream().toList(),null));
     }
     @PostMapping("/{id}/suspend") ResponseEntity<Void> suspend(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable UUID id){
         var tenant=new TenantId(tenantId);var actor=identities.create(auth,tenant,UUID.randomUUID().toString());

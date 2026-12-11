@@ -1,0 +1,48 @@
+# Disposable developer validation only. All database data is lost when db stops.
+services:
+  db:
+    image: mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+    environment:
+      MYSQL_ROOT_PASSWORD: devflow-smoke-root
+      MYSQL_DATABASE: devflow_smoke
+      MYSQL_USER: devflow_smoke
+      MYSQL_PASSWORD: devflow-smoke-pass
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysqladmin ping -h 127.0.0.1 -u root --silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+  devflow-api:
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: local-smoke
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/devflow_smoke
+      SPRING_DATASOURCE_USERNAME: devflow_smoke
+      SPRING_DATASOURCE_PASSWORD: devflow-smoke-pass
+      DEVFLOW_AUTHORIZATION_MODE: database
+      DEVFLOW_LOCAL_AUTH_ENABLED: "true"
+      YUN_OIDC_MODE: off
+      DEVFLOW_PROJECT_API_ENABLED: "true"
+      DEVFLOW_WORK_ITEM_API_ENABLED: "true"
+      DEVFLOW_REQUIREMENT_API_ENABLED: "true"
+      DEVFLOW_MODULES_REQUIREMENT_ENABLED: "true"
+      DEVFLOW_MODULES_TESTMANAGEMENT_ENABLED: "true"
+      DEVFLOW_MODULES_TIME_ENABLED: "true"
+      DEVFLOW_MODULES_RELEASE_ENABLED: "true"
+      DEVFLOW_MODULES_PERSONALWORKBENCH_ENABLED: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/frontend.Dockerfile
+    ports:
+      - "127.0.0.1::8080"
+    depends_on:
+      - devflow-api
