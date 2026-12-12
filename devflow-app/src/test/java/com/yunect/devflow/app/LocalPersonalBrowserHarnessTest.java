@@ -32,7 +32,10 @@ class LocalPersonalBrowserHarnessTest {
     var reviewerId=UUID.randomUUID();new LocalAccountStore(source,new Pbkdf2PasswordHasher()).create(reviewerId,"browser-tester","temporary-password-123".toCharArray());
     var reviewer=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,reviewerId.toString(),true);
     app.getBean(com.yunect.devflow.tenant.api.TenantMemberAdministrationPort.class).addMember(actor,tenant,reviewer);
-    app.getBean(ProjectDirectoryPort.class).replacePermissions(actor,project,reviewer,Set.of(ProjectAction.VIEW,ProjectAction.VERIFY_DEFECT,ProjectAction.EXECUTE_TESTS,ProjectAction.EDIT_REQUIREMENT),0);
+    boolean seedReturnedTime="true".equalsIgnoreCase(System.getenv("DEVFLOW_PERSONAL_TIME_RETURN_FIXTURE"));
+    var reviewerPermissions=new HashSet<>(Set.of(ProjectAction.VIEW,ProjectAction.VERIFY_DEFECT,ProjectAction.EXECUTE_TESTS,ProjectAction.EDIT_REQUIREMENT));
+    if(seedReturnedTime)reviewerPermissions.addAll(Set.of(ProjectAction.VIEW_PROJECT_TIME,ProjectAction.MANAGE_PROJECT_TIME));
+    app.getBean(ProjectDirectoryPort.class).replacePermissions(actor,project,reviewer,reviewerPermissions,0);
     var releaseVersion=UUID.randomUUID();app.getBean(ProjectReleaseVersionService.class).create(actor,project,releaseVersion,"发布评审联调 V1",null);
     app.getBean(com.yunect.devflow.release.api.ReleaseAssignmentPort.class).assign(actor,project,releaseVersion,1,UUID.randomUUID(),reviewer.issuer(),reviewer.subject(),"核对版本范围","测试执行记录",null);
     var developerId=UUID.randomUUID();new LocalAccountStore(source,new Pbkdf2PasswordHasher()).create(developerId,"browser-developer","temporary-password-123".toCharArray());
@@ -40,6 +43,11 @@ class LocalPersonalBrowserHarnessTest {
     app.getBean(com.yunect.devflow.tenant.api.TenantMemberAdministrationPort.class).addMember(actor,tenant,developer);
     app.getBean(ProjectDirectoryPort.class).replacePermissions(actor,project,developer,Set.of(ProjectAction.VIEW,ProjectAction.UPDATE_WORK_ITEM),0);
     var item=app.getBean(WorkItemCommandService.class).create(actor,new CreateWorkItemCommand(project,"快捷开始真实联调"));
+    if(seedReturnedTime){var timeEntry=UUID.randomUUID();var time=app.getBean(com.yunect.devflow.time.api.TimeEntryService.class);
+     time.record(actor,project,new com.yunect.devflow.time.api.TimeEntryCommand(timeEntry,item.id(),java.time.LocalDate.now(),java.math.BigDecimal.valueOf(2),"研发","需补充交付内容"));
+     var timeApprovals=app.getBean(com.yunect.devflow.time.api.TimeApprovalPort.class);
+     timeApprovals.transition(actor,project,timeEntry,user.issuer(),user.subject(),1,0,UUID.randomUUID(),"SUBMIT","");
+     timeApprovals.transition(new TrustedRequestContext(reviewer,tenant,"browser-fixture"),project,timeEntry,user.issuer(),user.subject(),1,1,UUID.randomUUID(),"RETURN","请补充实际完成的工作内容");}
     app.getBean(WorkItemAssignmentService.class).assign(actor,project,item.id(),item.version(),user);
     var acknowledgement=app.getBean(WorkItemAcknowledgementPort.class);var assignment=acknowledgement.current(actor,project,item.id());acknowledgement.acknowledge(actor,project,item.id(),assignment.assignmentVersion(),UUID.randomUUID());
     var blocked=app.getBean(WorkItemCommandService.class).create(actor,new CreateWorkItemCommand(project,"阻塞恢复真实联调"));
