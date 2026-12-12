@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 public class LocalOidcCompositionTest {
  private static final String ISSUER="https://identity.example.test", JWKS=ISSUER+"/oauth2/jwks";
- @TestConfiguration(proxyBeanMethods=false) @EnableWebMvc
+ @TestConfiguration(proxyBeanMethods=false) @Profile("oidc-composition") @EnableWebMvc
  public static class Web {
   static final RSAKey KEY;
   public static final AtomicInteger JWKS_REQUESTS=new AtomicInteger();
@@ -63,7 +63,7 @@ public class LocalOidcCompositionTest {
   var localId=UUID.randomUUID();var localToken="a".repeat(43);Web.JWKS_REQUESTS.set(0);
   new WebApplicationContextRunner().withConfiguration(AutoConfigurations.of(FoundationOidcAutoConfiguration.class))
    .withUserConfiguration(Web.class,LocalSecurityConfiguration.class)
-   .withPropertyValues("devflow.local-auth.enabled=true","yun.oidc.mode=resource-server","yun.oidc.external-security-chain=true",
+   .withPropertyValues("spring.profiles.active=oidc-composition,oidc-probe","devflow.local-auth.enabled=true","yun.oidc.mode=resource-server","yun.oidc.external-security-chain=true",
      "yun.oidc.issuer="+ISSUER,"yun.oidc.audience=devflow","yun.oidc.jwk-set-uri="+JWKS)
    .run(context->{assertThat(context).hasNotFailed();var sessions=context.getBean(LocalSessionService.class);when(sessions.authenticate(localToken)).thenReturn(Optional.of(localId));
     var mvc=MockMvcBuilders.webAppContextSetup((WebApplicationContext)context.getSourceApplicationContext()).apply(springSecurity()).build();
