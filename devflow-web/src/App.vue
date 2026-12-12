@@ -25,12 +25,29 @@ const localNotice = ref('')
 let identity: UserManager | null = null
 let requestController: AbortController | null = null
 
+function forgetIdentity():void {
+  if(identity)try{void identity.removeUser().catch(()=>{/* Local login must remain available. */})}catch{/* Local login must remain available. */}
+}
+
 async function getIdentityUser():Promise<Awaited<ReturnType<UserManager['getUser']>>> {
   if(!identity)return null
   if(!localEnabled)return identity.getUser()
   let timer:ReturnType<typeof setTimeout>|undefined
   try{return await Promise.race([identity.getUser(),new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),1500)})])}
   finally{if(timer!==undefined)clearTimeout(timer)}
+}
+
+async function completeIdentityCallback():Promise<void> {
+  if(!identity)throw new Error('identity unavailable')
+  if(!localEnabled){await identity.signinRedirectCallback();return}
+  let timer:ReturnType<typeof setTimeout>|undefined
+  try{await Promise.race([identity.signinRedirectCallback(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('identity timeout')),10000)})])}
+  finally{if(timer!==undefined)clearTimeout(timer)}
+}
+
+function restoreLoginLink():void {
+  let restored='';try{const saved=sessionStorage.getItem('devflow:login-work-item-link');sessionStorage.removeItem('devflow:login-work-item-link');if(saved && parseObjectLink(saved))restored=saved}catch{}
+  window.history.replaceState(null,'',`/${restored}`)
 }
 
 async function loadLocalIdentity(token:string):Promise<void> {
@@ -57,7 +74,7 @@ async function load(): Promise<void> {
     assembly.value = null
     if ((identity || localEnabled) && error instanceof AssemblyError && error.status === 401) {
       accessToken.value = ''
-      if (authMethod.value === 'oidc' && identity) await identity.removeUser()
+      if (authMethod.value === 'oidc') { forgetIdentity();if(localEnabled)sessionStorage.setItem('devflow:auth-choice','local') }
       if (authMethod.value === 'local') { sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity') }
       viewState.value = 'login'
       return
@@ -71,10 +88,9 @@ async function initialize(): Promise<void> {
   catch { identity = null; identityAvailable.value = false }
   try {
     if (window.location.pathname === '/oidc-callback') {
-      if (!identity) { viewState.value = 'login'; localError.value = '统一身份登录不可用，请使用本地账号登录。'; return }
-      await identity.signinRedirectCallback()
-      let restored='';try{const saved=sessionStorage.getItem('devflow:login-work-item-link');sessionStorage.removeItem('devflow:login-work-item-link');if(saved && parseObjectLink(saved))restored=saved}catch{}
-      window.history.replaceState(null, '', `/${restored}`)
+      if (!identity) { restoreLoginLink();if(localEnabled){viewState.value='login';localError.value='统一身份登录不可用，请使用本地账号登录。'}else viewState.value='error';return }
+      await completeIdentityCallback()
+      restoreLoginLink()
       const user=await getIdentityUser()
       if (!user || user.expired || !user.access_token) { viewState.value = 'login'; return }
       sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity')
@@ -90,7 +106,7 @@ async function initialize(): Promise<void> {
       } else if (localEnabled) { viewState.value='login';return }
     }
     await load()
-  } catch { if(localEnabled){viewState.value='login';localError.value='统一身份登录暂不可用，请使用本地账号登录。'}else viewState.value='error' }
+  } catch { if(localEnabled){if(window.location.pathname==='/oidc-callback')restoreLoginLink();sessionStorage.setItem('devflow:auth-choice','local');viewState.value='login';localError.value='统一身份登录暂不可用，请使用本地账号登录。'}else viewState.value='error' }
 }
 
 async function login(): Promise<void> {
@@ -111,7 +127,7 @@ async function localLogin(): Promise<void> {
     if (!response.ok) throw new Error('login failed')
     const payload = await response.json() as { token?: unknown }
     if (typeof payload.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(payload.token)) throw new Error('invalid session')
-    if(identity)try{void identity.removeUser().catch(()=>{/* Optional identity must not block local sign-in. */})}catch{/* Local sign-in remains independent. */}
+    forgetIdentity()
     sessionStorage.setItem('devflow:auth-choice','local');authMethod.value='local';accessToken.value = payload.token
     sessionStorage.setItem('devflow:local-token',payload.token)
     await loadLocalIdentity(payload.token)
@@ -136,7 +152,8 @@ async function sessionExpired(): Promise<void> {
   accessToken.value = ''
   if (authMethod.value === 'local') { sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity'); sessionHasExpired.value = true; return }
   if (identity) {
-    await identity.removeUser()
+    forgetIdentity()
+    if(localEnabled)sessionStorage.setItem('devflow:auth-choice','local')
     sessionHasExpired.value = true
   } else { viewState.value = 'error' }
 }
