@@ -4,6 +4,17 @@ import { defineComponent, h, nextTick } from 'vue'
 import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
+it('keeps compact project list actions together and offers each only once', async () => {
+ const result = {items: [], nextCursor: null}
+ vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok: true, json: async () => ({success: true, result})}))
+ const {container} = render(WorkItemWorkspace, {props: {accessToken: 'token', selection: {tenant: 't', project: 'p', name: '项目', permissions: ['VIEW', 'VIEW_PROJECT_TIME']}, compact: true, active: true, plannedListEnabled: true, exportEnabled: true, hierarchyEnabled: true, timeEnabled: true}})
+ await screen.findByRole('button', {name: '导出工作项'})
+ const toolbar = container.querySelector('.work-item-toolbar') as HTMLElement
+ for (const name of ['刷新列表', '项目工时管理', '列表', '工作项树', '导出工作项']) {
+  expect(within(toolbar).getByRole('button', {name, exact: true})).toBeVisible()
+  expect(screen.getAllByRole('button', {name, exact: true})).toHaveLength(1)
+ }
+})
 it('warns that the list may have changed when a batch write loses its response',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const item={id:{value:'i1'},title:'任务',status:'TODO',version:1,type:'TASK'};const fetcher=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({version:1,plan:{title:'任务',priority:'NORMAL',startDate:null,dueDate:null}})).mockRejectedValueOnce(new Error('network'));vi.stubGlobal('fetch',fetcher);render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目'},compact:true,active:true}});await screen.findByRole('button',{name:'查看详情 任务'});await fireEvent.click(screen.getByLabelText('选择 任务'));await fireEvent.update(screen.getByLabelText('批量优先级'),'HIGH');await fireEvent.click(screen.getByRole('button',{name:'应用到已选 1 项'}));expect(await screen.findByText(/结果未确认/)).toBeVisible();expect(screen.getByText(/工作项可能有变化/)).toBeVisible()
 })
