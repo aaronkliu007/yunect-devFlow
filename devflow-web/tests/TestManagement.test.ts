@@ -6,6 +6,24 @@ afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear() })
 const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
 const executionReceipt = (_url: string, init: RequestInit) => ok({ ...JSON.parse(init.body as string), caseId:'r1', actorIssuer:'issuer', actorSubject:'alice', executedAt:'2026-11-20T00:00:00' })
 const item = { id: 'r1', version: 2, title: '登录校验', steps: '输入错误密码', expected: '提示错误', requirementId: null, requirementVersion: null }
+it('resolves local reviewers in review history and keeps external names',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000',local={id:'one',caseId:'r1',caseVersion:2,title:'登录校验',reviewerIssuer:'https://devflow.local.invalid',reviewerSubject:id,status:'PENDING',decision:null,notes:null},external={...local,id:'two',reviewerIssuer:'external',reviewerSubject:'alice',status:'COMPLETED',decision:'CHANGES_REQUESTED',notes:'补充边界'}
+ const mock=vi.fn(async(url:string)=>url.endsWith('/reviews/page')?ok({items:[local,external],nextCursor:null}):url.endsWith('/members/local-names')?ok({[id]:'测试负责人'}):ok([item]));vi.stubGlobal('fetch',mock)
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'评审 登录校验'}));expect(await screen.findByText('测试负责人')).toBeVisible();expect(screen.getByText('alice')).toBeVisible();expect(screen.getByRole('button',{name:'取消 测试负责人 的评审'})).toBeVisible();expect(screen.queryByText(id)).not.toBeInTheDocument()
+})
+it('hides a local reviewer identity if name resolution is unavailable',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000',row={id:'one',caseId:'r1',caseVersion:2,title:'登录校验',reviewerIssuer:'https://devflow.local.invalid',reviewerSubject:id,status:'COMPLETED',decision:'APPROVED',notes:''}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/reviews/page')?ok({items:[row],nextCursor:null}):url.endsWith('/members/local-names')?{ok:false,status:503}:ok([item])))
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'评审 登录校验'}));expect(await screen.findByText('成员名称暂不可用')).toBeVisible();expect(screen.queryByText(id)).not.toBeInTheDocument()
+})
+it('clears review history if project access is revoked while resolving a reviewer',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000',row={id:'one',caseId:'r1',caseVersion:2,title:'登录校验',reviewerIssuer:'https://devflow.local.invalid',reviewerSubject:id,status:'COMPLETED',decision:'APPROVED',notes:'保密评审意见'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/reviews/page')?ok({items:[row],nextCursor:null}):url.endsWith('/members/local-names')?{ok:false,status:403}:ok([item])))
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'评审 登录校验'}));await screen.findByRole('alert');expect(screen.queryByText('保密评审意见')).not.toBeInTheDocument();expect(screen.queryByText(id)).not.toBeInTheDocument()
+})
 it('distinguishes loading and temporary failure when resolving execution authors',async()=>{
  const id='123e4567-e89b-42d3-a456-426614174000';let finish!:(value:{ok:boolean;status:number})=>void
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/members/local-names')?await new Promise<{ok:boolean;status:number}>(resolve=>{finish=resolve}):url.endsWith('/executions/page')?ok({items:[{id:'e1',caseVersion:2,result:'PASS',notes:'',actorIssuer:'https://devflow.local.invalid',actorSubject:id,executedAt:'2026-11-20T00:00:00'}],nextCursor:null}):ok([item])))
