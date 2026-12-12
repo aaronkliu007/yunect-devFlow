@@ -16,6 +16,23 @@ it('looks up a member by exact login name without paging through the directory',
  expect(await screen.findByText('developer')).toBeVisible();expect(screen.getByText('已停用')).toBeVisible()
  expect(fetcher).toHaveBeenCalledWith('/api/v1/tenants/t/local-members/lookup?username=developer',expect.anything())
 })
+it('lets a new member search replace an in-flight list request',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+ let finish!:(value:{ok:boolean;json:()=>Promise<unknown>})=>void
+ const pending=new Promise<{ok:boolean;json:()=>Promise<unknown>}>(resolve=>{finish=resolve})
+ const fetcher=vi.fn(async(path:string)=>{
+  if(path==='/api/v1/my/tenants')return {ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})}
+  if(path.endsWith('/capability'))return {ok:true,json:async()=>({canManage:true})}
+  if(path.includes('/lookup?username=developer'))return {ok:true,json:async()=>({items:[{id:'2',username:'developer',status:'ACTIVE'}],nextCursor:null})}
+  if(path.endsWith('/local-members'))return pending
+  throw Error('unexpected '+path)
+ });vi.stubGlobal('fetch',fetcher);render(LocalMemberCreate,{props:{accessToken:'token'}})
+ await screen.findByLabelText('登录名');await fireEvent.click(screen.getByRole('button',{name:'成员列表'}))
+ await screen.findByText('加载中…');await fireEvent.update(screen.getByLabelText('查找登录名'),'developer');await fireEvent.click(screen.getByRole('button',{name:'查找'}))
+ expect(await screen.findByText('developer')).toBeVisible()
+ finish({ok:true,json:async()=>({items:[{id:'1',username:'old-member',status:'ACTIVE'}],nextCursor:null})})
+ await waitFor(()=>expect(screen.getByText('developer')).toBeVisible());expect(screen.queryByText('old-member')).not.toBeInTheDocument()
+})
 it.each(['network','server','invalid-response'])('warns that member creation may have succeeded after %s',async failure=>{
  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
  vi.stubGlobal('fetch',vi.fn(async(path:string,options?:RequestInit)=>{
