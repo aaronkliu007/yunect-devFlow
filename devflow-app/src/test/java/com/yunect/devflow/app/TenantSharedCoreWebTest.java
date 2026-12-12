@@ -782,6 +782,25 @@ class TenantSharedCoreWebTest {
                     mvc.perform(get(pathB + "/" + id + "/custom-fields").header("Authorization", "Bearer " + tokenB))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].value").value("Value B"));
                     mvc.perform(get(customA + "/history").header("Authorization", "Bearer " + tokenB)).andExpect(status().isForbidden());
+                    // Selection options, filtering and export stay in the tenant's work-item resource.
+                    var choiceField = UUID.randomUUID();
+                    for (var spec : List.of(new String[]{fieldsA, token, "Client A"}, new String[]{fieldsB, tokenB, "Client B"})) {
+                        mvc.perform(post(spec[0]).header("Authorization", "Bearer " + spec[1]).contentType(MediaType.APPLICATION_JSON)
+                                        .content("{\"id\":\"" + choiceField + "\",\"name\":\"Customer\",\"type\":\"SELECT\",\"options\":[\"" + spec[2] + "\"]}"))
+                                .andExpect(status().isOk());
+                    }
+                    for (var spec : List.of(new String[]{path, token, "Client A"}, new String[]{pathB, tokenB, "Client B"})) {
+                        mvc.perform(put(spec[0] + "/" + id + "/custom-fields/" + choiceField).header("Authorization", "Bearer " + spec[1]).contentType(MediaType.APPLICATION_JSON)
+                                        .content("{\"requestId\":\"" + UUID.randomUUID() + "\",\"expectedRevision\":0,\"fieldRevision\":1,\"value\":\"" + spec[2] + "\"}"))
+                                .andExpect(status().isOk());
+                        mvc.perform(get(spec[0] + "/planned-page").header("Authorization", "Bearer " + spec[1]).param("customFieldId",choiceField.toString()).param("customFieldValue",spec[2]))
+                                .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
+                        mvc.perform(get(spec[0] + "/export.csv").header("Authorization", "Bearer " + spec[1]).param("customFieldId",choiceField.toString()).param("customFieldValue",spec[2]).param("exportField",choiceField.toString()))
+                                .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString(spec[2])));
+                    }
+                    mvc.perform(get(pathB + "/planned-page").header("Authorization", "Bearer " + tokenB).param("customFieldId",choiceField.toString()).param("customFieldValue","Client A"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    mvc.perform(get(fieldsA + "/" + choiceField + "/history").header("Authorization", "Bearer " + tokenB)).andExpect(status().isForbidden());
                     mvc.perform(get(pathB + "/" + id).header("Authorization", "Bearer " + token))
                             .andExpect(status().isForbidden());
                     mvc.perform(get(path + "/" + id).header("Authorization", "Bearer " + tokenB))
@@ -1112,6 +1131,13 @@ class TenantSharedCoreWebTest {
             var taskDetails = client.send(java.net.http.HttpRequest.newBuilder(origin.resolve(base + "/work-items/" + task))
                     .header("Authorization", "Bearer " + token).GET().build(), java.net.http.HttpResponse.BodyHandlers.ofString());
             assertEquals(200, taskDetails.statusCode());
+            var packagedField=UUID.randomUUID();
+            var packagedCreate=postJson(client,origin,token,base+"/work-item-custom-fields","{\"id\":\""+packagedField+"\",\"name\":\"Source\",\"type\":\"SELECT\",\"options\":[\"Internal\",\"Client\"]}");
+            assertEquals(200,packagedCreate.statusCode(),packagedCreate.body());
+            var packagedValue=sendJson(client,origin,token,"PUT",base+"/work-items/"+task+"/custom-fields/"+packagedField,"{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRevision\":0,\"fieldRevision\":1,\"value\":\"Client\"}");
+            assertEquals(200,packagedValue.statusCode(),packagedValue.body());
+            var packagedExport=client.send(java.net.http.HttpRequest.newBuilder(origin.resolve(base+"/work-items/export.csv?customFieldId="+packagedField+"&customFieldValue=Client&exportField="+packagedField)).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200,packagedExport.statusCode(),packagedExport.body());assertTrue(packagedExport.body().contains("Client"));assertTrue(packagedExport.body().contains(task.toString()));
             long taskVersion = ((Number) com.jayway.jsonpath.JsonPath.read(taskDetails.body(), "$.result.version")).longValue();
             var assignment = sendJson(client, origin, token, "PUT", base + "/work-items/" + task + "/assignee",
                     "{\"expectedVersion\":" + taskVersion + ",\"issuer\":\"https://devflow.local.invalid\",\"subject\":\"" + subject + "\"}");
