@@ -689,21 +689,17 @@ public final class JdbcWorkItemService
         }
         if (criteria.keyword() != null) {
             filter.append(
-                    " AND (title LIKE ? ESCAPE '!' OR UPPER(CONCAT(IF(item_type='DEFECT','BUG-','TASK-'),LPAD(CAST(public_number AS CHAR),GREATEST(5,CHAR_LENGTH(CAST(public_number AS CHAR))),'0'))) LIKE UPPER(?) ESCAPE '!' OR UPPER(CONCAT(IF(item_type='DEFECT','BUG-','TASK-'),LPAD(CAST(public_number AS CHAR),GREATEST(5,CHAR_LENGTH(CAST(public_number AS CHAR))),'0'))) LIKE UPPER(?) ESCAPE '!' OR (BINARY item_type=BINARY ? AND CAST(public_number AS CHAR) LIKE ? ESCAPE '!'))");
+                    " AND (title LIKE ? ESCAPE '!' OR UPPER(CONCAT(IF(item_type='DEFECT','BUG-','TASK-'),LPAD(CAST(public_number AS CHAR),GREATEST(5,CHAR_LENGTH(CAST(public_number AS CHAR))),'0'))) LIKE UPPER(?) ESCAPE '!' OR ((?='' OR BINARY item_type=BINARY ?) AND CAST(public_number AS CHAR) LIKE ? ESCAPE '!'))");
             var keyword = "%"
                     + criteria.keyword().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
-            args.add(keyword);
             args.add(keyword);
             var raw = criteria.keyword();
             var match =
                     java.util.regex.Pattern.compile("(?i)^(TASK|BUG)-([0-9]+)$").matcher(raw);
-            var digits = match.matches() ? match.group(2).replaceFirst("^0+(?!$)", "") : null;
-            var expanded = digits != null
-                    ? match.group(1) + "-" + "0".repeat(Math.max(0, 5 - digits.length())) + digits
-                    : (raw.matches("[0-9]+") ? raw.replaceFirst("^0+(?!$)", "") : raw);
-            args.add("%" + expanded.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
-            args.add(digits == null ? "" : match.group(1).equalsIgnoreCase("BUG") ? "DEFECT" : "TASK");
-            args.add(digits == null ? "" : "%" + digits + "%");
+            boolean typed=match.matches();
+            var digits = typed ? match.group(2).replaceFirst("^0+(?!$)", "") : raw.matches("[0-9]+") ? raw.replaceFirst("^0+(?!$)", "") : null;
+            var type=typed ? match.group(1).equalsIgnoreCase("BUG") ? "DEFECT" : "TASK" : "";
+            args.add(digits==null?keyword:"!!");args.add(type);args.add(type);args.add(digits==null?"!!":"%"+digits+"%");
         }
         if (criteria.iterationId() != null) {
             filter.append(

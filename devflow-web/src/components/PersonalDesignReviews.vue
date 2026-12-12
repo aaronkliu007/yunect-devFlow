@@ -12,7 +12,7 @@ type SavedPending={tenant:string;project:string;reviewId:string;title:string;bod
 type Result={items:{project:{project:{tenantId:{value:string};localId:string};name:string};review:Review;publicNumber?:number|null}[];incomplete:boolean}
 const props=defineProps<{accessToken:string;active:boolean;requirementEnabled?:boolean}>()
 const emit=defineEmits<{ 'session-expired':[]; 'login-requested':[] }>()
-const entries=ref<Entry[]|null>(null);const incomplete=ref(false);const limit=ref(50);const {project:projectFilter,keyword,projects,filtered,clear,projectLabel}=usePersonalListFilters(entries,entry=>`${entry.review.title} ${entry.publicNumber ? `DESIGN-${String(entry.publicNumber).padStart(5,'0')}` : ''}`);const sortOrder=ref<'oldest'|'newest'>('oldest')
+const entries=ref<Entry[]|null>(null);const incomplete=ref(false);const limit=ref(50);const {project:projectFilter,keyword,projects,filtered,clear,projectLabel}=usePersonalListFilters(entries,entry=>entry.review.title,entry=>entry.publicNumber ? `DESIGN-${String(entry.publicNumber).padStart(5,'0')}` : undefined);const sortOrder=ref<'oldest'|'newest'>('oldest')
 const numberFilterIncomplete=computed(()=>/^(?:DESIGN-)?\d+$/i.test(keyword.value.trim()) && (entries.value??[]).some(entry=>(!projectFilter.value || JSON.stringify([entry.project.tenant,entry.project.project])===projectFilter.value) && (!Number.isSafeInteger(entry.publicNumber)||(entry.publicNumber??0)<1)))
 
 const shown=computed(()=>[...filtered.value].sort((a,b)=>compareRequestTime(a.review.createdAt,b.review.createdAt,sortOrder.value)).slice(0,limit.value));watch([projectFilter,keyword,sortOrder],()=>{limit.value=50})

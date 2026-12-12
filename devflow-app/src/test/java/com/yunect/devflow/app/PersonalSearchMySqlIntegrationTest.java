@@ -81,6 +81,16 @@ class PersonalSearchMySqlIntegrationTest {
             assertEquals(Set.of(expected.getValue()), typed.groups().stream().flatMap(group -> group.items().stream())
                     .map(PersonalSearchController.Hit::code).collect(java.util.stream.Collectors.toSet()), expected.getKey());
         }
+        assertTrue(controller.search(auth,"0",null,tenant.value(),project.localId()).groups().isEmpty());
+        var zeroReq=UUID.randomUUID();var zeroCase=UUID.randomUUID();var zeroDesign=UUID.randomUUID();
+        requirements.create(context,zeroReq,project,"需求","");var zeroTask=work.create(context,new CreateWorkItemCommand(project,"任务"));var zeroBug=work.create(context,new CreateWorkItemCommand(project,"缺陷",WorkItemType.DEFECT));
+        cases.create(context,project,zeroCase,"用例","步骤","预期",null,null);designs.create(context,project,zeroDesign,requirement,1,"设计","https://example.test/design","");
+        jdbc.update("UPDATE requirement_heads SET public_number=120 WHERE id=?",zeroReq.toString());jdbc.update("UPDATE work_items SET public_number=120 WHERE id=?",zeroTask.id().value().toString());jdbc.update("UPDATE work_items SET public_number=1200 WHERE id=?",zeroBug.id().value().toString());jdbc.update("UPDATE test_case_heads SET public_number=120 WHERE id=?",zeroCase.toString());jdbc.update("UPDATE design_artifact_heads SET public_number=120 WHERE id=?",zeroDesign.toString());
+        var zeroResult=controller.search(auth,"0",null,tenant.value(),project.localId());assertFalse(zeroResult.incomplete());
+        assertEquals(Set.of("REQ-00120","TASK-00120","BUG-01200","CASE-00120","DESIGN-00120"),zeroResult.groups().stream().flatMap(group->group.items().stream()).map(PersonalSearchController.Hit::code).collect(java.util.stream.Collectors.toSet()));
+        for(var expected:Map.of("REQ-0","REQ-00120","TASK-0","TASK-00120","BUG-0","BUG-01200","CASE-0","CASE-00120","DESIGN-0","DESIGN-00120").entrySet()){
+            var typed=controller.search(auth,expected.getKey(),null,tenant.value(),project.localId());assertFalse(typed.incomplete());assertEquals(Set.of(expected.getValue()),typed.groups().stream().flatMap(group->group.items().stream()).map(PersonalSearchController.Hit::code).collect(java.util.stream.Collectors.toSet()),expected.getKey());
+        }
         access.revoke(user, project);
         var revoked = controller.search(auth, "000123", null, tenant.value(), project.localId());
         assertTrue(revoked.groups().isEmpty());

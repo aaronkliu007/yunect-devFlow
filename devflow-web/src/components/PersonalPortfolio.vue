@@ -161,7 +161,7 @@ const visibleItems = computed(() => {
     && (deadlineFilter.value === 'all' || deadline(item) === deadlineFilter.value)
     && matchesDependency(item)
     && (priorityFilter.value === 'ALL' || (priorityFilter.value === 'UNKNOWN' ? !knownPriority(item.priority) : item.priority === priorityFilter.value))
-    && (!query || item.title.toLocaleLowerCase().includes(query) || (item.publicNumber && (item.type==='TASK' || item.type==='DEFECT') && matchesPersonalKeyword(`${item.type==='DEFECT'?'BUG':'TASK'}-${String(item.publicNumber).padStart(5,'0')}`,query))))
+    && (!query || item.title.toLocaleLowerCase().includes(query) || (item.publicNumber && (item.type==='TASK' || item.type==='DEFECT') && matchesPersonalKeyword('',query,`${item.type==='DEFECT'?'BUG':'TASK'}-${String(item.publicNumber).padStart(5,'0')}`))))
   if (sortOrder.value === 'priority') filtered.sort((a, b) => priorityValue(a.priority) - priorityValue(b.priority))
   if (sortOrder.value === 'due') filtered.sort((a, b) => !validDueDate(a.dueDate) ? (validDueDate(b.dueDate) ? 1 : 0) : !validDueDate(b.dueDate) ? -1 : a.dueDate.localeCompare(b.dueDate))
   if (sortOrder.value === 'focus') filtered.sort((a,b)=>{const rank=focusRank(a)-focusRank(b);if(rank)return rank;return focusRank(a)<=1 ? focusDate(a).localeCompare(focusDate(b)) || priorityValue(a.priority)-priorityValue(b.priority) : 0})

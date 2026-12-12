@@ -12,7 +12,7 @@ const selectedProject=ref(''),projects=ref<Project[]>([]),cursor=ref<string|null
 const appliedKeyword=ref('')
 const projectKey=(project:Project)=>JSON.stringify([project.tenant,project.project])
 const labels:Record<string,string>={PASS:'通过',FAIL:'失败',BLOCKED:'阻塞',SKIPPED:'跳过'}
-const visible=computed(()=>(rows.value??[]).filter(row=>(result.value==='ALL'||row.execution.result===result.value) && (props.keywordFilterEnabled&&selectedProject.value || matchesPersonalKeyword(`${row.project.name} ${row.execution.caseTitle} ${row.caseNumber ? `CASE-${String(row.caseNumber).padStart(5,'0')}` : ''}`,keyword.value))))
+const visible=computed(()=>(rows.value??[]).filter(row=>(result.value==='ALL'||row.execution.result===result.value) && (props.keywordFilterEnabled&&selectedProject.value || matchesPersonalKeyword(`${row.project.name} ${row.execution.caseTitle}`,keyword.value,row.caseNumber ? `CASE-${String(row.caseNumber).padStart(5,'0')}` : undefined))))
 const numberIncomplete=computed(()=>!(props.keywordFilterEnabled&&selectedProject.value) && /^(?:CASE-)?\d+$/i.test(keyword.value.trim()) && (numbersPartial.value || (rows.value??[]).some(row=>!Number.isSafeInteger(row.caseNumber) || (row.caseNumber??0)<1)))
 watch([result,keyword],()=>{limit.value=50})
 watch(result,()=>{if(props.resultFilterEnabled&&selectedProject.value&&expanded.value){generation++;busy.value=false;void loadProject()}})
