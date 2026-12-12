@@ -761,6 +761,27 @@ class TenantSharedCoreWebTest {
                                     .contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"id\":\"" + id + "\",\"title\":\"Task B\",\"type\":\"TASK\"}"))
                             .andExpect(status().isOk());
+                    // The same identifiers in distinct tenants must retain independent values.
+                    var customField = UUID.randomUUID();
+                    String fieldsA = "/api/v1/tenants/team/projects/p/work-item-custom-fields";
+                    String fieldsB = "/api/v1/tenants/team-b/projects/p/work-item-custom-fields";
+                    for (var spec : List.of(new String[]{fieldsA, token, "Field A"}, new String[]{fieldsB, tokenB, "Field B"})) {
+                        mvc.perform(post(spec[0]).header("Authorization", "Bearer " + spec[1]).contentType(MediaType.APPLICATION_JSON)
+                                        .content("{\"id\":\"" + customField + "\",\"name\":\"" + spec[2] + "\",\"type\":\"TEXT\"}"))
+                                .andExpect(status().isOk());
+                    }
+                    String customA = path + "/" + id + "/custom-fields/" + customField;
+                    String customB = pathB + "/" + id + "/custom-fields/" + customField;
+                    for (var spec : List.of(new String[]{customA, token, "Value A"}, new String[]{customB, tokenB, "Value B"})) {
+                        mvc.perform(put(spec[0]).header("Authorization", "Bearer " + spec[1]).contentType(MediaType.APPLICATION_JSON)
+                                        .content("{\"requestId\":\"" + UUID.randomUUID() + "\",\"expectedRevision\":0,\"fieldRevision\":1,\"value\":\"" + spec[2] + "\"}"))
+                                .andExpect(status().isOk());
+                    }
+                    mvc.perform(get(path + "/" + id + "/custom-fields").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].value").value("Value A"));
+                    mvc.perform(get(pathB + "/" + id + "/custom-fields").header("Authorization", "Bearer " + tokenB))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result[0].value").value("Value B"));
+                    mvc.perform(get(customA + "/history").header("Authorization", "Bearer " + tokenB)).andExpect(status().isForbidden());
                     mvc.perform(get(pathB + "/" + id).header("Authorization", "Bearer " + token))
                             .andExpect(status().isForbidden());
                     mvc.perform(get(path + "/" + id).header("Authorization", "Bearer " + tokenB))
