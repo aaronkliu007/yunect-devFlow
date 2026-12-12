@@ -72,22 +72,23 @@ public final class PersonalTimeController {
     public ResponseEntity<String> export(JwtAuthenticationToken auth, LocalDate from, LocalDate to, String status, String projectTenant, String projectId, String activity, boolean descendants) {return export(auth,from,to,status,projectTenant,projectId,activity,descendants,null);}
     public ResponseEntity<String> export(JwtAuthenticationToken auth, LocalDate from, LocalDate to, String status, String projectTenant, String projectId, String activity, boolean descendants, UUID workItemId) {return exportFiltered(auth,from,to,status,projectTenant,projectId,activity,descendants,workItemId,null);}
     @GetMapping("/export") public ResponseEntity<String> exportFiltered(JwtAuthenticationToken auth, @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to, @RequestParam(defaultValue = "all") String status, @RequestParam(required = false) String projectTenant, @RequestParam(required = false) String projectId, @RequestParam(required = false) String activity, @RequestParam(defaultValue = "false") boolean descendants, @RequestParam(required = false) UUID workItemId, @RequestParam(required = false) String approvalStatus) {
-        if(approvalStatus!=null && !Set.of("DRAFT","SUBMITTED","RETURNED","APPROVED").contains(approvalStatus))throw new IllegalArgumentException("invalid approval status");
+        if(approvalStatus!=null && !Set.of("ALL","DRAFT","SUBMITTED","RETURNED","APPROVED").contains(approvalStatus))throw new IllegalArgumentException("invalid approval status");
         var result = collect(auth, from, to, status, projectTenant, projectId, activity, true, descendants,workItemId);
         if (result.incomplete()) throw new IllegalArgumentException("incomplete export; narrow date range or retry");
         var selected=result.items();
+        var approvalByEntry=new HashMap<Map.Entry<ProjectRef,UUID>,String>();
         if(approvalStatus!=null){
             if(approvals==null)throw new IllegalArgumentException("approval status unavailable");
             var groups=new LinkedHashMap<ProjectRef,List<Row>>();for(var row:selected)if(!row.entry().voided())groups.computeIfAbsent(row.project().project(),key->new ArrayList<>()).add(row);
             var matches=new ArrayList<Row>();for(var group:groups.entrySet()){
                 var context=contexts.forProject(auth,group.getKey());var values=group.getValue();
                 for(int i=0;i<values.size();i+=100){var batch=values.subList(i,Math.min(i+100,values.size()));var states=approvals.ownStates(context,group.getKey(),batch.stream().map(row->row.entry().id()).toList());
-                    for(var row:batch){var state=states.get(row.entry().id());if(state==null || state.entryVersion()!=row.entry().version() || !Set.of("DRAFT","SUBMITTED","RETURNED","APPROVED").contains(state.status()))throw new IllegalArgumentException("approval status unavailable or changed; retry export");if(approvalStatus.equals(state.status()))matches.add(row);}
+                    for(var row:batch){var state=states.get(row.entry().id());if(state==null || state.entryVersion()!=row.entry().version() || !Set.of("DRAFT","SUBMITTED","RETURNED","APPROVED").contains(state.status()))throw new IllegalArgumentException("approval status unavailable or changed; retry export");approvalByEntry.put(Map.entry(group.getKey(),row.entry().id()),state.status());if(approvalStatus.equals(state.status()))matches.add(row);}
                 }
                 projects.get(contexts.forProject(auth,group.getKey()),group.getKey());
             }
             var matchedIds=new HashSet<Map.Entry<ProjectRef,UUID>>();for(var row:matches)matchedIds.add(Map.entry(row.project().project(),row.entry().id()));
-            selected=selected.stream().filter(row->matchedIds.contains(Map.entry(row.project().project(),row.entry().id()))).toList();
+            if(!"ALL".equals(approvalStatus))selected=selected.stream().filter(row->matchedIds.contains(Map.entry(row.project().project(),row.entry().id()))).toList();
         }
         var csv = new StringBuilder("\uFEFF组织标识,项目标识,项目,登记内部标识,工作项编号,工作项内部标识,工作日期,小时,工作类型,工作内容,状态,版本,工作项名称");
         if(approvalStatus!=null)csv.append(",审批状态");csv.append("\r\n");
@@ -98,7 +99,7 @@ public final class PersonalTimeController {
                 .append(TimeEntryCsvExport.cell(row.workItemCode()==null?"编号不可用":row.workItemCode())).append(',').append(TimeEntryCsvExport.cell(e.workItemId().value().toString())).append(',').append(TimeEntryCsvExport.cell(e.workDate().toString())).append(',')
                 .append(TimeEntryCsvExport.cell(e.hours().toPlainString())).append(',').append(TimeEntryCsvExport.cell(e.activity())).append(',')
                 .append(TimeEntryCsvExport.cell(e.description())).append(',').append(TimeEntryCsvExport.cell(e.voided() ? "已作废" : "有效")).append(',').append(e.version()).append(',').append(TimeEntryCsvExport.cell(row.workItemTitle()));
-            if(approvalStatus!=null)csv.append(',').append(TimeEntryCsvExport.cell(Map.of("DRAFT","未提交","SUBMITTED","待审批","RETURNED","已退回","APPROVED","已通过").get(approvalStatus)));csv.append("\r\n");
+            if(approvalStatus!=null)csv.append(',').append(TimeEntryCsvExport.cell(e.voided()?"不适用":Map.of("DRAFT","未提交","SUBMITTED","待审批","RETURNED","已退回","APPROVED","已通过").get(approvalByEntry.get(Map.entry(p.project(),e.id())))));csv.append("\r\n");
         }
         return TimeEntryController.csv(csv.toString());
     }
