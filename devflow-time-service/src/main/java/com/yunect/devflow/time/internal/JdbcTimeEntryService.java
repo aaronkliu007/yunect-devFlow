@@ -177,6 +177,18 @@ public final class JdbcTimeEntryService implements TimeEntryService {
         access.requireAccess(context, project, ProjectAction.VIEW_PROJECT_TIME);
         return readTransactions.execute(tx -> summarize(context, project, filter));
     }
+    @Override public java.math.BigDecimal totalHours(TrustedRequestContext context, ProjectRef project, TimeEntryFilter filter) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        access.requireAccess(context, project, ProjectAction.VIEW_PROJECT_TIME);
+        var total = readTransactions.execute(tx -> {
+            var args = new java.util.ArrayList<Object>();
+            var where = conditions(context, project, filter, false, args) + " AND voided=FALSE";
+            return jdbc.queryForObject("SELECT COALESCE(SUM(hours), 0) FROM time_entries WHERE " + where, java.math.BigDecimal.class, args.toArray());
+        });
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        access.requireAccess(context, project, ProjectAction.VIEW_PROJECT_TIME);
+        return Objects.requireNonNull(total, "time total unavailable");
+    }
     private TimeEntrySummary summarize(TrustedRequestContext context, ProjectRef project, TimeEntryFilter filter) {
         var args = new java.util.ArrayList<Object>(); var where = conditions(context, project, filter, false, args) + " AND voided=FALSE";
         var people = jdbc.query("SELECT BINARY actor_issuer, BINARY actor_subject, COUNT(*), SUM(hours) FROM time_entries WHERE " + where + " GROUP BY BINARY actor_issuer,BINARY actor_subject ORDER BY BINARY actor_issuer,BINARY actor_subject",

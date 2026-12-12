@@ -1014,9 +1014,12 @@ class ModuleDatabaseIsolationPocTest {
         var entryA=new com.yunect.devflow.time.api.TimeEntryCommand(entryId,retryId,day,new java.math.BigDecimal("2"),"开发","A work");
         var entryB=new com.yunect.devflow.time.api.TimeEntryCommand(entryId,retryId,day,new java.math.BigDecimal("3"),"测试","B work");
         assertEquals(entryA.id(),time.record(actorA,projectA,entryA).id());assertEquals(entryB.id(),time.record(actorB,projectB,entryB).id());
+        var totalFilter=new com.yunect.devflow.time.api.TimeEntryFilter(null,null,null,null,null,null,true);
+        assertEquals(0,new java.math.BigDecimal("2").compareTo(time.totalHours(actorA,projectA,totalFilter)));assertEquals(0,new java.math.BigDecimal("3").compareTo(time.totalHours(actorB,projectB,totalFilter)));assertThrows(TenantAccessDeniedException.class,()->time.totalHours(actorA,projectB,totalFilter));
         assertEquals(0,new java.math.BigDecimal("2").compareTo(time.mine(actorA,projectA).getFirst().hours()));
         var edit=new com.yunect.devflow.time.api.TimeEntryCorrection(day,new java.math.BigDecimal("4"),"开发","corrected","补正");
         assertEquals(2,time.correct(actorA,projectA,entryId,1,edit).version());
+        assertEquals(0,new java.math.BigDecimal("4").compareTo(time.totalHours(actorA,projectA,totalFilter)));
         assertEquals(0,new java.math.BigDecimal("3").compareTo(time.mine(actorB,projectB).getFirst().hours()));
         var reviewerActor=new TrustedRequestContext(reviewer,tenantA,"reviewer");
         var projectJdbcForReview=new JdbcTemplate(projectDsA);

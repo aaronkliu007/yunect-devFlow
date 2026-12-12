@@ -112,6 +112,7 @@ class JdbcTimeEntryServiceTest {
         var filter = new TimeEntryFilter(date, date, null, null, null);
         assertThrows(ProjectAccessDeniedException.class, () -> service.projectPage(ca, project, filter, null, 2));
         assertThrows(ProjectAccessDeniedException.class, () -> service.summary(ca, project, filter));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.totalHours(ca, project, filter));
         var page = service.myPage(ca, project, filter, null, 2);
         assertEquals(2, page.items().size()); assertNotNull(page.nextCursor());
         assertEquals(1, service.myPage(ca, project, filter, page.nextCursor(), 2).items().size());
@@ -119,11 +120,13 @@ class JdbcTimeEntryServiceTest {
         access.grant(alice, project, Set.of(ProjectAction.VIEW, ProjectAction.LOG_TIME, ProjectAction.CREATE_WORK_ITEM, ProjectAction.VIEW_PROJECT_TIME, ProjectAction.MANAGE_PROJECT_TIME));
         assertEquals(4, service.summary(ca, project, filter).entryCount());
         assertEquals(new BigDecimal("5.00"), service.summary(ca, project, filter).hours());
+        assertEquals(new BigDecimal("5.00"), service.totalHours(ca, project, filter));
         var adjusted = service.correctProject(ca, project, id, "issuer", "bob", 1, new TimeEntryCorrection(date, new BigDecimal("2.50"), "测试", "", "负责人核实"));
         assertEquals(2, adjusted.version()); assertEquals("alice", service.projectHistory(ca, project, id, "issuer", "bob").getFirst().actorSubject());
         assertEquals(new BigDecimal("5.50"), service.summary(ca, project, filter).workItems().getFirst().hours());
         assertEquals(2, service.summary(ca, project, filter).activities().size());
         assertEquals(new BigDecimal("2.50"), service.summary(ca, project, new TimeEntryFilter(date, date, item.id().value(), "issuer", "bob")).hours());
+        assertEquals(new BigDecimal("2.50"), service.totalHours(ca, project, new TimeEntryFilter(date, date, item.id().value(), "issuer", "bob")));
         assertEquals(1, service.projectPage(ca, project, new TimeEntryFilter(date, date, item.id().value(), "issuer", "bob"), null, 10).items().size());
         assertThrows(IllegalArgumentException.class, () -> new TimeEntryFilter(date.plusDays(1), date, null, null, null));
         assertThrows(IllegalArgumentException.class, () -> new TimeEntryFilter(date, date, null, "issuer", null));
@@ -132,9 +135,12 @@ class JdbcTimeEntryServiceTest {
         assertThrows(ProjectAccessDeniedException.class, () -> service.projectHistory(cb, project, id, "issuer", "bob"));
         assertEquals(3, service.summary(ca, project, filter).entryCount());
         assertEquals(new BigDecimal("3.00"), service.summary(ca, project, filter).hours());
+        assertEquals(new BigDecimal("3.00"), service.totalHours(ca, project, filter));
+        assertEquals(0, service.totalHours(ca, project, new TimeEntryFilter(date.plusDays(1), date.plusDays(1), null, null, null)).compareTo(BigDecimal.ZERO));
         assertEquals(2, service.projectPage(ca, project, filter, null, 2).items().size());
         access.revoke(alice, project);
         assertThrows(ProjectAccessDeniedException.class, () -> service.summary(ca, project, filter));
+        assertThrows(ProjectAccessDeniedException.class, () -> service.totalHours(ca, project, filter));
     }
     @Test void correctionsAreVersionedAuditedAndDoNotBreakCreateRetries() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());

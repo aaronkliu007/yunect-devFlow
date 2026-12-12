@@ -37,4 +37,5 @@ final class TenantScopedTimeEntryService implements TimeEntryService {
     @Override public TimeEntryPage myPage(TrustedRequestContext c,ProjectRef p,TimeEntryFilter f,String before,int limit){return delegate(c,p).myPage(c,p,f,before,limit);}
     @Override public TimeEntryPage projectPage(TrustedRequestContext c,ProjectRef p,TimeEntryFilter f,String before,int limit){return delegate(c,p).projectPage(c,p,f,before,limit);}
     @Override public TimeEntrySummary summary(TrustedRequestContext c,ProjectRef p,TimeEntryFilter f){return delegate(c,p).summary(c,p,f);}
+    @Override public java.math.BigDecimal totalHours(TrustedRequestContext c,ProjectRef p,TimeEntryFilter f){return delegate(c,p).totalHours(c,p,f);}
 }

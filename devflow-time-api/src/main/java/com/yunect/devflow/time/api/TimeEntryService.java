@@ -4,6 +4,7 @@ import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.security.api.TrustedRequestContext;
 import java.util.List;
 import java.util.UUID;
+import java.math.BigDecimal;
 
 public interface TimeEntryService {
     TimeEntryView record(TrustedRequestContext context, ProjectRef project, TimeEntryCommand command);
@@ -21,4 +22,5 @@ public interface TimeEntryService {
     TimeEntryPage myPage(TrustedRequestContext context, ProjectRef project, TimeEntryFilter filter, String before, int limit);
     TimeEntryPage projectPage(TrustedRequestContext context, ProjectRef project, TimeEntryFilter filter, String before, int limit);
     TimeEntrySummary summary(TrustedRequestContext context, ProjectRef project, TimeEntryFilter filter);
+    BigDecimal totalHours(TrustedRequestContext context, ProjectRef project, TimeEntryFilter filter);
 }

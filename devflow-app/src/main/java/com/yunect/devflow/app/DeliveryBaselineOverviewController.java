@@ -31,10 +31,10 @@ public final class DeliveryBaselineOverviewController {
    BigDecimal hours=null;String hoursStatus="DISABLED";var time=times.getIfAvailable();
    if(time!=null){try{
     access.requireAccess(actor,project,ProjectAction.VIEW_PROJECT_TIME);
-    var summary=time.summary(actor,project,new TimeEntryFilter(null,null,null,null,null,null,true));
+    var total=time.totalHours(actor,project,new TimeEntryFilter(null,null,null,null,null,null,true));
     access.requireAccess(actor,project,ProjectAction.VIEW_PROJECT_TIME);
-    if(summary==null || summary.hours()==null || summary.hours().signum()<0)throw new IllegalStateException("invalid time summary");
-    hours=summary.hours();hoursStatus="AVAILABLE";
+    if(total==null || total.signum()<0)throw new IllegalStateException("invalid time summary");
+    hours=total;hoursStatus="AVAILABLE";
    }catch(ProjectAccessDeniedException|TenantAccessDeniedException|SecurityException denied){hours=null;hoursStatus="NO_ACCESS";}catch(RuntimeException failure){hours=null;hoursStatus="UNAVAILABLE";incomplete=true;}}
    access.requireAccess(actor,project,ProjectAction.VIEW);access.requireAccess(actor,project,ProjectAction.VIEW_PROJECT_BASELINE);
    found.add(new Entry(info,base==null?null:base.initialPersonDays(),current,pending,hours,hoursStatus));
