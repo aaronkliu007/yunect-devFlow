@@ -11,12 +11,13 @@ public interface RequirementExcelImportPort {
  record Preview(UUID id,String state,List<RequirementVersion> items) { public Preview { items=List.copyOf(items); } }
  record UpdateRow(UUID requirementId,long number,long expectedVersion,String oldTitle,String oldDescription,String newTitle,String newDescription,boolean changed) {}
  record UpdatePreview(UUID id,String state,List<UpdateRow> items) { public UpdatePreview { items=List.copyOf(items); } }
+ record UpdateExport(byte[] content,Long nextAfter) {}
  byte[] template(TrustedRequestContext actor,ProjectRef project);
  UUID createPreview(TrustedRequestContext actor,ProjectRef project,String filename,InputStream content);
  Preview getPreview(TrustedRequestContext actor,ProjectRef project,UUID id);
  void cancelPreview(TrustedRequestContext actor,ProjectRef project,UUID id);
  Preview confirm(TrustedRequestContext actor,ProjectRef project,UUID id,UUID request);
- byte[] updateTemplate(TrustedRequestContext actor,ProjectRef project);
+ UpdateExport updateTemplate(TrustedRequestContext actor,ProjectRef project,long after);
  UUID createUpdatePreview(TrustedRequestContext actor,ProjectRef project,String filename,InputStream content);
  UpdatePreview getUpdatePreview(TrustedRequestContext actor,ProjectRef project,UUID id);
  void cancelUpdatePreview(TrustedRequestContext actor,ProjectRef project,UUID id);
