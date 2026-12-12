@@ -51,7 +51,7 @@ public final class RequirementExcelImportService implements RequirementExcelImpo
   var changes=new ArrayList<UpdateRow>();var errors=new ArrayList<String>();int index=0;
   for(var row:input){index++;var matches=jdbc.query("SELECT h.id,h.current_version,v.title,v.description FROM requirement_heads h JOIN requirement_versions v ON v.requirement_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND h.public_number=?",(rs,n)->new Object[]{rs.getString(1),rs.getLong(2),rs.getString(3),rs.getString(4)},project.tenantId().value(),project.localId(),row.number());
    if(matches.size()!=1){errors.add("第 "+index+" 条：需求不存在或不属于当前项目。");continue;}var value=matches.getFirst();long current=(Long)value[1];String oldTitle=(String)value[2],oldDescription=(String)value[3];
-   if(current!=row.version()){errors.add("第 "+index+" 条：需求版本已变化，请重新导出并核对。");continue;}if(!oldDescription.isEmpty()&&row.description().isEmpty()){errors.add("第 "+index+" 条：不能通过表格清空已有描述，请在系统内修改。");continue;}
+   if(current!=row.version()){errors.add("第 "+index+" 条：需求版本已变化，请重新导出并核对。");continue;}if(!oldDescription.isBlank()&&row.description().isBlank()){errors.add("第 "+index+" 条：不能通过表格清空已有描述，请在系统内修改。");continue;}
    changes.add(new UpdateRow(UUID.fromString((String)value[0]),row.number(),current,oldTitle,oldDescription,row.title(),row.description(),!oldTitle.equals(row.title())||!oldDescription.equals(row.description())));
   }
   if(!errors.isEmpty())throw new RequirementExcelValidationException(errors);authorize(actor,project);
