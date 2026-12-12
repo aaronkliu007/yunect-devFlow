@@ -25,9 +25,14 @@ class MySqlBackupRestoreTest {
         MYSQL.copyFileToContainer(MountableFile.forHostPath(backup),"/tmp/backup-mysql.sh");
         MYSQL.copyFileToContainer(MountableFile.forHostPath(restore),"/tmp/restore-mysql.sh");
         MYSQL.copyFileToContainer(Transferable.of("[client]\nhost=127.0.0.1\nuser=root\npassword=test_password\n",0600),"/tmp/client.cnf");
+        var identity=MYSQL.execInContainer("mysql","--defaults-extra-file=/tmp/client.cnf","-N","-e","SELECT CURRENT_USER()");
+        assertEquals(0,identity.getExitCode(),identity.getStderr());
+        var account=identity.getStdout().strip().split("@",-1);
+        assertEquals(2,account.length);assertEquals("root",account[0]);assertTrue(account[1].matches("[%A-Za-z0-9_.:-]+"));
+        String grantee="'root'@'"+account[1]+"'";
         var ds=new org.springframework.jdbc.datasource.DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());
         CoreSchemaMigration.migrate(ds,java.util.List.of("core","requirement","time","attachments"));
-        var setup=MYSQL.execInContainer("mysql","--defaults-extra-file=/tmp/client.cnf","-e","CREATE DATABASE restore_db; INSERT INTO source_db.tenant_registry VALUES('tenant-a','Tenant A','ACTIVE',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)); INSERT INTO source_db.project_grants VALUES('tenant-a','project-a','issuer','alice','VIEW'); INSERT INTO source_db.requirement_heads(id,tenant_id,project_id,current_version) VALUES('11111111-1111-1111-1111-111111111111','tenant-a','project-a',1); INSERT INTO source_db.requirement_versions VALUES('11111111-1111-1111-1111-111111111111',1,'sample','details');");
+        var setup=MYSQL.execInContainer("mysql","--defaults-extra-file=/tmp/client.cnf","-e","CREATE DATABASE restore_db; GRANT CREATE, CREATE ROUTINE, EVENT ON restore_db.* TO "+grantee+"; INSERT INTO source_db.tenant_registry VALUES('tenant-a','Tenant A','ACTIVE',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)); INSERT INTO source_db.project_grants VALUES('tenant-a','project-a','issuer','alice','VIEW'); INSERT INTO source_db.requirement_heads(id,tenant_id,project_id,current_version) VALUES('11111111-1111-1111-1111-111111111111','tenant-a','project-a',1); INSERT INTO source_db.requirement_versions VALUES('11111111-1111-1111-1111-111111111111',1,'sample','details');");
         assertEquals(0,setup.getExitCode(),setup.getStderr());
         var tenant=new com.yunect.devflow.security.api.TenantId("tenant-a");
         var project=new com.yunect.devflow.project.api.ProjectRef(tenant,"project-a");
@@ -61,7 +66,7 @@ class MySqlBackupRestoreTest {
         assertEquals(0,pairedBackup.waitFor(),new String(pairedBackup.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
         assertTrue(Files.exists(point.resolve("manifest.json")));
         assertNotEquals(0,new ProcessBuilder(python,restorePoint.toString(),"backup",MYSQL.getContainerId(),"/tmp/client.cnf","source_db",root.toString(),point.toString()).redirectErrorStream(true).start().waitFor());
-        assertEquals(0,MYSQL.execInContainer("mysql","--defaults-extra-file=/tmp/client.cnf","-e","CREATE DATABASE paired_db; CREATE DATABASE invalid_db").getExitCode());
+        assertEquals(0,MYSQL.execInContainer("mysql","--defaults-extra-file=/tmp/client.cnf","-e","CREATE DATABASE paired_db; CREATE DATABASE invalid_db; GRANT CREATE, CREATE ROUTINE, EVENT ON paired_db.* TO "+grantee+"; GRANT CREATE, CREATE ROUTINE, EVENT ON invalid_db.* TO "+grantee).getExitCode());
         var pairedRoot=Files.createDirectory(sandbox.resolve("paired-files"));
         var pairedRestore=new ProcessBuilder(python,restorePoint.toString(),"restore",MYSQL.getContainerId(),"/tmp/client.cnf","paired_db",point.toString(),pairedRoot.toString()).redirectErrorStream(true).start();
         assertEquals(0,pairedRestore.waitFor(),new String(pairedRestore.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));

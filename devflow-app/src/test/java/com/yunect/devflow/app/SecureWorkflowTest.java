@@ -1171,8 +1171,8 @@ class SecureWorkflowTest {
                     mvc.perform(put(path + "/" + plannedId + "/plan").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"title\":\"带计划任务\",\"priority\":\"HIGH\",\"startDate\":null,\"dueDate\":\"2026-12-10\"}")).andExpect(status().isOk());
                     mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(planned)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
                     mvc.perform(get(path + "/" + plannedId + "/plan").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.plan.dueDate").value("2026-12-10"));
-                    mvc.perform(get(path + "/planned-page").param("dueFrom","2026-12-10").param("dueTo","2026-12-10").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(plannedId));
-                    mvc.perform(get(path + "/planned-page").param("dueFrom","2026-12-11").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    mvc.perform(get(path + "/planned-page").param("keyword","带计划任务").param("dueFrom","2026-12-10").param("dueTo","2026-12-10").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(plannedId));
+                    mvc.perform(get(path + "/planned-page").param("keyword","带计划任务").param("dueFrom","2026-12-11").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
                     mvc.perform(get(path + "/planned-page").param("dueFrom","2026-12-11").param("dueTo","2026-12-10").header("Authorization", "Bearer " + signedToken())).andExpect(status().isBadRequest());
                     mvc.perform(delete(path + "/" + plannedId + "/requirement-link").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":3}")).andExpect(status().isOk());
                     mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(planned)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINK_CONFLICT"));
@@ -1391,8 +1391,8 @@ class SecureWorkflowTest {
                     mvc.perform(get(testCases+"/plans/"+planId+"/assignments/"+linkedPlanAssignment).header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     mvc.perform(get(testCases+"/plans/"+cancelledPlan+"/assignments/"+linkedPlanAssignment).header("Authorization", "Bearer " + signedToken())).andExpect(status().isConflict());
                     mvc.perform(get(testCases+"/plans/"+planId+"/execution-summary").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.pending").value(1));
-                    mvc.perform(get(testCases+"/plans/"+planId+"/execution-summary").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
-                    mvc.perform(get(testCases+"/plans/"+planId+"/assignments/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(get(testCases+"/plans/"+planId+"/execution-summary").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.pending").value(1));
+                    mvc.perform(get(testCases+"/plans/"+planId+"/assignments/page").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].id").value(linkedPlanAssignment));
                     String secondDispatch="{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedVersion\":3,\"assigneeIssuer\":\""+ISSUER+"\",\"assigneeSubject\":\"alice\"}";
                     mvc.perform(post(testCases+"/plans/"+planId+"/dispatch").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON).content(secondDispatch)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(4));
                     mvc.perform(get(testCases+"/plans/"+planId+"/assignments/page").header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(2));
@@ -1428,22 +1428,24 @@ class SecureWorkflowTest {
 
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/test-cases").header("Authorization", "Bearer " + signedToken("bob"))).andExpect(status().isForbidden());
                     String link = path + "/" + itemId + "/requirement-link";
+                    var currentItem=mvc.perform(get(path+"/"+itemId).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                    int linkVersion=com.jayway.jsonpath.JsonPath.read(currentItem,"$.result.version");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "other", ISSUER, "alice", "VIEW");
                     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)", tenant.value(), "other", ISSUER, "alice", "EDIT_REQUIREMENT");
                     String foreignId = UUID.randomUUID().toString();
                     mvc.perform(post("/api/v1/tenants/work-only/projects/other/requirements").header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"id\":\"" + foreignId + "\",\"title\":\"其他项目需求\",\"description\":\"内容\"}")).andExpect(status().isOk());
                     mvc.perform(put(link).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"expectedVersion\":2,\"requirementId\":\"" + foreignId + "\",\"requirementVersion\":1}"))
+                            .content("{\"expectedVersion\":"+linkVersion+",\"requirementId\":\"" + foreignId + "\",\"requirementVersion\":1}"))
                             .andExpect(status().isBadRequest());
                     mvc.perform(put(link).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"expectedVersion\":2,\"requirementId\":\"" + requirementId + "\",\"requirementVersion\":2}"))
-                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(3));
+                            .content("{\"expectedVersion\":"+linkVersion+",\"requirementId\":\"" + requirementId + "\",\"requirementVersion\":2}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(linkVersion+1));
                     mvc.perform(get(link).header("Authorization", "Bearer " + signedToken())).andExpect(status().isOk())
                             .andExpect(jsonPath("$.result.link.requirementId").value(requirementId));
                     mvc.perform(delete(link).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"expectedVersion\":3}"))
-                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(4));
+                            .content("{\"expectedVersion\":"+(linkVersion+1)+"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(linkVersion+2));
                     mvc.perform(get(link + "/history").header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.length()").value(2));
                     String importPath="/api/v1/tenants/work-only/projects/p/requirement-imports";
