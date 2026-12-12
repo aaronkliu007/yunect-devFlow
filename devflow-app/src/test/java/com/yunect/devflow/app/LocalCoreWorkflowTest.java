@@ -265,6 +265,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(put(reqUrl+"/"+requirement+"/target-version").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRequirementRevision\":1,\"expectedLinkRevision\":0,\"targetId\":\""+version+"\",\"targetRevision\":1}"))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.targetId").value(version.toString()));
+    // A project manager assigns the release review to a regular member, who responds from personal work.
+    var assignment=UUID.randomUUID();String assignments=versions+"/"+version+"/review-assignments",reviewTask="/api/v1/tenants/local-team/projects/project/review-assignments/"+assignment;
+    String assignBody="{\"id\":\""+assignment+"\",\"versionRevision\":1,\"reviewerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"reviewerSubject\":\""+memberId+"\",\"instructions\":\"核对发布范围\",\"basis\":\"测试记录\",\"dueDate\":\"2026-12-30\"}";
+    mvc.perform(post(assignments).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(assignBody))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.state").value("PENDING"));
+    mvc.perform(get("/api/v1/my/release-reviews").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[?(@.assignment.id == '"+assignment+"')].assignment.versionName").value(org.hamcrest.Matchers.hasItem("v1.0")));
+    String reviewResponse="{\"requestId\":\""+UUID.randomUUID()+"\",\"outcome\":\"APPROVED\",\"rationale\":\"已核对发布范围\"}";
+    mvc.perform(post(reviewTask+"/response").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(reviewResponse)).andExpect(status().isForbidden());
+    mvc.perform(post(reviewTask+"/response").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(reviewResponse))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.state").value("COMPLETED")).andExpect(jsonPath("$.result.outcome").value("APPROVED"));
+    mvc.perform(post(reviewTask+"/response").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(reviewResponse)).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/my/release-reviews").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[?(@.assignment.id == '"+assignment+"')]").isEmpty());
+    mvc.perform(get(versions+"/"+version+"/review-summary").header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.pending").value(0)).andExpect(jsonPath("$.result.approved").value(1));
     mvc.perform(post(versions+"/"+version+"/reviews").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"requestId\":\""+UUID.randomUUID()+"\",\"versionRevision\":1,\"outcome\":\"APPROVED\",\"rationale\":\"test passed\",\"evidence\":\"verified execution\"}"))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.outcome").value("APPROVED"));
