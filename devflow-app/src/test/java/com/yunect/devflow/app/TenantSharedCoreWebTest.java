@@ -835,6 +835,12 @@ class TenantSharedCoreWebTest {
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1))
                             .andExpect(jsonPath("$.result.items[0].item.title").value("Task B"))
                             .andExpect(jsonPath("$.result.items[0].project.project.tenantId.value").value("team-b"));
+                    mvc.perform(get("/api/v1/my/search").param("tenant","team-b").param("project","p").param("kind","WORK_ITEM").param("keyword","Task B").param("mine","true").header("Authorization","Bearer "+token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.groups[0].items[0].title").value("Task B"));
+                    mvc.perform(get("/api/v1/my/search").param("tenant","team-b").param("project","p").param("kind","WORK_ITEM").param("keyword","Task B").param("mine","true").header("Authorization","Bearer "+tokenB))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.groups.length()").value(0));
+                    mvc.perform(get("/api/v1/my/search/project").param("tenant","team-b").param("project","p").param("kind","WORK_ITEM").param("keyword","Task B").param("mine","true").header("Authorization","Bearer "+token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].title").value("Task B"));
                     mvc.perform(get("/api/v1/my/work-items").param("tenant","team").param("project","p").param("keyword","Task B").header("Authorization","Bearer "+token))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
                     mvc.perform(get("/api/v1/my/work-items").param("tenant","team").param("project","p").param("keyword","Task").header("Authorization","Bearer "+tokenB))

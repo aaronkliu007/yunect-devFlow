@@ -182,8 +182,10 @@ public class DevFlowCoreConfiguration {
             capabilities.add("personal-search-project-choice-query");
             capabilities.add("personal-search-kind-filter");
             capabilities.add("personal-search-project-filter");
-            if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false))
+            if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) {
                 capabilities.add("personal-search-work-item-types");
+                capabilities.add("personal-search-assigned-to-me");
+            }
         }
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) {
             capabilities.add("requirement-api");

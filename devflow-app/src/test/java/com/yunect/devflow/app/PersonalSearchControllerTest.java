@@ -15,6 +15,16 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class PersonalSearchControllerTest {
+ @Test void projectBatchUsesCurrentSubjectForEveryWorkItemSearch(){
+  var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var work=mock(WorkItemQueryService.class);var auth=mock(JwtAuthenticationToken.class);
+  var tenant=new TenantId("t");var actor=new SubjectRef("iss","alice",true);var ctx=new TrustedRequestContext(actor,tenant,"r");var one=new ProjectRef(tenant,"one");var two=new ProjectRef(tenant,"two");var id1=UUID.randomUUID();var id2=UUID.randomUUID();
+  when(identities.authenticatedSubject(auth)).thenReturn(actor);when(memberships.choicesPage(actor,null,1)).thenReturn(new TenantChoicePage(List.of(new TenantChoice(tenant,"组织")),null,false));when(identities.create(eq(auth),eq(tenant),anyString())).thenReturn(ctx);when(contexts.forProject(eq(auth),any())).thenReturn(ctx);
+  when(projects.listPage(ctx,tenant,null,30)).thenReturn(new ProjectPage(List.of(new ProjectSummary(one,"一"),new ProjectSummary(two,"二")),null));when(projects.get(eq(ctx),any())).thenAnswer(call->new ProjectSummary(call.getArgument(1),"项目"));
+  when(work.searchWorkItems(eq(ctx),eq(one),any(),isNull(),eq(10))).thenReturn(new WorkItemPage(List.of(new WorkItemView(new WorkItemId(id1),one,"任务一")),null));when(work.searchWorkItems(eq(ctx),eq(two),any(),isNull(),eq(10))).thenReturn(new WorkItemPage(List.of(new WorkItemView(new WorkItemId(id2),two,"任务二")),null));when(work.publicNumbers(eq(ctx),any(),any())).thenReturn(Map.of(id1,1L,id2,2L));
+  var controller=new PersonalSearchController(identities,contexts,memberships,projects,invitations,Optional.empty(),Optional.of(work),Optional.empty(),Optional.empty(),false,true,false,false);
+  var result=controller.searchBatch(auth,"任务","WORK_ITEM",null,null,null,true);assertEquals(2,result.groups().size());assertFalse(result.incomplete());
+  verify(work,times(2)).searchWorkItems(eq(ctx),any(),argThat(f->"iss".equals(f.assigneeIssuer()) && "alice".equals(f.assigneeSubject())),isNull(),eq(10));
+ }
  @Test void numericSearchAggregatesAllVisibleTypesAndRejectsRevokedProject(){
   var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var requirements=mock(RequirementReadPort.class);var work=mock(WorkItemQueryService.class);var cases=mock(TestCaseSearchPort.class);var auth=mock(JwtAuthenticationToken.class);
   var tenant=new TenantId("t");var ref=new ProjectRef(tenant,"p");var context=new TrustedRequestContext(new SubjectRef("iss","alice",true),tenant,"r");var req=UUID.randomUUID();var task=UUID.randomUUID();var bug=UUID.randomUUID();var test=UUID.randomUUID();

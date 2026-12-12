@@ -52,7 +52,7 @@ class PersonalSearchMySqlIntegrationTest {
         requirements.create(context, requirement, project, "需求", "");
         var task = work.create(context, new CreateWorkItemCommand(project, "任务"));
         var bug = work.create(context, new CreateWorkItemCommand(project, "缺陷", WorkItemType.DEFECT));
-        work.create(context, new CreateWorkItemCommand(other, "其他项目任务"));
+        var otherTask=work.create(context, new CreateWorkItemCommand(other, "其他项目任务"));
         cases.create(context, project, testCase, "用例", "步骤", "预期", null, null);
         designs.create(context, project, design, requirement, 1, "设计", "https://example.test/design", "");
         var jdbc = new JdbcTemplate(ds);
@@ -81,6 +81,18 @@ class PersonalSearchMySqlIntegrationTest {
             assertEquals(Set.of(expected.getValue()), typed.groups().stream().flatMap(group -> group.items().stream())
                     .map(PersonalSearchController.Hit::code).collect(java.util.stream.Collectors.toSet()), expected.getKey());
         }
+        jdbc.update("UPDATE work_items SET assignee_issuer=?,assignee_subject=? WHERE tenant_id=? AND project_id=? AND id=?",user.issuer(),user.subject(),tenant.value(),project.localId(),task.id().value().toString());
+        jdbc.update("UPDATE work_items SET assignee_issuer=?,assignee_subject=? WHERE tenant_id=? AND project_id=? AND id=?",user.issuer(),"bob",tenant.value(),project.localId(),bug.id().value().toString());
+        var mine=controller.search(auth,"12","WORK_ITEM",tenant.value(),project.localId(),false,true);
+        assertFalse(mine.incomplete());assertEquals(Set.of("TASK-123456"),mine.groups().stream().flatMap(group->group.items().stream()).map(PersonalSearchController.Hit::code).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(Set.of("TASK-123456","BUG-00123"),controller.search(auth,"12","WORK_ITEM",tenant.value(),project.localId(),false,false).groups().stream().flatMap(group->group.items().stream()).map(PersonalSearchController.Hit::code).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(List.of("TASK-123456"),controller.page(auth,tenant.value(),project.localId(),"WORK_ITEM","12",null,null,true).items().stream().map(PersonalSearchController.Hit::code).toList());
+        assertThrows(IllegalArgumentException.class,()->controller.search(auth,"12","REQUIREMENT",tenant.value(),project.localId(),false,true));
+        jdbc.update("UPDATE work_items SET assignee_issuer=?,assignee_subject=? WHERE tenant_id=? AND project_id=? AND id=?",user.issuer(),user.subject(),tenant.value(),other.localId(),otherTask.id().value().toString());
+        when(identities.authenticatedSubject(auth)).thenReturn(user);when(memberships.choicesPage(user,null,1)).thenReturn(new com.yunect.devflow.tenant.api.TenantChoicePage(List.of(new com.yunect.devflow.tenant.api.TenantChoice(tenant,"组织")),null,false));when(identities.create(eq(auth),eq(tenant),anyString())).thenReturn(context);
+        when(contexts.forProject(auth,other)).thenReturn(context);when(projects.get(context,other)).thenReturn(new ProjectSummary(other,"其他项目"));when(projects.listPage(context,tenant,null,30)).thenReturn(new ProjectPage(List.of(new ProjectSummary(project,"项目"),new ProjectSummary(other,"其他项目")),null));
+        var myBatch=controller.searchBatch(auth,"任务","WORK_ITEM",null,null,null,true);assertFalse(myBatch.incomplete());
+        assertEquals(Set.of(task.id().value(),otherTask.id().value()),myBatch.groups().stream().flatMap(group->group.items().stream()).map(PersonalSearchController.Hit::id).collect(java.util.stream.Collectors.toSet()));
         assertTrue(controller.search(auth,"0",null,tenant.value(),project.localId()).groups().isEmpty());
         var zeroReq=UUID.randomUUID();var zeroCase=UUID.randomUUID();var zeroDesign=UUID.randomUUID();
         requirements.create(context,zeroReq,project,"需求","");var zeroTask=work.create(context,new CreateWorkItemCommand(project,"任务"));var zeroBug=work.create(context,new CreateWorkItemCommand(project,"缺陷",WorkItemType.DEFECT));

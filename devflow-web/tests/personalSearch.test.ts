@@ -6,6 +6,22 @@ afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
 const project={project:{tenantId:{value:'t'},localId:'p'},name:'客户交付项目'}
 const group={project,kind:'REQUIREMENT',items:[{id:'1',title:'客户登录需求',type:'REQUIREMENT',status:null,version:2}],nextCursor:'next'}
 const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result:JSON.parse(JSON.stringify(result))})})
+it('keeps the assigned-to-me filter across project and work-item pages',async()=>{
+ const first={project,kind:'WORK_ITEM',items:[{id:'w1',title:'我的任务',type:'TASK',status:'TODO',version:1,code:'TASK-00123'}],nextCursor:'item-next'}
+ const other={project:{project:{tenantId:{value:'t'},localId:'p2'},name:'第二项目'},kind:'WORK_ITEM',items:[{id:'w2',title:'另一项目任务',type:'TASK',status:'TODO',version:1,code:'TASK-01123'}],nextCursor:null}
+ const fetcher=vi.fn(async(url:string)=>url.includes('/search/project?')?ok({...first,items:[{...first.items[0],id:'w3',title:'后续任务',code:'TASK-02123'}],nextCursor:null}):url.includes('cursor=batch-next')?ok({groups:[other],nextCursor:null,incomplete:false}):ok({groups:[first],nextCursor:'batch-next',incomplete:false}))
+ vi.stubGlobal('fetch',fetcher)
+ render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true,kindFilterEnabled:true,mineEnabled:true,availableKinds:['WORK_ITEM','REQUIREMENT']}})
+ await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'123')
+ await fireEvent.click(screen.getByRole('checkbox',{name:'仅分派给我'}))
+ expect(screen.getByLabelText('搜索对象类型')).toHaveValue('WORK_ITEM')
+ await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ expect(await screen.findByText('后续任务')).toBeVisible()
+ expect(fetcher).toHaveBeenCalledTimes(3)
+ for(const [url] of fetcher.mock.calls){const params=new URL(url,'http://localhost').searchParams;expect(params.get('mine')).toBe('true');expect(params.get('kind')).toBe('WORK_ITEM')}
+ await fireEvent.update(screen.getByLabelText('搜索对象类型'),'REQUIREMENT')
+ expect(screen.getByRole('checkbox',{name:'仅分派给我'})).not.toBeChecked()
+})
 it('indicates that a number fragment can search across object types',()=>{
  render(PersonalSearch,{props:{accessToken:'token',active:true}})
  expect(screen.getByPlaceholderText('搜索标题、编号或数字片段')).toBeVisible()
