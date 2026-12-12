@@ -2,7 +2,7 @@
 
 ## 独立开发验证包
 
-在已安装 JDK 21、Maven、Node.js 和 pnpm，且依赖可用的 Windows 开发环境，可从仓库根目录执行：
+在已安装 JDK 21、Maven、Node.js、pnpm 和 Python 3.9 或更新版本，且依赖可用的 Windows 开发环境，可从仓库根目录执行：
 
 ```powershell
 pwsh -NoProfile -File tools/build-standalone-validation-bundle.ps1 -OutputDirectory C:\temp\devflow-validation
@@ -16,7 +16,7 @@ python3 tools/build_standalone_validation_bundle.py /tmp/devflow-validation
 
 Windows 可将 `python3` 换为 `python`，并使用 Windows 输出路径。跨平台入口已在 Windows 和本地 Linux 容器执行完整构建；Linux 验证使用工作区副本、本地 Maven 缓存及按锁文件安装的前端依赖，macOS 和实际部署环境尚未验证。
 
-输出目录必须不存在或为空。脚本独立构建 DevFlow 后端与本地登录前端，输出 JAR、静态页面、镜像构建文件、数据库迁移与恢复材料和 SHA-256 清单，不依赖 msgFlow 或统一身份服务。清单记录构建开始时的 Git HEAD 和工作区是否有未提交改动；它不证明构建期间源码未变化。构建跳过后端测试，不包含数据库和凭据，不等于业务验收，也不能解除试点/生产启动保护。
+输出目录必须不存在或为空。脚本独立构建 DevFlow 后端与本地登录前端，输出 JAR、静态页面、镜像构建文件、数据库迁移与恢复材料和 SHA-256 清单，不依赖 msgFlow 或统一身份服务。清单记录 Git HEAD 和工作区是否有未提交改动。构建前后及文件复制后会检查 HEAD、暂存区、已跟踪文件和未忽略的未跟踪文件；发现变化时拒绝生成清单。该检查不能发现期间修改后又恢复的内容，也不覆盖被 Git 忽略的依赖或生成文件，不构成可复现构建证明。构建跳过后端测试，不包含数据库和凭据，不等于业务验收，也不能解除试点/生产启动保护。
 
 验证包内的 `deploy/compose.validation.yml` 可按包内 README 启动本机临时验证环境并交互初始化账号和租户。数据库使用临时存储，停止数据库容器后数据消失；它带固定测试密码，不得用于真实业务或作为备份。
 

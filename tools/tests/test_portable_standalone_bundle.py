@@ -49,7 +49,7 @@ class PortableBundleTest(unittest.TestCase):
    for name in bundle.RECOVERY:write('deploy/'+name,name)
    write('deploy/README.validation-bundle.md','validation');write('docs/architecture/2026-12-04-tenant-module-migration.md','migration');write('tools/verify-validation-bundle.py','verify')
    def run(args,**kwargs):
-    result=mock.Mock();result.stdout='abcdef\n' if 'rev-parse' in args else ''
+    result=mock.Mock();value='abcdef\n' if 'rev-parse' in args else '';result.stdout=value if kwargs.get('text') else value.encode()
     if 'build' in args:self.assertEqual('true',kwargs['env']['VITE_LOCAL_AUTH']);self.assertEqual('',kwargs['env']['VITE_MSGFLOW_ORIGIN'])
     return result
    with mock.patch.object(bundle,'tool',side_effect=lambda x:x),mock.patch.object(bundle.subprocess,'run',side_effect=run):bundle.build(output,root)
@@ -57,5 +57,34 @@ class PortableBundleTest(unittest.TestCase):
    for entry in data['files']:self.assertEqual(bundle.digest(output/entry['path']),entry['sha256'])
    self.assertIn('COPY web/',(output/'deploy/frontend.Dockerfile').read_text(encoding='utf8'))
    self.assertIn('ARG APP_JAR=devflow-app.jar',(output/'deploy/backend.Dockerfile').read_text(encoding='utf8'))
+   changed=Path(directory)/'changed-output'
+   with mock.patch.object(bundle,'tool',side_effect=lambda x:x),mock.patch.object(bundle.subprocess,'run',side_effect=run),mock.patch.object(bundle,'source_snapshot',side_effect=['before','before','after']):
+    with self.assertRaisesRegex(RuntimeError,'复制期间'):bundle.build(changed,root)
+   self.assertTrue((changed/'devflow-app.jar').is_file());self.assertFalse((changed/'manifest.json').exists())
+
+ def test_snapshot_detects_changes_to_tracked_untracked_and_index(self):
+  with tempfile.TemporaryDirectory() as directory:
+   root=Path(directory)/'repo';root.mkdir();output=root/'out'
+   def git(*args):return subprocess.run(['git',*args],cwd=root,check=True,capture_output=True)
+   git('init','-q');git('config','user.email','test@example.invalid');git('config','user.name','Test')
+   (root/'tracked.txt').write_text('one',encoding='utf8');git('add','tracked.txt');git('commit','-qm','initial')
+   (root/'untracked.txt').write_text('one',encoding='utf8');original=bundle.source_snapshot('git',root,output)
+   (root/'untracked.txt').write_text('two',encoding='utf8');self.assertNotEqual(original,bundle.source_snapshot('git',root,output))
+   (root/'untracked.txt').write_text('one',encoding='utf8');(root/'tracked.txt').write_text('two',encoding='utf8');self.assertNotEqual(original,bundle.source_snapshot('git',root,output))
+   git('add','tracked.txt');staged=bundle.source_snapshot('git',root,output);git('reset','-q');self.assertNotEqual(staged,bundle.source_snapshot('git',root,output))
+   before=bundle.source_snapshot('git',root,output);output.mkdir();(output/'bundle.txt').write_text('output',encoding='utf8');self.assertEqual(before,bundle.source_snapshot('git',root,output))
+
+ def test_build_rejects_changed_source_before_creating_manifest(self):
+  with tempfile.TemporaryDirectory() as directory:
+   root=Path(directory)/'repo';root.mkdir();output=Path(directory)/'output'
+   def write(path,text):
+    p=root/path;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text,encoding='utf8')
+   write('devflow-app/target/devflow-app-1.0.0-SNAPSHOT.jar','jar');write('devflow-web/dist/index.html','web')
+   write('devflow-web/deploy/Dockerfile','COPY dist/ /usr/share/nginx/html/');write('devflow-app/deploy/Dockerfile','ARG APP_JAR=target/devflow-app-1.0.0-SNAPSHOT.jar')
+   def run(args,**kwargs):
+    result=mock.Mock();result.stdout='abcdef\n' if kwargs.get('text') and 'rev-parse' in args else ('' if kwargs.get('text') else b'');return result
+   with mock.patch.object(bundle,'tool',side_effect=lambda x:x),mock.patch.object(bundle.subprocess,'run',side_effect=run),mock.patch.object(bundle,'source_snapshot',side_effect=['before','after']):
+    with self.assertRaisesRegex(RuntimeError,'构建期间'):bundle.build(output,root)
+   self.assertFalse((output/'manifest.json').exists())
 
 if __name__=='__main__':unittest.main()

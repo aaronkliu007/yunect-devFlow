@@ -34,6 +34,31 @@ def digest(path):
     return result.hexdigest()
 
 
+def source_snapshot(git, root, output):
+    """Fingerprint tracked and non-ignored untracked files, including the Git index."""
+    head = subprocess.run([git, 'rev-parse', 'HEAD'], cwd=root, capture_output=True, check=True).stdout.strip()
+    index = subprocess.run([git, 'ls-files', '--stage', '-z'], cwd=root, capture_output=True, check=True).stdout
+    names = subprocess.run([git, 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+                           cwd=root, capture_output=True, check=True).stdout
+    result = hashlib.sha256(head + b'\0' + index)
+    for name in sorted(set(names.split(b'\0')) - {b''}):
+        path = root / os.fsdecode(name)
+        if path.absolute().is_relative_to(output):
+            continue
+        result.update(len(name).to_bytes(8, 'big'))
+        result.update(name)
+        if path.is_symlink():
+            value = os.fsencode(os.readlink(path))
+            result.update(b'L' + len(value).to_bytes(8, 'big') + value)
+        elif path.is_file():
+            result.update(b'F' + bytes.fromhex(digest(path)))
+        elif not path.exists():
+            result.update(b'D')
+        else:
+            raise RuntimeError('无法确认源文件类型；不生成验证包。')
+    return result.hexdigest()
+
+
 def build(output, root=ROOT):
     root = Path(root).resolve(strict=True)
     output = Path(output).absolute()
@@ -45,6 +70,13 @@ def build(output, root=ROOT):
                           capture_output=True, check=True).stdout.strip()
     dirty = bool(subprocess.run([git, 'status', '--porcelain', '--untracked-files=normal'], cwd=root,
                                 text=True, encoding='utf-8', capture_output=True, check=True).stdout)
+    snapshot = source_snapshot(git, root, output)
+    head_after = subprocess.run([git, 'rev-parse', 'HEAD'], cwd=root, text=True, encoding='utf-8',
+                                capture_output=True, check=True).stdout.strip()
+    dirty_after = bool(subprocess.run([git, 'status', '--porcelain', '--untracked-files=normal'], cwd=root,
+                                      text=True, encoding='utf-8', capture_output=True, check=True).stdout)
+    if head_after != head or dirty_after != dirty:
+        raise RuntimeError('记录 Git 状态期间工作区发生变化，请重新构建。')
     subprocess.run([maven, '-q', '-pl', 'devflow-app', '-am', '-DskipTests', 'package'], cwd=root, check=True)
     environment = os.environ.copy()
     environment.update({'VITE_LOCAL_AUTH': 'true', 'VITE_OIDC_AUTHORITY': '', 'VITE_OIDC_CLIENT_ID': '',
@@ -60,6 +92,8 @@ def build(output, root=ROOT):
     back_marker = 'ARG APP_JAR=target/devflow-app-1.0.0-SNAPSHOT.jar'
     if front_marker not in frontend or back_marker not in backend:
         raise RuntimeError('镜像构建契约已变化。')
+    if source_snapshot(git, root, output) != snapshot:
+        raise RuntimeError('构建期间 Git 或源码发生变化，请重新构建。')
     assert_empty(output)
     output.mkdir(parents=True, exist_ok=True)
     (output / 'deploy').mkdir()
@@ -74,6 +108,8 @@ def build(output, root=ROOT):
     shutil.copy2(root / 'deploy/README.validation-bundle.md', output / 'README.md')
     (output / 'deploy/frontend.Dockerfile').write_text(frontend.replace(front_marker, 'COPY web/ /usr/share/nginx/html/'), encoding='utf-8')
     (output / 'deploy/backend.Dockerfile').write_text(backend.replace(back_marker, 'ARG APP_JAR=devflow-app.jar'), encoding='utf-8')
+    if source_snapshot(git, root, output) != snapshot:
+        raise RuntimeError('复制期间 Git 或源码发生变化；输出目录不包含有效清单，请清理后重新构建。')
     files = [{'path': path.relative_to(output).as_posix(), 'sha256': digest(path)}
              for path in sorted(output.rglob('*')) if path.is_file()]
     manifest = {'purpose': 'standalone-development-validation', 'gitHead': head, 'dirty': dirty,
