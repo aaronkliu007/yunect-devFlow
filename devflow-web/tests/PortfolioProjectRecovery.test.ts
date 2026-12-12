@@ -1,8 +1,36 @@
 import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
+import {defineComponent,h,nextTick,ref} from 'vue'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 
 afterEach(()=>vi.unstubAllGlobals())
+it.each(['status','type'] as const)('returns from a scoped project to all projects for metric %s drilldown',async(mode)=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const summary=(id:string)=>({project:{tenantId:{value:'t'},localId:id},name:id==='p'?'原项目':'另一项目'})
+ const row=(id:string,project:string)=>({project:summary(project),item:{id:{value:id},title:id,status:'DONE',type:'DEFECT'},priority:'NORMAL'})
+ let globalReads=0,scopedReads=0;let resolveStale!:(value:ReturnType<typeof ok>)=>void
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url==='/api/v1/my/work-items')return ok(++globalReads===1?{items:[],incomplete:true}:{items:[row('原项目缺陷','p'),row('其他项目缺陷','q')],incomplete:false})
+  if(url.includes('/projects/batches'))return ok({items:[summary('p')],nextCursor:null,incomplete:false})
+  if(url==='/api/v1/my/work-items?tenant=t&project=p')return ++scopedReads===1?ok({items:[row('原项目缺陷','p')],incomplete:false,nextCursor:null}):new Promise<ReturnType<typeof ok>>(resolve=>{resolveStale=resolve})
+  throw Error('unexpected request '+url)
+ }))
+ const Harness=defineComponent({setup(){const portfolio=ref<InstanceType<typeof PersonalPortfolio>|null>(null),active=ref(true);return()=>h('div',[
+  h('button',{onClick:()=>{active.value=false}},'去统计'),
+  h('button',{onClick:async()=>{active.value=true;await nextTick();if(mode==='status')await portfolio.value?.showStatus('DONE');else await portfolio.value?.showType('DEFECT')}},'统计下钻'),
+  h(PersonalPortfolio,{ref:portfolio,accessToken:'token',active:active.value,serverAggregation:true})
+ ])}})
+ render(Harness)
+ await fireEvent.click(await screen.findByRole('button',{name:'按项目查询'}))
+ await fireEvent.click(await screen.findByRole('button',{name:/原项目/}))
+ expect(await screen.findByRole('button',{name:'返回全部项目'})).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'去统计'}))
+ await fireEvent.click(screen.getByRole('button',{name:'统计下钻'}))
+ expect(await screen.findByText('其他项目缺陷')).toBeVisible();expect(screen.queryByRole('button',{name:'返回全部项目'})).not.toBeInTheDocument()
+ expect(scopedReads).toBe(2);resolveStale(ok({items:[row('过期范围数据','p')],incomplete:false,nextCursor:null}));await nextTick()
+ expect(screen.queryByText('过期范围数据')).not.toBeInTheDocument()
+ expect(screen.getByLabelText('项目筛选')).toHaveValue('')
+})
 it('removes an earlier project if its access is revoked while loading another batch',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
  const row=(project:string,id:string,title:string)=>({project:{project:{tenantId:{value:'t'},localId:project},name:project},item:{id:{value:id},title,status:'TODO',type:'TASK'},priority:'NORMAL'})
