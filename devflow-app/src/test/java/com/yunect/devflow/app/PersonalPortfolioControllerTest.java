@@ -15,6 +15,18 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class PersonalPortfolioControllerTest {
+    @Test void scopedProjectChecksCurrentAccessWithoutDependingOnTruncatedDiscovery() {
+        var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var workItems=mock(WorkItemQueryService.class);var auth=mock(JwtAuthenticationToken.class);
+        var subject=new SubjectRef("issuer","alice",true);var tenant=new TenantId("other");var project=new ProjectRef(tenant,"late-project");var context=new TrustedRequestContext(subject,tenant,"test");var id=UUID.randomUUID();
+        when(identities.authenticatedSubject(auth)).thenReturn(subject);when(contexts.forProject(auth,project)).thenReturn(context);when(projects.get(context,project)).thenReturn(new ProjectSummary(project,"项目"));
+        when(workItems.personalWorkPage(context,project,null,100)).thenReturn(new PersonalWorkPage(List.of(new PersonalWorkPage.Entry(new WorkItemView(new WorkItemId(id),project,"待办"),WorkItemPriority.NORMAL,null)),null));
+        var controller=new PersonalPortfolioController(identities,contexts,memberships,projects,invitations,workItems,Optional.empty(),Optional.empty(),mock(ProjectIterationService.class));
+        var result=controller.collect(auth,project);assertFalse(result.incomplete());assertEquals(List.of(id),result.items().stream().map(row->row.item().id().value()).toList());verifyNoInteractions(memberships,invitations);
+        when(projects.get(context,project)).thenReturn(new ProjectSummary(project,"项目")).thenReturn(new ProjectSummary(project,"项目")).thenThrow(new ProjectAccessDeniedException("revoked"));
+        result=controller.collect(auth,project);assertTrue(result.incomplete());assertTrue(result.items().isEmpty());
+        doThrow(new ProjectAccessDeniedException("revoked")).when(projects).get(context,project);assertThrows(ProjectAccessDeniedException.class,()->controller.collect(auth,project));
+        assertThrows(IllegalArgumentException.class,()->controller.list(auth,"other",null));
+    }
     @Test void unavailableAssignmentVerificationOmitsOnlyItsProject() {
         var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var workItems=mock(WorkItemQueryService.class);var ack=mock(WorkItemAcknowledgementPort.class);var auth=mock(JwtAuthenticationToken.class);
         var subject=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var first=new ProjectRef(tenant,"first");var second=new ProjectRef(tenant,"second");var context=new TrustedRequestContext(subject,tenant,"test");var firstId=UUID.randomUUID();var secondId=UUID.randomUUID();

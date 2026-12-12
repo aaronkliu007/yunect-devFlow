@@ -896,6 +896,9 @@ class SecureWorkflowTest {
                     mvc.perform(get(ackPath).header("Authorization","Bearer "+signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.canAcknowledge").value(false));
                     mvc.perform(post(ackPath).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(ackBody)).andExpect(status().isForbidden());
                     mvc.perform(get("/api/v1/my/work-items").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[?(@.item.id.value == '"+itemId+"')].acknowledged",org.hamcrest.Matchers.hasItem(false)));
+                    mvc.perform(get("/api/v1/my/work-items").param("tenant","work-only").param("project","p").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[?(@.item.id.value == '"+itemId+"')].acknowledged",org.hamcrest.Matchers.hasItem(false)));
+                    mvc.perform(get("/api/v1/my/work-items").param("tenant","work-only").param("project","other").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
+                    mvc.perform(get("/api/v1/my/work-items").param("tenant","work-only").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isBadRequest());
                     mvc.perform(post(ackPath).header("Authorization","Bearer "+signedToken("bob")).contentType(MediaType.APPLICATION_JSON).content(ackBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.acknowledged").value(true));
                     mvc.perform(get(ackPath+"/history")).andExpect(status().isUnauthorized());
                     mvc.perform(get(ackPath+"/history").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].actorSubject").value("bob")).andExpect(jsonPath("$.result.items[0].assignmentVersion").value(2));

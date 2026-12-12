@@ -5,6 +5,7 @@ import com.yunect.devflow.personal.api.DeferredWorkPort;
 import com.yunect.devflow.personal.api.PersonalWorkOrderPort;
 import com.yunect.devflow.security.oidc.OidcContextFactory;
 import com.yunect.devflow.security.api.TenantAccessDeniedException;
+import com.yunect.devflow.security.api.TenantId;
 import com.yunect.devflow.tenant.api.TenantMembershipDirectoryPort;
 import com.yunect.devflow.workitem.api.*;
 import java.util.*;
@@ -56,11 +57,16 @@ public final class PersonalPortfolioController {
         public Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank){this(project,item,priority,dueDate,deferred,manualRank,null,null,null,false,null,null,null,null,null,null);}
     }
     public record Result(List<Entry> items, boolean incomplete, boolean deferredIncomplete, Long orderRevision, boolean orderIncomplete, boolean acknowledgementIncomplete, boolean handoffIncomplete) { public Result { items = List.copyOf(items); } public Result(List<Entry> items,boolean incomplete,boolean deferredIncomplete,Long orderRevision,boolean orderIncomplete){this(items,incomplete,deferredIncomplete,orderRevision,orderIncomplete,false,false);} }
-    @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth) { return ApiResponse.success(collect(auth)); }
-    Result collect(JwtAuthenticationToken auth) {
+    @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth,@RequestParam(required=false) String tenant,@RequestParam(required=false) String project) {
+        if ((tenant==null)!=(project==null)) throw new IllegalArgumentException("tenant and project must be supplied together");
+        return ApiResponse.success(collect(auth,tenant==null?null:new ProjectRef(new TenantId(tenant),project)));
+    }
+    Result collect(JwtAuthenticationToken auth) { return collect(auth,null); }
+    Result collect(JwtAuthenticationToken auth,ProjectRef scope) {
         var actor = identities.authenticatedSubject(auth);
         if (!actor.issuer().equals(actor.issuer().strip()) || !actor.subject().equals(actor.subject().strip())) throw new SecurityException("identity cannot be normalized for filtering");
-        var discovery = PersonalProjectDiscovery.discover(auth, identities, memberships, projects, invitations);
+        if(scope!=null) projects.get(contexts.forProject(auth,scope),scope);
+        var discovery = scope==null ? PersonalProjectDiscovery.discover(auth, identities, memberships, projects, invitations) : new PersonalProjectDiscovery.Result(List.of(scope),false);
         boolean incomplete = discovery.incomplete();
         boolean deferredIncomplete = false;
         boolean acknowledgementIncomplete = false;
