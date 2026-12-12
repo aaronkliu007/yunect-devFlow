@@ -55,6 +55,34 @@ it('opens the selected activity using the applied dates when filtering is suppor
  expect(view.emitted()['open-time']?.[0]).toEqual([{from,to,activity:'研发'}])
 })
 it('does not show totals from incomplete or invalid source data',async()=>{vi.stubGlobal('fetch',vi.fn(async(path:string)=>path.startsWith('/api/v1/my/work-items')?ok({items:[work('one','TODO')],incomplete:true}):ok({items:[{project,entry:{id:'a',workDate:today(),hours:-1,voided:false}}],incomplete:false})));render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:true,timeEnabled:true,serverAggregation:true}});expect(await screen.findByText('工作项数据不完整，暂不显示统计。')).toBeVisible();expect(await screen.findByText('工时数据不完整或异常，暂不显示统计。')).toBeVisible();expect(screen.queryByTestId('metric-work-total')).not.toBeInTheDocument();expect(screen.queryByTestId('metric-time-total')).not.toBeInTheDocument()})
+it('calculates assigned work across batches when the summary is truncated',async()=>{
+ const fetcher=vi.fn(async(path:string)=>{
+  if(path==='/api/v1/my/work-items')return ok({items:[],incomplete:true})
+  if(path==='/api/v1/my/work-items/batches')return ok({items:[work('one','TODO')],incomplete:false,nextCursor:'next'})
+  if(path.includes('/batches?cursor=next'))return ok({items:[work('one','TODO'),work('two','DONE')],incomplete:false,nextCursor:null})
+  if(path==='/api/v1/my/work-items/batches/validate')return ok({denied:[]})
+  throw Error('unexpected '+path)
+ });vi.stubGlobal('fetch',fetcher)
+ render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:true,timeEnabled:false,serverAggregation:true,batchEnabled:true}})
+ expect(await screen.findByTestId('metric-work-total')).toHaveTextContent('2');expect(screen.getByTestId('metric-work-done')).toHaveTextContent('1')
+ expect(fetcher.mock.calls.some(call=>call[0]==='/api/v1/my/work-items/batches/validate')).toBe(true)
+})
+it('does not expose batch totals after project access is revoked',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>{
+  if(path==='/api/v1/my/work-items')return ok({items:[],incomplete:true})
+  if(path==='/api/v1/my/work-items/batches')return ok({items:[work('one','TODO')],incomplete:false,nextCursor:null})
+  if(path==='/api/v1/my/work-items/batches/validate')return ok({denied:[{tenant:'a',project:'p'}]})
+  throw Error('unexpected '+path)
+ }))
+ render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:true,timeEnabled:false,serverAggregation:true,batchEnabled:true}})
+ expect(await screen.findByText('项目访问权限已变化，请刷新统计。')).toBeVisible();expect(screen.queryByTestId('metric-work-total')).not.toBeInTheDocument()
+})
+it('rejects repeated batch cursors instead of showing partial totals',async()=>{
+ const fetcher=vi.fn(async(path:string)=>path==='/api/v1/my/work-items'?ok({items:[],incomplete:true}):ok({items:[work('one','TODO')],incomplete:false,nextCursor:'same'}))
+ vi.stubGlobal('fetch',fetcher)
+ render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:true,timeEnabled:false,serverAggregation:true,batchEnabled:true}})
+ expect(await screen.findByText('工作项数据不完整，暂不显示统计。')).toBeVisible();expect(screen.queryByTestId('metric-work-total')).not.toBeInTheDocument();expect(fetcher).toHaveBeenCalledTimes(3)
+})
 it('requests only active records for metrics when the service supports status filtering',async()=>{
  const fetcher=vi.fn().mockResolvedValue(ok({items:[],incomplete:false}));vi.stubGlobal('fetch',fetcher)
  render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:false,timeEnabled:true,timeStatusFilterEnabled:true}})
