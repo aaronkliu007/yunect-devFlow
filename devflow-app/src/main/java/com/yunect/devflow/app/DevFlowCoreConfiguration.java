@@ -134,6 +134,7 @@ public class DevFlowCoreConfiguration {
                 && environment.getProperty("devflow.modules.work-item.enabled", Boolean.class, true)
                 && "database".equals(environment.getProperty("devflow.authorization.mode", "memory"))) {
             capabilities.add("work-item-custom-fields");
+            capabilities.add("work-item-custom-field-filter");
             capabilities.add("work-item-workflow-configuration");
             capabilities.add("work-item-workflow-history-page");
         }

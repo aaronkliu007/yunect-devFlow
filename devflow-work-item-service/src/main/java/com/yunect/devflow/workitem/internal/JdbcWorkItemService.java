@@ -711,6 +711,10 @@ public final class JdbcWorkItemService
                     " AND COALESCE((SELECT p.priority FROM work_item_plans p WHERE BINARY p.tenant_id=BINARY work_items.tenant_id AND BINARY p.project_id=BINARY work_items.project_id AND p.item_id=work_items.id),'NORMAL')=?");
             args.add(criteria.priority().name());
         }
+        if (criteria.customFieldId() != null) {
+            filter.append(" AND EXISTS (SELECT 1 FROM work_item_custom_values cv JOIN work_item_custom_fields cf ON BINARY cf.tenant_id=BINARY cv.tenant_id AND BINARY cf.project_id=BINARY cv.project_id AND cf.id=cv.field_id WHERE BINARY cv.tenant_id=BINARY work_items.tenant_id AND BINARY cv.project_id=BINARY work_items.project_id AND cv.item_id=work_items.id AND cv.field_id=? AND (CASE WHEN cf.field_type='TEXT' THEN LOCATE(BINARY ?,BINARY cv.value)>0 ELSE BINARY cv.value=BINARY ? END))");
+            args.add(criteria.customFieldId().toString());args.add(criteria.customFieldValue());args.add(criteria.customFieldValue());
+        }
         if (criteria.dueFrom() != null || criteria.dueTo() != null) {
             filter.append(
                     " AND EXISTS (SELECT 1 FROM work_item_plans p WHERE BINARY p.tenant_id=BINARY work_items.tenant_id AND BINARY p.project_id=BINARY work_items.project_id AND p.item_id=work_items.id");
@@ -756,6 +760,7 @@ public final class JdbcWorkItemService
                         rs.getString(6),
                         WorkItemType.valueOf(rs.getString(7))),
                 args.toArray());
+        access.requireAccess(context, project, ProjectAction.VIEW);
         var selected = rows.subList(0, Math.min(limit, rows.size()));
         return new WorkItemPage(
                 selected, rows.size() > limit ? selected.getLast().id().value() : null);

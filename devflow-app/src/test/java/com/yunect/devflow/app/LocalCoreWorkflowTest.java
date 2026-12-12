@@ -471,6 +471,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(put(selectPath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":0,\"fieldRevision\":1,\"requestId\":\""+UUID.randomUUID()+"\",\"value\":\"Client\"}")).andExpect(status().isOk());
     mvc.perform(put(fieldRoot+"/"+selectId).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":1,\"name\":\"Source\",\"enabled\":true,\"options\":[\"Internal\"]}")).andExpect(status().isOk());
     mvc.perform(get(selectPath+"/history").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].newValue").value("Client"));
+    mvc.perform(get(url+"/planned-page").param("customFieldId",selectId.toString()).param("customFieldValue","Client").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(versionedTask.toString()));
+    mvc.perform(get(url+"/planned-page").param("customFieldId",selectId.toString()).header("Authorization","Bearer "+token)).andExpect(status().isBadRequest());
+    mvc.perform(get(url+"/export.csv").param("customFieldId",selectId.toString()).param("customFieldValue","Client").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString(versionedTask.toString())));
     mvc.perform(post("/api/local-auth/logout").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
     mvc.perform(get(url+"/"+item).header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
    });
