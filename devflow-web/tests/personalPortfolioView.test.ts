@@ -54,8 +54,18 @@ it('keeps a just accepted task actionable and shows the updated planned date',as
  await screen.findByText('刚接手任务');await fireEvent.click(screen.getByRole('button',{name:'今日重点'}));await fireEvent.click(screen.getByRole('button',{name:'接手 刚接手任务'}));await fireEvent.click(await screen.findByRole('button',{name:'确认接手'}))
  expect(await screen.findByRole('button',{name:'开始处理 刚接手任务'})).toBeVisible()
  expect(await screen.findByText('2099-11-23')).toBeVisible()
+ expect(await screen.findByText('已接手，当前计划完成日期：2099-11-23。')).toHaveAttribute('role','status')
  await fireEvent.click(screen.getByRole('button',{name:'未完成'}));await fireEvent.click(screen.getByRole('button',{name:'今日重点'}))
  expect(screen.queryByRole('button',{name:'处理 刚接手任务'})).toBeNull()
+})
+it('confirms acceptance separately when the updated plan cannot be read',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'待核对日期',status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:null,acknowledged:false}
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>url.endsWith('/plan')?{ok:false,status:503}:url.endsWith('/acknowledgement')?ok(options?.method==='POST'?{assignmentVersion:2,acknowledged:true,acknowledgedAt:'2026-11-20T08:00:00Z',canAcknowledge:false}:{assignmentVersion:2,acknowledged:false,acknowledgedAt:null,canAcknowledge:true}):ok({items:[item],incomplete:false})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,acknowledgementEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'接手 待核对日期'}));await fireEvent.click(await screen.findByRole('button',{name:'确认接手'}))
+ expect(await screen.findByText('已接手，计划完成日期暂无法读取，请刷新列表。')).toHaveAttribute('role','status')
+ expect(screen.queryByRole('button',{name:'接手 待核对日期'})).toBeNull()
 })
 it('exposes the automatically assigned date to assistive technology after acceptance',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'待接手任务',status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:null,acknowledged:false};const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});
