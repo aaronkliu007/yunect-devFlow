@@ -831,6 +831,14 @@ class TenantSharedCoreWebTest {
                             .andExpect(jsonPath("$.result.incomplete").value(false))
                             .andExpect(jsonPath("$.result.items[?(@.item.title == 'Task')].deferred").value(org.hamcrest.Matchers.hasItem(true)))
                             .andExpect(jsonPath("$.result.items[?(@.item.title == 'Task B')].deferred").value(org.hamcrest.Matchers.hasItem(false)));
+                    mvc.perform(get("/api/v1/my/work-items").param("tenant","team-b").param("project","p").param("keyword","Task B").header("Authorization","Bearer "+token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1))
+                            .andExpect(jsonPath("$.result.items[0].item.title").value("Task B"))
+                            .andExpect(jsonPath("$.result.items[0].project.project.tenantId.value").value("team-b"));
+                    mvc.perform(get("/api/v1/my/work-items").param("tenant","team").param("project","p").param("keyword","Task B").header("Authorization","Bearer "+token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    mvc.perform(get("/api/v1/my/work-items").param("tenant","team").param("project","p").param("keyword","Task").header("Authorization","Bearer "+tokenB))
+                            .andExpect(status().isForbidden());
                     mvc.perform(put("/api/v1/my/work-item-order").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"expectedRevision\":0,\"requestId\":\"" + UUID.randomUUID() + "\",\"items\":[{\"tenant\":\"team-b\",\"project\":\"p\",\"id\":\"" + id + "\"},{\"tenant\":\"team\",\"project\":\"p\",\"id\":\"" + id + "\"}]}"))
                             .andExpect(status().isOk());
@@ -847,6 +855,8 @@ class TenantSharedCoreWebTest {
                     mvc.perform(get("/api/v1/my/work-items").header("Authorization", "Bearer " + token))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1))
                             .andExpect(jsonPath("$.result.items[0].item.title").value("Task"));
+                    mvc.perform(get("/api/v1/my/work-items").param("tenant","team-b").param("project","p").param("keyword","Task B").header("Authorization","Bearer "+token))
+                            .andExpect(status().isForbidden());
                     jdbc.update(
                             "UPDATE tenant_memberships SET status='SUSPENDED' WHERE tenant_id='team-b' AND subject_id=?",
                             accountB.toString());
