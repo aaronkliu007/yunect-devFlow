@@ -831,3 +831,9 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .test-requirement-preview p { margin: .5rem 0; }
 
 .test-requirement-latest { margin-top: .75rem; padding: .75rem; border-left: 3px solid var(--primary, #246bfe); background: #f5f8ff; overflow-wrap: anywhere; }
+
+.case-version-comparison { padding: 16px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.case-comparison-table { overflow-x: auto; }
+.case-comparison-table table { width: 100%; min-width: 560px; table-layout: fixed; border-collapse: collapse; }
+.case-comparison-table th, .case-comparison-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
+.case-comparison-table th:first-child { width: 88px; }

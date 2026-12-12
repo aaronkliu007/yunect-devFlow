@@ -170,14 +170,23 @@ it('adds selected cases to a draft plan using successive plan versions',async()=
  render(TestPlans,{props});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'选择用例'}));await fireEvent.click(await screen.findByRole('checkbox',{name:'选择用例 登录'}));await fireEvent.click(screen.getByRole('checkbox',{name:'选择用例 支付'}));await fireEvent.click(screen.getByRole('button',{name:'批量加入 2 个用例'}));expect(await screen.findByText('已加入 2 个用例。')).toBeVisible();expect(JSON.parse(fetcher.mock.calls[3]![1].body as string).expectedVersion).toBe(1);expect(JSON.parse(fetcher.mock.calls[4]![1].body as string).expectedVersion).toBe(2)
 })
 
-it('updates a draft plan to the current case version only after confirmation', async()=>{
+it('compares old and new case contents before updating a draft plan', async()=>{
  const plan={id:'p1',title:'回归',status:'DRAFT',version:2}
  const old={caseId:'c1',caseVersion:1,currentVersion:2,title:'登录'}
- const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([old])).mockResolvedValueOnce(ok({...plan,version:3})).mockResolvedValueOnce(ok([{...old,caseVersion:2}]))
- vi.stubGlobal('fetch',fetcher);vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
- render(TestPlans,{props});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}))
- const update=await screen.findByRole('button',{name:'更新用例 登录 版本'});await fireEvent.click(update);expect(fetcher).toHaveBeenCalledTimes(2)
- await fireEvent.click(update);expect(await screen.findByText('用例版本已更新。')).toBeVisible()
- expect(fetcher.mock.calls[2]![1].method).toBe('PUT');expect(JSON.parse(fetcher.mock.calls[2]![1].body as string)).toEqual({previousCaseVersion:1,newCaseVersion:2,expectedVersion:2})
+ const before={id:'c1',version:1,title:'登录',steps:'旧步骤',expected:'旧预期',requirementVersion:1}
+ const after={id:'c1',version:2,title:'登录',steps:'新步骤',expected:'新预期',requirementVersion:2}
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([old])).mockResolvedValueOnce(ok(before)).mockResolvedValueOnce(ok(after)).mockResolvedValueOnce(ok({...plan,version:3})).mockResolvedValueOnce(ok([{...old,caseVersion:2}]))
+ vi.stubGlobal('fetch',fetcher);render(TestPlans,{props});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'更新用例 登录 版本'}));expect(await screen.findByText('旧步骤')).toBeVisible();expect(screen.getByText('新步骤')).toBeVisible();expect(fetcher).toHaveBeenCalledTimes(4)
+ await fireEvent.click(screen.getByRole('button',{name:'确认更新用例'}));expect(await screen.findByText('用例版本已更新。')).toBeVisible()
+ expect(fetcher.mock.calls[4]![1].method).toBe('PUT');expect(JSON.parse(fetcher.mock.calls[4]![1].body as string)).toEqual({previousCaseVersion:1,newCaseVersion:2,expectedVersion:2})
  expect(screen.queryByRole('button',{name:'更新用例 登录 版本'})).not.toBeInTheDocument()
+})
+
+it('hides a case comparison when management permission is removed',async()=>{
+ const plan={id:'p1',title:'回归',status:'DRAFT',version:2},old={caseId:'c1',caseVersion:1,currentVersion:2,title:'登录'}
+ const before={id:'c1',version:1,title:'登录',steps:'旧步骤',expected:'旧预期',requirementId:'r1',requirementVersion:1},after={...before,version:2,steps:'新步骤',requirementId:'r2'}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([old])).mockResolvedValueOnce(ok(before)).mockResolvedValueOnce(ok(after)))
+ const view=render(TestPlans,{props});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'更新用例 登录 版本'}));expect(await screen.findByText(/关联需求已变化/)).toBeVisible()
+ await view.rerender({...props,selection:{...props.selection,permissions:['VIEW']}});expect(screen.queryByText('新步骤')).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'确认更新用例'})).not.toBeInTheDocument()
 })
