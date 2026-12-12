@@ -922,6 +922,26 @@ public final class JdbcWorkItemService
     }
 
     @Override
+    public PersonalWorkPage searchPersonalWork(TrustedRequestContext context, ProjectRef project, String keyword, UUID before, int limit) {
+        if (keyword == null || keyword.isBlank()) throw new IllegalArgumentException("keyword required");
+        var actor=context.subject();
+        if (!actor.issuer().equals(actor.issuer().strip()) || !actor.subject().equals(actor.subject().strip()))
+            throw new SecurityException("identity cannot be normalized for filtering");
+        var page=searchWorkItems(context,project,new WorkItemFilter(null,null,actor.issuer(),actor.subject(),keyword),before,limit);
+        if(page.items().isEmpty()) return new PersonalWorkPage(List.of(),page.nextCursor());
+        var args=new java.util.ArrayList<Object>();args.add(project.tenantId().value());args.add(project.localId());args.add(actor.issuer());args.add(actor.subject());
+        page.items().forEach(item->args.add(item.id().value().toString()));
+        var slots=String.join(",",java.util.Collections.nCopies(page.items().size(),"?"));
+        var details=new java.util.HashMap<UUID,PersonalWorkPage.Entry>();
+        jdbc.query("SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,p.priority,p.due_date,CASE WHEN w.status='BLOCKED' THEN (SELECT h.reason FROM work_item_history h WHERE h.tenant_id=w.tenant_id AND h.project_id=w.project_id AND h.item_id=w.id AND h.new_status='BLOCKED' ORDER BY h.version DESC LIMIT 1) ELSE NULL END,iter.target_id FROM work_items w LEFT JOIN work_item_iteration_heads iter ON iter.tenant_id=w.tenant_id AND iter.project_id=w.project_id AND iter.item_id=w.id LEFT JOIN work_item_plans p ON p.tenant_id=w.tenant_id AND p.project_id=w.project_id AND p.item_id=w.id WHERE BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ? AND BINARY w.assignee_issuer=BINARY ? AND BINARY w.assignee_subject=BINARY ? AND w.id IN ("+slots+")",rs->{
+            var id=UUID.fromString(rs.getString(1));var item=new WorkItemView(new WorkItemId(id),project,rs.getString(2),WorkItemStatus.valueOf(rs.getString(3)),rs.getLong(4),rs.getString(5),rs.getString(6),WorkItemType.valueOf(rs.getString(7)));
+            details.put(id,new PersonalWorkPage.Entry(item,rs.getString(8)==null?WorkItemPriority.NORMAL:WorkItemPriority.valueOf(rs.getString(8)),rs.getObject(9,java.time.LocalDate.class),rs.getString(10),rs.getString(11)==null?null:UUID.fromString(rs.getString(11))));
+        },args.toArray());
+        access.requireAccess(context,project,ProjectAction.VIEW);
+        return new PersonalWorkPage(page.items().stream().map(item->details.get(item.id().value())).filter(java.util.Objects::nonNull).toList(),page.nextCursor());
+    }
+
+    @Override
     public WorkItemView get(TrustedRequestContext context, ProjectRef project, WorkItemId id) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         var rows = jdbc.query(

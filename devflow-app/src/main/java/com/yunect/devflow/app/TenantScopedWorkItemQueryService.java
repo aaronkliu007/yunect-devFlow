@@ -44,6 +44,7 @@ final class TenantScopedWorkItemQueryService implements WorkItemQueryService {
     @Override public WorkItemPage searchWorkItems(TrustedRequestContext c, ProjectRef p, WorkItemFilter f, UUID b, int l) { return delegate(c,p).searchWorkItems(c,p,f,b,l); }
     @Override public PlannedWorkItemPage searchWorkItemsWithPlans(TrustedRequestContext c, ProjectRef p, WorkItemFilter f, UUID b, int l) { return delegate(c,p).searchWorkItemsWithPlans(c,p,f,b,l); }
     @Override public PersonalWorkPage personalWorkPage(TrustedRequestContext c, ProjectRef p, UUID b, int l) { return delegate(c,p).personalWorkPage(c,p,b,l); }
+    @Override public PersonalWorkPage searchPersonalWork(TrustedRequestContext c, ProjectRef p, String k, UUID b, int l) { return delegate(c,p).searchPersonalWork(c,p,k,b,l); }
     @Override public WorkItemPage unfinishedPersonalWork(TrustedRequestContext c, ProjectRef p, UUID b, int l) { return delegate(c,p).unfinishedPersonalWork(c,p,b,l); }
     @Override public PersonalWorkPage unfinishedPersonalWorkWithPlans(TrustedRequestContext c, ProjectRef p, UUID b, int l) { return delegate(c,p).unfinishedPersonalWorkWithPlans(c,p,b,l); }
 }

@@ -13,12 +13,13 @@ const maxPages = 20
 const maxProjects = 200
 
 /** Discovers sources through their public APIs; incomplete sources are never reported as a complete portfolio. */
-export async function loadPersonalPortfolio(token: string, current: () => boolean, serverAggregation = false, scope?:ProjectSelection, before?:string): Promise<{ items: PortfolioItem[]; incomplete: boolean; deferredIncomplete?:boolean; orderRevision?:number|null; orderIncomplete?:boolean; acknowledgementIncomplete?:boolean; handoffIncomplete?:boolean; nextCursor?:string|null }> {
+export async function loadPersonalPortfolio(token: string, current: () => boolean, serverAggregation = false, scope?:ProjectSelection, before?:string, keyword?:string): Promise<{ items: PortfolioItem[]; incomplete: boolean; deferredIncomplete?:boolean; orderRevision?:number|null; orderIncomplete?:boolean; acknowledgementIncomplete?:boolean; handoffIncomplete?:boolean; nextCursor?:string|null }> {
   if (serverAggregation) {
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
-    if(before && !scope) throw new Error('项目分页需要指定项目')
+    if((before || keyword) && !scope) throw new Error('项目分页和搜索需要指定项目')
     const params=scope ? new URLSearchParams({tenant:scope.tenant,project:scope.project}) : null
     if(before) params?.set('before',before)
+    if(keyword) params?.set('keyword',keyword)
     const query=params ? `?${params}` : ''
     const result = await workflowRequest<{ items: { project: { project: { tenantId: { value: string }; localId: string }; name: string }; item: WorkItem; priority?: PortfolioItem['priority']; dueDate?: string | null; deferred?:boolean|null;manualRank?:number|null; blockReason?:string|null;iterationId?:string|null;iterationName?:string|null;iterationAvailable?:boolean;acknowledged?:boolean|null;handoffExpectedBy?:string|null;handoffKind?:string|null;handoffAvailable?:boolean|null;dependency?:DependencySummary|null;publicNumber?:number|null }[]; incomplete: boolean; deferredIncomplete?:boolean;orderRevision?:number|null;orderIncomplete?:boolean; acknowledgementIncomplete?:boolean;handoffIncomplete?:boolean;nextCursor?:string|null }>(token, '/api/v1/my/work-items'+query)
     if (!current()) throw new DOMException('Cancelled', 'AbortError')

@@ -57,14 +57,16 @@ public final class PersonalPortfolioController {
         public Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank){this(project,item,priority,dueDate,deferred,manualRank,null,null,null,false,null,null,null,null,null,null);}
     }
     public record Result(List<Entry> items, boolean incomplete, boolean deferredIncomplete, Long orderRevision, boolean orderIncomplete, boolean acknowledgementIncomplete, boolean handoffIncomplete, UUID nextCursor) { public Result { items = List.copyOf(items); } public Result(List<Entry> items,boolean incomplete,boolean deferredIncomplete,Long orderRevision,boolean orderIncomplete){this(items,incomplete,deferredIncomplete,orderRevision,orderIncomplete,false,false,null);} }
-    @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth,@RequestParam(required=false) String tenant,@RequestParam(required=false) String project,@RequestParam(required=false) UUID before) {
+    @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth,@RequestParam(required=false) String tenant,@RequestParam(required=false) String project,@RequestParam(required=false) UUID before,@RequestParam(required=false) String keyword) {
         if ((tenant==null)!=(project==null)) throw new IllegalArgumentException("tenant and project must be supplied together");
         if (before!=null && tenant==null) throw new IllegalArgumentException("cursor requires a project");
-        return ApiResponse.success(collect(auth,tenant==null?null:new ProjectRef(new TenantId(tenant),project),before));
+        if (keyword!=null && (tenant==null || keyword.isBlank() || keyword.strip().length()>120)) throw new IllegalArgumentException("keyword requires a project and must not be blank");
+        return ApiResponse.success(collect(auth,tenant==null?null:new ProjectRef(new TenantId(tenant),project),before,keyword==null?null:keyword.strip()));
     }
     Result collect(JwtAuthenticationToken auth) { return collect(auth,null); }
     Result collect(JwtAuthenticationToken auth,ProjectRef scope) { return collect(auth,scope,null); }
-    Result collect(JwtAuthenticationToken auth,ProjectRef scope,UUID before) {
+    Result collect(JwtAuthenticationToken auth,ProjectRef scope,UUID before) { return collect(auth,scope,before,null); }
+    Result collect(JwtAuthenticationToken auth,ProjectRef scope,UUID before,String keyword) {
         var actor = identities.authenticatedSubject(auth);
         if (!actor.issuer().equals(actor.issuer().strip()) || !actor.subject().equals(actor.subject().strip())) throw new SecurityException("identity cannot be normalized for filtering");
         if(scope!=null) projects.get(contexts.forProject(auth,scope),scope);
@@ -84,7 +86,7 @@ public final class PersonalPortfolioController {
                 var seenItems = new HashSet<UUID>(); var seenCursors = new HashSet<UUID>();
                 if (before != null) seenCursors.add(before);
                 for (int pageNo = 0; pageNo < (scope == null ? MAX_PAGES : 1); pageNo++) {
-                    var page = workItems.personalWorkPage(context, project, cursor, PAGE_SIZE);
+                    var page = keyword==null ? workItems.personalWorkPage(context, project, cursor, PAGE_SIZE) : workItems.searchPersonalWork(context, project, keyword, cursor, PAGE_SIZE);
                     for (var row : page.items()) {
                         if (!seenItems.add(row.item().id().value())) throw new IllegalStateException("duplicate work item in project pages");
                         projectRows.add(row);

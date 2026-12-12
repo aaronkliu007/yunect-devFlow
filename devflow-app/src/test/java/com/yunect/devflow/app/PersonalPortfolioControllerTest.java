@@ -26,7 +26,7 @@ class PersonalPortfolioControllerTest {
         page=controller.collect(auth,project,first);assertFalse(page.incomplete());assertNull(page.nextCursor());assertEquals(second,page.items().getFirst().item().id().value());
         verifyNoInteractions(memberships,invitations);verify(projects,atLeast(2)).get(context,project);
         doThrow(new ProjectAccessDeniedException("revoked")).when(projects).get(context,project);assertThrows(ProjectAccessDeniedException.class,()->controller.collect(auth,project,first));
-        assertThrows(IllegalArgumentException.class,()->controller.list(auth,null,null,first));
+        assertThrows(IllegalArgumentException.class,()->controller.list(auth,null,null,first,null));
     }
     @Test void scopedProjectChecksCurrentAccessWithoutDependingOnTruncatedDiscovery() {
         var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var workItems=mock(WorkItemQueryService.class);var auth=mock(JwtAuthenticationToken.class);
@@ -38,7 +38,7 @@ class PersonalPortfolioControllerTest {
         when(projects.get(context,project)).thenReturn(new ProjectSummary(project,"项目")).thenReturn(new ProjectSummary(project,"项目")).thenThrow(new ProjectAccessDeniedException("revoked"));
         assertThrows(ProjectAccessDeniedException.class,()->controller.collect(auth,project));
         doThrow(new ProjectAccessDeniedException("revoked")).when(projects).get(context,project);assertThrows(ProjectAccessDeniedException.class,()->controller.collect(auth,project));
-        assertThrows(IllegalArgumentException.class,()->controller.list(auth,"other",null,null));
+        assertThrows(IllegalArgumentException.class,()->controller.list(auth,"other",null,null,null));
     }
     @Test void unavailableAssignmentVerificationOmitsOnlyItsProject() {
         var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var workItems=mock(WorkItemQueryService.class);var ack=mock(WorkItemAcknowledgementPort.class);var auth=mock(JwtAuthenticationToken.class);

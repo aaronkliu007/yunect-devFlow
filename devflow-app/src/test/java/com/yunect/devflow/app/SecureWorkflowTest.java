@@ -1586,6 +1586,11 @@ class SecureWorkflowTest {
                         if(pageIndex<2)assertThat(cursor).isNotBlank();else assertThat(cursor).isNull();
                     }
                     assertThat(actualIds).isEqualTo(expectedIds);
+                    mvc.perform(get(portfolioPath).param("tenant",tenant.value()).param("project",bulkProject).param("keyword","分页任务 0").header("Authorization","Bearer "+bobToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1)).andExpect(jsonPath("$.result.items[0].item.title").value("分页任务 0"));
+                    mvc.perform(get(portfolioPath).param("tenant",tenant.value()).param("project",bulkProject).param("keyword","其他人任务").header("Authorization","Bearer "+bobToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    String someId=expectedIds.iterator().next();var number=jdbc.queryForObject("SELECT public_number FROM work_items WHERE tenant_id=? AND project_id=? AND id=?",Long.class,tenant.value(),bulkProject,someId);
+                    mvc.perform(get(portfolioPath).param("tenant",tenant.value()).param("project",bulkProject).param("keyword","TASK-"+number).header("Authorization","Bearer "+bobToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[?(@.item.id.value == '"+someId+"')].item.title",org.hamcrest.Matchers.not(org.hamcrest.Matchers.empty())));
+                    mvc.perform(get(portfolioPath).param("keyword","任务").header("Authorization","Bearer "+bobToken)).andExpect(status().isBadRequest());
                     jdbc.update("UPDATE work_items SET assignee_subject='alice' WHERE tenant_id=? AND project_id=? AND id=?",tenant.value(),bulkProject,firstCursor);
                     mvc.perform(get(portfolioPath).param("tenant",tenant.value()).param("project",bulkProject).param("before",firstCursor).header("Authorization","Bearer "+bobToken)).andExpect(status().isBadRequest());
                     jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?",tenant.value(),bulkProject,ISSUER,"bob","VIEW");

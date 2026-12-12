@@ -3,6 +3,31 @@ import {afterEach,expect,it,vi} from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 
 afterEach(()=>vi.unstubAllGlobals())
+it('searches all assigned work in the selected project and can clear the server search',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const summary={project:{tenantId:{value:'t'},localId:'p'},name:'大项目'}
+ const first='00000000-0000-4000-8000-000000000001'
+ const row=(id:string,title:string)=>({project:summary,item:{id:{value:id},title,status:'TODO',type:'TASK'},priority:'NORMAL'})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url==='/api/v1/my/work-items')return ok({items:[],incomplete:true})
+  if(url.includes('/projects/batches'))return ok({items:[summary],nextCursor:null,incomplete:false})
+  if(url.includes('keyword='))return ok({items:url.includes(encodeURIComponent('不存在'))?[]:[row('late','隐藏的任务')],incomplete:false,nextCursor:null})
+  if(url==='/api/v1/my/work-items?tenant=t&project=p')return ok({items:[row(first,'首页任务')],incomplete:false,nextCursor:first})
+  throw Error('unexpected request '+url)
+ }))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'按项目查询'}))
+ await fireEvent.click(await screen.findByRole('button',{name:/大项目/}))
+ await screen.findByText('首页任务')
+ await fireEvent.update(screen.getByRole('textbox',{name:'搜索工作项标题或编号'}),'隐藏')
+ await fireEvent.click(screen.getByRole('button',{name:'搜索项目内我的工作'}))
+ expect(await screen.findByText('隐藏的任务')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'取消项目搜索'}))
+ expect(await screen.findByText('首页任务')).toBeVisible()
+ await fireEvent.update(screen.getByRole('textbox',{name:'搜索工作项标题或编号'}),'不存在')
+ await fireEvent.click(screen.getByRole('button',{name:'搜索项目内我的工作'}))
+ expect(await screen.findByText('当前项目搜索没有匹配的工作项。')).toBeVisible()
+})
 it('discards a project response arriving after the signed-in account changes',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
  const summary={project:{tenantId:{value:'t'},localId:'p'},name:'原账号项目'}
