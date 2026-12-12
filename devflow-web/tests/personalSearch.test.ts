@@ -87,6 +87,11 @@ it('automatically searches all project batches for a number',async()=>{
  await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'123');await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
  expect(await screen.findByText('CASE-00123')).toBeVisible();expect(fetcher).toHaveBeenCalledTimes(2)
 })
+it('removes earlier results when an unscoped later batch is forbidden',async()=>{
+ let rejectBatch!:(value:unknown)=>void;const pending=new Promise(resolve=>{rejectBatch=resolve});let attempts=0
+ const fetcher=vi.fn(async(url:string)=>url.includes('cursor=next')?pending:ok({groups:[{...group,items:[{...group.items[0],code:'REQ-00123'}],nextCursor:null}],nextCursor:++attempts===1?'next':null,incomplete:false}));vi.stubGlobal('fetch',fetcher)
+ render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true}});await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'123');await fireEvent.click(screen.getByRole('button',{name:'搜索'}));expect(await screen.findByText('客户登录需求')).toBeVisible();await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));rejectBatch({ok:false,status:403});expect(await screen.findByText('搜索权限已变化，请重新搜索。')).toBeVisible();expect(screen.queryByText('客户登录需求')).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'继续搜索更多项目'})).not.toBeInTheDocument();await fireEvent.click(screen.getByRole('button',{name:'搜索'}));expect(await screen.findByText('客户登录需求')).toBeVisible()
+})
 it('retains a retry action when automatic project search fails',async()=>{
  const fetcher=vi.fn().mockResolvedValueOnce(ok({groups:[{...group,nextCursor:null}],nextCursor:'next',incomplete:false})).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({groups:[],nextCursor:null,incomplete:false}))
  vi.stubGlobal('fetch',fetcher);render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true}})
