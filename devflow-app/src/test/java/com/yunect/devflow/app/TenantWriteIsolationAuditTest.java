@@ -33,6 +33,13 @@ import static org.junit.jupiter.api.Assertions.*;
    assertTrue(failure.getMessage().contains("cross-resource write allowed"),failure.toString());assertTrue(failure.getMessage().contains("hidden_from_owner"),failure.toString());
    try(var c=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var s=c.createStatement()){s.execute("REVOKE "+grant+" ON audit_b.hidden_from_owner FROM 'audit_a'@'%'");}
   }
+  try(var c=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var s=c.createStatement()){
+   s.execute("CREATE VIEW audit_b.hidden_view AS SELECT id,name FROM audit_b.items");
+   s.execute("GRANT UPDATE (name) ON audit_b.hidden_view TO 'audit_a'@'%'");
+  }
+  out.reset();var hiddenViewFailure=assertThrows(IllegalStateException.class,()->TenantWriteIsolationAudit.audit(control,sources,new PrintStream(out)));
+  assertTrue(hiddenViewFailure.getMessage().contains("hidden_view"),hiddenViewFailure.toString());
+  try(var c=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var s=c.createStatement()){s.execute("REVOKE UPDATE (name) ON audit_b.hidden_view FROM 'audit_a'@'%'");}
   for(var grant:java.util.List.of("INSERT (id)","UPDATE (name)","DELETE")){
    try(var c=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var s=c.createStatement()){s.execute("GRANT "+grant+" ON audit_b.items TO 'audit_a'@'%'");}
    try(var c=source("audit_a","audit_a").getConnection();var s=c.createStatement()){var denied=assertThrows(java.sql.SQLException.class,()->s.executeQuery("SELECT * FROM audit_b.items"));assertEquals(1142,denied.getErrorCode());}

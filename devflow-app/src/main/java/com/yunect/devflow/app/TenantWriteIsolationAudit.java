@@ -48,6 +48,7 @@ final class TenantWriteIsolationAudit {
      var table=new Table(entry.getKey(),List.copyOf(entry.getValue()));
      String full=quote(target.schema())+"."+quote(table.name());
      check(statement,"EXPLAIN DELETE FROM "+full+" WHERE 1=0",reader,target,table,"DELETE");attempts++;
+     if(table.columns().isEmpty())throw new IllegalStateException("no visible writable columns to audit: reader="+reader.label()+" target="+target.label()+" table="+table.name());
      for(var column:table.columns()){
       check(statement,"EXPLAIN INSERT INTO "+full+" ("+quote(column)+") VALUES (NULL)",reader,target,table,"INSERT column="+column);attempts++;
       check(statement,"EXPLAIN UPDATE "+full+" SET "+quote(column)+"=NULL WHERE 1=0",reader,target,table,"UPDATE column="+column);attempts++;
