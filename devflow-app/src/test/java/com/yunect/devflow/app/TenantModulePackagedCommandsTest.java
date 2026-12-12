@@ -92,6 +92,8 @@ class TenantModulePackagedCommandsTest {
              var sql = connection.createStatement()) {
             sql.execute("CREATE DATABASE restored_control");
             sql.execute("CREATE DATABASE restored_tenant");
+            sql.execute("GRANT CREATE, CREATE ROUTINE, EVENT ON restored_control.* TO 'root'@'localhost'");
+            sql.execute("GRANT CREATE, CREATE ROUTINE, EVENT ON restored_tenant.* TO 'root'@'localhost'");
             sql.execute("CREATE TABLE command_tenant.backup_check (id INT PRIMARY KEY)");
             sql.execute("INSERT INTO command_tenant.backup_check VALUES (42)");
         }
