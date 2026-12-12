@@ -38,4 +38,15 @@ class RequirementExcelTemplateTest {
   var template=new RequirementExcelTemplate();var codec=new ExcelCodec(ExcelSecurityPolicy.defaults(),ImportUniqueKeyResolver.none());var first=new RequirementExcelTemplate.Row();first.title=" ";first.description="说明一";var blank=new RequirementExcelTemplate.Row();blank.title="";blank.description="";var second=new RequirementExcelTemplate.Row();second.title=" ";second.description="说明二";var bytes=new ByteArrayOutputStream();codec.writeXlsx(List.of(first,blank,second),RequirementExcelTemplate.Row.class,bytes);
   var error=assertThrows(RequirementExcelValidationException.class,()->template.preview("requirements.xlsx",new ByteArrayInputStream(bytes.toByteArray())));assertEquals(List.of("第 1 条：标题不能为空或超过 255 个字符。","第 2 条：标题不能为空或超过 255 个字符。"),error.errors());
  }
+ @Test void rejectsIdenticalRowsButAllowsSameTitleWithDifferentDescription(){
+  var template=new RequirementExcelTemplate();var codec=new ExcelCodec(ExcelSecurityPolicy.defaults(),ImportUniqueKeyResolver.none());
+  var first=new RequirementExcelTemplate.Row();first.title="客户验收";first.description="确认结果";
+  var other=new RequirementExcelTemplate.Row();other.title="客户验收";other.description="确认范围";
+  var duplicate=new RequirementExcelTemplate.Row();duplicate.title="客户验收";duplicate.description="确认结果";
+  var bytes=new ByteArrayOutputStream();codec.writeXlsx(List.of(first,other),RequirementExcelTemplate.Row.class,bytes);
+  assertEquals(2,template.preview("requirements.xlsx",new ByteArrayInputStream(bytes.toByteArray())).size());
+  bytes.reset();codec.writeXlsx(List.of(first,other,duplicate),RequirementExcelTemplate.Row.class,bytes);
+  var error=assertThrows(RequirementExcelValidationException.class,()->template.preview("requirements.xlsx",new ByteArrayInputStream(bytes.toByteArray())));
+  assertEquals(List.of("第 3 条：标题和描述与第 1 条重复。"),error.errors());
+ }
 }

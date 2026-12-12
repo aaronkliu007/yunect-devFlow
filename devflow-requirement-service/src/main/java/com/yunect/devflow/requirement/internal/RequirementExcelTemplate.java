@@ -22,13 +22,17 @@ public final class RequirementExcelTemplate {
  public List<Row> preview(String filename,InputStream content){
   var parsed=codec.readXlsx(content,Row.class,new ExcelImportOptions(filename));
   if(!parsed.success())throw new IllegalArgumentException("无法解析需求模板："+String.join("；",parsed.errors()));
-  var errors=new java.util.ArrayList<String>();var rows=new java.util.ArrayList<Row>();int number=0;
+  var errors=new java.util.ArrayList<String>();var rows=new java.util.ArrayList<Row>();var firstOccurrence=new java.util.HashMap<List<String>,Integer>();int number=0;
   for(var row:parsed.rows()){
    if((row.title==null || row.title.isBlank()) && (row.description==null || row.description.isBlank()))continue;
    number++;
    if(row.title==null || row.title.isBlank() || row.title.length()>255)errors.add("第 "+number+" 条：标题不能为空或超过 255 个字符。");
    if(row.description==null)row.description="";
    if(row.description.getBytes(StandardCharsets.UTF_8).length>262144)errors.add("第 "+number+" 条：描述超过大小限制。");
+   if(row.title!=null && !row.title.isBlank()){
+    var first=firstOccurrence.putIfAbsent(List.of(row.title,row.description),number);
+    if(first!=null)errors.add("第 "+number+" 条：标题和描述与第 "+first+" 条重复。");
+   }
    rows.add(row);
   }
   if(!errors.isEmpty())throw new RequirementExcelValidationException(errors);
