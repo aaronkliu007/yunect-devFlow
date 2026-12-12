@@ -14,6 +14,7 @@ import org.yunect.foundation.excel.importing.ImportUniqueKeyResolver;
 
 /** Explicit identifiers and baseline versions prevent accidental matching by title. */
 public final class RequirementExcelUpdateTemplate {
+ static final String PRESERVE_LONG_DESCRIPTION="【原描述过长未导出，将保留原文；请勿编辑此单元格】";
  private final ExcelCodec codec=new ExcelCodec(new ExcelSecurityPolicy(500,4,2*1024*1024,32767),ImportUniqueKeyResolver.none());
  public static final class Row {
   @ExcelColumn(name="需求编号",order=1) public String number;
