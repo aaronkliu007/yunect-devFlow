@@ -4,6 +4,7 @@ import java.io.PrintStream;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
@@ -32,14 +33,19 @@ final class TenantReadIsolationAudit {
   int attempts=0,skipped=0;
   for(var reader:resources)for(var target:resources){if(reader==target)continue;if(!reader.server().equals(target.server())){skipped++;continue;}
    try(var connection=reader.source().getConnection();var statement=connection.createStatement()){
-    for(var table:target.tables()) {attempts++;String query="SELECT 1 FROM "+quote(target.schema())+"."+quote(table)+" LIMIT 0";
+    var candidates=new LinkedHashSet<>(target.tables());
+    // Shared schemas may contain the reader's own tables, so their ownership cannot be inferred here.
+    if(!reader.schema().equals(target.schema()))try(var query=connection.prepareStatement("SELECT table_name FROM information_schema.tables WHERE table_schema=? AND table_type IN ('BASE TABLE','VIEW')")){
+     query.setString(1,target.schema());try(var result=query.executeQuery()){while(result.next())candidates.add(result.getString(1));}
+    }
+    for(var table:candidates) {attempts++;String query="SELECT 1 FROM "+quote(target.schema())+"."+quote(table)+" LIMIT 0";
      try(var ignored=statement.executeQuery(query)){throw new IllegalStateException("cross-resource read allowed: reader="+reader.label()+" target="+target.label()+" table="+table);}
      catch(SQLException denied){if(denied.getErrorCode()!=1044&&denied.getErrorCode()!=1142&&denied.getErrorCode()!=1143)throw new IllegalStateException("read audit could not determine access: reader="+reader.label()+" target="+target.label(),denied);}
     }
    }catch(SQLException failure){throw new IllegalStateException("read audit connection unavailable: "+reader.label(),failure);}
   }
   if(attempts==0)throw new IllegalStateException("no comparable resource pairs on the same MySQL server");
-  output.println("Read isolation audit passed: denied table/view reads="+attempts+", cross-server resource pairs not tested="+skipped+". Only base tables and views visible and readable to their own account were checked; write privileges, hidden objects and topology are not verified.");
+  output.println("Read isolation audit passed: denied table/view reads="+attempts+", cross-server resource pairs not tested="+skipped+". Objects visible to the target and, across different schemas, the reader were checked; shared-schema ownership, hidden objects, write privileges and topology are not verified.");
  }
  private static Resource describe(String label,DataSource source){
   try(var connection=source.getConnection();var statement=connection.createStatement()){
