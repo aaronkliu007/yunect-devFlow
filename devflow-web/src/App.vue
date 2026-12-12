@@ -14,7 +14,9 @@ const assembly = ref<AssemblyStatus | null>(null)
 const accessToken = ref('')
 const sessionHasExpired = ref(false)
 const loginError = ref(false)
-const localMode = import.meta.env.VITE_LOCAL_AUTH === 'true'
+const localEnabled = import.meta.env.VITE_LOCAL_AUTH !== 'false'
+const authMethod = ref<'local' | 'oidc' | null>(null)
+const identityAvailable = ref(false)
 const localUsername = ref('')
 const localPassword = ref('')
 const localBusy = ref(false)
@@ -22,6 +24,14 @@ const localError = ref('')
 const localNotice = ref('')
 let identity: UserManager | null = null
 let requestController: AbortController | null = null
+
+async function getIdentityUser():Promise<Awaited<ReturnType<UserManager['getUser']>>> {
+  if(!identity)return null
+  if(!localEnabled)return identity.getUser()
+  let timer:ReturnType<typeof setTimeout>|undefined
+  try{return await Promise.race([identity.getUser(),new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),1500)})])}
+  finally{if(timer!==undefined)clearTimeout(timer)}
+}
 
 async function loadLocalIdentity(token:string):Promise<void> {
   try {
@@ -45,10 +55,10 @@ async function load(): Promise<void> {
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return
     assembly.value = null
-    if ((identity || localMode) && error instanceof AssemblyError && error.status === 401) {
+    if ((identity || localEnabled) && error instanceof AssemblyError && error.status === 401) {
       accessToken.value = ''
-      if (identity) await identity.removeUser()
-      if (localMode) { sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity') }
+      if (authMethod.value === 'oidc' && identity) await identity.removeUser()
+      if (authMethod.value === 'local') { sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity') }
       viewState.value = 'login'
       return
     }
@@ -57,35 +67,40 @@ async function load(): Promise<void> {
 }
 
 async function initialize(): Promise<void> {
+  try { identity = createIdentityClient(); identityAvailable.value = !!identity }
+  catch { identity = null; identityAvailable.value = false }
   try {
-    identity = localMode ? null : createIdentityClient()
-    if (localMode) {
-      accessToken.value = sessionStorage.getItem('devflow:local-token') || ''
-      if (!accessToken.value) { viewState.value = 'login'; return }
-      await loadLocalIdentity(accessToken.value)
-    }
-    if (identity) {
-      if (window.location.pathname === '/oidc-callback') {
-        await identity.signinRedirectCallback()
-        let restored='';try{const saved=sessionStorage.getItem('devflow:login-work-item-link');sessionStorage.removeItem('devflow:login-work-item-link');if(saved && parseObjectLink(saved))restored=saved}catch{}
-        window.history.replaceState(null, '', `/${restored}`)
-      }
-      const user = await identity.getUser()
+    if (window.location.pathname === '/oidc-callback') {
+      if (!identity) { viewState.value = 'login'; localError.value = '统一身份登录不可用，请使用本地账号登录。'; return }
+      await identity.signinRedirectCallback()
+      let restored='';try{const saved=sessionStorage.getItem('devflow:login-work-item-link');sessionStorage.removeItem('devflow:login-work-item-link');if(saved && parseObjectLink(saved))restored=saved}catch{}
+      window.history.replaceState(null, '', `/${restored}`)
+      const user=await getIdentityUser()
       if (!user || user.expired || !user.access_token) { viewState.value = 'login'; return }
-      accessToken.value = user.access_token
+      sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity')
+      sessionStorage.setItem('devflow:auth-choice','oidc');authMethod.value='oidc';accessToken.value=user.access_token
+    } else {
+      const localToken=localEnabled ? sessionStorage.getItem('devflow:local-token') : null
+      if (localToken) { sessionStorage.setItem('devflow:auth-choice','local');authMethod.value='local';accessToken.value=localToken;await loadLocalIdentity(localToken) }
+      else if (localEnabled && sessionStorage.getItem('devflow:auth-choice')==='local') { viewState.value='login';return }
+      else if (identity) {
+        let user;try{user=await getIdentityUser()}catch{user=null}
+        if (!user || user.expired || !user.access_token) { viewState.value = 'login'; return }
+        authMethod.value='oidc';accessToken.value=user.access_token
+      } else if (localEnabled) { viewState.value='login';return }
     }
     await load()
-  } catch { viewState.value = 'error' }
+  } catch { if(localEnabled){viewState.value='login';localError.value='统一身份登录暂不可用，请使用本地账号登录。'}else viewState.value='error' }
 }
 
 async function login(): Promise<void> {
   loginError.value = false
-  if (localMode) { sessionHasExpired.value = false; viewState.value = 'login'; return }
+  if (authMethod.value === 'local') { sessionHasExpired.value = false; viewState.value = 'login'; return }
   try {
     if (!identity) throw new Error('identity unavailable')
     try{if(parseObjectLink(window.location.hash))sessionStorage.setItem('devflow:login-work-item-link',window.location.hash);else sessionStorage.removeItem('devflow:login-work-item-link')}catch{}
     await identity.signinRedirect()
-  } catch { if (viewState.value === 'ready') loginError.value = true; else viewState.value = 'error' }
+  } catch { if (viewState.value === 'ready') loginError.value = true; else if(localEnabled){viewState.value='login';localError.value='统一身份暂不可用，请重试或使用本地账号登录。'}else viewState.value = 'error' }
 }
 
 async function localLogin(): Promise<void> {
@@ -96,7 +111,8 @@ async function localLogin(): Promise<void> {
     if (!response.ok) throw new Error('login failed')
     const payload = await response.json() as { token?: unknown }
     if (typeof payload.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(payload.token)) throw new Error('invalid session')
-    accessToken.value = payload.token
+    if(identity)try{void identity.removeUser().catch(()=>{/* Optional identity must not block local sign-in. */})}catch{/* Local sign-in remains independent. */}
+    sessionStorage.setItem('devflow:auth-choice','local');authMethod.value='local';accessToken.value = payload.token
     sessionStorage.setItem('devflow:local-token',payload.token)
     await loadLocalIdentity(payload.token)
     localPassword.value = ''
@@ -118,7 +134,7 @@ async function localLogout(): Promise<void> {
 
 async function sessionExpired(): Promise<void> {
   accessToken.value = ''
-  if (localMode) { sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity'); sessionHasExpired.value = true; return }
+  if (authMethod.value === 'local') { sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity'); sessionHasExpired.value = true; return }
   if (identity) {
     await identity.removeUser()
     sessionHasExpired.value = true
@@ -150,7 +166,7 @@ onBeforeUnmount(() => requestController?.abort())
     <div class="state-card">
       <span class="brand-mark" aria-hidden="true">DF</span>
       <h1>登录 DevFlow</h1>
-      <form v-if="localMode" class="local-login-form" @submit.prevent="localLogin">
+      <form v-if="localEnabled" class="local-login-form" @submit.prevent="localLogin">
         <label for="local-username">账号</label>
         <input id="local-username" v-model="localUsername" autocomplete="username" required />
         <label for="local-password">密码</label>
@@ -159,7 +175,7 @@ onBeforeUnmount(() => requestController?.abort())
         <p v-if="localNotice" role="status">{{ localNotice }}</p>
         <button class="button button-primary login-button" type="submit" :disabled="localBusy">{{ localBusy ? '登录中…' : '登录' }}</button>
       </form>
-      <template v-else><p>使用公司统一身份登录后，访问有权限的项目。</p><button class="button button-primary login-button" type="button" @click="login">统一身份登录</button></template>
+      <button v-if="identityAvailable" class="button button-secondary login-button" type="button" :disabled="localBusy" @click="authMethod='oidc'; login()">统一身份登录</button>
     </div>
   </div>
 
@@ -177,7 +193,7 @@ onBeforeUnmount(() => requestController?.abort())
     project-name="DevFlow G1 产品装配验证"
     project-identifier="devflow-g1-local-candidate"
     :access-token="accessToken"
-    :show-logout="localMode"
+    :show-logout="authMethod === 'local'"
     @session-expired="sessionExpired"
     @login-requested="login"
     @logout-requested="localLogout"

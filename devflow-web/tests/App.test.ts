@@ -1,8 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App.vue'
-beforeEach(() => history.replaceState(null,'',location.pathname))
-afterEach(() => vi.unstubAllGlobals())
+beforeEach(() => { vi.stubEnv('VITE_LOCAL_AUTH','false'); history.replaceState(null,'',location.pathname) })
+afterEach(() => { vi.unstubAllGlobals();vi.unstubAllEnvs() })
 describe('App loading states', () => {
   it('opens the workbench after reading available capabilities', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok:true, json:async()=>({success:true,result:{productVersion:'1.0',modules:['project','work-item'],capabilities:['work-item-api']}}) }))

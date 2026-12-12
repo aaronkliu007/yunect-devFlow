@@ -2,7 +2,7 @@
 
 DevFlow 自行签发并校验 API Key。当前密钥绑定到一个 DevFlow 本地账号，调用时同时检查密钥范围和该账号当前的租户、项目权限。msgFlow 应为每位使用者使用其本人授权的密钥；不要以一个管理员密钥冒充其他用户，也不要将密钥放入消息、链接或日志。
 
-当前实现处于本地认证与共享库的试验阶段，试点/生产的分库启动闸门仍关闭；两产品已在本地隔离环境通过 HTTPS、独立 MySQL 和浏览器联调，实际部署环境仍待验收。OIDC 与本地认证并存尚未完成。
+当前实现已在本地共享库及隔离测试环境验证，试点/生产的分库启动闸门仍关闭；两产品已在本地隔离环境通过 HTTPS、独立 MySQL 和浏览器联调，实际部署环境仍待验收。本地认证与可选 OIDC 已完成模拟身份共存测试，真实身份服务尚未联调。
 
 ## 本地账号交接配置
 
@@ -10,7 +10,7 @@ DevFlow 服务端启用 `devflow.local-auth.enabled=true`、`yun.oidc.mode=off`�
 
 msgFlow 恢复交接使用 `#/msgflow-import?id=…&secret=…&mode=link` 指定关联已有工作项，DevFlow 页面禁止在该模式直接创建；普通的 `id`、`secret` 链接仍支持新建。恢复交接需同时更新两端前端。
 
-DevFlow 前端构建时设置 `VITE_LOCAL_AUTH=true` 才显示本地登录界面。工作项返回讨论的浏览器地址可在 DevFlow 服务端运行时设置 `devflow.msgflow.public-origin`，填写员工浏览器可访问的 msgFlow HTTPS 根地址；它可以与服务端调用 Open API 的内部地址不同。修改该地址不需要重建前端。旧部署仍可使用构建时的 `VITE_MSGFLOW_ORIGIN`；如两者都有，以服务端公开地址为准。两者都未配置时不显示返回讨论入口。本地认证与 OIDC 当前不可同时启用。
+DevFlow 前端默认显示本地登录；构建时配置 `VITE_OIDC_AUTHORITY` 和 `VITE_OIDC_CLIENT_ID` 后，还会显示统一身份登录入口。服务端需启用本地认证，若同时启用 OIDC，须按组合安全链配置；统一身份配置异常或暂不可用不会阻止使用本地登录。`VITE_LOCAL_AUTH=false` 是保留的旧部署选项，会隐藏本地入口，不适合要求独立本地登录的产品部署。工作项返回讨论的浏览器地址可在 DevFlow 服务端运行时设置 `devflow.msgflow.public-origin`，填写员工浏览器可访问的 msgFlow HTTPS 根地址；它可以与服务端调用 Open API 的内部地址不同。修改该地址不需要重建前端。旧部署仍可使用构建时的 `VITE_MSGFLOW_ORIGIN`；如两者都有，以服务端公开地址为准。两者都未配置时不显示返回讨论入口。
 
 首次部署应先审阅交付包中 `schema-preview.json` 的租户、项目、工作项与本地账号表结构，确认空的独立测试库及数据库权限。配置 `SPRING_DATASOURCE_URL`、`SPRING_DATASOURCE_USERNAME` 和 `SPRING_DATASOURCE_PASSWORD` 后，可由部署者执行 `java -jar devflow-app.jar --devflow-migrate=core,local-auth`；该命令会实际变更目标数据库，不能用于未确认的现有业务库。迁移成功后，在同一共享测试库上：
 
