@@ -4,6 +4,38 @@ import { defineComponent, h, nextTick } from 'vue'
 import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
+it('distinguishes same-name members when creating a work item and submits the selected identity', async () => {
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const item={id:{value:'i1'},title:'待分派任务',status:'TODO',version:1,type:'TASK'}
+ const members=[{issuer:'issuer',subject:'a',displayName:'李明'},{issuer:'issuer',subject:'b',displayName:'李明'}]
+ const mock=vi.fn(async (url:string,init?:RequestInit)=>init?.method==='POST' ? ok(item) : url.includes('/members/choices') ? ok({members,incomplete:false}) : ok([item]))
+ vi.stubGlobal('fetch',mock)
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']},compact:true,active:true,standaloneInitialPlanEnabled:true}})
+ await screen.findByRole('button',{name:'查看详情 待分派任务'})
+ await fireEvent.click(screen.getByRole('button',{name:'新建工作项'}))
+ await fireEvent.update(screen.getByLabelText('工作项标题'),'新任务')
+ await fireEvent.click(screen.getByRole('button',{name:'选择新工作项负责人'}))
+ expect(await screen.findByRole('button',{name:'新建负责人 李明 · a'})).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'新建负责人 李明 · b'}))
+ expect(screen.getByRole('button',{name:'选择新工作项负责人'})).toHaveTextContent('李明 · b')
+ await fireEvent.click(screen.getByRole('button',{name:'创建工作项'}))
+ await waitFor(()=>expect(mock.mock.calls.some(call=>call[1]?.method==='POST')).toBe(true))
+ expect(JSON.parse(String(mock.mock.calls.find(call=>call[1]?.method==='POST')![1]!.body))).toMatchObject({assigneeIssuer:'issuer',assigneeSubject:'b'})
+})
+it('distinguishes same-name members in assignment choices without displaying identity providers', async () => {
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const item={id:{value:'i1'},title:'任务',status:'TODO',version:1,type:'TASK'}
+ const members=[{issuer:'provider',subject:'a',displayName:'李明'},{issuer:'provider',subject:'b',displayName:'李明'}]
+ vi.stubGlobal('fetch',vi.fn(async (url:string)=>url.includes('/members/choices') ? ok({members,incomplete:false}) : ok([item])))
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},compact:true,active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'分派负责人 任务'}))
+ await fireEvent.click(screen.getByRole('button',{name:'搜索可分派成员'}))
+ const choice=await screen.findByRole('button',{name:'分派给 李明 · b（provider）'})
+ expect(choice).toHaveTextContent('李明 · b')
+ expect(choice).not.toHaveTextContent('provider')
+ await fireEvent.click(choice)
+ expect(screen.getByLabelText('负责人账号标识')).toHaveValue('b')
+})
 it('keeps compact project list actions together and offers each only once', async () => {
  const result = {items: [], nextCursor: null}
  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok: true, json: async () => ({success: true, result})}))
@@ -11,8 +43,8 @@ it('keeps compact project list actions together and offers each only once', asyn
  await screen.findByRole('button', {name: '导出工作项'})
  const toolbar = container.querySelector('.work-item-toolbar') as HTMLElement
  for (const name of ['刷新列表', '项目工时管理', '列表', '工作项树', '导出工作项']) {
-  expect(within(toolbar).getByRole('button', {name, exact: true})).toBeVisible()
-  expect(screen.getAllByRole('button', {name, exact: true})).toHaveLength(1)
+  expect(within(toolbar).getByRole('button', {name})).toBeVisible()
+  expect(screen.getAllByRole('button', {name})).toHaveLength(1)
  }
 })
 it('warns that the list may have changed when a batch write loses its response',async()=>{
