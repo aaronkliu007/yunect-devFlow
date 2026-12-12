@@ -31,6 +31,18 @@ import static org.junit.jupiter.api.Assertions.*;
   var defect=items.create(actor,new CreateWorkItemCommand(project,"缺陷",WorkItemType.DEFECT));items.assign(actor,project,defect.id(),1,user);service.acknowledge(actor,project,defect.id(),2,UUID.randomUUID());assertNull(items.plan(actor,project,defect.id()).plan().dueDate());assertEquals(2,items.get(actor,project,defect.id()).version());
   var done=items.create(actor,new CreateWorkItemCommand(project,"已完成任务"));items.assign(actor,project,done.id(),1,user);items.transition(actor,project,done.id(),2,WorkItemStatus.IN_PROGRESS);items.transition(actor,project,done.id(),3,WorkItemStatus.DONE);service.acknowledge(actor,project,done.id(),2,UUID.randomUUID());assertNull(items.plan(actor,project,done.id()).plan().dueDate());assertEquals(4,items.get(actor,project,done.id()).version());
  }
+ @Test void concurrentManualPlanningCannotBeOverwrittenByAcknowledgement() throws Exception {
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
+  var tenant=new TenantId("ack-plan-race");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("iss","user",true);var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));
+  var items=new JdbcWorkItemService(ds,access,(s,p)->true);var clock=java.time.Clock.fixed(java.time.Instant.parse("2026-12-11T02:00:00Z"),java.time.ZoneId.of("Asia/Shanghai"));var service=new WorkItemAcknowledgementService(ds,access,clock);
+  var item=items.create(actor,new CreateWorkItemCommand(project,"并发排期"));items.assign(actor,project,item.id(),1,user);var manual=java.time.LocalDate.of(2026,12,25);var gate=new java.util.concurrent.CountDownLatch(1);var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+  try{
+   var ack=pool.submit(()->{gate.await();return service.acknowledge(actor,project,item.id(),2,UUID.randomUUID());});
+   var plan=pool.submit(()->{gate.await();try{items.updatePlan(actor,project,item.id(),2,new WorkItemPlan("并发排期",WorkItemPriority.NORMAL,null,manual));return true;}catch(WorkItemConflictException conflict){return false;}});
+   gate.countDown();assertTrue(ack.get(10,java.util.concurrent.TimeUnit.SECONDS).acknowledged());boolean saved=plan.get(10,java.util.concurrent.TimeUnit.SECONDS);
+   assertEquals(saved?manual:java.time.LocalDate.of(2026,12,14),items.plan(actor,project,item.id()).plan().dueDate());assertEquals(1,items.planHistory(actor,project,item.id()).size());
+  }finally{pool.shutdownNow();}
+ }
  @Test void confirmsOnlyCurrentAssignmentAndRetainsHistoryAcrossReassignment(){
   var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
   var tenant=new TenantId("t");var project=new ProjectRef(tenant,"p");var manager=new SubjectRef("iss","manager",true);var user=new SubjectRef("iss","developer",true);var stranger=new SubjectRef("other","developer",true);var actor=new TrustedRequestContext(manager,tenant,"r");var developer=new TrustedRequestContext(user,tenant,"r");var other=new TrustedRequestContext(stranger,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());
