@@ -7,6 +7,11 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class DevFlowApplication {
 
     public static void main(String[] args) {
+        if (java.util.Arrays.asList(args).contains("--devflow-audit-write-isolation")) {
+            if (args.length != 1) throw new IllegalArgumentException("write isolation audit accepts no additional arguments");
+            TenantWriteIsolationAudit.run(LocalTenantBootstrapCommand.loadConfiguration(System.getenv()), System.out);
+            return;
+        }
         if (java.util.Arrays.asList(args).contains("--devflow-audit-read-isolation")) {
             if (args.length != 1) throw new IllegalArgumentException("read isolation audit accepts no additional arguments");
             TenantReadIsolationAudit.run(LocalTenantBootstrapCommand.loadConfiguration(System.getenv()), System.out);
