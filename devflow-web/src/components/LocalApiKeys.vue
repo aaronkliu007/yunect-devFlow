@@ -1,29 +1,34 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 const props=defineProps<{ accessToken:string }>()
-const emit=defineEmits<{close:[]; 'session-expired':[]}>()
+const emit=defineEmits<{close:[]; 'session-expired':[]; 'context-changed':[operation:'create'|'revoke'|'issued'|null]}>()
 type Key={id:string;name:string;scopes:string[];createdAt:string;expiresAt:string;status:'ACTIVE'|'REVOKED'|'EXPIRED'}
 const keys=ref<Key[]>([]),loading=ref(false),busy=ref(false),error=ref(''),secret=ref(''),name=ref('msgFlow'),days=ref(30)
 const scopes=ref<string[]>(['work-items:read','requirements:read'])
+let live=true,loadGeneration=0,operation:'create'|'revoke'|null=null
+function invalidate(){live=false;loadGeneration++;secret.value='';keys.value=[];error.value=''}
+watch(()=>props.accessToken,()=>{const pending=secret.value?'issued':operation;invalidate();emit('context-changed',pending);emit('close')},{flush:'sync'})
+onBeforeUnmount(invalidate)
 async function request(path:string,init:RequestInit={}):Promise<Response>{
   const headers=new Headers(init.headers);headers.set('Authorization',`Bearer ${props.accessToken}`)
   const response=await fetch(path,{...init,headers,cache:'no-store'})
+  if(!live)throw new Error('session changed')
   if(response.status===401){emit('session-expired');throw new Error('登录已过期')}
   if(!response.ok)throw new Error('操作失败，请检查输入后重试。')
   return response
 }
-async function load(){loading.value=true;error.value='';try{keys.value=await (await request('/api/local-auth/api-keys')).json()}catch(e){error.value=e instanceof Error?e.message:'加载失败'}finally{loading.value=false}}
-async function create(){if(!name.value.trim()||!scopes.value.length)return;busy.value=true;error.value='';secret.value='';try{
+async function load(){const current=++loadGeneration;loading.value=true;error.value='';try{const result=await (await request('/api/local-auth/api-keys')).json();if(live&&current===loadGeneration)keys.value=result}catch(e){if(live&&current===loadGeneration)error.value=e instanceof Error?e.message:'加载失败'}finally{if(live&&current===loadGeneration)loading.value=false}}
+async function create(){if(!live||busy.value||!name.value.trim()||!scopes.value.length)return;busy.value=true;operation='create';error.value='';secret.value='';try{
   const response=await request('/api/local-auth/api-keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:name.value.trim(),scopes:scopes.value,validDays:days.value})})
-  secret.value=(await response.json()).secret;await load()
-}catch(e){error.value=e instanceof Error?e.message:'创建失败'}finally{busy.value=false}}
-async function revoke(key:Key){if(!window.confirm(`确认撤销“${key.name}”？使用该密钥的集成将无法继续访问。`))return;busy.value=true;try{await request(`/api/local-auth/api-keys/${encodeURIComponent(key.id)}`,{method:'DELETE'});await load()}catch(e){error.value=e instanceof Error?e.message:'撤销失败'}finally{busy.value=false}}
+  const created=await response.json();if(!live)return;if(typeof created?.secret!=='string'||!created.secret)throw new Error('invalid response');secret.value=created.secret;operation=null;await load()
+}catch(e){if(live)error.value=e instanceof Error&&e.message==='登录已过期'?e.message:'创建结果未确认，密钥可能已生成。请先检查密钥列表并撤销无法使用的密钥，再重新创建。'}finally{operation=null;if(live)busy.value=false}}
+async function revoke(key:Key){if(!live||busy.value||!window.confirm(`确认撤销“${key.name}”？使用该密钥的集成将无法继续访问。`))return;busy.value=true;operation='revoke';try{await request(`/api/local-auth/api-keys/${encodeURIComponent(key.id)}`,{method:'DELETE'});if(live)await load()}catch(e){if(live)error.value=e instanceof Error&&e.message==='登录已过期'?e.message:'撤销结果未确认，请刷新密钥列表核对。'}finally{operation=null;if(live)busy.value=false}}
 const dialog=ref<HTMLDialogElement|null>(null)
 onMounted(()=>{dialog.value?.showModal();void load()})
 </script>
 <template>
-  <dialog ref="dialog" class="api-keys-dialog" aria-labelledby="api-keys-title" @cancel.prevent="emit('close')">
-    <header><h2 id="api-keys-title">API 密钥</h2><button class="button" type="button" aria-label="关闭" @click="emit('close')">×</button></header>
+  <dialog ref="dialog" class="api-keys-dialog" aria-labelledby="api-keys-title" @cancel.prevent="!busy && emit('close')">
+    <header><h2 id="api-keys-title">API 密钥</h2><button class="button" type="button" aria-label="关闭" :disabled="busy" @click="emit('close')">×</button></header>
     <form class="key-form" @submit.prevent="create">
       <label>名称<input v-model="name" maxlength="120" required></label>
       <label>有效期<select v-model.number="days"><option :value="7">7 天</option><option :value="30">30 天</option><option :value="90">90 天</option></select></label>
