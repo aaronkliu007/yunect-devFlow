@@ -6,7 +6,7 @@ it('opens a task plan from its completion date in the personal workbench',async(
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'接口开发',status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:'2026-12-14'}
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/my-permissions')?['VIEW','UPDATE_WORK_ITEM']:{items:[item],incomplete:false}})})))
  const view=render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,planEditingEnabled:true}})
- await fireEvent.click(await screen.findByRole('button',{name:'调整计划完成日期 接口开发'}))
+ const plan=await screen.findByRole('button',{name:'调整计划完成日期 接口开发'});expect(plan).toHaveAccessibleDescription('当前计划完成日期：2026-12-14');await fireEvent.click(plan)
  expect(view.emitted('open-plan')).toHaveLength(1)
 })
 it('shows dates without an edit action for read-only members',async()=>{
@@ -56,6 +56,11 @@ it('keeps a just accepted task actionable and shows the updated planned date',as
  expect(await screen.findByText('2099-11-23')).toBeVisible()
  await fireEvent.click(screen.getByRole('button',{name:'未完成'}));await fireEvent.click(screen.getByRole('button',{name:'今日重点'}))
  expect(screen.queryByRole('button',{name:'处理 刚接手任务'})).toBeNull()
+})
+it('exposes the automatically assigned date to assistive technology after acceptance',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'待接手任务',status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:null,acknowledged:false};const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>url.endsWith('/my-permissions')?ok(['VIEW','UPDATE_WORK_ITEM']):url.endsWith('/acknowledgement')?ok(options?.method==='POST'?{assignmentVersion:2,acknowledged:true,acknowledgedAt:'2026-11-20T08:00:00Z',canAcknowledge:false}:{assignmentVersion:2,acknowledged:false,acknowledgedAt:null,canAcknowledge:true}):url.endsWith('/plan')?ok({version:3,plan:{dueDate:'2099-11-23'}}):ok({items:[item],incomplete:false})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,acknowledgementEnabled:true,planEditingEnabled:true}});const plan=await screen.findByRole('button',{name:'调整计划完成日期 待接手任务'});expect(plan).toHaveAccessibleDescription('当前计划完成日期：未设置');await fireEvent.click(screen.getByRole('button',{name:'接手 待接手任务'}));await fireEvent.click(await screen.findByRole('button',{name:'确认接手'}));await waitFor(()=>expect(plan).toHaveAccessibleDescription('当前计划完成日期：2099-11-23'))
 })
 it('surfaces pending handoffs in today focus without treating accepted or completed items as pending',async()=>{
  vi.spyOn(Date,'now').mockReturnValue(new Date(2026,10,20,12).getTime())
