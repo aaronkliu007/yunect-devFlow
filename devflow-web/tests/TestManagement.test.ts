@@ -6,6 +6,10 @@ afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear() })
 const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
 const executionReceipt = (_url: string, init: RequestInit) => ok({ ...JSON.parse(init.body as string), caseId:'r1', actorIssuer:'issuer', actorSubject:'alice', executedAt:'2026-11-20T00:00:00' })
 const item = { id: 'r1', version: 2, title: '登录校验', steps: '输入错误密码', expected: '提示错误', requirementId: null, requirementVersion: null }
+it('shows pinned requirement acceptance criteria while executing a test case',async()=>{
+ const pinned={...item,requirementId:'req1',requirementVersion:2};const fetcher=vi.fn(async(url:string)=>url.endsWith('/requirements/req1/versions/2')?ok({id:'req1',version:2,title:'原需求',description:'固定版本正文'}):url.endsWith('/acceptance-criteria/2')?ok({version:2,criteria:'错误密码不得登录'}):ok([pinned]));vi.stubGlobal('fetch',fetcher)
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EXECUTE_TESTS']},active:true,requirementEnabled:true,criteriaEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'执行 登录校验'}));await fireEvent.click(screen.getByRole('button',{name:'查看需求'}));expect(await screen.findByText('错误密码不得登录')).toBeVisible();expect(screen.getByText('固定版本正文')).toBeVisible()
+})
 it('resolves local reviewers in review history and keeps external names',async()=>{
  const id='123e4567-e89b-42d3-a456-426614174000',local={id:'one',caseId:'r1',caseVersion:2,title:'登录校验',reviewerIssuer:'https://devflow.local.invalid',reviewerSubject:id,status:'PENDING',decision:null,notes:null},external={...local,id:'two',reviewerIssuer:'external',reviewerSubject:'alice',status:'COMPLETED',decision:'CHANGES_REQUESTED',notes:'补充边界'}
  const mock=vi.fn(async(url:string)=>url.endsWith('/reviews/page')?ok({items:[local,external],nextCursor:null}):url.endsWith('/members/local-names')?ok({[id]:'测试负责人'}):ok([item]));vi.stubGlobal('fetch',mock)
