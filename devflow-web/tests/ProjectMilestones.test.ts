@@ -1,7 +1,24 @@
 import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import ProjectMilestones from '../src/components/ProjectMilestones.vue'
-afterEach(()=>vi.unstubAllGlobals())
+afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
+it('uses the Beijing date for overdue milestone filtering',async()=>{
+ vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-12T16:00:00Z'))
+ const row={id:'m',name:'验收里程碑',plannedDate:'2026-12-12',status:'PLANNED',revision:1},ok={ok:true,json:async()=>({success:true,result:{items:[row],nextDate:null,nextId:null}})}
+ const fetcher=vi.fn().mockResolvedValue(ok);vi.stubGlobal('fetch',fetcher)
+ render(ProjectMilestones,{props:{accessToken:'token',active:true,paginationEnabled:true,serverFilterEnabled:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']}}})
+ await screen.findByText('验收里程碑');expect(screen.getByText('已逾期',{selector:'span'})).toHaveAttribute('title','按北京时间判断');await fireEvent.update(screen.getByLabelText('里程碑筛选'),'overdue')
+ await waitFor(()=>expect(fetcher.mock.calls.some(call=>String(call[0]).includes('asOf=2026-12-13'))).toBe(true))
+})
+it('offers to refresh a paged overdue filter after the Beijing date changes',async()=>{
+ const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-12T15:59:00Z'))
+ const row={id:'m',name:'待刷新里程碑',plannedDate:'2026-12-01',status:'PLANNED',revision:1},ok={ok:true,json:async()=>({success:true,result:{items:[row],nextDate:null,nextId:null}})}
+ const fetcher=vi.fn().mockResolvedValue(ok);vi.stubGlobal('fetch',fetcher)
+ render(ProjectMilestones,{props:{accessToken:'token',active:true,paginationEnabled:true,serverFilterEnabled:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']}}})
+ await screen.findByText('待刷新里程碑');await fireEvent.update(screen.getByLabelText('里程碑筛选'),'overdue');await waitFor(()=>expect(fetcher.mock.calls.some(call=>String(call[0]).includes('asOf=2026-12-12'))).toBe(true))
+ clock.mockReturnValue(Date.parse('2026-12-12T16:00:00Z'));document.dispatchEvent(new Event('visibilitychange'));await fireEvent.click(await screen.findByRole('button',{name:'刷新逾期里程碑'}))
+ await waitFor(()=>expect(fetcher.mock.calls.some(call=>String(call[0]).includes('asOf=2026-12-13'))).toBe(true));await waitFor(()=>expect(screen.queryByRole('button',{name:'刷新逾期里程碑'})).not.toBeInTheDocument())
+})
 it('ignores a late milestone list response after leaving and returning',async()=>{
  let finish!:(value:unknown)=>void;const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
  const fetcher=vi.fn().mockReturnValueOnce(new Promise(resolve=>{finish=resolve})).mockResolvedValueOnce(ok([{id:'m',name:'当前结果',plannedDate:'2026-12-01',status:'PLANNED',revision:1}]))

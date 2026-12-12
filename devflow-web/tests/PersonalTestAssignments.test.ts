@@ -1,7 +1,14 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalTestAssignments from '../src/components/PersonalTestAssignments.vue'
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {vi.restoreAllMocks();vi.unstubAllGlobals()})
+it('classifies testing deadlines using the Beijing business date',async()=>{
+ const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-12T15:59:00Z'))
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},assignment={id:'a',caseId:'c',caseVersion:1,title:'跨日测试',status:'PENDING',dueDate:'2026-12-12'}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[{project,assignment}],incomplete:false}})}))
+ render(PersonalTestAssignments,{props:{accessToken:'token',active:true}});await screen.findByText('跨日测试');expect(screen.getByText('今天到期',{selector:'span'})).toHaveAttribute('title','按北京时间判断')
+ clock.mockReturnValue(Date.parse('2026-12-12T16:00:00Z'));document.dispatchEvent(new Event('visibilitychange'));expect(await screen.findByText('已逾期',{selector:'span'})).toBeVisible()
+})
 it('does not label uncertain execution status overdue and discloses excluded rows when filtering',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'};const row=(id:string,status:string)=>({project,assignment:{id,caseId:id,caseVersion:1,title:id,status,dueDate:'2000-01-01'}});vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[row('待执行用例','PENDING'),row('状态异常用例','UNKNOWN')],incomplete:false}})}));render(PersonalTestAssignments,{props:{accessToken:'token',active:true}});expect((await screen.findByText('待执行用例')).closest('tr')).toHaveTextContent('已逾期');expect(screen.getByText('状态异常用例').closest('tr')).not.toHaveTextContent('已逾期');await fireEvent.update(screen.getByLabelText('测试完成日期筛选'),'overdue');expect(screen.getByText('待执行用例')).toBeVisible();expect(screen.queryByText('状态异常用例')).not.toBeInTheDocument();expect(screen.getByText('部分测试状态异常，无法判断是否逾期或到期。')).toBeVisible()
 })
