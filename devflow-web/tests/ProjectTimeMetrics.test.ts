@@ -5,6 +5,28 @@ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
 const props={accessToken:'token',active:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','VIEW_PROJECT_TIME']}}
 const summary={entryCount:2,hours:5.5,people:[],workItems:[],activities:[{activity:'研发',hours:5.5,entryCount:2}]}
 const itemId='10000000-0000-0000-0000-000000000001'
+it('shows local member names while drilling into their full identity',async()=>{
+ const issuer='https://devflow.local.invalid',id='11111111-1111-1111-1111-111111111111'
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>ok(url.endsWith('/members/local-names')?{[id]:'林晓'}:{...summary,people:[{actorIssuer:issuer,actorSubject:id,entryCount:2,hours:5.5}]})))
+ const view=render(ProjectTimeMetrics,{props});await screen.findByTestId('project-time-hours');await fireEvent.click(screen.getByRole('button',{name:'按成员查看'}));await fireEvent.click(await screen.findByRole('button',{name:'查看 林晓 工时明细'}))
+ expect(screen.queryByText(id)).not.toBeInTheDocument();expect(view.emitted()['open-detail']?.[0]).toEqual([expect.objectContaining({actorIssuer:issuer,actorSubject:id})])
+})
+it('clears project statistics if the member lookup reports lost access',async()=>{
+ const id='11111111-1111-1111-1111-111111111111'
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/members/local-names')?{ok:false,status:403}:ok({...summary,people:[{actorIssuer:'https://devflow.local.invalid',actorSubject:id,entryCount:2,hours:5.5}]})))
+ render(ProjectTimeMetrics,{props});expect(await screen.findByRole('alert')).toHaveTextContent('权限');expect(screen.queryByTestId('project-time-hours')).not.toBeInTheDocument()
+})
+it('keeps the correct identity available when local names cannot be loaded',async()=>{
+ const id='11111111-1111-1111-1111-111111111111',issuer='https://devflow.local.invalid'
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/members/local-names')?{ok:false,status:503}:ok({...summary,people:[{actorIssuer:issuer,actorSubject:id,entryCount:2,hours:5.5}]})))
+ const view=render(ProjectTimeMetrics,{props});await screen.findByTestId('project-time-hours');await fireEvent.click(screen.getByRole('button',{name:'按成员查看'}));await fireEvent.click(await screen.findByRole('button',{name:'查看 名称暂不可用 工时明细'}))
+ expect(screen.queryByText(id)).not.toBeInTheDocument();expect(view.emitted()['open-detail']?.[0]).toEqual([expect.objectContaining({actorIssuer:issuer,actorSubject:id})])
+})
+it('distinguishes local members with the same display name',async()=>{
+ const issuer='https://devflow.local.invalid',a='11111111-1111-1111-1111-111111111111',b='22222222-2222-2222-2222-222222222222'
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>ok(url.endsWith('/members/local-names')?{[a]:'张伟',[b]:'张伟'}:{...summary,people:[{actorIssuer:issuer,actorSubject:a,entryCount:1,hours:3},{actorIssuer:issuer,actorSubject:b,entryCount:1,hours:2.5}]})))
+ const view=render(ProjectTimeMetrics,{props});await screen.findByTestId('project-time-hours');await fireEvent.click(screen.getByRole('button',{name:'按成员查看'}));await fireEvent.click(await screen.findByRole('button',{name:'查看 张伟 · 222222 工时明细'}));expect(view.emitted()['open-detail']?.[0]).toEqual([expect.objectContaining({actorSubject:b})])
+})
 it('shows typed work item numbers beside project time',async()=>{vi.stubGlobal('fetch',vi.fn().mockImplementation((url:string)=>Promise.resolve(ok(url.includes('/summaries?')?{[itemId]:{title:'修复登录',code:'BUG-00123'}}:{...summary,workItems:[{workItemId:itemId,entryCount:2,hours:5.5}]}))));render(ProjectTimeMetrics,{props});await screen.findByTestId('project-time-hours');await fireEvent.click(screen.getByRole('button',{name:'按工作项查看'}));expect(await screen.findByText('BUG-00123')).toBeVisible();expect(screen.getByRole('button',{name:'查看 修复登录 工时明细'})).toBeVisible()})
 it('keeps item drilldown available when titles cannot be loaded',async()=>{vi.stubGlobal('fetch',vi.fn().mockImplementation((url:string)=>Promise.resolve(url.includes('/titles?')||url.includes('/summaries?')?{ok:false,status:503}:ok({...summary,workItems:[{workItemId:itemId,entryCount:2,hours:5.5}]}))));const view=render(ProjectTimeMetrics,{props});await screen.findByTestId('project-time-hours');await fireEvent.click(screen.getByRole('button',{name:'按工作项查看'}));const button=await screen.findByRole('button',{name:`查看工作项 ${itemId} 工时明细`});await fireEvent.click(button);expect(view.emitted()['open-detail']?.[0]).toEqual([expect.objectContaining({workItemId:itemId,activeOnly:true})])})
 it('ignores an older title response after the breakdown is reopened',async()=>{let finish!:(v:unknown)=>void;const pending=new Promise(resolve=>{finish=resolve});const fetcher=vi.fn().mockResolvedValueOnce(ok({...summary,workItems:[{workItemId:itemId,entryCount:2,hours:5.5}]})).mockReturnValueOnce(pending).mockResolvedValueOnce(ok({[itemId]:{title:'新标题',code:'TASK-00001'}}));vi.stubGlobal('fetch',fetcher);render(ProjectTimeMetrics,{props});await screen.findByTestId('project-time-hours');await fireEvent.click(screen.getByRole('button',{name:'按工作项查看'}));await fireEvent.click(screen.getByRole('button',{name:'收起工作项'}));await fireEvent.click(screen.getByRole('button',{name:'按工作项查看'}));await screen.findByRole('button',{name:'查看 新标题 工时明细'});finish(ok({[itemId]:{title:'旧标题',code:'TASK-00001'}}));await new Promise(resolve=>setTimeout(resolve,0));expect(screen.getByText('新标题')).toBeVisible();expect(screen.queryByText('旧标题')).not.toBeInTheDocument()})

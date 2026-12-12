@@ -2,6 +2,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import TimeEntryPanel from '../src/components/TimeEntryPanel.vue'
 import { beijingDate } from '../src/planDates'
+it('uses local member names in project time while retaining the identity filter',async()=>{
+ const issuer='https://devflow.local.invalid',id='11111111-1111-1111-1111-111111111111',person={actorIssuer:issuer,actorSubject:id,hours:2,entryCount:1}
+ const row={actorIssuer:issuer,actorSubject:id,entry:{id:'entry',workItemId:{value:'item-1'},workDate:'2026-11-19',hours:2,activity:'研发',description:'',version:1,voided:false}}
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>ok(url.endsWith('/members/local-names')?{[id]:'林晓'}:url.includes('/summary')?{entryCount:1,hours:2,people:[person],workItems:[],activities:[]}: {items:[row],nextCursor:null})))
+ render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:false,canManage:true,canManageRecords:true}})
+ await fireEvent.click(screen.getByRole('button',{name:'查看项目汇总'}));expect(await screen.findByRole('button',{name:'代为更正 林晓 entry'})).toBeVisible();expect(screen.getByRole('option',{name:'林晓（本地账号）'})).toHaveValue(JSON.stringify([issuer,id]));expect(screen.queryByText(id)).not.toBeInTheDocument()
+})
 it('defaults a new time entry to today without creating a draft',async()=>{
  const props={accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:true};const view=render(TimeEntryPanel,{props})
  expect(screen.getByLabelText('工作日期')).toHaveValue(beijingDate(Date.now()));expect(view.emitted('dirty-change')?.slice(-1)[0]).toEqual([false])
