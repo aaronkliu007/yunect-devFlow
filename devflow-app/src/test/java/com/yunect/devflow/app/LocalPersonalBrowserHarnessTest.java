@@ -25,7 +25,7 @@ class LocalPersonalBrowserHarnessTest {
    mysql.start();
    try(var app=new SpringApplicationBuilder(DevFlowApplication.class).run("--server.address=127.0.0.1","--server.port=0","--spring.main.banner-mode=off",
     "--spring.datasource.url="+mysql.getJdbcUrl(),"--spring.datasource.username="+mysql.getUsername(),"--spring.datasource.password="+mysql.getPassword(),"--spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
-    "--devflow.local-auth.enabled=true","--yun.oidc.mode=off","--devflow.authorization.mode=database","--devflow.project.api.enabled=true","--devflow.work-item.api.enabled=true","--devflow.requirement.api.enabled=true","--devflow.modules.requirement.enabled=true","--devflow.modules.design-artifact.enabled=true","--devflow.modules.personal-workbench.enabled=true","--devflow.modules.time.enabled=true","--devflow.modules.test-management.enabled=true")){
+    "--devflow.local-auth.enabled=true","--yun.oidc.mode=off","--devflow.authorization.mode=database","--devflow.project.api.enabled=true","--devflow.work-item.api.enabled=true","--devflow.requirement.api.enabled=true","--devflow.modules.requirement.enabled=true","--devflow.modules.design-artifact.enabled=true","--devflow.modules.personal-workbench.enabled=true","--devflow.modules.time.enabled=true","--devflow.modules.test-management.enabled=true","--devflow.modules.release.enabled=true")){
     var source=app.getBean(DataSource.class);var id=UUID.randomUUID();new LocalAccountBootstrap(source,new LocalAccountStore(source,new Pbkdf2PasswordHasher())).createFirst(id,"browser-user","temporary-password-123".toCharArray());
     var tenant=new TenantId("browser-team");var user=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,id.toString(),true);new JdbcTenantBootstrap(source).createFirst(tenant,"本地测试团队",user);
     var actor=new TrustedRequestContext(user,tenant,"browser-fixture");var project=new ProjectRef(tenant,"personal-project");app.getBean(ProjectDirectoryPort.class).create(actor,project,"工作台测试项目");
@@ -33,6 +33,8 @@ class LocalPersonalBrowserHarnessTest {
     var reviewer=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,reviewerId.toString(),true);
     app.getBean(com.yunect.devflow.tenant.api.TenantMemberAdministrationPort.class).addMember(actor,tenant,reviewer);
     app.getBean(ProjectDirectoryPort.class).replacePermissions(actor,project,reviewer,Set.of(ProjectAction.VIEW,ProjectAction.VERIFY_DEFECT,ProjectAction.EXECUTE_TESTS,ProjectAction.EDIT_REQUIREMENT),0);
+    var releaseVersion=UUID.randomUUID();app.getBean(ProjectReleaseVersionService.class).create(actor,project,releaseVersion,"发布评审联调 V1",null);
+    app.getBean(com.yunect.devflow.release.api.ReleaseAssignmentPort.class).assign(actor,project,releaseVersion,1,UUID.randomUUID(),reviewer.issuer(),reviewer.subject(),"核对版本范围","测试执行记录",null);
     var developerId=UUID.randomUUID();new LocalAccountStore(source,new Pbkdf2PasswordHasher()).create(developerId,"browser-developer","temporary-password-123".toCharArray());
     var developer=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,developerId.toString(),true);
     app.getBean(com.yunect.devflow.tenant.api.TenantMemberAdministrationPort.class).addMember(actor,tenant,developer);
