@@ -161,6 +161,19 @@ class StandaloneIsolatedPackagedWorkflowTest {
    assertEquals(200,request(client,origin,"POST",aRoot+"/test-cases/plans",ta,"{\"id\":\""+plan+"\",\"title\":\"Regression\"}").statusCode());
    assertEquals(200,request(client,origin,"PUT",aRoot+"/versions/"+version+"/test-plans/"+plan,ta,"").statusCode());
    assertEquals(200,request(client,origin,"POST",aRoot+"/test-cases/plans/"+plan+"/cases",ta,"{\"caseId\":\""+linkedCase+"\",\"caseVersion\":1,\"expectedVersion\":1}").statusCode());
+   // A separate draft verifies case-version changes without altering the release plan's historical execution.
+   var revisedCase=UUID.randomUUID();var draftPlan=UUID.randomUUID();String testRoot=aRoot+"/test-cases";
+   assertEquals(200,request(client,origin,"POST",testRoot,ta,"{\"id\":\""+revisedCase+"\",\"title\":\"Versioned case\",\"steps\":\"step\",\"expected\":\"pass\"}").statusCode());
+   assertEquals(200,request(client,origin,"POST",testRoot+"/plans",ta,"{\"id\":\""+draftPlan+"\",\"title\":\"Draft plan\"}").statusCode());
+   assertEquals(200,request(client,origin,"POST",testRoot+"/plans/"+draftPlan+"/cases",ta,"{\"caseId\":\""+revisedCase+"\",\"caseVersion\":1,\"expectedVersion\":1}").statusCode());
+   assertEquals(200,request(client,origin,"PUT",testRoot+"/"+revisedCase,ta,"{\"expectedVersion\":1,\"title\":\"Versioned case\",\"steps\":\"revised step\",\"expected\":\"pass\"}").statusCode());
+   var draftItems=request(client,origin,"GET",testRoot+"/plans/"+draftPlan+"/cases",ta,null);assertEquals(200,draftItems.statusCode(),draftItems.body());
+   var draftItem=json.readTree(draftItems.body()).get("result").get(0);assertEquals(1,draftItem.get("caseVersion").asLong());assertEquals(2,draftItem.get("currentVersion").asLong());
+   var updateVersion=testRoot+"/plans/"+draftPlan+"/cases/"+revisedCase+"/version";String updateVersionBody="{\"previousCaseVersion\":1,\"newCaseVersion\":2,\"expectedVersion\":2}";
+   assertEquals(403,request(client,origin,"PUT",updateVersion,tb,updateVersionBody).statusCode());
+   var updateVersionResult=request(client,origin,"PUT",updateVersion,ta,updateVersionBody);assertEquals(200,updateVersionResult.statusCode(),updateVersionResult.body());
+   assertEquals(409,request(client,origin,"PUT",updateVersion,ta,updateVersionBody).statusCode());
+   var updatedItems=request(client,origin,"GET",testRoot+"/plans/"+draftPlan+"/cases",ta,null);assertEquals(2,json.readTree(updatedItems.body()).get("result").get(0).get("caseVersion").asLong());
    var dispatch=request(client,origin,"POST",aRoot+"/test-cases/plans/"+plan+"/dispatch",ta,"{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedVersion\":2,\"assigneeIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"assigneeSubject\":\""+a+"\"}");assertEquals(200,dispatch.statusCode(),dispatch.body());
    var assignments=request(client,origin,"GET",aRoot+"/test-cases/plans/"+plan+"/assignments/page",ta,null);assertEquals(200,assignments.statusCode());String assignment=tools.jackson.databind.json.JsonMapper.shared().readTree(assignments.body()).get("result").get("items").get(0).get("id").asString();
    assertEquals(200,request(client,origin,"POST",aRoot+"/test-cases/assignments/"+assignment+"/execute",ta,"{\"id\":\""+UUID.randomUUID()+"\",\"result\":\"PASS\",\"notes\":\"verified\"}").statusCode());
