@@ -1,4 +1,4 @@
-import {fireEvent,render,screen} from '@testing-library/vue'
+import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import PersonalTimeApprovals from '../src/components/PersonalTimeApprovals.vue'
 const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
@@ -11,4 +11,11 @@ it('opens the selected authorized project approval queue from personal time',asy
 it('shows pending work across authorized projects with truncated-project indication',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},row={entry:{id:'e',workDate:'2026-11-19',hours:2,activity:'研发',description:'联调'},actorSubject:'bob',actorIssuer:'issuer'};vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[project],incomplete:false})).mockResolvedValueOnce(ok({groups:[{project,items:[row],hasMore:true}],incomplete:false})))
  render(PersonalTimeApprovals,{props:{accessToken:'token',active:true,overviewEnabled:true}});await fireEvent.click(screen.getByRole('button',{name:'审批工时'}));expect(await screen.findByText(/bob · 2026-11-19/)).toBeVisible();expect(screen.getByText('该项目还有更多记录，可进入项目查看。')).toBeVisible();expect(screen.getByRole('button',{name:'项目 · 1+ 条待审批'})).toBeVisible()
+})
+it('removes the project overview after the approval queue detects revoked access',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},id='10000000-0000-0000-0000-000000000001',row={entry:{id:'e',workItemId:{value:id},workDate:'2026-11-19',hours:2,activity:'研发',description:'保密工时',version:1},actorSubject:'bob',actorIssuer:'issuer',approvalRevision:1}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/time-approval-projects')?ok({items:[project],incomplete:false}):url.endsWith('/time-approval-projects/queue')?ok({groups:[{project,items:[row],hasMore:false}],incomplete:false}):url.includes('/time-approval-queue')?ok({items:[row],nextCursor:null}):{ok:false,status:403}))
+ render(PersonalTimeApprovals,{props:{accessToken:'token',active:true,overviewEnabled:true}})
+ await fireEvent.click(screen.getByRole('button',{name:'审批工时'}));await fireEvent.click(await screen.findByRole('button',{name:'项目 · 1 条待审批'}));await fireEvent.click(screen.getByRole('button',{name:'查看待审批工时'}))
+ await waitFor(()=>expect(screen.queryByText(/保密工时/)).not.toBeInTheDocument());expect(screen.queryByRole('button',{name:'项目 · 1 条待审批'})).not.toBeInTheDocument()
 })
