@@ -521,13 +521,14 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .portfolio-table th:nth-child(4) { width: 8%; }
 .portfolio-table th:nth-child(5) { width: 14%; }
 .portfolio-table th:last-child { width: 15%; }
-.portfolio-table.personal-release-results-table { min-width: 900px; }
-.portfolio-table.personal-release-results-table th:nth-child(1) { width: 22%; }
-.portfolio-table.personal-release-results-table th:nth-child(2) { width: 16%; }
-.portfolio-table.personal-release-results-table th:nth-child(3) { width: 8%; }
-.portfolio-table.personal-release-results-table th:nth-child(4) { width: 12%; }
-.portfolio-table.personal-release-results-table th:nth-child(5) { width: 28%; }
+.portfolio-table.personal-release-results-table { min-width: 850px; }
+.portfolio-table.personal-release-results-table th:nth-child(1) { width: 18%; }
+.portfolio-table.personal-release-results-table th:nth-child(2) { width: 14%; }
+.portfolio-table.personal-release-results-table th:nth-child(3) { width: 7%; }
+.portfolio-table.personal-release-results-table th:nth-child(4) { width: 10%; }
+.portfolio-table.personal-release-results-table th:nth-child(5) { width: 22%; }
 .portfolio-table.personal-release-results-table th:nth-child(6) { width: 14%; }
+.portfolio-table.personal-release-results-table th:nth-child(7) { width: 15%; }
 .portfolio-table.personal-release-results-table td:nth-child(5) { white-space: pre-wrap; overflow-wrap: anywhere; }
 .portfolio-table.personal-title-navigation { min-width: 650px; }
 .portfolio-table.personal-title-navigation th:first-child { width: 46%; }

@@ -66,6 +66,7 @@
 | `project_milestones` | devflow-project-service | `devflow-project-service/src/main/resources/db/migration/project/V8__project_milestones.sql` |
 | `project_permission_history` | devflow-project-service | `devflow-project-service/src/main/resources/db/migration/project/V2__project_directory.sql` |
 | `release_review_assignments` | devflow-release-service | `devflow-release-service/src/main/resources/db/migration/release/V2__release_review_assignments.sql` |
+| `release_review_disposition_heads`, `release_review_disposition_events` | devflow-release-service | `devflow-release-service/src/main/resources/db/migration/release/V5__release_review_disposition.sql` |
 | `release_reviews` | devflow-release-service | `devflow-release-service/src/main/resources/db/migration/release/V1__release_reviews.sql` |
 | `requirement_acceptance_criteria` | devflow-requirement-service | `devflow-requirement-service/src/main/resources/db/migration/requirement/V11__requirement_acceptance_criteria.sql` |
 | `requirement_acceptance_owner_events` | devflow-requirement-service | `devflow-requirement-service/src/main/resources/db/migration/requirement/V12__acceptance_owner.sql` |
