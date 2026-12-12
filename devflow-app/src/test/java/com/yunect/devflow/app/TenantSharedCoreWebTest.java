@@ -66,6 +66,8 @@ class TenantSharedCoreWebTest {
             sql.execute("CREATE USER 'shared_req_b'@'%' IDENTIFIED BY '" + PASSWORD + "'");
             for (var user : List.of(
                     "shared_test",
+                    "shared_design",
+                    "shared_design_b",
                     "shared_time",
                     "shared_release",
                     "shared_capacity",
@@ -106,6 +108,10 @@ class TenantSharedCoreWebTest {
         com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.migrateTenant(migration);
         var capacityTables = tables(migration);
         capacityTables.removeAll(beforeCapacity);
+        var beforeDesign = tables(migration);
+        com.yunect.devflow.design.internal.DesignArtifactSchemaMigrator.migrate(migration);
+        var designTables = tables(migration);
+        designTables.removeAll(beforeDesign);
         var migrationB = source("shared_web_b", "root");
         ProjectSchemaMigrator.migrate(migrationB);
         WorkItemSchemaMigrator.migrate(migrationB);
@@ -115,6 +121,7 @@ class TenantSharedCoreWebTest {
         ReleaseSchemaMigrator.migrate(migrationB);
         PersonalSchemaMigrator.migrateTenant(migrationB);
         com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.migrateTenant(migrationB);
+        com.yunect.devflow.design.internal.DesignArtifactSchemaMigrator.migrate(migrationB);
         try (var admin = DriverManager.getConnection(DB.getJdbcUrl(), "root", PASSWORD);
                 var sql = admin.createStatement()) {
             for (var table : projectTables)
@@ -148,11 +155,12 @@ class TenantSharedCoreWebTest {
                                 "shared_time", "flyway_time_schema_history",
                                 "shared_release", "flyway_release_schema_history",
                                 "shared_personal", "flyway_personal_tenant_history",
-                                "shared_capacity", "flyway_capacity_tenant_history").entrySet())
+                                "shared_capacity", "flyway_capacity_tenant_history",
+                                "shared_design", "flyway_design_artifact_history").entrySet())
                     sql.execute("GRANT SELECT ON " + schema + ".`" + entry.getValue() + "` TO '"
                             + entry.getKey() + suffix + "'@'%'");
                 for (var entry : Map.of(
-                                "shared_test", testTables, "shared_time", timeTables, "shared_release", releaseTables, "shared_personal", personalTables, "shared_capacity", capacityTables)
+                                "shared_test", testTables, "shared_time", timeTables, "shared_release", releaseTables, "shared_personal", personalTables, "shared_capacity", capacityTables, "shared_design", designTables)
                         .entrySet())
                     for (var table : entry.getValue())
                         if (!table.startsWith("flyway_"))
@@ -165,7 +173,7 @@ class TenantSharedCoreWebTest {
                 "shared_project", projectTables, "shared_work", workTables,
                 "shared_req", requirementTables, "shared_test", testTables,
                 "shared_time", timeTables, "shared_release", releaseTables,
-                "shared_personal", personalTables, "shared_capacity", capacityTables);
+                "shared_personal", personalTables, "shared_capacity", capacityTables, "shared_design", designTables);
         var allBusinessTables = new HashSet<String>();
         for (var owner : moduleTables.entrySet()) {
             assertTrue(owner.getValue().stream().anyMatch(table -> !table.startsWith("flyway_")), owner.getKey());
@@ -244,7 +252,7 @@ class TenantSharedCoreWebTest {
             assertThrows(SQLException.class, () -> sql.execute("CREATE TABLE must_not_exist(id INT)"));
         }
         var resourceProperties = new ArrayList<String>();
-        resourceProperties.add("devflow.data-isolation.max-connections=16");
+        resourceProperties.add("devflow.data-isolation.max-connections=18");
         int index = 0;
         for (var tenantName : List.of("team", "team-b")) {
             var suffix = tenantName.equals("team-b") ? "_b" : "";
@@ -260,7 +268,7 @@ class TenantSharedCoreWebTest {
                             "time",
                             "shared_time",
                             "release",
-                            "shared_release", "personal-workbench", "shared_personal", "capacity", "shared_capacity")
+                            "shared_release", "personal-workbench", "shared_personal", "capacity", "shared_capacity", "design-artifact", "shared_design")
                     .entrySet()) {
                 var prefix = "devflow.data-isolation.resources[" + index++ + "].";
                 resourceProperties.add(prefix + "tenant=" + tenantName);
@@ -277,7 +285,7 @@ class TenantSharedCoreWebTest {
                 "devflow.work-item.api.enabled=true", "devflow.modules.requirement.enabled=true",
                 "devflow.modules.test-management.enabled=true", "devflow.modules.time.enabled=true",
                 "devflow.modules.release.enabled=true", "devflow.modules.capacity.enabled=true",
-                "devflow.modules.personal-workbench.enabled=true"));
+                "devflow.modules.personal-workbench.enabled=true", "devflow.modules.design-artifact.enabled=true"));
         java.nio.file.Files.write(configDir.resolve("application.properties"), standaloneProperties);
         var standaloneEnvironment = new java.util.HashMap<>(controlEnvironment);
         standaloneEnvironment.put("SPRING_CONFIG_LOCATION", configDir.toUri().toString());
@@ -305,7 +313,7 @@ class TenantSharedCoreWebTest {
                         "devflow.modules.time.enabled=true",
                         "devflow.modules.release.enabled=true",
                         "devflow.modules.capacity.enabled=true",
-                        "devflow.modules.personal-workbench.enabled=true")
+                        "devflow.modules.personal-workbench.enabled=true", "devflow.modules.design-artifact.enabled=true")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(TenantModuleResourcePools.class);
@@ -449,6 +457,19 @@ class TenantSharedCoreWebTest {
                                     .content("{\"id\":\"" + requirement
                                             + "\",\"title\":\"Requirement B\",\"description\":\"B\"}"))
                             .andExpect(status().isOk());
+                    // The same review identifiers in two tenants must remain isolated even when modules share a tenant database.
+                    var designId=UUID.randomUUID();var reviewId=UUID.randomUUID();
+                    String designA="/api/v1/tenants/team/projects/p/design-artifacts",designB="/api/v1/tenants/team-b/projects/p/design-artifacts";
+                    for(var spec:List.of(new String[]{designA,token,account.toString()},new String[]{designB,tokenB,accountB.toString()})){
+                        mvc.perform(post(spec[0]).header("Authorization","Bearer "+spec[1]).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+designId+"\",\"requirementId\":\""+requirement+"\",\"requirementVersion\":1,\"title\":\"Design\",\"url\":\"https://example.com/design\",\"notes\":\"\"}")).andExpect(status().isOk());
+                        mvc.perform(post(spec[0]+"/"+designId+"/reviews").header("Authorization","Bearer "+spec[1]).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+reviewId+"\",\"artifactVersion\":1,\"reviewerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"reviewerSubject\":\""+spec[2]+"\"}")).andExpect(status().isOk());
+                        mvc.perform(post(spec[0]+"/reviews/"+reviewId+"/conclusion").header("Authorization","Bearer "+spec[1]).contentType(MediaType.APPLICATION_JSON).content("{\"requestId\":\""+UUID.randomUUID()+"\",\"decision\":\"CHANGES_REQUESTED\",\"notes\":\"Check\"}")).andExpect(status().isOk());
+                    }
+                    String dispositionA=designA+"/reviews/mine/"+reviewId+"/disposition";
+                    mvc.perform(post(dispositionA).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRevision\":0,\"handled\":true}")).andExpect(status().isOk());
+                    mvc.perform(post(dispositionA).header("Authorization","Bearer "+tokenB).contentType(MediaType.APPLICATION_JSON).content("{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRevision\":1,\"handled\":false}")).andExpect(status().isForbidden());
+                    mvc.perform(get("/api/v1/my/design-reviews/requested-results").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].disposition.handled").value(true));
+                    mvc.perform(get("/api/v1/my/design-reviews/requested-results").header("Authorization","Bearer "+tokenB)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].disposition.handled").value(false));
                     mvc.perform(post(reqA + "/" + requirement + "/manual-tasks")
                                     .header("Authorization", "Bearer " + token)
                                     .contentType(MediaType.APPLICATION_JSON)
