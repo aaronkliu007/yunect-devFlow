@@ -3,6 +3,52 @@ import {afterEach,expect,it,vi} from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 
 afterEach(()=>vi.unstubAllGlobals())
+it('discards a project response arriving after the signed-in account changes',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const summary={project:{tenantId:{value:'t'},localId:'p'},name:'原账号项目'}
+ let resolveOld!:(value:ReturnType<typeof ok>)=>void
+ const oldResponse=new Promise<ReturnType<typeof ok>>(resolve=>{resolveOld=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
+  if(url.includes('/projects/batches'))return ok({items:[summary],nextCursor:null,incomplete:false})
+  if(url.includes('?tenant=t&project=p'))return oldResponse
+  if(url==='/api/v1/my/work-items')return ok({items:[],incomplete:(init.headers as Record<string,string>).Authorization==='Bearer first'})
+  throw Error('unexpected request '+url)
+ }))
+ const view=render(PersonalPortfolio,{props:{accessToken:'first',active:true,serverAggregation:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'按项目查询'}))
+ await fireEvent.click(await screen.findByRole('button',{name:/原账号项目/}))
+ await view.rerender({accessToken:'second',active:true,serverAggregation:true})
+ resolveOld(ok({items:[{project:summary,item:{id:{value:'old'},title:'原账号私有任务',status:'TODO',type:'TASK'}}],incomplete:false}))
+ expect(await screen.findByText('暂无分配给你的工作项。')).toBeVisible()
+ expect(screen.queryByText('原账号私有任务')).toBeNull()
+ expect(screen.queryByRole('button',{name:'返回全部项目'})).toBeNull()
+})
+it('refreshes all loaded project pages and drops them if permission changes during refresh',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const summary={project:{tenantId:{value:'t'},localId:'p'},name:'分页项目'}
+ const first='00000000-0000-4000-8000-000000000001',second='00000000-0000-4000-8000-000000000002'
+ const row=(id:string,title:string)=>({project:summary,item:{id:{value:id},title,status:'TODO',type:'TASK'},priority:'NORMAL'})
+ let round=0,denied=false
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url==='/api/v1/my/work-items')return ok({items:[],incomplete:true})
+  if(url.includes('/projects/batches'))return ok({items:[summary],nextCursor:null,incomplete:false})
+  if(url==='/api/v1/my/work-items?tenant=t&project=p'){round++;return ok({items:[row(first,'第一页任务')],incomplete:false,nextCursor:first})}
+  if(url.endsWith(`before=${first}`))return denied?{ok:false,status:403}:ok({items:[row(second,round>1?'第二页已更新':'第二页任务')],incomplete:false,nextCursor:null})
+  throw Error('unexpected request '+url)
+ }))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'按项目查询'}))
+ await fireEvent.click(await screen.findByRole('button',{name:/分页项目/}))
+ await fireEvent.click(await screen.findByRole('button',{name:'加载更多工作项'}))
+ expect(await screen.findByText('第二页任务')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'刷新'}))
+ expect(await screen.findByText('第二页已更新')).toBeVisible()
+ denied=true
+ await fireEvent.click(screen.getByRole('button',{name:'刷新'}))
+ expect(await screen.findByRole('alert')).toBeVisible()
+ expect(screen.queryByText('第一页任务')).toBeNull()
+ expect(screen.queryByText('第二页已更新')).toBeNull()
+})
 it('loads the next project page and clears old rows if access is revoked',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
  const summary={project:{tenantId:{value:'t'},localId:'p'},name:'大项目'}

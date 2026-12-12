@@ -29,7 +29,7 @@ function clearSearchShortcut(event: KeyboardEvent): void {
 const items = ref<PortfolioItem[] | null>(null); const loading = ref(false); const incomplete = ref(false); const error = ref(''); const quickNotice = ref('')
 const scopedProject=ref<ProjectSelection|null>(null)
 const scopedCursor=ref<string|null>(null),scopedMoreBusy=ref(false),scopedPageIncomplete=ref(false),scopedMoreError=ref('')
-let scopedSeenCursors=new Set<string>()
+let scopedSeenCursors=new Set<string>(),scopedPageCount=1
 function hasPendingQuickStart(item:PortfolioItem):boolean{const identity=recoveryIdentity(props.accessToken);if(!identity)return false;const scope=[identity.issuer,identity.subject,item.project.tenant,item.project.project];return [`devflow.quick-status.v2:${JSON.stringify([...scope,item.id.value])}`,`devflow.quick-status.v1:${JSON.stringify(scope)}`].some(key=>{try{const value=JSON.parse(getQuickStatus(key)||sessionStorage.getItem(key)||'null');return value?.itemId===item.id.value&&['IN_PROGRESS','DONE','BLOCKED'].includes(value?.request?.status)&&Number.isSafeInteger(value?.request?.expectedVersion)&&value.request.expectedVersion>0&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value?.request?.requestId)}catch{return false}})}
 async function recoverMissingQuickStarts(token:string,rows:PortfolioItem[],current:()=>boolean,selected?:ProjectSelection):Promise<boolean>{
  const identity=recoveryIdentity(token);if(!identity)return false
@@ -196,15 +196,29 @@ async function load(): Promise<'loaded' | 'failed' | 'cancelled'> {
   recentAcknowledged.value=null
   if(props.hierarchyFilterEnabled && includeDescendants.value && projectFilter.value)void loadScope()
   if (ackTarget.value && !ackPending.value) { ackContextGeneration++; ackTarget.value=null; ackContext.value=null; ackContextLoading.value=false; ackContextError.value='' }
+  const selected=scopedProject.value ?? undefined, pagesToRestore=selected?scopedPageCount:1, visibleToRestore=selected?visibleLimit.value:50
   const current = ++generation
   timePermissionGeneration++;timePermissions.value={};planPermissions.value={};items.value = null; visibleLimit.value = 50; loading.value = true; error.value = ''; quickNotice.value = ''; incomplete.value = false;scopedCursor.value=null;scopedMoreBusy.value=false;scopedPageIncomplete.value=false;scopedMoreError.value='';scopedSeenCursors=new Set();deferredIncomplete.value=false;acknowledgementIncomplete.value=false;handoffIncomplete.value=false;orderIncomplete.value=false;orderConflict.value=false;orderRevision.value=null
   try {
-    const selected=scopedProject.value ?? undefined
     const result = await loadPersonalPortfolio(props.accessToken, () => generation === current, props.serverAggregation,selected)
     if(selected && result.items.some(item=>item.project.tenant!==selected.tenant || item.project.project!==selected.project))throw Error('项目结果不一致，请重试。')
+    let restoredPages=1
+    const itemIds=new Set(result.items.map(item=>item.id.value))
+    if(selected && result.nextCursor)scopedSeenCursors.add(result.nextCursor)
+    while(selected && result.nextCursor && restoredPages<pagesToRestore && !result.incomplete){
+      const page=await loadPersonalPortfolio(props.accessToken,()=>generation===current,props.serverAggregation,selected,result.nextCursor)
+      if(page.items.some(item=>item.project.tenant!==selected.tenant || item.project.project!==selected.project || itemIds.has(item.id.value)))throw Error('项目结果已变化，请刷新。')
+      if(page.nextCursor && scopedSeenCursors.has(page.nextCursor))throw Error('分页位置重复，请刷新。')
+      for(const item of page.items)itemIds.add(item.id.value)
+      result.items.push(...page.items);result.nextCursor=page.nextCursor;result.incomplete ||= page.incomplete
+      result.deferredIncomplete ||= page.deferredIncomplete;result.acknowledgementIncomplete ||= page.acknowledgementIncomplete;result.handoffIncomplete ||= page.handoffIncomplete
+      if(page.nextCursor)scopedSeenCursors.add(page.nextCursor)
+      restoredPages++
+    }
     if(props.quickStartEnabled){const recoveryIncomplete=await recoverMissingQuickStarts(props.accessToken,result.items,()=>generation===current,selected);result.incomplete ||= recoveryIncomplete}
     if (generation !== current) return 'cancelled'
-    scopedCursor.value=selected ? result.nextCursor ?? null : null;if(scopedCursor.value)scopedSeenCursors.add(scopedCursor.value);scopedPageIncomplete.value=result.incomplete
+    scopedPageCount=restoredPages;visibleLimit.value=visibleToRestore
+    scopedCursor.value=selected ? result.nextCursor ?? null : null;scopedPageIncomplete.value=result.incomplete
     items.value = result.items; incomplete.value = result.incomplete || !!scopedCursor.value;acknowledgementIncomplete.value=!!props.acknowledgementEnabled && result.acknowledgementIncomplete===true;handoffIncomplete.value=result.handoffIncomplete===true;deferredIncomplete.value=!!props.deferEnabled && (result.deferredIncomplete===true || result.items.some(item=>typeof item.deferred!=='boolean'));if(props.orderEnabled){const ranks=result.items.map(item=>item.manualRank).filter((rank):rank is number=>rank!==null && rank!==undefined);const keys=result.items.map(item=>JSON.stringify([item.project.tenant,item.project.project,item.id.value]));orderIncomplete.value=result.orderIncomplete===true || !Number.isSafeInteger(result.orderRevision) || (result.orderRevision ?? -1)<0 || ranks.some(rank=>!Number.isSafeInteger(rank) || rank<0) || new Set(ranks).size!==ranks.length || new Set(keys).size!==keys.length;orderRevision.value=orderIncomplete.value?null:result.orderRevision ?? null}
     return 'loaded'
   } catch (cause) {
@@ -227,6 +241,7 @@ async function loadMoreScoped():Promise<void>{
   if(result.incomplete && !result.nextCursor)throw new Error('部分工作项未能读取，请重试。')
   const rows=new Map((items.value ?? []).map(item=>[item.id.value,item]));for(const item of result.items)rows.set(item.id.value,item)
   items.value=[...rows.values()];scopedCursor.value=result.nextCursor ?? null;if(scopedCursor.value)scopedSeenCursors.add(scopedCursor.value)
+  scopedPageCount++
   scopedPageIncomplete.value ||= result.incomplete;incomplete.value=scopedPageIncomplete.value || !!scopedCursor.value
   acknowledgementIncomplete.value ||= !!props.acknowledgementEnabled && result.acknowledgementIncomplete===true;handoffIncomplete.value ||= result.handoffIncomplete===true;deferredIncomplete.value ||= !!props.deferEnabled && (result.deferredIncomplete===true || result.items.some(item=>typeof item.deferred!=='boolean'))
   visibleLimit.value+=50
@@ -240,11 +255,11 @@ async function loadMoreScoped():Promise<void>{
 }
 function chooseProjectScope(project:ProjectSelection):void {
  if(scopeChangeDisabled.value)return
- scopedProject.value=project;includeDescendants.value=false;clearFilters();void load()
+ scopedProject.value=project;scopedPageCount=1;visibleLimit.value=50;includeDescendants.value=false;clearFilters();void load()
 }
 function clearProjectScope():void {
  if(scopeChangeDisabled.value)return
- scopedProject.value=null;clearFilters();void load()
+ scopedProject.value=null;scopedPageCount=1;clearFilters();void load()
 }
 async function quickChanged():Promise<void>{const result=await load();if(result==='loaded')quickNotice.value='工作项状态已更新。';else if(result==='failed')quickNotice.value='状态已更新，工作列表刷新失败，请重试刷新。'}
 async function sendMark():Promise<void>{
@@ -272,7 +287,7 @@ async function showType(type:'TASK'|'DEFECT'):Promise<void>{clearFilters();statu
 defineExpose({ invalidateProject, showStatus, showType })
 watch(() => [props.accessToken,props.deferEnabled,props.orderEnabled,props.acknowledgementEnabled], () => {generation++;items.value=null;error.value='';loading.value=false;scopedMoreBusy.value=false;scopedCursor.value=null;markBusy.value=false;markUncertain.value=false;markPending.value=null;markStorageWarning.value=false;deferredIncomplete.value=false;orderBusy.value=false;orderUncertain.value=false;orderPending.value=null;orderStorageWarning.value=false;orderIncomplete.value=false;orderRevision.value=null;orderConflict.value=false;if(props.deferEnabled)restoreMark();else if(statusFilter.value==='later')statusFilter.value='unfinished';if(props.orderEnabled)restoreOrderPending();else if(sortOrder.value==='manual')sortOrder.value='original';if(!props.acknowledgementEnabled)acknowledgementFilter.value='all';if(!props.dependencyEnabled)dependencyFilter.value='all';if(props.active && props.accessToken)void load()},{immediate:true})
 watch(()=>props.active,()=>{generation++;items.value=null;error.value='';loading.value=false;scopedMoreBusy.value=false;scopedCursor.value=null;markBusy.value=false;orderBusy.value=false;if(markPending.value)markUncertain.value=true;if(orderPending.value)orderUncertain.value=true;if(ackPending.value && ackTarget.value){ackContextGeneration++;ackContext.value=null;ackContextLoading.value=false;ackContextError.value='';ackRevalidating.value=true;if(props.active)ackRefreshKey.value++}if(props.active && props.accessToken)void load()})
-watch(() => props.accessToken, () => { scopedProject.value=null;ackContextGeneration++;ackTarget.value=null;ackContext.value=null;ackContextLoading.value=false;ackPending.value=false;clearFilters() })
+watch(() => props.accessToken, () => { generation++;scopedProject.value=null;scopedPageCount=1;ackContextGeneration++;ackTarget.value=null;ackContext.value=null;ackContextLoading.value=false;ackPending.value=false;clearFilters() },{flush:'sync'})
 watch(() => props.dependencyEnabled, enabled => { if (!enabled) dependencyFilter.value='all' })
 </script>
 <template>
