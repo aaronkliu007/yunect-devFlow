@@ -1806,6 +1806,18 @@ it('keeps a task usable if automatic requirement version checking fails',async()
  render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,requirementLinksEnabled:true,autoRequirementCheck:true}})
  await fireEvent.click(await screen.findByRole('button',{name:'查看详情 接口任务'}));expect(await screen.findByText('暂时无法核对最新版本，请稍后重试。')).toBeVisible();expect(screen.getByLabelText('工作说明')).toHaveValue('正文');expect(screen.getByRole('button',{name:'检查需求更新'})).toBeEnabled()
 })
+it('allows closing a task while the automatic requirement check is pending and ignores its late response',async()=>{
+ const item={id:{value:'i1'},title:'接口任务',status:'TODO',type:'TASK',version:1},ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});let finish!:(value:unknown)=>void;const pending=new Promise(resolve=>{finish=resolve})
+ const fetcher=vi.fn(async(url:string)=>url.endsWith('/requirement-link')?pending:url.endsWith('/details')?ok({version:1,details:{description:'正文',reproduction:'',expected:'',actual:''}}):ok([item]));vi.stubGlobal('fetch',fetcher)
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,requirementLinksEnabled:true,autoRequirementCheck:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 接口任务'}));await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.endsWith('/requirement-link'))).toBe(true));const close=screen.getByRole('button',{name:'关闭详情'});expect(close).toBeEnabled();await fireEvent.click(close);expect(screen.queryByRole('dialog',{name:'接口任务'})).not.toBeInTheDocument();finish(ok({link:{requirementId:'r1',requirementVersion:1}}));await pending;await nextTick();expect(fetcher.mock.calls.some(([url])=>url.includes('/requirements/r1/versions'))).toBe(false)
+})
+it('does not replace a manually refreshed requirement with an older automatic response',async()=>{
+ const item={id:{value:'i1'},title:'接口任务',status:'TODO',type:'TASK',version:1},ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});let finish!:(value:unknown)=>void,reads=0;const pending=new Promise(resolve=>{finish=resolve})
+ const fetcher=vi.fn(async(url:string)=>{if(url.endsWith('/requirement-link'))return ++reads===1?pending:ok({link:{requirementId:'r2',requirementVersion:2}});if(url.endsWith('/requirements/r2/versions/2'))return ok({id:'r2',version:2,title:'手动刷新需求'});if(url.endsWith('/details'))return ok({version:1,details:{description:'',reproduction:'',expected:'',actual:''}});return ok([item])});vi.stubGlobal('fetch',fetcher)
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,requirementLinksEnabled:true,autoRequirementCheck:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 接口任务'}));await waitFor(()=>expect(reads).toBe(1));await fireEvent.click(screen.getByRole('button',{name:'查看关联需求'}));expect(await screen.findByRole('button',{name:'打开关联需求 手动刷新需求 第 2 版'})).toBeVisible();finish(ok({link:{requirementId:'r1',requirementVersion:1}}));await pending;await nextTick();expect(screen.getByRole('button',{name:'打开关联需求 手动刷新需求 第 2 版'})).toBeVisible();expect(fetcher.mock.calls.some(([url])=>url.includes('/requirements/r1/versions'))).toBe(false)
+})
 
 it('checks the linked requirement after a workbench jump activates the task page',async()=>{
  const item={id:{value:'i1'},title:'接口任务',status:'TODO',type:'TASK',version:1},ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})

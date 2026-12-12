@@ -128,6 +128,7 @@ const requirementChoiceCursor = ref<string | null>(null)
 const requirementKeyword = ref(''); const appliedRequirementKeyword = ref('')
 const linkUpgrade=ref<{itemId:string;target:RequirementChoice;expectedVersion:number;uncertain:boolean}|null>(null)
 const links = ref<Record<string, RequirementLink | null>>({}); const latestRequirements=ref<Record<string,RequirementChoice|'unavailable'>>({}); const linkHistoryId = ref<string | null>(null); const linkEvents = ref<LinkEvent[]>([])
+let autoRequirementGeneration=0
 const requirementComparison=ref<{itemId:string;before:RequirementComparisonVersion;after:RequirementComparisonVersion}|null>(null)
 const criteriaComparison=ref<{before:string;after:string}|null>(null),criteriaComparisonBusy=ref(false),criteriaComparisonError=ref('');let criteriaComparisonGeneration=0
 watch(requirementComparison,()=>{criteriaComparisonGeneration++;criteriaComparison.value=null;criteriaComparisonBusy.value=false;criteriaComparisonError.value=''},{flush:'sync'})
@@ -744,6 +745,7 @@ const requirementPath = computed(() => `/api/v1/tenants/${encodeURIComponent(ten
 const linkPath = (item: Item): string => `${path.value}/${encodeURIComponent(item.id.value)}/requirement-link`
 async function editLink(item: Item): Promise<void> {
   if (!canQuery.value || !canUpdate.value || assigningId.value || (linkingId.value && linkingId.value !== item.id.value)) { error.value = '请先处理当前未保存的操作。'; return }
+  autoRequirementGeneration++
   requirementComparison.value=null;const latestCopy={...latestRequirements.value};delete latestCopy[item.id.value];latestRequirements.value=latestCopy
   const isCurrent=captureRequestScope()
   const token = props.accessToken; const requestPath = requirementPath.value
@@ -784,6 +786,7 @@ async function loadMoreRequirements(): Promise<void> {
 }
 async function showLink(item: Item): Promise<void> {
   if (!canQuery.value || linkingId.value || assigningId.value) return
+  autoRequirementGeneration++
   const token=props.accessToken,base=path.value,requirements=requirementPath.value,scope=queryScopeGeneration
   requirementComparison.value=null;const copy={...latestRequirements.value};delete copy[item.id.value];latestRequirements.value=copy
   busy.value = true; error.value = ''; notice.value = ''
@@ -803,6 +806,7 @@ async function showLink(item: Item): Promise<void> {
 async function checkLinkedRequirement(item:Item):Promise<void> {
   const link=links.value[item.id.value]
   if(!canQuery.value || !link)return
+  autoRequirementGeneration++
   const token=props.accessToken,base=path.value,requirements=requirementPath.value,scope=queryScopeGeneration
   requirementComparison.value=null;const copy={...latestRequirements.value};delete copy[item.id.value];latestRequirements.value=copy
   busy.value=true
@@ -943,8 +947,29 @@ async function openDetails(item: Item, opener?: HTMLElement, isCurrentExternal:(
     setTimeout(()=>{if(isCurrent() && props.active && detailsId.value===item.id.value)void autoCheckLinkedRequirement(item,isCurrent)},0)
 }
 async function autoCheckLinkedRequirement(item:Item,isCurrent:()=>boolean):Promise<void>{
-  await showLink(item)
-  if(isCurrent() && props.active && detailsId.value===item.id.value && links.value[item.id.value])await checkLinkedRequirement(item)
+  if(!canQuery.value || linkingId.value || assigningId.value)return
+  const seq=++autoRequirementGeneration,token=props.accessToken,base=path.value,requirements=requirementPath.value
+  const previous={...latestRequirements.value};delete previous[item.id.value];latestRequirements.value=previous
+  const current=()=>seq===autoRequirementGeneration && isCurrent() && props.active && detailsId.value===item.id.value && token===props.accessToken && base===path.value && !linkingId.value && !assigningId.value && !linkUpgrade.value
+  let linked=false
+  try{
+    const result=await workflowRequest<{link?:RequirementLink|null}>(token,`${base}/${encodeURIComponent(item.id.value)}/requirement-link`)
+    if(!current())return
+    const link=result.link ? {...result.link} : null
+    if(link){const source=await workflowRequest<RequirementChoice>(token,`${requirements}/${encodeURIComponent(link.requirementId)}/versions/${link.requirementVersion}`);if(!current())return;link.title=source.title}
+    links.value={...links.value,[item.id.value]:link};linked=!!link
+    if(!link)return
+    const storedLink=links.value[item.id.value]
+    const page=await workflowRequest<{items:RequirementChoice[]}>(token,`${requirements}/${encodeURIComponent(link.requirementId)}/versions/page?limit=1`)
+    if(!current() || links.value[item.id.value]!==storedLink)return
+    const latest=page.items?.[0]
+    latestRequirements.value={...latestRequirements.value,[item.id.value]:latest && latest.id===link.requirementId && Number.isSafeInteger(latest.version) && latest.version>=link.requirementVersion && typeof latest.title==='string' && !!latest.title.trim()?latest:'unavailable'}
+  }catch(cause){
+    if(!current())return
+    if(cause instanceof WorkflowError && [401,403].includes(cause.status))failed(cause)
+    else if(linked)latestRequirements.value={...latestRequirements.value,[item.id.value]:'unavailable'}
+    else error.value='关联需求暂时无法读取，请重试。'
+  }
 }
 function closeDetails(refreshIteration=true): void {
   if (busy.value || linkUpgrade.value || customFieldsDirty.value || attachmentDirty.value || hierarchyDirty.value || codeDirty.value || targetVersionDirty.value || iterationDirty.value || detailsDirty.value || planDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value || returnDirty.value || acknowledgementPending.value) return
