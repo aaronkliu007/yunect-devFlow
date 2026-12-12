@@ -19,7 +19,7 @@ public final class OwnTimeApprovalStatesController {
  private final TimeApprovalPort approvals;
  public OwnTimeApprovalStatesController(ProjectContextFactory contexts,TimeApprovalPort approvals){this.contexts=contexts;this.approvals=approvals;}
  public record Input(List<UUID> ids){}
- @PostMapping public ApiResponse<Map<UUID,TimeApprovalPort.State>> states(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestBody Input input){
+ @PostMapping public ApiResponse<Map<UUID,TimeApprovalPort.OwnState>> states(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestBody Input input){
   var project=new ProjectRef(new TenantId(tenantId),projectId);
   return ApiResponse.success(approvals.ownStates(contexts.forProject(auth,project),project,input.ids()));
  }

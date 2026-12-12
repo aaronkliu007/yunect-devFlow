@@ -331,9 +331,9 @@ it('finds an authorized project by name when registering time',async()=>{
 
 it('shows own approval status in the time list and leaves missing results unknown',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},entry=(id:string)=>({id,workItemId:{value:'i'},workDate:'2026-11-19',hours:1,activity:'研发',description:'',version:1,voided:false});const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
- const fetcher=vi.fn(async(url:string)=>url.endsWith('/approval-states')?ok({a:{status:'RETURNED',revision:2,entryVersion:1},b:{status:'APPROVED',revision:2,entryVersion:2}}):ok({items:[{project,entry:entry('a'),workItemTitle:'一'},{project,entry:entry('b'),workItemTitle:'二'},{project,entry:entry('c'),workItemTitle:'三'}],incomplete:false}));vi.stubGlobal('fetch',fetcher)
+ const fetcher=vi.fn(async(url:string)=>url.endsWith('/approval-states')?ok({a:{status:'RETURNED',revision:2,entryVersion:1,returnReason:'请补充工时说明'},b:{status:'RETURNED',revision:2,entryVersion:2,returnReason:'过期原因'}}):ok({items:[{project,entry:entry('a'),workItemTitle:'一'},{project,entry:entry('b'),workItemTitle:'二'},{project,entry:entry('c'),workItemTitle:'三'}],incomplete:false}));vi.stubGlobal('fetch',fetcher)
  render(PersonalTime,{props:{accessToken:'token',active:true,approvalEnabled:true}})
- expect(await screen.findByText('· 已退回')).toBeVisible();expect(await screen.findByText('· 审批状态待刷新')).toBeVisible();expect(await screen.findByText('· 审批状态暂不可用')).toBeVisible()
+ expect(await screen.findByText('· 已退回')).toBeVisible();expect(screen.getByText('退回原因：请补充工时说明')).toBeVisible();expect(screen.queryByText(/过期原因/)).toBeNull();expect(await screen.findByText('· 审批状态待刷新')).toBeVisible();expect(await screen.findByText('· 审批状态暂不可用')).toBeVisible()
  const request=fetcher.mock.calls.find(([url])=>url.endsWith('/approval-states'));expect(request).toBeDefined()
 })
 it('hides project time entries when approval status access is revoked',async()=>{

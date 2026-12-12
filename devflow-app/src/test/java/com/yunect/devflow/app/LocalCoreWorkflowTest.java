@@ -334,6 +334,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     String staleReview="{\"ownerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"ownerSubject\":\""+id+"\",\"entryVersion\":1,\"expectedRevision\":1,\"requestId\":\""+UUID.randomUUID()+"\",\"action\":\"APPROVE\"}";
     mvc.perform(post(approval).header("Authorization","Bearer "+secondToken).contentType(MediaType.APPLICATION_JSON).content(staleReview)).andExpect(status().isConflict());
     mvc.perform(get(queue).header("Authorization","Bearer "+secondToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+    String revokeReview="{\"ownerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"ownerSubject\":\""+id+"\",\"entryVersion\":1,\"expectedRevision\":2,\"requestId\":\""+UUID.randomUUID()+"\",\"action\":\"REVOKE\",\"reason\":\"请补充交付说明\"}";
+    mvc.perform(post(approval).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(revokeReview)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("RETURNED"));
+    mvc.perform(post(approvalStates).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(approvalIds)).andExpect(status().isOk()).andExpect(jsonPath("$.result.['"+entry+"'].returnReason").value("请补充交付说明"));
+    mvc.perform(post(approvalStates).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(approvalIds)).andExpect(status().isOk()).andExpect(jsonPath("$.result.['"+entry+"']").doesNotExist());
     mvc.perform(post(versions+"/"+version+"/transition").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRevision\":1,\"target\":\"RELEASED\"}"))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("RELEASED"));
