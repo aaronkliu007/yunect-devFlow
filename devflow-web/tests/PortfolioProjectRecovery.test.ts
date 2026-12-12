@@ -94,6 +94,28 @@ it('traverses global portfolio batches and refreshes previously loaded batches',
  await fireEvent.click(screen.getByRole('button',{name:'返回待办汇总'}))
  expect(await screen.findByRole('button',{name:'按批次查看全部待办'})).toBeVisible()
 })
+it('stops batch traversal when the same work item reappears and allows refresh',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
+ const row=(title:string)=>({project,item:{id:{value:'a'},title,status:'TODO',type:'TASK'},priority:'NORMAL'})
+ let revoked=false
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url==='/api/v1/my/work-items')return ok({items:[],incomplete:true})
+  if(url==='/api/v1/my/work-items/batches')return ok({items:[row('原任务')],incomplete:false,nextCursor:'next'})
+  if(url.includes('/my/work-items/batches?cursor=next'))return ok({items:[row('变化的任务')],incomplete:false,nextCursor:null})
+  if(url==='/api/v1/my/work-items/batches/validate')return ok({denied:revoked?[{tenant:'t',project:'p'}]:[]})
+  throw Error('unexpected request '+url)
+ }))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,batchEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'按批次查看全部待办'}))
+ await screen.findByText('原任务');await fireEvent.click(screen.getByRole('button',{name:'加载更多项目待办'}))
+ expect(await screen.findByText('待办数据已变化，请刷新工作台。')).toBeVisible()
+ expect(screen.getByText('原任务')).toBeVisible();expect(screen.queryByText('变化的任务')).toBeNull()
+ expect(screen.queryByRole('button',{name:'加载更多项目待办'})).toBeNull()
+ await fireEvent.click(screen.getByRole('button',{name:'刷新'}));expect(await screen.findByText('原任务')).toBeVisible()
+ revoked=true;await fireEvent.click(screen.getByRole('button',{name:'加载更多项目待办'}))
+ expect(await screen.findByText('部分项目权限已变化，相关待办已移除；请刷新工作台。')).toBeVisible();expect(screen.queryByText('原任务')).toBeNull()
+})
 it('searches all assigned work in the selected project and can clear the server search',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
  const summary={project:{tenantId:{value:'t'},localId:'p'},name:'大项目'}

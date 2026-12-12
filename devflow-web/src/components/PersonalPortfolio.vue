@@ -222,7 +222,7 @@ async function load(): Promise<'loaded' | 'failed' | 'cancelled'> {
     while(useBatch && result.nextCursor && restoredPages<pagesToRestore && !result.incomplete){
       const page=await loadPersonalPortfolioBatch(props.accessToken,()=>generation===current,result.nextCursor)
       if(page.nextCursor && batchSeen.has(page.nextCursor))throw Error('待办批次位置重复，请刷新。')
-      const byKey=new Map(result.items.map(item=>[JSON.stringify([item.project.tenant,item.project.project,item.id.value]),item]));for(const item of page.items)byKey.set(JSON.stringify([item.project.tenant,item.project.project,item.id.value]),item)
+      const byKey=new Map(result.items.map(item=>[JSON.stringify([item.project.tenant,item.project.project,item.id.value]),item]));for(const item of page.items){const key=JSON.stringify([item.project.tenant,item.project.project,item.id.value]);if(byKey.has(key))throw Error('待办数据已变化，请刷新工作台。');byKey.set(key,item)}
       result.items=[...byKey.values()];result.nextCursor=page.nextCursor;result.incomplete ||= page.incomplete;result.deferredIncomplete ||= page.deferredIncomplete;result.acknowledgementIncomplete ||= page.acknowledgementIncomplete;result.handoffIncomplete ||= page.handoffIncomplete
       if(page.nextCursor)batchSeen.add(page.nextCursor);restoredPages++
     }
@@ -249,9 +249,10 @@ async function loadNextBatch():Promise<void>{
   const result=await loadPersonalPortfolioBatch(token,()=>seq===generation && token===props.accessToken && props.active,before)
   if(seq!==generation || token!==props.accessToken || !batchMode.value)return
   if(result.nextCursor && batchSeen.has(result.nextCursor))throw Error('待办批次位置重复，请刷新。')
-  const rows=new Map((items.value ?? []).map(item=>[JSON.stringify([item.project.tenant,item.project.project,item.id.value]),item]));for(const item of result.items)rows.set(JSON.stringify([item.project.tenant,item.project.project,item.id.value]),item)
+  const rows=new Map((items.value ?? []).map(item=>[JSON.stringify([item.project.tenant,item.project.project,item.id.value]),item]));let repeated=false;for(const item of result.items){const key=JSON.stringify([item.project.tenant,item.project.project,item.id.value]);if(rows.has(key))repeated=true;else rows.set(key,item)}
   verifying=true;const denied=await validatePortfolioProjects(token,()=>seq===generation && token===props.accessToken && props.active,[...rows.values()]);verifying=false
   if(seq!==generation || token!==props.accessToken || !batchMode.value)return
+  if(repeated){items.value=(items.value ?? []).filter(item=>!denied.has(JSON.stringify([item.project.tenant,item.project.project])));batchCursor.value=null;incomplete.value=true;batchPageIncomplete.value=true;batchError.value=denied.size?'部分项目权限已变化，相关待办已移除；请刷新工作台。':'待办数据已变化，请刷新工作台。';return}
   items.value=[...rows.values()].filter(item=>!denied.has(JSON.stringify([item.project.tenant,item.project.project])));batchCursor.value=result.nextCursor ?? null;if(batchCursor.value)batchSeen.add(batchCursor.value);batchPageCount++
   if(denied.size)batchError.value='部分项目权限已变化，相关待办已移除。'
   batchPageIncomplete.value ||= result.incomplete || denied.size>0;incomplete.value=batchPageIncomplete.value || !!batchCursor.value
