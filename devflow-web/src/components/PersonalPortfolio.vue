@@ -204,6 +204,7 @@ async function load(): Promise<'loaded' | 'failed' | 'cancelled'> {
   timePermissionGeneration++;timePermissions.value={};planPermissions.value={};items.value = null; visibleLimit.value = 50; loading.value = true; error.value = ''; quickNotice.value = ''; incomplete.value = false;batchCursor.value=null;batchBusy.value=false;batchError.value='';batchPageIncomplete.value=false;batchSeen=new Set();scopedCursor.value=null;scopedMoreBusy.value=false;scopedPageIncomplete.value=false;scopedMoreError.value='';scopedSeenCursors=new Set();deferredIncomplete.value=false;acknowledgementIncomplete.value=false;handoffIncomplete.value=false;orderIncomplete.value=false;orderConflict.value=false;orderRevision.value=null
   try {
     const result = useBatch ? await loadPersonalPortfolioBatch(props.accessToken,()=>generation===current) : await loadPersonalPortfolio(props.accessToken, () => generation === current, props.serverAggregation,selected,undefined,scopedSearch.value || undefined)
+    if(useBatch){const keys=result.items.map(item=>JSON.stringify([item.project.tenant,item.project.project,item.id.value]));if(new Set(keys).size!==keys.length)throw Error('待办数据已变化，请刷新工作台。')}
     if(selected && result.items.some(item=>item.project.tenant!==selected.tenant || item.project.project!==selected.project))throw Error('项目结果不一致，请重试。')
     let restoredPages=1
     const itemIds=new Set(result.items.map(item=>item.id.value))
