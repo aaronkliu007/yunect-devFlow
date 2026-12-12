@@ -47,6 +47,7 @@ type PlannedPage = {items:{item:Item;priority:Priority;startDate:string|null;due
 type Event = { version: number; from: Status; to: Status; actorSubject: string; occurredAt: string; reason?: string | null }
 type AssignmentEvent = { version: number; oldSubject: string | null; newSubject: string | null; actorSubject: string; occurredAt: string }
 type RequirementChoice = { id: string; version: number; title: string }
+type RequirementComparisonVersion = RequirementChoice & {description:string}
 type RequirementLink = { requirementId: string; requirementVersion: number; title?: string }
 type LinkEvent = { version: number; oldRequirementId: string | null; oldRequirementVersion: number | null; newRequirementId: string | null; newRequirementVersion: number | null; actorSubject: string; occurredAt: string }
 type Details = { description: string; reproduction: string; expected: string; actual: string }
@@ -113,6 +114,7 @@ const requirementChoiceCursor = ref<string | null>(null)
 const requirementKeyword = ref(''); const appliedRequirementKeyword = ref('')
 const linkUpgrade=ref<{itemId:string;target:RequirementChoice;expectedVersion:number;uncertain:boolean}|null>(null)
 const links = ref<Record<string, RequirementLink | null>>({}); const latestRequirements=ref<Record<string,RequirementChoice|'unavailable'>>({}); const linkHistoryId = ref<string | null>(null); const linkEvents = ref<LinkEvent[]>([])
+const requirementComparison=ref<{itemId:string;before:RequirementComparisonVersion;after:RequirementComparisonVersion}|null>(null)
 const detailsId = ref<string | null>(null); const detailVersion = ref(0); const originalDetails = ref<Details | null>(null); const editDetails = ref<Details | null>(null)
 const detailHistoryId = ref<string | null>(null); const detailEvents = ref<DetailEvent[]>([])
 const detailConflict = ref(false); const latestDetails = ref<DetailView | null>(null)
@@ -353,7 +355,7 @@ function targetVersionDenied(status: number, copy: string): void {
 function failed(cause: unknown): void {
   if (cause instanceof WorkflowError && cause.status === 403) lastOpenDenied = true
   if (cause instanceof WorkflowError && (cause.status === 401 || cause.status === 403)) {
-    busy.value = false
+    requirementComparison.value=null;busy.value = false
     queryScopeGeneration++
     const draft = snapshotDraft()
     if (Object.keys(draft).length) recoveredDraft.value = JSON.stringify(draft, null, 2)
@@ -366,7 +368,7 @@ function failed(cause: unknown): void {
   error.value = cause instanceof Error ? cause.message : '服务暂不可用，请稍后重试。'
 }
 let queryScopeGeneration=0
-watch(()=>[props.accessToken,path.value],()=>{queryScopeGeneration++;planReturnDetailId.value=null;acknowledgementRefreshRequired.value=false;acknowledgedPlan.value=null;iterationChoices.value=null;iterationChoiceCursor.value=null;iterationFilter.value='';iterationLoading.value=false}, {flush:'sync'})
+watch(()=>[props.accessToken,path.value],()=>{requirementComparison.value=null;queryScopeGeneration++;planReturnDetailId.value=null;acknowledgementRefreshRequired.value=false;acknowledgedPlan.value=null;iterationChoices.value=null;iterationChoiceCursor.value=null;iterationFilter.value='';iterationLoading.value=false}, {flush:'sync'})
 function captureRequestScope():()=>boolean { const token=props.accessToken, pathAtStart=path.value, generation=queryScopeGeneration; return ()=>generation===queryScopeGeneration && token===props.accessToken && pathAtStart===path.value }
 async function refresh(): Promise<void> {
   if (!canQuery.value || detailSwitchBlocked.value || requestId.value || assigningId.value || linkingId.value || blockingId.value || detailsDirty.value || planDirty.value || commentDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value || returnDirty.value || acknowledgementPending.value) return
@@ -713,7 +715,7 @@ const requirementPath = computed(() => `/api/v1/tenants/${encodeURIComponent(ten
 const linkPath = (item: Item): string => `${path.value}/${encodeURIComponent(item.id.value)}/requirement-link`
 async function editLink(item: Item): Promise<void> {
   if (!canQuery.value || !canUpdate.value || assigningId.value || (linkingId.value && linkingId.value !== item.id.value)) { error.value = '请先处理当前未保存的操作。'; return }
-  const latestCopy={...latestRequirements.value};delete latestCopy[item.id.value];latestRequirements.value=latestCopy
+  requirementComparison.value=null;const latestCopy={...latestRequirements.value};delete latestCopy[item.id.value];latestRequirements.value=latestCopy
   const isCurrent=captureRequestScope()
   const token = props.accessToken; const requestPath = requirementPath.value
   linkingId.value = item.id.value; chosenRequirement.value = ''; requirementChoices.value = []; requirementChoiceCursor.value = null; requirementKeyword.value = ''; appliedRequirementKeyword.value = ''; busy.value = true; error.value = ''; notice.value = ''
@@ -754,7 +756,7 @@ async function loadMoreRequirements(): Promise<void> {
 async function showLink(item: Item): Promise<void> {
   if (!canQuery.value || linkingId.value || assigningId.value) return
   const token=props.accessToken,base=path.value,requirements=requirementPath.value,scope=queryScopeGeneration
-  const copy={...latestRequirements.value};delete copy[item.id.value];latestRequirements.value=copy
+  requirementComparison.value=null;const copy={...latestRequirements.value};delete copy[item.id.value];latestRequirements.value=copy
   busy.value = true; error.value = ''; notice.value = ''
   try {
     const result = await workflowRequest<{ link?: RequirementLink | null }>(token, `${base}/${encodeURIComponent(item.id.value)}/requirement-link`)
@@ -773,7 +775,7 @@ async function checkLinkedRequirement(item:Item):Promise<void> {
   const link=links.value[item.id.value]
   if(!canQuery.value || !link)return
   const token=props.accessToken,base=path.value,requirements=requirementPath.value,scope=queryScopeGeneration
-  const copy={...latestRequirements.value};delete copy[item.id.value];latestRequirements.value=copy
+  requirementComparison.value=null;const copy={...latestRequirements.value};delete copy[item.id.value];latestRequirements.value=copy
   busy.value=true
   try {
     const page=await workflowRequest<{items:RequirementChoice[]}>(token,`${requirements}/${encodeURIComponent(link.requirementId)}/versions/page?limit=1`)
@@ -787,6 +789,18 @@ async function checkLinkedRequirement(item:Item):Promise<void> {
   } finally {if(scope===queryScopeGeneration && token===props.accessToken && base===path.value)busy.value=false}
 }
 function latestRequirement(id:string):RequirementChoice|null { const value=latestRequirements.value[id];return value && value!=='unavailable' ? value : null }
+async function compareLinkedRequirement(item:Item):Promise<void>{
+  const link=links.value[item.id.value],latest=latestRequirement(item.id.value)
+  if(!canQuery.value || !link || !latest || latest.id!==link.requirementId || latest.version<=link.requirementVersion)return
+  const token=props.accessToken,base=path.value,requirements=requirementPath.value,scope=queryScopeGeneration
+  const endpoint=`${requirements}/${encodeURIComponent(link.requirementId)}/versions/`;busy.value=true;error.value='';requirementComparison.value=null
+  try{
+    const [before,after]=await Promise.all([workflowRequest<RequirementComparisonVersion>(token,endpoint+link.requirementVersion),workflowRequest<RequirementComparisonVersion>(token,endpoint+latest.version)])
+    if(scope!==queryScopeGeneration || token!==props.accessToken || base!==path.value || detailsId.value!==item.id.value || links.value[item.id.value]!==link || latestRequirement(item.id.value)!==latest)return
+    if(before.id!==link.requirementId || before.version!==link.requirementVersion || after.id!==link.requirementId || after.version!==latest.version || [before.title,before.description,after.title,after.description].some(value=>typeof value!=='string'))throw new Error('requirement versions unavailable')
+    requirementComparison.value={itemId:item.id.value,before,after}
+  }catch(cause){if(scope===queryScopeGeneration && token===props.accessToken && base===path.value){if(cause instanceof WorkflowError && [401,403].includes(cause.status))failed(cause);else error.value='需求版本比较暂不可用，请重试。'}}finally{if(scope===queryScopeGeneration && token===props.accessToken && base===path.value)busy.value=false}
+}
 function openLatestRequirement(item:Item):void {
   const latest=latestRequirements.value[item.id.value]
   if(!canSwitchProject() || !latest || latest==='unavailable')return
@@ -813,7 +827,7 @@ async function confirmLinkUpgrade(item:Item):Promise<void> {
     if(detailsId.value===updated.id.value)detailVersion.value=updated.version
     if(planId.value===updated.id.value && !planDirty.value)planVersion.value=updated.version
     links.value={...links.value,[item.id.value]:{requirementId:pending.target.id,requirementVersion:pending.target.version,title:pending.target.title}}
-    const copy={...latestRequirements.value};delete copy[item.id.value];latestRequirements.value=copy;linkUpgrade.value=null;notice.value='需求关联已更新。'
+    const copy={...latestRequirements.value};delete copy[item.id.value];latestRequirements.value=copy;requirementComparison.value=null;linkUpgrade.value=null;notice.value='需求关联已更新。'
   } catch(cause){
     if(scope!==queryScopeGeneration || token!==props.accessToken || base!==path.value)return
     if(cause instanceof WorkflowError && [401,403].includes(cause.status)){linkUpgrade.value=null;failed(cause)}
@@ -896,7 +910,7 @@ function closeDetails(refreshIteration=true): void {
   if (busy.value || linkUpgrade.value || attachmentDirty.value || hierarchyDirty.value || codeDirty.value || targetVersionDirty.value || iterationDirty.value || detailsDirty.value || planDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value || returnDirty.value || acknowledgementPending.value) return
   if (timeItem.value?.id.value === detailsId.value) timeItem.value = null
   if(acknowledgementRefreshRequired.value){items.value=items.value?.filter(item=>item.id.value!==detailsId.value)??null;acknowledgementRefreshRequired.value=false;notice.value='已接手，请刷新列表以获取最新工作项。'}
-  detailsId.value = null; acknowledgedPlan.value=null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; handoffId.value = null
+  requirementComparison.value=null;detailsId.value = null; acknowledgedPlan.value=null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; handoffId.value = null
   if(iterationChanged.value){iterationChanged.value=false;if(appliedCriteria.value.iteration && viewMode.value==='list'){if(refreshIteration && canSwitchProject())void refreshAppliedIteration();else notifyExternalTasks({tenant:tenant.value.trim(),project:project.value.trim()})}}
   if(treeEphemeralId){items.value=items.value?.filter(entry=>entry.id.value!==treeEphemeralId) ?? null;treeEphemeralId=null}
   if(viewMode.value==='tree' && treeNeedsRefresh.value){treeNeedsRefresh.value=false;void nextTick(()=>treeView.value?.refresh())}
@@ -1124,7 +1138,7 @@ async function showPlanHistory(item: Item): Promise<void> {
         <div v-if="detailsId === item.id.value && editDetails" :class="{ 'detail-overlay': compact }" @keydown.esc.stop.prevent="compact && dismissDetails()" @keydown.tab="compact && trapDetailFocus($event)">
           <section class="workspace-form" :class="{ 'detail-panel': compact }" :role="compact ? 'dialog' : undefined" :aria-modal="compact ? 'true' : undefined" :aria-label="compact ? item.title : undefined">
           <div v-if="compact" class="detail-panel-header"><div><span class="workspace-meta">{{ item.type === 'DEFECT' ? '缺陷' : '任务' }} · <ObjectNumber v-if="publicNumberEnabled && selection" :access-token="accessToken" :selection="selection" :kind="item.type === 'DEFECT' ? 'BUG' : 'TASK'" :object-id="item.id.value" @access-denied="status => status===401 ? emit('session-expired') : dismissDetails()" /></span><h2>{{ item.title }}</h2></div><button class="button button-secondary" type="button" @click="shareWorkItem(item.id.value)">复制链接</button><button class="detail-close" type="button" aria-label="关闭详情" :disabled="busy || !!linkUpgrade || attachmentDirty || hierarchyDirty || codeDirty || targetVersionDirty || iterationDirty || detailsDirty || planDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending" @click="dismissDetails()">×</button></div><label v-if="shareFailed && selection && shareLinkItem===JSON.stringify([selection.tenant,selection.project,item.id.value])">工作项链接<input :value="shareLink" aria-label="工作项链接" readonly @focus="($event.target as HTMLInputElement).select()" /></label>
-          <section v-if="compact && requirementLinksEnabled" class="requirement-linked" aria-label="关联需求"><div class="section-heading"><strong>关联需求</strong><button class="button button-secondary" type="button" :disabled="!canQuery || !!linkingId || !!assigningId" @click="showLink(item)">{{ item.id.value in links ? '刷新关联需求' : '查看关联需求' }}</button></div><template v-if="item.id.value in links"><p v-if="!links[item.id.value]">尚未关联需求。</p><template v-else><p><span v-if="linkUpgrade">{{ links[item.id.value]?.title }}</span><button v-else class="record-title-button" type="button" :disabled="!canSwitchProject()" :aria-label="`打开关联需求 ${links[item.id.value]?.title} 第 ${links[item.id.value]?.requirementVersion} 版`" @click="openLinkedRequirement(item)">{{ links[item.id.value]?.title }}</button> · 第 {{ links[item.id.value]?.requirementVersion }} 版</p><div class="review-actions requirement-update-actions"><button class="button button-secondary" type="button" :disabled="!canQuery" @click="checkLinkedRequirement(item)">检查需求更新</button><template v-if="latestRequirements[item.id.value]"><p v-if="latestRequirements[item.id.value] === 'unavailable'" class="workspace-meta" role="status">暂时无法核对最新版本，请稍后重试。</p><template v-else-if="(latestRequirement(item.id.value)?.version ?? 0) > links[item.id.value]!.requirementVersion"><p class="workspace-meta" role="status">当前已有关联需求的第 {{ (latestRequirement(item.id.value)?.version ?? 0) }} 版，请核对变更。</p><button class="button button-secondary" type="button" :disabled="!canSwitchProject()" :aria-label="`查看最新需求 第 ${(latestRequirement(item.id.value)?.version ?? 0)} 版`" @click="openLatestRequirement(item)">查看最新需求</button><button v-if="canUpdate" class="button button-secondary" type="button" :disabled="!canSwitchProject()" :aria-label="`更新关联至第 ${(latestRequirement(item.id.value)?.version ?? 0)} 版`" @click="beginLinkUpgrade(item)">更新关联</button></template><p v-else class="workspace-meta" role="status">核对时关联版本为最新版本。</p></template></div><div v-if="linkUpgrade?.itemId===item.id.value" class="workspace-form"><p>确认将关联更新至第 {{ linkUpgrade.target.version }} 版？</p><div class="review-actions"><button v-if="!linkUpgrade.uncertain" class="button button-primary" type="button" :disabled="busy || detailsDirty || planDirty" @click="confirmLinkUpgrade(item)">确认更新关联</button><button v-if="!linkUpgrade.uncertain" class="button button-secondary" type="button" :disabled="busy" @click="linkUpgrade=null">取消更新</button><button v-else class="button button-secondary" type="button" :disabled="busy" @click="reconcileLinkUpgrade(item)">核对当前关联</button></div></div></template></template></section>
+          <section v-if="compact && requirementLinksEnabled" class="requirement-linked" aria-label="关联需求"><div class="section-heading"><strong>关联需求</strong><button class="button button-secondary" type="button" :disabled="!canQuery || !!linkingId || !!assigningId" @click="showLink(item)">{{ item.id.value in links ? '刷新关联需求' : '查看关联需求' }}</button></div><template v-if="item.id.value in links"><p v-if="!links[item.id.value]">尚未关联需求。</p><template v-else><p><span v-if="linkUpgrade">{{ links[item.id.value]?.title }}</span><button v-else class="record-title-button" type="button" :disabled="!canSwitchProject()" :aria-label="`打开关联需求 ${links[item.id.value]?.title} 第 ${links[item.id.value]?.requirementVersion} 版`" @click="openLinkedRequirement(item)">{{ links[item.id.value]?.title }}</button> · 第 {{ links[item.id.value]?.requirementVersion }} 版</p><div class="review-actions requirement-update-actions"><button class="button button-secondary" type="button" :disabled="!canQuery" @click="checkLinkedRequirement(item)">检查需求更新</button><template v-if="latestRequirements[item.id.value]"><p v-if="latestRequirements[item.id.value] === 'unavailable'" class="workspace-meta" role="status">暂时无法核对最新版本，请稍后重试。</p><template v-else-if="(latestRequirement(item.id.value)?.version ?? 0) > links[item.id.value]!.requirementVersion"><p class="workspace-meta" role="status">当前已有关联需求的第 {{ (latestRequirement(item.id.value)?.version ?? 0) }} 版，请核对变更。</p><button class="button button-secondary" type="button" :disabled="!canSwitchProject()" :aria-label="`查看最新需求 第 ${(latestRequirement(item.id.value)?.version ?? 0)} 版`" @click="openLatestRequirement(item)">查看最新需求</button><button class="button button-secondary" type="button" :disabled="!canQuery" :aria-label="`比较需求版本 ${item.title}`" @click="compareLinkedRequirement(item)">比较正文</button><button v-if="canUpdate" class="button button-secondary" type="button" :disabled="!canSwitchProject()" :aria-label="`更新关联至第 ${(latestRequirement(item.id.value)?.version ?? 0)} 版`" @click="beginLinkUpgrade(item)">更新关联</button></template><p v-else class="workspace-meta" role="status">核对时关联版本为最新版本。</p></template></div><div v-if="requirementComparison?.itemId===item.id.value" class="workspace-form case-version-comparison" aria-label="需求正文比较"><div class="section-heading"><strong>需求正文比较</strong><button type="button" class="button button-secondary" :disabled="busy" @click="requirementComparison=null">收起比较</button></div><div class="case-comparison-table"><table><thead><tr><th>内容</th><th>关联的第 {{requirementComparison.before.version}} 版</th><th>第 {{requirementComparison.after.version}} 版</th></tr></thead><tbody><tr><th>标题</th><td>{{requirementComparison.before.title}}</td><td>{{requirementComparison.after.title}}</td></tr><tr><th>正文</th><td>{{requirementComparison.before.description || '—'}}</td><td>{{requirementComparison.after.description || '—'}}</td></tr></tbody></table></div><p class="workspace-meta">验收条件请在需求详情中核对。</p></div><div v-if="linkUpgrade?.itemId===item.id.value" class="workspace-form"><p>确认将关联更新至第 {{ linkUpgrade.target.version }} 版？</p><div class="review-actions"><button v-if="!linkUpgrade.uncertain" class="button button-primary" type="button" :disabled="busy || detailsDirty || planDirty" @click="confirmLinkUpgrade(item)">确认更新关联</button><button v-if="!linkUpgrade.uncertain" class="button button-secondary" type="button" :disabled="busy" @click="linkUpgrade=null">取消更新</button><button v-else class="button button-secondary" type="button" :disabled="busy" @click="reconcileLinkUpgrade(item)">核对当前关联</button></div></div></template></template></section>
           <div v-if="selection && (msgFlowSourceEnabled || msgFlowOrigin)" class="review-actions"><MsgFlowDiscussionSource :origin="msgFlowOrigin" :access-token="accessToken" :tenant="selection.tenant" :project="selection.project" :work-item-id="item.id.value" @session-expired="emit('session-expired')" /></div>
           <div v-if="compact" class="review-actions"><span class="count-chip">{{ statusLabel(item.status) }}</span><button v-if="canUpdate && allowed(item,nextStatus(item)) && item.status !== 'READY_FOR_TEST' && handoffId !== item.id.value" class="button button-secondary" type="button" :disabled="!canQuery || detailsDirty || planDirty || timeDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending || !!blockingId" @click="changeStatus(item)">{{ actionLabel(item) }}</button><button v-if="timeEnabled && !timeItem && (!selection?.permissions || selection.permissions.includes('LOG_TIME'))" class="button button-secondary" type="button" :disabled="busy || !!linkUpgrade || detailsDirty || planDirty || estimateDirty || verificationDirty || handoffDirty || returnDirty || acknowledgementPending" @click="projectTimeOpen = false; initialRegistrationDate = null; timeItem = item">登记工时</button></div>
           <p v-if="compact && notice" class="workspace-meta" role="status">{{ notice }}</p>

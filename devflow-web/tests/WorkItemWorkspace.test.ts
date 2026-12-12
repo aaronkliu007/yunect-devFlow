@@ -1802,3 +1802,11 @@ it('checks the linked requirement after a workbench jump activates the task page
  const Harness=defineComponent({setup:()=>()=>h(WorkItemWorkspace,{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:active.value,requirementLinksEnabled:true,autoRequirementCheck:true,ref:(value:unknown)=>{child=value as typeof child}})})
  render(Harness);expect(await child!.openAssigned('i1')).toBe(true);expect(fetcher).toHaveBeenCalledTimes(2);active.value=true;await nextTick();expect(await screen.findByText('当前已有关联需求的第 4 版，请核对变更。')).toBeVisible()
 })
+
+it('compares the linked and newer requirement descriptions inside the task',async()=>{
+ const item={id:{value:'i1'},title:'接口任务',status:'TODO',type:'TASK',version:1};const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ const fetcher=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({version:1,details:{description:'任务正文',reproduction:'',expected:'',actual:''}})).mockResolvedValueOnce(ok({link:{requirementId:'r1',requirementVersion:2}})).mockResolvedValueOnce(ok({id:'r1',version:2,title:'旧需求'})).mockResolvedValueOnce(ok({items:[{id:'r1',version:4,title:'新需求'}]})).mockResolvedValueOnce(ok({id:'r1',version:2,title:'旧需求',description:'旧正文'})).mockResolvedValueOnce(ok({id:'r1',version:4,title:'新需求',description:'新正文'}));vi.stubGlobal('fetch',fetcher)
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,requirementLinksEnabled:true,autoRequirementCheck:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 接口任务'}));await fireEvent.click(await screen.findByRole('button',{name:'比较需求版本 接口任务'}));expect(await screen.findByText('旧正文')).toBeVisible();expect(screen.getByText('新正文')).toBeVisible();expect(screen.getByText('验收条件请在需求详情中核对。')).toBeVisible();expect(fetcher.mock.calls.every(([,options])=>!options?.method || options.method==='GET')).toBe(true)
+ await fireEvent.click(screen.getByRole('button',{name:'收起比较'}));expect(screen.queryByText('新正文')).not.toBeInTheDocument()
+})
