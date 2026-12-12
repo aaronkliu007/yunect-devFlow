@@ -3,6 +3,30 @@ import {afterEach,expect,it,vi} from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 
 afterEach(()=>vi.unstubAllGlobals())
+it('loads the next project page and clears old rows if access is revoked',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const summary={project:{tenantId:{value:'t'},localId:'p'},name:'大项目'}
+ const first='00000000-0000-4000-8000-000000000001',second='00000000-0000-4000-8000-000000000002'
+ const row=(id:string,title:string)=>({project:summary,item:{id:{value:id},title,status:'TODO',type:'TASK'},priority:'NORMAL'})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url==='/api/v1/my/work-items')return ok({items:[],incomplete:true})
+  if(url.includes('/projects/batches'))return ok({items:[summary],nextCursor:null,incomplete:false})
+  if(url==='/api/v1/my/work-items?tenant=t&project=p')return ok({items:[row(first,'第一页任务')],incomplete:false,nextCursor:first})
+  if(url.endsWith(`before=${first}`))return ok({items:[row(second,'第二页任务')],incomplete:false,nextCursor:second})
+  if(url.endsWith(`before=${second}`))return {ok:false,status:403}
+  throw Error('unexpected request '+url)
+ }))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'按项目查询'}))
+ await fireEvent.click(await screen.findByRole('button',{name:/大项目/}))
+ expect(await screen.findByText('第一页任务')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'加载更多工作项'}))
+ expect(await screen.findByText('第二页任务')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'加载更多工作项'}))
+ expect(await screen.findByRole('alert')).toHaveTextContent('项目权限已变化')
+ expect(screen.queryByText('第一页任务')).toBeNull()
+ expect(screen.queryByText('第二页任务')).toBeNull()
+})
 it('finds a project beyond the initial aggregation and returns to the full portfolio',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
  const summary={project:{tenantId:{value:'t'},localId:'late'},name:'后续项目'}

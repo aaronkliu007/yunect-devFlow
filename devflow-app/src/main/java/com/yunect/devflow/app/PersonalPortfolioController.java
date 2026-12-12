@@ -56,13 +56,15 @@ public final class PersonalPortfolioController {
     public record Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank, String blockReason, UUID iterationId, String iterationName, boolean iterationAvailable, Boolean acknowledged, java.time.LocalDate handoffExpectedBy, String handoffKind, Boolean handoffAvailable,WorkItemDependencyReadPort.Summary dependency,Long publicNumber) {
         public Entry(ProjectSummary project, WorkItemView item, WorkItemPriority priority, java.time.LocalDate dueDate, Boolean deferred, Integer manualRank){this(project,item,priority,dueDate,deferred,manualRank,null,null,null,false,null,null,null,null,null,null);}
     }
-    public record Result(List<Entry> items, boolean incomplete, boolean deferredIncomplete, Long orderRevision, boolean orderIncomplete, boolean acknowledgementIncomplete, boolean handoffIncomplete) { public Result { items = List.copyOf(items); } public Result(List<Entry> items,boolean incomplete,boolean deferredIncomplete,Long orderRevision,boolean orderIncomplete){this(items,incomplete,deferredIncomplete,orderRevision,orderIncomplete,false,false);} }
-    @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth,@RequestParam(required=false) String tenant,@RequestParam(required=false) String project) {
+    public record Result(List<Entry> items, boolean incomplete, boolean deferredIncomplete, Long orderRevision, boolean orderIncomplete, boolean acknowledgementIncomplete, boolean handoffIncomplete, UUID nextCursor) { public Result { items = List.copyOf(items); } public Result(List<Entry> items,boolean incomplete,boolean deferredIncomplete,Long orderRevision,boolean orderIncomplete){this(items,incomplete,deferredIncomplete,orderRevision,orderIncomplete,false,false,null);} }
+    @GetMapping public ApiResponse<Result> list(JwtAuthenticationToken auth,@RequestParam(required=false) String tenant,@RequestParam(required=false) String project,@RequestParam(required=false) UUID before) {
         if ((tenant==null)!=(project==null)) throw new IllegalArgumentException("tenant and project must be supplied together");
-        return ApiResponse.success(collect(auth,tenant==null?null:new ProjectRef(new TenantId(tenant),project)));
+        if (before!=null && tenant==null) throw new IllegalArgumentException("cursor requires a project");
+        return ApiResponse.success(collect(auth,tenant==null?null:new ProjectRef(new TenantId(tenant),project),before));
     }
     Result collect(JwtAuthenticationToken auth) { return collect(auth,null); }
-    Result collect(JwtAuthenticationToken auth,ProjectRef scope) {
+    Result collect(JwtAuthenticationToken auth,ProjectRef scope) { return collect(auth,scope,null); }
+    Result collect(JwtAuthenticationToken auth,ProjectRef scope,UUID before) {
         var actor = identities.authenticatedSubject(auth);
         if (!actor.issuer().equals(actor.issuer().strip()) || !actor.subject().equals(actor.subject().strip())) throw new SecurityException("identity cannot be normalized for filtering");
         if(scope!=null) projects.get(contexts.forProject(auth,scope),scope);
@@ -71,15 +73,17 @@ public final class PersonalPortfolioController {
         boolean deferredIncomplete = false;
         boolean acknowledgementIncomplete = false;
         boolean handoffIncomplete = false;
+        UUID nextCursor = null;
         var result = new ArrayList<Entry>();
         for (var project : discovery.projects()) {
             var projectRows = new ArrayList<PersonalWorkPage.Entry>();
             try {
                 var context = contexts.forProject(auth, project);
                 var summary = projects.get(context, project);
-                UUID cursor = null;
+                UUID cursor = before, projectNextCursor = null;
                 var seenItems = new HashSet<UUID>(); var seenCursors = new HashSet<UUID>();
-                for (int pageNo = 0; pageNo < MAX_PAGES; pageNo++) {
+                if (before != null) seenCursors.add(before);
+                for (int pageNo = 0; pageNo < (scope == null ? MAX_PAGES : 1); pageNo++) {
                     var page = workItems.personalWorkPage(context, project, cursor, PAGE_SIZE);
                     for (var row : page.items()) {
                         if (!seenItems.add(row.item().id().value())) throw new IllegalStateException("duplicate work item in project pages");
@@ -87,6 +91,7 @@ public final class PersonalPortfolioController {
                     }
                     if (page.nextCursor() == null) break;
                     if (page.items().isEmpty() || !seenCursors.add(page.nextCursor())) throw new IllegalStateException("invalid work item page cursor");
+                    if (scope != null) { projectNextCursor = page.nextCursor(); break; }
                     if (pageNo == MAX_PAGES - 1) { incomplete = true; break; }
                     cursor = page.nextCursor();
                 }
@@ -113,11 +118,14 @@ public final class PersonalPortfolioController {
                     var currentIteration=iterationValues.get(item.iterationId());var handoff=handoffs.get(item.item().id().value());projectEntries.add(new Entry(summary, item.item(), item.priority(), item.dueDate(), marksAvailable?marked.contains(item.item().id().value()):null,null,item.blockReason(),item.iterationId(),currentIteration==null?null:currentIteration.name(),item.iterationId()==null || currentIteration!=null,ackAvailable?ackStates.get(item.item().id().value()).acknowledged():null,handoff==null?null:handoff.expectedResponseBy(),handoff==null?null:handoff.kind(),returns.isPresent()?handoffAvailable:null,dependencyValues.get(item.item().id().value()),publicNumbers.get(item.item().id().value())));
                 }
                 result.addAll(projectEntries);
+                nextCursor = projectNextCursor;
                 if (result.size() >= MAX_ITEMS) { incomplete = true; break; }
-            } catch (RuntimeException failure) { LOG.warn("Personal portfolio project read failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
+            } catch (ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied) { if (scope != null) throw denied; LOG.warn("Personal portfolio project access denied"); incomplete = true; }
+              catch (IllegalArgumentException invalid) { if (scope != null) throw invalid; LOG.warn("Personal portfolio project cursor invalid"); incomplete = true; }
+              catch (RuntimeException failure) { LOG.warn("Personal portfolio project read failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
         }
         Long orderRevision=null;boolean orderIncomplete=false;
         if(orders.isPresent()){try{var order=orders.orElseThrow().get(actor);orderRevision=order.revision();var visible=new HashSet<PersonalWorkOrderPort.WorkKey>();for(var row:result)visible.add(new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value()));var ranks=new HashMap<PersonalWorkOrderPort.WorkKey,Integer>();for(var key:order.items())if(visible.contains(key))ranks.put(key,ranks.size());for(int i=0;i<result.size();i++){var row=result.get(i);var key=new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value());result.set(i,new Entry(row.project(),row.item(),row.priority(),row.dueDate(),row.deferred(),ranks.get(key),row.blockReason(),row.iterationId(),row.iterationName(),row.iterationAvailable(),row.acknowledged(),row.handoffExpectedBy(),row.handoffKind(),row.handoffAvailable(),row.dependency(),row.publicNumber()));}}catch(RuntimeException failure){orderIncomplete=true;LOG.warn("Personal work order unavailable: {}",failure.getClass().getSimpleName());}}
-        return new Result(result, incomplete, deferredIncomplete,orderRevision,orderIncomplete,acknowledgementIncomplete,handoffIncomplete);
+        return new Result(result, incomplete, deferredIncomplete,orderRevision,orderIncomplete,acknowledgementIncomplete,handoffIncomplete,nextCursor);
     }
 }
