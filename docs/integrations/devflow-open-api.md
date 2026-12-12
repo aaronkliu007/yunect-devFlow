@@ -8,6 +8,8 @@ DevFlow 自行签发并校验 API Key。当前密钥绑定到一个 DevFlow 本�
 
 DevFlow 服务端启用 `devflow.local-auth.enabled=true`、`yun.oidc.mode=off`、`devflow.authorization.mode=database`、`devflow.project.api.enabled=true`、`devflow.work-item.api.enabled=true`。使用 msgFlow 讨论交接还需启用 `devflow.msgflow.open-api.enabled=true`，设置 `devflow.msgflow.open-api.origin`、`devflow.msgflow.open-api.key` 和所需的 `devflow.msgflow.open-api.networks`。该密钥由 msgFlow 配置并提供给 DevFlow，与本页下文的 DevFlow 用户 API Key 是两个独立凭据。
 
+msgFlow 是可选集成。配置缺失、格式无效或项目／工作项能力未启用时，DevFlow 会记录不含凭据的告警并关闭讨论交接入口，本地登录和其他核心业务继续启动；修正配置并重启后再启用。配置有效但 msgFlow 服务不可达时，相关交接请求返回服务不可用，独立业务仍可使用。启动时的配置检查不测试网络连通性，也不证明跨产品联调通过。
+
 msgFlow 恢复交接使用 `#/msgflow-import?id=…&secret=…&mode=link` 指定关联已有工作项，DevFlow 页面禁止在该模式直接创建；普通的 `id`、`secret` 链接仍支持新建。恢复交接需同时更新两端前端。
 
 DevFlow 前端默认显示本地登录；构建时配置 `VITE_OIDC_AUTHORITY` 和 `VITE_OIDC_CLIENT_ID` 后，还会显示统一身份登录入口。服务端需启用本地认证，若同时启用 OIDC，须按组合安全链配置；统一身份配置异常或暂不可用不会阻止使用本地登录。`VITE_LOCAL_AUTH=false` 是保留的旧部署选项，会隐藏本地入口，不适合要求独立本地登录的产品部署。工作项返回讨论的浏览器地址可在 DevFlow 服务端运行时设置 `devflow.msgflow.public-origin`，填写员工浏览器可访问的 msgFlow HTTPS 根地址；它可以与服务端调用 Open API 的内部地址不同。修改该地址不需要重建前端。旧部署仍可使用构建时的 `VITE_MSGFLOW_ORIGIN`；如两者都有，以服务端公开地址为准。两者都未配置时不显示返回讨论入口。

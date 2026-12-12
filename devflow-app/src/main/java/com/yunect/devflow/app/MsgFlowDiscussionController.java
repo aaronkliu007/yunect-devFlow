@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/msgflow-discussions")
 @ConditionalOnProperty(prefix="devflow.msgflow.open-api",name="enabled",havingValue="true")
+@org.springframework.context.annotation.Conditional(MsgFlowConfiguredCondition.class)
 final class MsgFlowDiscussionController {
     private final ProjectContextFactory contexts;private final ProjectAccessPort access;private final MsgFlowDiscussionClient msgflow;private final IdempotentWorkItemCommandService commands;private final WorkItemQueryService queries;private final WorkItemDetailsService details;
     MsgFlowDiscussionController(ProjectContextFactory contexts,ProjectAccessPort access,MsgFlowDiscussionClient msgflow,IdempotentWorkItemCommandService commands,WorkItemQueryService queries,WorkItemDetailsService details){this.details=Objects.requireNonNull(details);this.contexts=Objects.requireNonNull(contexts);this.access=Objects.requireNonNull(access);this.msgflow=Objects.requireNonNull(msgflow);this.commands=Objects.requireNonNull(commands);this.queries=Objects.requireNonNull(queries);}

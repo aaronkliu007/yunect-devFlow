@@ -14,6 +14,7 @@ import org.yunect.foundation.oidc.TrustedOidcTransport;
 /** 产品对产品的可选连接；凭据从部署环境注入。 */
 @Configuration(proxyBeanMethods=false)
 @ConditionalOnProperty(prefix="devflow.msgflow.open-api",name="enabled",havingValue="true")
+@org.springframework.context.annotation.Conditional(MsgFlowConfiguredCondition.class)
 class MsgFlowDiscussionConfiguration {
     @Bean(destroyMethod="close") MsgFlowNetwork msgFlowNetwork(Environment environment){
         var origin=URI.create(environment.getRequiredProperty("devflow.msgflow.open-api.origin"));

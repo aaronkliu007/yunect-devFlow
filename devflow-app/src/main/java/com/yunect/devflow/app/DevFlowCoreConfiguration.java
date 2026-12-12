@@ -90,8 +90,9 @@ public class DevFlowCoreConfiguration {
             Environment environment,
             ObjectProvider<InitialWorkItemCreationService> initialCreation) {
         var capabilities = new java.util.ArrayList<String>();
-        if (environment.getProperty("devflow.msgflow.open-api.enabled", Boolean.class, false))
-            capabilities.add("msgflow-discussion-source");
+        if (MsgFlowConfiguredCondition.usable(environment)) capabilities.add("msgflow-discussion-source");
+        else if (!"false".equalsIgnoreCase(environment.getProperty("devflow.msgflow.open-api.enabled", "false")))
+            org.slf4j.LoggerFactory.getLogger(DevFlowCoreConfiguration.class).warn("msgFlow integration is unavailable due to configuration or missing modules; core functions remain available");
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false))
             capabilities.add("personal-create-project-permissions");
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)

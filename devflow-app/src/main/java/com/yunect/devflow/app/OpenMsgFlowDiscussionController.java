@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/open/v1/tenants/{tenant}/projects/{project}/msgflow-discussions")
 @ConditionalOnExpression("'${devflow.local-auth.enabled:false}' == 'true' && '${devflow.msgflow.open-api.enabled:false}' == 'true'")
+@org.springframework.context.annotation.Conditional(MsgFlowConfiguredCondition.class)
 final class OpenMsgFlowDiscussionController {
     private final MsgFlowDiscussionController workflow;
     OpenMsgFlowDiscussionController(MsgFlowDiscussionController workflow){this.workflow=workflow;}
