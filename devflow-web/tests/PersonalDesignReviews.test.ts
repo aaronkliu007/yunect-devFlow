@@ -1,6 +1,7 @@
 import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import PersonalDesignReviews from '../src/components/PersonalDesignReviews.vue'
+import {defineComponent,h} from 'vue'
 afterEach(()=>{vi.unstubAllGlobals();sessionStorage.clear()})
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 it('keeps the original review submission when the success response refers to a different review',async()=>{
@@ -110,4 +111,16 @@ it('removes a requested result if the project permission changes during reviewer
  const id='123e4567-e89b-42d3-a456-426614174000',project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review={id:'r',artifactId:'d',artifactVersion:1,title:'受限成果',requirementId:'req',requirementVersion:1,status:'COMPLETED',decision:'APPROVED',reviewerIssuer:'https://devflow.local.invalid',reviewerSubject:id}
  vi.stubGlobal('fetch',vi.fn(async(path:string)=>path.endsWith('/requested-results')?ok({items:[{project,review}],incomplete:false}):path.endsWith('/members/local-names')?{ok:false,status:403}:ok({items:[],incomplete:false})))
  render(PersonalDesignReviews,{props:{accessToken:'token',active:true,resultsEnabled:true}});await screen.findByText('暂无待处理的成果评审。');await fireEvent.click(screen.getByRole('button',{name:'我发起的结果'}));await screen.findByText(/结果可能不完整/);expect(screen.queryByText('受限成果')).not.toBeInTheDocument()
+})
+
+it('does not restore an old result after project access is revoked during loading',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review={id:'r',artifactId:'d',artifactVersion:1,title:'过期成果',requirementId:'req',requirementVersion:1,status:'COMPLETED',decision:'APPROVED'},holder={current:null as null|{invalidateProject:(tenant:string,project:string)=>void}};let finish!:(value:unknown)=>void
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>path.endsWith('/requested-results')?await new Promise(resolve=>{finish=resolve}):ok({items:[],incomplete:false})))
+ render(defineComponent({setup:()=>()=>h(PersonalDesignReviews,{ref:(value:unknown)=>{holder.current=value as typeof holder.current},accessToken:'token',active:true,resultsEnabled:true})}));await screen.findByText('暂无待处理的成果评审。');await fireEvent.click(screen.getByRole('button',{name:'我发起的结果'}));await waitFor(()=>expect(finish).toBeDefined());holder.current!.invalidateProject('t','p');finish(ok({items:[{project,review}],incomplete:false}));await new Promise(resolve=>setTimeout(resolve,0));expect(screen.queryByText('过期成果')).not.toBeInTheDocument();expect(screen.getByText(/结果可能不完整/)).toBeVisible();expect(screen.getByRole('button',{name:'刷新'})).toBeEnabled()
+})
+
+it('preserves an in-flight review submission when another project loses access',async()=>{
+ const token=`header.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.signature`,project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review={id:'r',artifactId:'d',artifactVersion:1,title:'原型',requirementId:'req',requirementVersion:1,status:'PENDING'},holder={current:null as null|{invalidateProject:(tenant:string,project:string)=>void}},sent:string[]=[];let finish!:(value:unknown)=>void
+ vi.stubGlobal('fetch',vi.fn(async(path:string,options?:RequestInit)=>{if(path==='/api/v1/my/design-reviews')return ok({items:[{project,review}],incomplete:false});if(path.endsWith('/reviews/mine/r'))return ok(review);if(path.endsWith('/d/versions/1'))return ok({id:'d',version:1,title:'原型',url:'https://example.com',notes:''});if(path.endsWith('/reviews/r/conclusion')){sent.push(String(options?.body));return sent.length===1?await new Promise(resolve=>{finish=resolve}):ok({id:'r',status:'COMPLETED',decision:'APPROVED',notes:''})}throw Error(path)}))
+ render(defineComponent({setup:()=>()=>h(PersonalDesignReviews,{ref:(value:unknown)=>{holder.current=value as typeof holder.current},accessToken:token,active:true})}));await fireEvent.click(await screen.findByRole('button',{name:'处理成果评审 原型'}));await fireEvent.update(await screen.findByLabelText('成果评审结论'),'APPROVED');await fireEvent.click(screen.getByRole('button',{name:'提交成果评审'}));await waitFor(()=>expect(finish).toBeDefined());holder.current!.invalidateProject('t','other');finish(ok({id:'r',status:'COMPLETED',decision:'APPROVED',notes:''}));await waitFor(()=>expect(screen.getByRole('button',{name:'重试成果评审'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'重试成果评审'}));expect(await screen.findByText('成果评审已提交。')).toBeVisible();expect(sent[1]).toBe(sent[0])
 })

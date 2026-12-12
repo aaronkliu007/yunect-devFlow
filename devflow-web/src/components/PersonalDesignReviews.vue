@@ -35,6 +35,8 @@ const savedPending=ref<SavedPending|null>(null),savedVerified=ref(false),storage
 const dirty=computed(()=>!!current.value || !!pending.value || !!savedPending.value)
 onBeforeUnmount(()=>{generation++})
 function invalidateProject(tenant:string,project:string):void{
+ generation++;busy.value=false
+ if(pending.value && current.value && (current.value.entry.project.tenant!==tenant || current.value.entry.project.project!==project))error.value='评审提交结果尚未确认，请重试同一请求。'
  if(current.value && current.value.entry.project.tenant===tenant && current.value.entry.project.project===project)fail(new WorkflowError(403))
  entries.value=entries.value?.filter(item=>item.project.tenant!==tenant || item.project.project!==project)??null
  if(savedPending.value?.tenant===tenant && savedPending.value.project===project)savedVerified.value=false
