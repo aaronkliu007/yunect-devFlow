@@ -507,6 +507,12 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .gitlab-events-table .gitlab-backfill-status { display: block; margin-top: .25rem; line-height: 1.5; }
 .requirement-import .personal-table th:first-child { width: 35%; }
 .requirement-import .personal-table th:last-child { width: 65%; }
+.requirement-import .personal-table.requirement-update-table { min-width: 760px; }
+.requirement-import .personal-table.requirement-update-table th:first-child { width: 14%; }
+.requirement-import .personal-table.requirement-update-table th:nth-child(2) { width: 10%; }
+.requirement-import .personal-table.requirement-update-table th:nth-child(3),
+.requirement-import .personal-table.requirement-update-table th:nth-child(4) { width: 33%; }
+.requirement-import .personal-table.requirement-update-table th:last-child { width: 10%; }
 .requirement-import .review-actions { margin-top: .75rem; flex-wrap: wrap; }
 .portfolio-table { min-width: 780px; }
 .portfolio-table th:first-child { width: 31%; }

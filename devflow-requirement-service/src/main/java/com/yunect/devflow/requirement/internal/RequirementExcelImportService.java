@@ -43,7 +43,7 @@ public final class RequirementExcelImportService implements RequirementExcelImpo
  }
  public UpdateExport updateTemplate(TrustedRequestContext actor,ProjectRef project,long after){
   if(after<0)throw new IllegalArgumentException("无效的导出游标");authorize(actor,project);var rows=jdbc.query("SELECT h.public_number,h.current_version,v.title,v.description FROM requirement_heads h JOIN requirement_versions v ON v.requirement_id=h.id AND v.version=h.current_version WHERE BINARY h.tenant_id=BINARY ? AND BINARY h.project_id=BINARY ? AND h.public_number>? ORDER BY h.public_number LIMIT 501",(rs,n)->{var row=new RequirementExcelUpdateTemplate.Row();row.number="REQ-"+String.format(Locale.ROOT,"%05d",rs.getLong(1));row.version=Long.toString(rs.getLong(2));row.title=rs.getString(3);row.description=rs.getString(4);return row;},project.tenantId().value(),project.localId(),after);
-  int count=Math.min(rows.size(),500);if(rows.subList(0,count).stream().anyMatch(row->row.description.length()>32767))throw new IllegalArgumentException("存在超过 Excel 单元格限制的需求描述，请在系统内编辑");
+  int count=Math.min(rows.size(),500);for(int i=0;i<count;i++){var row=rows.get(i);if(row.description.length()>32767){if(i==0)throw new RequirementExcelValidationException(List.of("需求 "+row.number+" 的描述超过 Excel 单元格限制，请先在系统内缩短描述后继续导出。"));count=i;break;}}
   byte[] result;do{result=new RequirementExcelUpdateTemplate().export(rows.subList(0,count));if(result.length<=2*1024*1024)break;if(count<=1)throw new IllegalArgumentException("单条需求超过导出大小限制，请在系统内编辑");count=Math.max(1,count/2);}while(true);
   Long next=count<rows.size()?Long.parseLong(rows.get(count-1).number.substring(4)):null;authorize(actor,project);return new UpdateExport(result,next);
  }
