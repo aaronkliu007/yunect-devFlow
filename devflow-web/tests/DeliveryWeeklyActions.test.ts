@@ -1,7 +1,14 @@
 import {fireEvent,render,screen} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import DeliveryWeeklyActions from '../src/components/DeliveryWeeklyActions.vue'
-afterEach(()=>vi.unstubAllGlobals())
+afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
+it('uses the Beijing day boundary for action deadlines',async()=>{
+ const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-12T15:59:00Z'))
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={id:{value:'a'},title:'跨日行动项',status:'TODO',type:'TASK',assigneeSubject:null}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/weekly-period')?{week:'2026-12-07',timezone:'Asia/Shanghai'}:{items:[{project,action:{itemId:'a',version:1,item,planAvailable:true,dueDate:'2026-12-12'}}],incomplete:false}})})))
+ render(DeliveryWeeklyActions,{props:{accessToken:'token',active:true}});await screen.findByRole('button',{name:'跨日行动项'});expect(screen.getByText('今天到期',{selector:'span'})).toHaveAttribute('title','按北京时间判断')
+ clock.mockReturnValue(Date.parse('2026-12-12T16:00:00Z'));document.dispatchEvent(new Event('visibilitychange'));expect(await screen.findByText('已逾期',{selector:'span'})).toBeVisible()
+})
 it('finds an action by its business number without confusing similarly named items',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},make=(id:string,type:string,number:number)=>({project,publicNumber:number,action:{itemId:id,version:1,item:{id:{value:id},title:'接口问题',status:'TODO',type,assigneeSubject:null}}});vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/weekly-period')?{week:'2026-11-16',timezone:'Asia/Shanghai'}:{items:[make('task','TASK',123),make('bug','DEFECT',456)],incomplete:false}})})))
  render(DeliveryWeeklyActions,{props:{accessToken:'token',active:true}});expect(await screen.findByText('TASK-00123')).toBeVisible();expect(screen.getByText('BUG-00456')).toBeVisible();await fireEvent.update(screen.getByLabelText('搜索行动项'),'123');expect(screen.getByText('TASK-00123')).toBeVisible();expect(screen.queryByText('BUG-00456')).not.toBeInTheDocument()

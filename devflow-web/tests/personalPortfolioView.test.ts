@@ -2,6 +2,15 @@ import { fireEvent, render, screen, within, waitFor } from '@testing-library/vue
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 import { createApp } from 'vue'
+it('classifies due dates at the Beijing day boundary',async()=>{
+ const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-12T15:59:00Z'))
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'跨日任务',status:'TODO',type:'TASK'},dueDate:'2026-12-12'}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items:[item],incomplete:false}})}))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true}})
+ await screen.findByText('跨日任务');expect(screen.getByText('今天到期',{selector:'span'})).toHaveAttribute('title','按北京时间判断')
+ clock.mockReturnValue(Date.parse('2026-12-12T16:00:00Z'));document.dispatchEvent(new Event('visibilitychange'))
+ expect(await screen.findByText('已逾期',{selector:'span'})).toBeVisible()
+})
 it('opens a task plan from its completion date in the personal workbench',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'接口开发',status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:'2026-12-14'}
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/my-permissions')?['VIEW','UPDATE_WORK_ITEM']:{items:[item],incomplete:false}})})))
