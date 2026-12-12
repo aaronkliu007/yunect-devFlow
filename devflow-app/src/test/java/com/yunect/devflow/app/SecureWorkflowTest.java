@@ -1564,6 +1564,32 @@ class SecureWorkflowTest {
                     mvc.perform(get(repairPath).header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].reason").value("核对原记录"));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/work-items/"+standaloneId+"/status-repairs").header("Authorization","Bearer "+signedToken("bob"))).andExpect(status().isForbidden());
 
+                    // Exercise the personal portfolio cursor through HTTP and real MySQL, including assignment and access changes.
+                    String bulkProject="portfolio-bulk", portfolioPath="/api/v1/my/work-items", bobToken=signedToken("bob");
+                    jdbc.update("INSERT INTO project_catalog VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))",tenant.value(),bulkProject,"分页项目",ISSUER,"alice");
+                    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)",tenant.value(),bulkProject,ISSUER,"bob","VIEW");
+                    Set<String> expectedIds=new HashSet<>();
+                    for(int n=0;n<205;n++){
+                        String id=UUID.randomUUID().toString();expectedIds.add(id);
+                        jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,original_title,creator_issuer,creator_subject,created_at,assignee_issuer,assignee_subject) VALUES (?,?,?,?,?,?,?,TIMESTAMPADD(SECOND,?,'2026-01-01 00:00:00'),?,?)",id,tenant.value(),bulkProject,"分页任务 "+n,"分页任务 "+n,ISSUER,"alice",n,ISSUER,"bob");
+                    }
+                    jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,original_title,creator_issuer,creator_subject,created_at,assignee_issuer,assignee_subject) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6),?,?)",UUID.randomUUID().toString(),tenant.value(),bulkProject,"其他人任务","其他人任务",ISSUER,"alice",ISSUER,"alice");
+                    var portfolioMapper=new com.fasterxml.jackson.databind.ObjectMapper();var actualIds=new HashSet<String>();String cursor=null,firstCursor=null;
+                    for(int pageIndex=0;pageIndex<3;pageIndex++){
+                        var request=get(portfolioPath).param("tenant",tenant.value()).param("project",bulkProject).header("Authorization","Bearer "+bobToken);
+                        if(cursor!=null)request.param("before",cursor);
+                        var body=portfolioMapper.readTree(mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.result.incomplete").value(false)).andReturn().getResponse().getContentAsString()).path("result");
+                        assertThat(body.path("items").size()).isEqualTo(pageIndex<2?100:5);
+                        for(var row:body.path("items"))assertThat(actualIds.add(row.path("item").path("id").path("value").asText())).isTrue();
+                        cursor=body.path("nextCursor").isNull()?null:body.path("nextCursor").asText();
+                        if(pageIndex==0)firstCursor=cursor;
+                        if(pageIndex<2)assertThat(cursor).isNotBlank();else assertThat(cursor).isNull();
+                    }
+                    assertThat(actualIds).isEqualTo(expectedIds);
+                    jdbc.update("UPDATE work_items SET assignee_subject='alice' WHERE tenant_id=? AND project_id=? AND id=?",tenant.value(),bulkProject,firstCursor);
+                    mvc.perform(get(portfolioPath).param("tenant",tenant.value()).param("project",bulkProject).param("before",firstCursor).header("Authorization","Bearer "+bobToken)).andExpect(status().isBadRequest());
+                    jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?",tenant.value(),bulkProject,ISSUER,"bob","VIEW");
+                    mvc.perform(get(portfolioPath).param("tenant",tenant.value()).param("project",bulkProject).param("before",firstCursor).header("Authorization","Bearer "+bobToken)).andExpect(status().isForbidden());
 
 
                 });
