@@ -49,7 +49,7 @@ final class TenantWriteIsolationAudit {
    }catch(SQLException failure){throw new IllegalStateException("write audit connection unavailable: "+reader.label(),failure);}
   }
   if(attempts==0)throw new IllegalStateException("no comparable resource pairs on the same MySQL server");
-  output.println("Write isolation audit passed: denied EXPLAIN probes="+attempts+", cross-server resource pairs not tested="+skipped+". Only visible base tables and non-generated columns were checked; views, hidden objects, routines, topology and all grants are not verified.");
+  output.println("Write isolation audit passed: denied EXPLAIN probes="+attempts+", cross-server resource pairs not tested="+skipped+". Only visible base tables and updatable views with non-generated columns were checked; other views, hidden objects, routines, topology and all grants are not verified.");
  }
  private static void check(java.sql.Statement statement,String sql,Resource reader,Resource target,Table table,String operation){
   try(var ignored=statement.executeQuery(sql)){throw new IllegalStateException("cross-resource write allowed: reader="+reader.label()+" target="+target.label()+" table="+table.name()+" operation="+operation);}
@@ -58,8 +58,8 @@ final class TenantWriteIsolationAudit {
  private static Resource describe(String label,DataSource source){
   try(var connection=source.getConnection();var statement=connection.createStatement()){
    String server,schema;try(var result=statement.executeQuery("SELECT @@server_uuid, DATABASE()")){if(!result.next())throw new IllegalStateException("database identity unavailable: "+label);server=result.getString(1);schema=result.getString(2);if(server==null||schema==null)throw new IllegalStateException("database identity unavailable: "+label);}
-   var names=new ArrayList<String>();try(var result=statement.executeQuery("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' ORDER BY table_name")){while(result.next())names.add(result.getString(1));}
-   if(names.isEmpty())throw new IllegalStateException("no visible base tables to audit: "+label);
+   var names=new ArrayList<String>();try(var result=statement.executeQuery("SELECT t.table_name FROM information_schema.tables t LEFT JOIN information_schema.views v ON v.table_schema=t.table_schema AND v.table_name=t.table_name WHERE t.table_schema=DATABASE() AND (t.table_type='BASE TABLE' OR (t.table_type='VIEW' AND v.is_updatable='YES')) ORDER BY t.table_name")){while(result.next())names.add(result.getString(1));}
+   if(names.isEmpty())throw new IllegalStateException("no visible base tables or updatable views to audit: "+label);
    var tables=new ArrayList<Table>();try(var query=connection.prepareStatement("SELECT column_name FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND extra NOT LIKE '%VIRTUAL GENERATED%' AND extra NOT LIKE '%STORED GENERATED%' ORDER BY ordinal_position")){
     for(var name:names){query.setString(1,name);var columns=new ArrayList<String>();try(var result=query.executeQuery()){while(result.next())columns.add(result.getString(1));}if(columns.isEmpty())throw new IllegalStateException("no visible writable columns to audit: "+label+" table="+name);tables.add(new Table(name,List.copyOf(columns)));}
    }
