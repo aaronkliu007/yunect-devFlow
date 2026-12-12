@@ -89,3 +89,11 @@ it('shows when a pending automatic reference may be retried without claiming it 
  expect(await screen.findByText(/2026-11-22 10:10:00 UTC 后可重试/)).toBeVisible()
  expect(screen.getByRole('button',{name:'重新处理 REQ-00012'})).toBeVisible()
 })
+
+it('explains why an untyped number in a Chinese commit did not auto-link',async()=>{
+ const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40)
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/typed-candidates')||url.endsWith('/candidates')?[]:url.endsWith('/commits')?[{revision:a,url:'',message:'修复#123登录问题'},{revision:b,url:'',message:'修复BUG-123登录问题'},{revision:c,url:'',message:'关联#12345678-90ab-cdef-1234-567890abcdef'}]:{items:[{id:'e',ref:'refs/heads/main',totalCommits:3,includedCommits:3,incomplete:false,receivedAt:'2026-11-22T10:00:00'}],nextCursor:null}})})))
+ render(GitLabEventHistory,{props:{accessToken:'token',tenant:'t',project:'p',repositoryId:'r',linkEnabled:true}})
+ await fireEvent.click(screen.getByRole('button',{name:'查看推送记录'}));await fireEvent.click(await screen.findByRole('button',{name:'查看推送 refs/heads/main 2026-11-22T10:00:00'}))
+ expect(await screen.findAllByText(/纯数字引用不会自动关联/)).toHaveLength(1);expect(screen.getByText(/也可手动关联工作项/)).toBeVisible()
+})
