@@ -73,3 +73,16 @@ it('clears filters when the signed-in user changes',async()=>{
 it('filters the full loaded set and pages only matching reviews',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},items=Array.from({length:105},(_,i)=>({project,review:{id:`r${i}`,caseId:`c${i}`,caseVersion:1,title:i<53?`接口评审${i}`:`其他评审${i}`,status:'PENDING'}}));vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:{items,incomplete:false}})}));render(PersonalTestReviews,{props:{accessToken:'token',active:true}});await screen.findByText('接口评审0');await fireEvent.update(screen.getByLabelText('搜索测试评审'),'接口');expect(screen.queryByText('其他评审53')).not.toBeInTheDocument();expect(screen.queryByText('接口评审52')).not.toBeInTheDocument();await fireEvent.click(screen.getByRole('button',{name:'显示更多'}));expect(screen.getByText('接口评审52')).toBeVisible()
 })
+
+it('lets the requester mark a result handled and reopen it',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review={id:'r',caseId:'c',caseVersion:1,title:'评审用例',status:'COMPLETED',decision:'CHANGES_REQUESTED',notes:'补充'}
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ const fetcher=vi.fn(async(url:string,init?:RequestInit)=>url.endsWith('/disposition')?ok({reviewId:'r',revision:JSON.parse(String(init?.body)).expectedRevision+1,handled:JSON.parse(String(init?.body)).handled}):ok({items:url.endsWith('/requested-results')?[{project,review,disposition:{reviewId:'r',revision:0,handled:false}}]:[],incomplete:false}))
+ vi.stubGlobal('fetch',fetcher)
+ render(PersonalTestReviews,{props:{accessToken:'token',active:true,resultsEnabled:true,dispositionEnabled:true}})
+ await screen.findByText('暂无待处理的评审。');await fireEvent.click(screen.getByRole('button',{name:'我发起的结果'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'标记已处理 评审用例'}));await screen.findByText('已标记为处理完成。')
+ expect(screen.queryByText('评审用例')).not.toBeInTheDocument();await fireEvent.update(screen.getByLabelText('评审处理状态'),'handled')
+ await fireEvent.click(screen.getByRole('button',{name:'重新打开 评审用例'}));await screen.findByText('已重新打开。');await fireEvent.update(screen.getByLabelText('评审处理状态'),'open')
+ expect(screen.getByRole('button',{name:'标记已处理 评审用例'})).toBeVisible()
+})
