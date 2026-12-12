@@ -2,6 +2,7 @@ import hashlib
 import gzip
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,7 +18,8 @@ import restore_point
 
 class AttachmentArchiveTest(unittest.TestCase):
     def command(self, *args):
-        return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True)
+        env = {**os.environ, 'PYTHONIOENCODING': 'utf-8'}
+        return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True, encoding='utf-8', env=env)
 
     def test_backup_restore_and_refuse_existing_data_or_tampering(self):
         with tempfile.TemporaryDirectory() as directory:
