@@ -7,7 +7,11 @@ const selection={tenant:'t',project:'p',name:'项目',permissions:['VIEW','MANAG
 afterEach(()=>{vi.unstubAllGlobals();vi.restoreAllMocks()})
 it('can retry loading project configuration after a temporary failure',async()=>{
  vi.stubGlobal('fetch',vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok([])))
- render(ProjectCustomFields,{props:{accessToken:'token',selection,active:true}});await screen.findByText('字段配置暂不可用，请重试。');await fireEvent.click(screen.getByRole('button',{name:'重试加载'}));await screen.findByText('暂无自定义字段。')
+ render(ProjectCustomFields,{props:{accessToken:'token',selection,active:true}});await screen.findByText('字段配置暂不可用，请重试。');expect(screen.getByRole('button',{name:'新建字段'})).toBeDisabled();await fireEvent.click(screen.getByRole('button',{name:'重试加载'}));await screen.findByText('暂无自定义字段。');expect(screen.getByRole('button',{name:'新建字段'})).toBeEnabled()
+})
+it('shows paginated field configuration changes and retries a failed history page',async()=>{
+ const field={id:'f1',name:'客户编号',type:'TEXT',enabled:false,revision:2},change={revision:2,name:'客户编号',enabled:false,actorIssuer:'iss',actorSubject:'alice',occurredAt:'2026-12-13T10:00:00Z'};const fetcher=vi.fn().mockResolvedValueOnce(ok([field])).mockResolvedValueOnce(ok({items:[change],nextBefore:2})).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok({items:[{...change,revision:1,enabled:true}],nextBefore:null}));vi.stubGlobal('fetch',fetcher)
+ render(ProjectCustomFields,{props:{accessToken:'token',selection,active:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看字段记录 客户编号'}));await screen.findByText(/alice/);expect(screen.getByText(/客户编号 · 停用/)).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'加载更多记录'}));await screen.findByText(/字段记录暂不可用/);await fireEvent.click(screen.getByRole('button',{name:'重试'}));await screen.findByText(/客户编号 · 启用/);expect(fetcher.mock.calls[2]![0]).toBe(fetcher.mock.calls[3]![0])
 })
 it('creates and disables a project field without deleting its definition',async()=>{
  const field={id:'f1',name:'客户编号',type:'TEXT',enabled:true,revision:1};const fetcher=vi.fn().mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok(field)).mockResolvedValueOnce(ok({...field,enabled:false,revision:2}));vi.stubGlobal('fetch',fetcher)

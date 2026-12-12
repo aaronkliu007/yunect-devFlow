@@ -463,6 +463,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(put(fieldValue).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(valueBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.value").value("C-12"));
     mvc.perform(get(fieldValue+"/history").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].newValue").value("C-12"));
     mvc.perform(put(fieldRoot+"/"+fieldId).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":1,\"name\":\"Customer ref\",\"enabled\":false}")).andExpect(status().isOk());
+    mvc.perform(get(fieldRoot+"/"+fieldId+"/history").header("Authorization","Bearer "+token).param("limit","1")).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].enabled").value(false)).andExpect(jsonPath("$.result.nextBefore").value(2));
+    mvc.perform(get(fieldRoot+"/"+fieldId+"/history").header("Authorization","Bearer "+refreshedMemberToken)).andExpect(status().isForbidden());
     mvc.perform(get(url+"/"+versionedTask+"/custom-fields").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].value").value("C-12"));
     mvc.perform(post("/api/local-auth/logout").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
     mvc.perform(get(url+"/"+item).header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
