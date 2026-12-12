@@ -10,6 +10,14 @@ it('uses local member names in project time while retaining the identity filter'
  render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:false,canManage:true,canManageRecords:true}})
  await fireEvent.click(screen.getByRole('button',{name:'查看项目汇总'}));expect(await screen.findByRole('button',{name:'代为更正 林晓 entry'})).toBeVisible();expect(screen.getByRole('option',{name:'林晓（本地账号）'})).toHaveValue(JSON.stringify([issuer,id]));expect(screen.queryByText(id)).not.toBeInTheDocument()
 })
+it('retries member names without reloading project time or losing its filter',async()=>{
+ const issuer='https://devflow.local.invalid',id='11111111-1111-1111-1111-111111111111',person={actorIssuer:issuer,actorSubject:id,hours:2,entryCount:1};let names=0
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const fetcher=vi.fn(async(url:string)=>url.endsWith('/members/local-names')?(++names===1?{ok:false,status:503}:ok({[id]:'林晓'})):ok(url.includes('/summary')?{entryCount:1,hours:2,people:[person],workItems:[],activities:[]}:{items:[],nextCursor:null}))
+ vi.stubGlobal('fetch',fetcher);render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:false,canManage:true}})
+ await fireEvent.click(screen.getByRole('button',{name:'查看项目汇总'}));await fireEvent.update(await screen.findByLabelText('项目工时人员筛选'),JSON.stringify([issuer,id]));await fireEvent.click(await screen.findByRole('button',{name:'重试成员名称'}))
+ expect(await screen.findByRole('option',{name:'林晓（本地账号）'})).toBeVisible();expect(screen.getByLabelText('项目工时人员筛选')).toHaveValue(JSON.stringify([issuer,id]));expect(fetcher.mock.calls.filter(([url])=>url.includes('/summary'))).toHaveLength(1)
+})
 it('defaults a new time entry to today without creating a draft',async()=>{
  const props={accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:true};const view=render(TimeEntryPanel,{props})
  expect(screen.getByLabelText('工作日期')).toHaveValue(beijingDate(Date.now()));expect(view.emitted('dirty-change')?.slice(-1)[0]).toEqual([false])

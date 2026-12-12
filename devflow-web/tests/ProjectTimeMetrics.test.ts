@@ -18,9 +18,15 @@ it('clears project statistics if the member lookup reports lost access',async()=
 })
 it('keeps the correct identity available when local names cannot be loaded',async()=>{
  const id='11111111-1111-1111-1111-111111111111',issuer='https://devflow.local.invalid'
- vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/members/local-names')?{ok:false,status:503}:ok({...summary,people:[{actorIssuer:issuer,actorSubject:id,entryCount:2,hours:5.5}]})))
+ let calls=0;vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/members/local-names')?(++calls===1?{ok:false,status:503}:ok({[id]:'林晓'})):ok({...summary,people:[{actorIssuer:issuer,actorSubject:id,entryCount:2,hours:5.5}]})))
  const view=render(ProjectTimeMetrics,{props});await screen.findByTestId('project-time-hours');await fireEvent.click(screen.getByRole('button',{name:'按成员查看'}));await fireEvent.click(await screen.findByRole('button',{name:'查看 名称暂不可用 工时明细'}))
  expect(screen.queryByText(id)).not.toBeInTheDocument();expect(view.emitted()['open-detail']?.[0]).toEqual([expect.objectContaining({actorIssuer:issuer,actorSubject:id})])
+ await fireEvent.click(screen.getByRole('button',{name:'重试成员名称'}));expect(await screen.findByRole('button',{name:'查看 林晓 工时明细'})).toBeVisible();expect(screen.queryByRole('button',{name:'重试成员名称'})).not.toBeInTheDocument()
+})
+it('clears statistics if access is revoked during a member-name retry',async()=>{
+ const id='11111111-1111-1111-1111-111111111111';let calls=0
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/members/local-names')?{ok:false,status:++calls===1?503:403}:ok({...summary,people:[{actorIssuer:'https://devflow.local.invalid',actorSubject:id,entryCount:2,hours:5.5}]})))
+ render(ProjectTimeMetrics,{props});await screen.findByTestId('project-time-hours');await fireEvent.click(screen.getByRole('button',{name:'按成员查看'}));await fireEvent.click(await screen.findByRole('button',{name:'重试成员名称'}));expect(await screen.findByRole('alert')).toHaveTextContent('权限');expect(screen.queryByTestId('project-time-hours')).not.toBeInTheDocument()
 })
 it('distinguishes local members with the same display name',async()=>{
  const issuer='https://devflow.local.invalid',a='11111111-1111-1111-1111-111111111111',b='22222222-2222-2222-2222-222222222222'

@@ -318,6 +318,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     // A second review with an old queue revision must not approve the entry twice.
     mvc.perform(put("/api/v1/tenants/local-team/projects/project/members/permissions").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+memberId+"\",\"permissions\":[\"VIEW\",\"VERIFY_DEFECT\",\"VIEW_PROJECT_TIME\",\"MANAGE_PROJECT_TIME\"],\"expectedRevision\":2}")).andExpect(status().isOk());
+    // A manager can resolve the time contributor through the authorized project directory.
+    mvc.perform(get(time+"/summary").param("from","2026-12-03").param("to","2026-12-03").header("Authorization","Bearer "+memberToken))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.people[0].actorIssuer").value(LocalSecurityConfiguration.LOCAL_ISSUER))
+      .andExpect(jsonPath("$.result.people[0].actorSubject").value(id.toString())).andExpect(jsonPath("$.result.people[0].hours").value(2));
+    String contributorNames="/api/v1/tenants/local-team/projects/project/members/local-names",contributorInput="{\"ids\":[\""+id+"\"]}";
+    mvc.perform(post(contributorNames).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(contributorInput))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.['"+id+"']").value("local-user"));
+    mvc.perform(get(time+"/summary").header("Authorization","Bearer "+guestToken)).andExpect(status().isForbidden());
+    mvc.perform(post(contributorNames).header("Authorization","Bearer "+guestToken).contentType(MediaType.APPLICATION_JSON).content(contributorInput)).andExpect(status().isForbidden());
     var secondReviewerResult=mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"username\":\"reviewer-two\",\"password\":\"DevFlow-test-2026\"}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
     String secondReviewerId=com.jayway.jsonpath.JsonPath.read(secondReviewerResult,"$.id");

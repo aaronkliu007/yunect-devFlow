@@ -6,9 +6,9 @@ const localIssuer='https://devflow.local.invalid'
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export function useProjectMemberNames(scope:ComputedRef<{token:string;tenant:string;project:string;enabled:boolean;people:Person[]}>, denied:(status:number)=>void) {
- const names=ref<Record<string,string>>({}),state=ref<'loading'|'ready'|'error'>('ready')
+ const names=ref<Record<string,string>>({}),state=ref<'loading'|'ready'|'error'>('ready'),retryVersion=ref(0)
  const ids=computed(()=>[...new Set(scope.value.people.filter(p=>p && p.actorIssuer===localIssuer && typeof p.actorSubject==='string' && uuid.test(p.actorSubject)).map(p=>p.actorSubject))].sort())
- watch(()=>[scope.value.token,scope.value.tenant,scope.value.project,scope.value.enabled,ids.value.join(',')] as const,async([token,tenant,project,enabled],_old,onCleanup)=>{
+ watch(()=>[scope.value.token,scope.value.tenant,scope.value.project,scope.value.enabled,ids.value.join(','),retryVersion.value] as const,async([token,tenant,project,enabled],_old,onCleanup)=>{
   let live=true;onCleanup(()=>{live=false});names.value={};state.value='ready'
   if(!enabled||!token||!ids.value.length)return
   state.value='loading';const wanted=[...ids.value],found:Record<string,string>={}
@@ -22,5 +22,6 @@ export function useProjectMemberNames(scope:ComputedRef<{token:string;tenant:str
   if(!name)return state.value==='loading'?'名称加载中':state.value==='error'?'名称暂不可用':'成员不可用'
   return Object.values(names.value).filter(value=>value===name).length>1 ? `${name} · ${person.actorSubject.slice(-6)}` : name
  }
- return {label}
+ function retry():void{if(state.value==='error'&&scope.value.enabled)retryVersion.value++}
+ return {label,state,retry}
 }
