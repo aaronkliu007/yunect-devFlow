@@ -1127,6 +1127,19 @@ class TenantSharedCoreWebTest {
                     "{\"requestId\":\"" + UUID.randomUUID() + "\",\"expectedRevision\":1,\"target\":\"RELEASED\"}");
             assertEquals(200, release.statusCode());
             assertEquals("RELEASED", com.jayway.jsonpath.JsonPath.read(release.body(), "$.result.status"));
+            // Verify requirement change propagation against the packaged app and per-tenant shared database.
+            var changedRequirement=UUID.randomUUID();var linkedTask=UUID.randomUUID();
+            assertEquals(200,postJson(client,origin,token,base+"/requirements","{\"id\":\""+changedRequirement+"\",\"title\":\"Change\",\"description\":\"before\"}").statusCode());
+            assertEquals(200,postJson(client,origin,token,base+"/requirements/"+changedRequirement+"/manual-tasks","{\"requirementVersion\":1,\"tasks\":[{\"id\":\""+linkedTask+"\",\"title\":\"Follow change\"}]}").statusCode());
+            var linkedTaskResponse=client.send(java.net.http.HttpRequest.newBuilder(origin.resolve(base+"/work-items/"+linkedTask)).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200,linkedTaskResponse.statusCode());long linkedTaskVersion=((Number)com.jayway.jsonpath.JsonPath.read(linkedTaskResponse.body(),"$.result.version")).longValue();
+            var change=sendJson(client,origin,token,"PUT",base+"/requirements/"+changedRequirement,"{\"expectedVersion\":1,\"title\":\"Change\",\"description\":\"after\"}");assertEquals(200,change.statusCode(),change.body());
+            String linkBody="{\"expectedVersion\":"+linkedTaskVersion+",\"requirementId\":\""+changedRequirement+"\",\"requirementVersion\":2}";
+            var updatedLink=sendJson(client,origin,token,"PUT",base+"/work-items/"+linkedTask+"/requirement-link",linkBody);assertEquals(200,updatedLink.statusCode(),updatedLink.body());
+            assertEquals(409,sendJson(client,origin,token,"PUT",base+"/work-items/"+linkedTask+"/requirement-link",linkBody).statusCode());
+            var linkedVersion=client.send(java.net.http.HttpRequest.newBuilder(origin.resolve(base+"/work-items/"+linkedTask+"/requirement-link")).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200,linkedVersion.statusCode());assertEquals(2,((Number)com.jayway.jsonpath.JsonPath.read(linkedVersion.body(),"$.result.link.requirementVersion")).intValue());
+
             var denied = client.send(java.net.http.HttpRequest.newBuilder(origin.resolve("/api/v1/tenants/team-b/projects"))
                     .header("Authorization", "Bearer " + token).GET().build(), java.net.http.HttpResponse.BodyHandlers.discarding());
             assertEquals(403, denied.statusCode());
