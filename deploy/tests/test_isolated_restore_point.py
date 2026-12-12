@@ -123,6 +123,55 @@ class IsolatedRestorePointTest(unittest.TestCase):
                 verify.assert_called_once(); imported.assert_not_called()
 
     @unittest.skipUnless(os.environ.get('DEVFLOW_DOCKER_BACKUP_TEST') == '1', 'requires Docker MySQL')
+    def test_restore_point_moves_between_mysql_instances(self):
+        names = ['devflow-restore-cross-' + uuid.uuid4().hex[:12] for _ in range(2)]
+        password = 'temporary_test_password'
+        started = []
+        try:
+            for name in names:
+                subprocess.run(['docker', 'run', '-d', '--rm', '--name', name, '-e', 'MYSQL_ROOT_PASSWORD=' + password,
+                                'mysql:8.4.13'], check=True, capture_output=True)
+                started.append(name)
+            for name in names:
+                for _ in range(90):
+                    if subprocess.run(['docker', 'exec', name, 'mysql', '-uroot', '-p' + password, '-e', 'SELECT 1'], capture_output=True).returncode == 0:
+                        break
+                    time.sleep(1)
+                else:
+                    self.fail('temporary MySQL did not start')
+                subprocess.run(['docker', 'exec', '-i', name, 'sh', '-c', 'umask 077; cat > /tmp/test.cnf'],
+                               input='[client]\nuser=root\npassword=' + password + '\n', text=True, check=True)
+            source, destination = names
+            source_sql = ("CREATE DATABASE control_src; CREATE DATABASE work_src; "
+                          "CREATE TABLE control_src.tenant_registry(tenant_id VARCHAR(128) PRIMARY KEY); "
+                          "INSERT INTO control_src.tenant_registry VALUES('team'); "
+                          "CREATE TABLE work_src.work_items(id INT PRIMARY KEY); INSERT INTO work_src.work_items VALUES(42);")
+            target_sql = ("CREATE DATABASE control_dst; CREATE DATABASE work_dst; "
+                          "GRANT CREATE, CREATE ROUTINE, EVENT ON control_dst.* TO 'root'@'localhost'; "
+                          "GRANT CREATE, CREATE ROUTINE, EVENT ON work_dst.* TO 'root'@'localhost';")
+            for name, sql in ((source, source_sql), (destination, target_sql)):
+                subprocess.run(['docker', 'exec', '-i', name, 'mysql', '--defaults-extra-file=/tmp/test.cnf'], input=sql, text=True, check=True)
+            source_map = [{'name': 'control', 'database': 'control_src', 'tenant': None}, {'name': 'work', 'database': 'work_src', 'tenant': 'team'}]
+            target_map = [{'name': 'control', 'database': 'control_dst', 'tenant': None}, {'name': 'work', 'database': 'work_dst', 'tenant': 'team'}]
+            source_uuid = point.server_uuid(*point.options(source, '/tmp/test.cnf', 'control_src'))
+            destination_uuid = point.server_uuid(*point.options(destination, '/tmp/test.cnf', 'control_dst'))
+            self.assertNotEqual(source_uuid, destination_uuid)
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory); attachments = root / 'source'; attachments.mkdir()
+                (attachments / 'file').write_text('cross-instance attachment', encoding='utf-8')
+                target = root / 'target'; target.mkdir(); archive = root / 'point'
+                point.backup(source, '/tmp/test.cnf', {'serverUuid': source_uuid, 'databases': source_map}, attachments, archive)
+                point.restore(destination, '/tmp/test.cnf', target_map, archive, target)
+                result = subprocess.run(['docker', 'exec', destination, 'mysql', '--defaults-extra-file=/tmp/test.cnf', '-N', '-e',
+                                         'SELECT tenant_id FROM control_dst.tenant_registry; SELECT id FROM work_dst.work_items'],
+                                        check=True, capture_output=True, text=True)
+                self.assertEqual(['team', '42'], result.stdout.splitlines())
+                self.assertEqual('cross-instance attachment', (target / 'file').read_text(encoding='utf-8'))
+        finally:
+            for name in started:
+                subprocess.run(['docker', 'stop', name], capture_output=True, check=False)
+
+    @unittest.skipUnless(os.environ.get('DEVFLOW_DOCKER_BACKUP_TEST') == '1', 'requires Docker MySQL')
     def test_multiple_module_databases_and_attachments_round_trip(self):
         name = 'devflow-restore-test-' + uuid.uuid4().hex[:12]
         password = 'temporary_test_password'

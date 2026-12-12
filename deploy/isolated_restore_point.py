@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline multi-database and local attachment restore points for one Docker MySQL server."""
+"""Offline restore points: one Docker MySQL server per backup or restore operation."""
 import datetime
 import gzip
 import json
