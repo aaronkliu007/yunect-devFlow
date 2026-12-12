@@ -63,9 +63,11 @@ it('calculates assigned work across batches when the summary is truncated',async
   if(path==='/api/v1/my/work-items/batches/validate')return ok({denied:[]})
   throw Error('unexpected '+path)
  });vi.stubGlobal('fetch',fetcher)
- render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:true,timeEnabled:false,serverAggregation:true,batchEnabled:true}})
+ const view=render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:true,timeEnabled:false,serverAggregation:true,batchEnabled:true}})
  expect(await screen.findByTestId('metric-work-total')).toHaveTextContent('2');expect(screen.getByTestId('metric-work-done')).toHaveTextContent('1')
  expect(fetcher.mock.calls.some(call=>call[0]==='/api/v1/my/work-items/batches/validate')).toBe(true)
+ await fireEvent.click(screen.getByRole('button',{name:'查看已完成工作项'}));expect(view.emitted('open-work')?.[0]).toEqual(['DONE',2])
+ await fireEvent.click(screen.getByRole('button',{name:'查看个人任务'}));expect(view.emitted('open-work-type')?.[0]).toEqual(['TASK',2])
 })
 it('does not expose batch totals after project access is revoked',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(path:string)=>{

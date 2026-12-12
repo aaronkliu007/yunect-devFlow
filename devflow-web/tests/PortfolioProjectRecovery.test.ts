@@ -4,6 +4,26 @@ import {defineComponent,h,nextTick,ref} from 'vue'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 
 afterEach(()=>vi.unstubAllGlobals())
+it('replays metric batches for the workbench drilldown and rechecks access',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const row=(project:string,id:string)=>({project:{project:{tenantId:{value:'t'},localId:project},name:project},item:{id:{value:id},title:id,status:'DONE',type:'TASK'},priority:'NORMAL'})
+ const fetcher=vi.fn(async(url:string)=>{
+  if(url==='/api/v1/my/work-items')return ok({items:[],incomplete:true})
+  if(url==='/api/v1/my/work-items/batches')return ok({items:[row('p','首批任务')],incomplete:false,nextCursor:'next'})
+  if(url.includes('/batches?cursor=next'))return ok({items:[row('q','后批任务')],incomplete:false,nextCursor:null})
+  if(url==='/api/v1/my/work-items/batches/validate')return ok({denied:[]})
+  throw Error('unexpected '+url)
+ });vi.stubGlobal('fetch',fetcher)
+ const Harness=defineComponent({setup(){const portfolio=ref<InstanceType<typeof PersonalPortfolio>|null>(null);return()=>h('div',[
+  h('button',{onClick:()=>portfolio.value?.showStatus('DONE',2)},'统计下钻'),
+  h(PersonalPortfolio,{ref:portfolio,accessToken:'token',active:true,serverAggregation:true,batchEnabled:true})
+ ])}})
+ render(Harness);await screen.findByText('部分项目或工作项未能汇总，当前结果可能不完整。')
+ await fireEvent.click(screen.getByRole('button',{name:'统计下钻'}))
+ expect(await screen.findByText('后批任务')).toBeVisible();expect(screen.getByText('首批任务')).toBeVisible()
+ expect(fetcher.mock.calls.some(call=>call[0]==='/api/v1/my/work-items/batches/validate')).toBe(true)
+ expect(screen.queryByRole('button',{name:'加载更多项目待办'})).not.toBeInTheDocument()
+})
 it.each(['status','type'] as const)('returns from a scoped project to all projects for metric %s drilldown',async(mode)=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
  const summary=(id:string)=>({project:{tenantId:{value:'t'},localId:id},name:id==='p'?'原项目':'另一项目'})
