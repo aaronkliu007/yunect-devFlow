@@ -86,3 +86,25 @@ it('lets the requester mark a result handled and reopen it',async()=>{
  await fireEvent.click(screen.getByRole('button',{name:'重新打开 评审用例'}));await screen.findByText('已重新打开。');await fireEvent.update(screen.getByLabelText('评审处理状态'),'open')
  expect(screen.getByRole('button',{name:'标记已处理 评审用例'})).toBeVisible()
 })
+
+it('unblocks navigation when permission is revoked during a handling request',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review={id:'r',caseId:'c',caseVersion:1,title:'评审用例',status:'COMPLETED',decision:'APPROVED',notes:''},ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/disposition')?{ok:false,status:403}:ok({items:url.endsWith('/requested-results')?[{project,review,disposition:{reviewId:'r',revision:0,handled:false}}]:[],incomplete:false})))
+ const view=render(PersonalTestReviews,{props:{accessToken:'token',active:true,resultsEnabled:true,dispositionEnabled:true}})
+ await screen.findByText('暂无待处理的评审。');await fireEvent.click(screen.getByRole('button',{name:'我发起的结果'}));await fireEvent.click(await screen.findByRole('button',{name:'标记已处理 评审用例'}))
+ expect(await screen.findByText('评审结果不可用或项目权限已变化。')).toBeVisible();expect(screen.getByRole('button',{name:'刷新'})).toBeEnabled();expect((view.container.firstChild as Element).textContent).not.toContain('评审用例')
+})
+it('keeps the same request available for retry when another project loses access mid-update',async()=>{
+ const project=(id:string)=>({project:{tenantId:{value:'t'},localId:id},name:`项目${id}`}),review=(id:string,subject?:string)=>({id,caseId:id,caseVersion:1,title:`用例${id}`,status:'COMPLETED',decision:'APPROVED',notes:'',reviewerIssuer:subject?'https://devflow.local.invalid':undefined,reviewerSubject:subject}),ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ let deny!:(value:unknown)=>void,finish!:(value:unknown)=>void;const payloads:string[]=[]
+ const id='123e4567-e89b-42d3-a456-426614174000'
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>url.endsWith('/requested-results')?ok({items:[{project:project('a'),review:review('a'),disposition:{reviewId:'a',revision:0,handled:false}},{project:project('b'),review:review('b',id),disposition:{reviewId:'b',revision:0,handled:false}}],incomplete:false}):url.endsWith('/members/local-names')?await new Promise(resolve=>{deny=resolve}):url.endsWith('/disposition')?(payloads.push(String(init?.body)),payloads.length===1?await new Promise(resolve=>{finish=resolve}):ok({reviewId:'a',revision:1,handled:true})):ok({items:[],incomplete:false})))
+ render(PersonalTestReviews,{props:{accessToken:'token',active:true,resultsEnabled:true,dispositionEnabled:true}});await screen.findByText('暂无待处理的评审。');await fireEvent.click(screen.getByRole('button',{name:'我发起的结果'}));await screen.findByText('名称加载中');await fireEvent.click(screen.getByRole('button',{name:'标记已处理 用例a'}))
+ deny({ok:false,status:403});expect(await screen.findByText(/处理结果尚未确认/)).toBeVisible();finish(ok({reviewId:'a',revision:1,handled:true}));await fireEvent.click(screen.getByRole('button',{name:'重试'}));await screen.findByText('已标记为处理完成。');expect(payloads).toHaveLength(2);expect(payloads[1]).toEqual(payloads[0]);expect(screen.getByRole('button',{name:'刷新'})).toBeEnabled()
+})
+
+it('refreshes the authoritative state after a concurrent update conflict',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review={id:'r',caseId:'c',caseVersion:1,title:'并发用例',status:'COMPLETED',decision:'APPROVED',notes:''},ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});let reads=0
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/disposition')?{ok:false,status:409}:url.endsWith('/requested-results')?(reads++,ok({items:[{project,review,disposition:{reviewId:'r',revision:reads===1?0:1,handled:reads>1}}],incomplete:false})):ok({items:[],incomplete:false})))
+ render(PersonalTestReviews,{props:{accessToken:'token',active:true,resultsEnabled:true,dispositionEnabled:true}});await screen.findByText('暂无待处理的评审。');await fireEvent.click(screen.getByRole('button',{name:'我发起的结果'}));await fireEvent.click(await screen.findByRole('button',{name:'标记已处理 并发用例'}));expect(await screen.findByText('状态已变化，正在刷新，请核对后重试。')).toBeVisible();await waitFor(()=>expect(reads).toBe(2));await fireEvent.update(await screen.findByLabelText('评审处理状态'),'handled');expect(await screen.findByRole('button',{name:'重新打开 并发用例'})).toBeEnabled()
+})

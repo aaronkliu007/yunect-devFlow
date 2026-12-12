@@ -34,18 +34,26 @@ watch(()=>[props.active,props.accessToken,mode.value,JSON.stringify(shown.value.
  const queue=[...groups];let next=0
  async function resolveGroups():Promise<void>{while(valid() && next<queue.length){const [key,group]=queue[next++]!;const ids=[...group.ids],names:Record<string,string>={}
   try{for(let i=0;i<ids.length;i+=100){const part=await workflowRequest<Record<string,string>>(token,`/api/v1/tenants/${encodeURIComponent(group.project.tenant)}/projects/${encodeURIComponent(group.project.project)}/members/local-names`,'POST',{ids:ids.slice(i,i+100)});if(!valid())return;if(!part || Array.isArray(part) || typeof part!=='object' || Object.values(part).some(value=>typeof value!=='string'))throw new Error('invalid names');Object.assign(names,part)}if(valid()){reviewerNames.value={...reviewerNames.value,[key]:names};reviewerStates.value={...reviewerStates.value,[key]:'ready'}}}
-  catch(cause){if(!valid())return;if(cause instanceof WorkflowError && cause.status===401){generation++;entries.value=null;loading.value=false;emit('session-expired');return}if(cause instanceof WorkflowError && cause.status===403){invalidateProject(group.project.tenant,group.project.project);return}reviewerStates.value={...reviewerStates.value,[key]:'error'}}
+  catch(cause){if(!valid())return;if(cause instanceof WorkflowError && cause.status===401){generation++;pendingHandling.value=null;handlingBusy.value=false;entries.value=null;loading.value=false;emit('session-expired');return}if(cause instanceof WorkflowError && cause.status===403){invalidateProject(group.project.tenant,group.project.project);return}reviewerStates.value={...reviewerStates.value,[key]:'error'}}
  }}
  await Promise.all(Array.from({length:Math.min(4,queue.length)},()=>resolveGroups()))
 })
 async function load(): Promise<void> {
-  if (!props.active || !props.accessToken) return
+  if (!props.active || !props.accessToken || handlingBusy.value || pendingHandling.value) return
   const current=++generation,token=props.accessToken,requestedMode=mode.value;const valid=()=>generation===current && props.active && props.accessToken===token && mode.value===requestedMode; visibleLimit.value=50; loading.value=true; error.value=''; entries.value=null; incomplete.value=false; expandedNotes.value=new Set()
   try { const result=await workflowRequest<Result>(token,requestedMode==='results'?'/api/v1/my/test-reviews/requested-results':'/api/v1/my/test-reviews'); if (valid()) { entries.value=result.items.map(row=>({project:{tenant:row.project.project.tenantId.value,project:row.project.project.localId,name:row.project.name},review:row.review,caseNumber:row.caseNumber,disposition:row.disposition})); incomplete.value=result.incomplete } }
   catch (cause) { if (valid()) { if (cause instanceof WorkflowError && cause.status===401) emit('session-expired'); else error.value=cause instanceof Error ? cause.message : '测试评审暂不可用。' } }
   finally { if (valid()) loading.value=false }
 }
-function invalidateProject(tenant:string, project:string):void { generation++; loading.value=false; entries.value=entries.value?.filter(x=>x.project.tenant!==tenant || x.project.project!==project) ?? null; incomplete.value=true }
+function invalidateProject(tenant:string, project:string):void {
+  generation++;loading.value=false
+  if(pendingHandling.value){
+    if(pendingHandling.value.entry.project.tenant===tenant && pendingHandling.value.entry.project.project===project){pendingHandling.value=null;handlingError.value='评审结果不可用或项目权限已变化。'}
+    else handlingError.value='处理结果尚未确认，请重试或刷新核对。'
+    handlingBusy.value=false
+  }
+  entries.value=entries.value?.filter(x=>x.project.tenant!==tenant || x.project.project!==project) ?? null;incomplete.value=true
+}
 async function changeHandling(entry:PersonalTestReviewOpen, handled:boolean):Promise<void> {
   if(handlingBusy.value || !props.active || !props.accessToken || mode.value!=='results')return
   if(!pendingHandling.value){if(!validDisposition(entry))return;pendingHandling.value={entry,requestId:crypto.randomUUID(),expectedRevision:entry.disposition!.revision,handled}}
@@ -61,12 +69,12 @@ async function changeHandling(entry:PersonalTestReviewOpen, handled:boolean):Pro
   } catch(cause) {
     if(!valid())return
     if(cause instanceof WorkflowError && cause.status===401){pendingHandling.value=null;entries.value=null;emit('session-expired')}
-    else if(cause instanceof WorkflowError && cause.status===403){pendingHandling.value=null;invalidateProject(request.entry.project.tenant,request.entry.project.project)}
-    else if(cause instanceof WorkflowError && (cause.status===409 || cause.status===400)){pendingHandling.value=null;handlingError.value='状态已变化，请刷新后重试。'}
+    else if(cause instanceof WorkflowError && cause.status===403){invalidateProject(request.entry.project.tenant,request.entry.project.project)}
+    else if(cause instanceof WorkflowError && (cause.status===409 || cause.status===400)){pendingHandling.value=null;handlingBusy.value=false;handlingError.value='状态已变化，正在刷新，请核对后重试。';void load()}
     else handlingError.value='处理结果尚未确认，请重试或刷新核对。'
   } finally {if(props.accessToken===token && generation===current)handlingBusy.value=false}
 }
-function reconcileHandling():void{pendingHandling.value=null;handlingError.value='';void load()}
+function reconcileHandling():void{pendingHandling.value=null;handlingError.value='原请求可能仍在处理中，请稍后再次刷新核对。';void load()}
 defineExpose({ load, invalidateProject, canSwitchProject:()=>!handlingBusy.value && !pendingHandling.value })
 watch(()=>[props.active,props.accessToken],()=>{ generation++; pendingHandling.value=null;handlingBusy.value=false;handlingError.value='';handlingNotice.value=''; entries.value=null; error.value=''; loading.value=false; incomplete.value=false; if (props.active && props.accessToken) void load() },{immediate:true})
 watch(()=>props.accessToken,()=>{clear();sortOrder.value='oldest';mode.value='pending'})
