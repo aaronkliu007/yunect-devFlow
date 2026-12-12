@@ -439,6 +439,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(put(casePath+"/"+versionedCase).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(reviseCase)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2)).andExpect(jsonPath("$.result.steps").value("original steps")).andExpect(jsonPath("$.result.requirementVersion").value(2));
     mvc.perform(put(casePath+"/"+versionedCase).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(reviseCase)).andExpect(status().isConflict());
     mvc.perform(get(casePath+"/plans/"+pinnedPlan+"/cases").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].caseVersion").value(1));
+    var upgradePath=casePath+"/plans/"+pinnedPlan+"/cases/"+versionedCase+"/version";
+    var upgradeBody="{\"previousCaseVersion\":1,\"newCaseVersion\":2,\"expectedVersion\":2}";
+    mvc.perform(put(upgradePath).header("Authorization","Bearer "+refreshedMemberToken).contentType(MediaType.APPLICATION_JSON).content(upgradeBody)).andExpect(status().isForbidden());
+    mvc.perform(put(upgradePath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(upgradeBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(3));
+    mvc.perform(put(upgradePath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(upgradeBody)).andExpect(status().isConflict());
+    mvc.perform(get(casePath+"/plans/"+pinnedPlan+"/cases").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].caseVersion").value(2));
     mvc.perform(post("/api/local-auth/logout").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
     mvc.perform(get(url+"/"+item).header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
    });

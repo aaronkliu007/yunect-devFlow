@@ -302,7 +302,7 @@ public final class TestManagementService implements TestManagementPort {
     public TestPlan plan(TrustedRequestContext actor, ProjectRef project, UUID id) { authorize(actor,project,ProjectAction.VIEW); return planUnchecked(project,id,false); }
     public List<TestPlanItem> planCases(TrustedRequestContext actor, ProjectRef project, UUID id) {
         authorize(actor,project,ProjectAction.VIEW); planUnchecked(project,id,false);
-        return jdbc.query("SELECT i.case_id,i.case_version,v.title FROM test_plan_cases i JOIN test_case_versions v ON v.case_id=i.case_id AND v.version=i.case_version WHERE i.plan_id=? ORDER BY i.case_id",(rs,n)->new TestPlanItem(UUID.fromString(rs.getString(1)),rs.getLong(2),rs.getString(3)),id.toString());
+        return jdbc.query("SELECT i.case_id,i.case_version,v.title,h.current_version FROM test_plan_cases i JOIN test_case_versions v ON v.case_id=i.case_id AND v.version=i.case_version JOIN test_case_heads h ON h.id=i.case_id WHERE i.plan_id=? ORDER BY i.case_id",(rs,n)->new TestPlanItem(UUID.fromString(rs.getString(1)),rs.getLong(2),rs.getString(3),rs.getLong(4)),id.toString());
     }
     public List<TestAssignment> planAssignments(TrustedRequestContext actor, ProjectRef project, UUID id) { return planAssignmentsPage(actor,project,id,null,100).items(); }
     public TestAssignment planAssignment(TrustedRequestContext actor, ProjectRef project, UUID planId, UUID assignmentId) {
@@ -335,6 +335,20 @@ public final class TestManagementService implements TestManagementPort {
         return tx.execute(status->{ authorize(actor,project,ProjectAction.MANAGE_TEST_CASES); var plan=planUnchecked(project,id,true); if(!plan.status().equals("DRAFT") || plan.version()!=expectedVersion) throw new TestManagementConflictException();
             if(jdbc.update("DELETE FROM test_plan_cases WHERE plan_id=? AND case_id=?",id.toString(),caseId.toString())!=1) throw new TestManagementConflictException();
             jdbc.update("UPDATE test_plans SET version=version+1 WHERE id=?",id.toString()); return planUnchecked(project,id,false); });
+    }
+    public TestPlan updatePlanCaseVersion(TrustedRequestContext actor, ProjectRef project, UUID id, UUID caseId, long previousCaseVersion, long newCaseVersion, long expectedVersion) {
+        authorize(actor,project,ProjectAction.MANAGE_TEST_CASES);
+        if(id==null || caseId==null || previousCaseVersion<1 || newCaseVersion<=previousCaseVersion || expectedVersion<1) throw new IllegalArgumentException("invalid plan case version");
+        return tx.execute(status->{
+            authorize(actor,project,ProjectAction.MANAGE_TEST_CASES);
+            var plan=planUnchecked(project,id,true);
+            if(!plan.status().equals("DRAFT") || plan.version()!=expectedVersion) throw new TestManagementConflictException();
+            var heads=jdbc.query("SELECT current_version FROM test_case_heads WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? FOR UPDATE",(rs,n)->rs.getLong(1),caseId.toString(),project.tenantId().value(),project.localId());
+            if(heads.size()!=1 || heads.getFirst()!=newCaseVersion) throw new TestManagementConflictException();
+            if(jdbc.update("UPDATE test_plan_cases SET case_version=? WHERE plan_id=? AND case_id=? AND case_version=?",newCaseVersion,id.toString(),caseId.toString(),previousCaseVersion)!=1) throw new TestManagementConflictException();
+            jdbc.update("UPDATE test_plans SET version=version+1 WHERE id=?",id.toString());
+            return planUnchecked(project,id,false);
+        });
     }
     public TestPlan dispatchPlanBatch(TrustedRequestContext actor, ProjectRef project, UUID id, UUID requestId, long expectedVersion, java.util.List<SubjectRef> targets, LocalDate dueDate) {
         authorize(actor,project,ProjectAction.MANAGE_TEST_CASES);

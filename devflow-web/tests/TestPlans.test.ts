@@ -169,3 +169,15 @@ it('adds selected cases to a draft plan using successive plan versions',async()=
  const plan={id:'p1',title:'回归',status:'DRAFT',version:1}, cases=[{id:'c1',title:'登录',version:2},{id:'c2',title:'支付',version:1}];const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok({items:cases,nextCursor:null})).mockResolvedValueOnce(ok({...plan,version:2})).mockResolvedValueOnce(ok({...plan,version:3})).mockResolvedValueOnce(ok([{caseId:'c1',caseVersion:2,title:'登录'},{caseId:'c2',caseVersion:1,title:'支付'}]));vi.stubGlobal('fetch',fetcher)
  render(TestPlans,{props});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'选择用例'}));await fireEvent.click(await screen.findByRole('checkbox',{name:'选择用例 登录'}));await fireEvent.click(screen.getByRole('checkbox',{name:'选择用例 支付'}));await fireEvent.click(screen.getByRole('button',{name:'批量加入 2 个用例'}));expect(await screen.findByText('已加入 2 个用例。')).toBeVisible();expect(JSON.parse(fetcher.mock.calls[3]![1].body as string).expectedVersion).toBe(1);expect(JSON.parse(fetcher.mock.calls[4]![1].body as string).expectedVersion).toBe(2)
 })
+
+it('updates a draft plan to the current case version only after confirmation', async()=>{
+ const plan={id:'p1',title:'回归',status:'DRAFT',version:2}
+ const old={caseId:'c1',caseVersion:1,currentVersion:2,title:'登录'}
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[plan],nextCursor:null})).mockResolvedValueOnce(ok([old])).mockResolvedValueOnce(ok({...plan,version:3})).mockResolvedValueOnce(ok([{...old,caseVersion:2}]))
+ vi.stubGlobal('fetch',fetcher);vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+ render(TestPlans,{props});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}))
+ const update=await screen.findByRole('button',{name:'更新用例 登录 版本'});await fireEvent.click(update);expect(fetcher).toHaveBeenCalledTimes(2)
+ await fireEvent.click(update);expect(await screen.findByText('用例版本已更新。')).toBeVisible()
+ expect(fetcher.mock.calls[2]![1].method).toBe('PUT');expect(JSON.parse(fetcher.mock.calls[2]![1].body as string)).toEqual({previousCaseVersion:1,newCaseVersion:2,expectedVersion:2})
+ expect(screen.queryByRole('button',{name:'更新用例 登录 版本'})).not.toBeInTheDocument()
+})

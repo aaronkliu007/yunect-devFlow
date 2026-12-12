@@ -63,6 +63,7 @@ public interface TestManagementPort extends TestAssignmentQueryPort, TestReviewQ
     TestAssignmentPage planAssignmentsPage(TrustedRequestContext actor, ProjectRef project, UUID id, UUID after, int limit);
     TestPlan addPlanCase(TrustedRequestContext actor, ProjectRef project, UUID id, UUID caseId, long caseVersion, long expectedVersion);
     TestPlan removePlanCase(TrustedRequestContext actor, ProjectRef project, UUID id, UUID caseId, long expectedVersion);
+    TestPlan updatePlanCaseVersion(TrustedRequestContext actor, ProjectRef project, UUID id, UUID caseId, long previousCaseVersion, long newCaseVersion, long expectedVersion);
     TestPlan dispatchPlanBatch(TrustedRequestContext actor, ProjectRef project, UUID id, UUID requestId, long expectedVersion, java.util.List<SubjectRef> targets, LocalDate dueDate);
     TestPlan dispatchPlan(TrustedRequestContext actor, ProjectRef project, UUID id, UUID requestId, long expectedVersion, SubjectRef target, LocalDate dueDate);
     TestReview requestReview(TrustedRequestContext actor, ProjectRef project, UUID caseId, UUID id, long version, SubjectRef reviewer);
