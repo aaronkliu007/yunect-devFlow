@@ -38,7 +38,14 @@ final class TenantWriteIsolationAudit {
   for(var reader:resources)for(var target:resources){
    if(reader==target)continue;if(!reader.server().equals(target.server())){skipped++;continue;}
    try(var connection=reader.source().getConnection();var statement=connection.createStatement()){
-    for(var table:target.tables()){
+    var candidates=new java.util.LinkedHashMap<String,java.util.LinkedHashSet<String>>();
+    for(var table:target.tables())candidates.computeIfAbsent(table.name(),ignored->new java.util.LinkedHashSet<>()).addAll(table.columns());
+    // In separate schemas, the reader may have grants on a table hidden from its nominal owner.
+    // In a shared schema, reader-visible tables may belong to the reader itself.
+    if(!reader.schema().equals(target.schema()))for(var table:visibleTables(connection,target.schema()))
+     candidates.computeIfAbsent(table.name(),ignored->new java.util.LinkedHashSet<>()).addAll(table.columns());
+    for(var entry:candidates.entrySet()){
+     var table=new Table(entry.getKey(),List.copyOf(entry.getValue()));
      String full=quote(target.schema())+"."+quote(table.name());
      check(statement,"EXPLAIN DELETE FROM "+full+" WHERE 1=0",reader,target,table,"DELETE");attempts++;
      for(var column:table.columns()){
@@ -49,7 +56,18 @@ final class TenantWriteIsolationAudit {
    }catch(SQLException failure){throw new IllegalStateException("write audit connection unavailable: "+reader.label(),failure);}
   }
   if(attempts==0)throw new IllegalStateException("no comparable resource pairs on the same MySQL server");
-  output.println("Write isolation audit passed: denied EXPLAIN probes="+attempts+", cross-server resource pairs not tested="+skipped+". Only visible base tables and updatable views with non-generated columns were checked; other views, hidden objects, routines, topology and all grants are not verified.");
+  output.println("Write isolation audit passed: denied EXPLAIN probes="+attempts+", cross-server resource pairs not tested="+skipped+". Target-visible objects and, across different schemas, reader-visible objects were checked; shared-schema ownership, hidden objects, routines, topology and all grants are not verified.");
+ }
+ private static List<Table> visibleTables(java.sql.Connection connection,String schema)throws SQLException {
+  var names=new ArrayList<String>();
+  try(var query=connection.prepareStatement("SELECT t.table_name FROM information_schema.tables t LEFT JOIN information_schema.views v ON v.table_schema=t.table_schema AND v.table_name=t.table_name WHERE t.table_schema=? AND (t.table_type='BASE TABLE' OR (t.table_type='VIEW' AND v.is_updatable='YES')) ORDER BY t.table_name")) {
+   query.setString(1,schema);try(var rows=query.executeQuery()){while(rows.next())names.add(rows.getString(1));}
+  }
+  var tables=new ArrayList<Table>();
+  try(var query=connection.prepareStatement("SELECT column_name FROM information_schema.columns WHERE table_schema=? AND table_name=? AND extra NOT LIKE '%VIRTUAL GENERATED%' AND extra NOT LIKE '%STORED GENERATED%' ORDER BY ordinal_position")) {
+   for(var name:names){query.setString(1,schema);query.setString(2,name);var columns=new ArrayList<String>();try(var rows=query.executeQuery()){while(rows.next())columns.add(rows.getString(1));}tables.add(new Table(name,List.copyOf(columns)));}
+  }
+  return tables;
  }
  private static void check(java.sql.Statement statement,String sql,Resource reader,Resource target,Table table,String operation){
   try(var ignored=statement.executeQuery(sql)){throw new IllegalStateException("cross-resource write allowed: reader="+reader.label()+" target="+target.label()+" table="+table.name()+" operation="+operation);}
