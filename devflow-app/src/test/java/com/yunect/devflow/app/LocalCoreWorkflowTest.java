@@ -466,6 +466,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(get(fieldRoot+"/"+fieldId+"/history").header("Authorization","Bearer "+token).param("limit","1")).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].enabled").value(false)).andExpect(jsonPath("$.result.nextBefore").value(2));
     mvc.perform(get(fieldRoot+"/"+fieldId+"/history").header("Authorization","Bearer "+refreshedMemberToken)).andExpect(status().isForbidden());
     mvc.perform(get(url+"/"+versionedTask+"/custom-fields").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].value").value("C-12"));
+    var selectId=UUID.randomUUID();var selectPath=url+"/"+versionedTask+"/custom-fields/"+selectId;
+    mvc.perform(post(fieldRoot).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+selectId+"\",\"name\":\"Source\",\"type\":\"SELECT\",\"options\":[\"Client\",\"Internal\"]}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.options[0]").value("Client"));
+    mvc.perform(put(selectPath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":0,\"fieldRevision\":1,\"requestId\":\""+UUID.randomUUID()+"\",\"value\":\"Client\"}")).andExpect(status().isOk());
+    mvc.perform(put(fieldRoot+"/"+selectId).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":1,\"name\":\"Source\",\"enabled\":true,\"options\":[\"Internal\"]}")).andExpect(status().isOk());
+    mvc.perform(get(selectPath+"/history").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].newValue").value("Client"));
     mvc.perform(post("/api/local-auth/logout").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
     mvc.perform(get(url+"/"+item).header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
    });
