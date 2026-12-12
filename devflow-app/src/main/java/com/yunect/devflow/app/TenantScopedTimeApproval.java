@@ -16,6 +16,7 @@ final class TenantScopedTimeApproval implements TimeApprovalPort {
     TenantScopedTimeApproval(TenantModuleDataSources sources,ProjectAccessPort access){this.sources=Objects.requireNonNull(sources);this.access=Objects.requireNonNull(access);}
     private JdbcTimeApproval delegate(TrustedRequestContext actor,ProjectRef project){Objects.requireNonNull(project);return new JdbcTimeApproval(sources.require(actor,project.tenantId(),"time"),access);}
     @Override public State get(TrustedRequestContext c,ProjectRef p,UUID id,String issuer,String subject){return delegate(c,p).get(c,p,id,issuer,subject);}
+    @Override public java.util.Map<UUID,State> ownStates(TrustedRequestContext c,ProjectRef p,List<UUID> ids){return delegate(c,p).ownStates(c,p,ids);}
     @Override public State transition(TrustedRequestContext c,ProjectRef p,UUID id,String issuer,String subject,long version,long expected,UUID request,String action,String reason){return delegate(c,p).transition(c,p,id,issuer,subject,version,expected,request,action,reason);}
     @Override public List<Event> history(TrustedRequestContext c,ProjectRef p,UUID id,String issuer,String subject,int limit){return delegate(c,p).history(c,p,id,issuer,subject,limit);}
     @Override public List<Event> history(TrustedRequestContext c,ProjectRef p,UUID id,String issuer,String subject,int limit,Long before){return delegate(c,p).history(c,p,id,issuer,subject,limit,before);}

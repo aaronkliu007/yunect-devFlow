@@ -319,10 +319,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     String approval=time+"/"+entry+"/approval",queue="/api/v1/tenants/local-team/projects/project/time-approval-queue";
     mvc.perform(post(approval).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"entryVersion\":1,\"expectedRevision\":0,\"requestId\":\""+UUID.randomUUID()+"\",\"action\":\"SUBMIT\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("SUBMITTED"));
+    String approvalStates=time+"/approval-states",approvalIds="{\"ids\":[\""+entry+"\"]}";
+    mvc.perform(post(approvalStates).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(approvalIds)).andExpect(status().isOk()).andExpect(jsonPath("$.result.['"+entry+"'].status").value("SUBMITTED"));
+    mvc.perform(post(approvalStates).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(approvalIds)).andExpect(status().isOk()).andExpect(jsonPath("$.result.['"+entry+"']").doesNotExist());
     mvc.perform(get(queue).header("Authorization","Bearer "+memberToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].entry.id").value(entry.toString()));
     mvc.perform(get(queue).header("Authorization","Bearer "+secondToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].entry.id").value(entry.toString()));
     String review="{\"ownerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"ownerSubject\":\""+id+"\",\"entryVersion\":1,\"expectedRevision\":1,\"requestId\":\""+UUID.randomUUID()+"\",\"action\":\"APPROVE\"}";
     mvc.perform(post(approval).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(review)).andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("APPROVED"));
+    mvc.perform(post(approvalStates).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(approvalIds)).andExpect(status().isOk()).andExpect(jsonPath("$.result.['"+entry+"'].status").value("APPROVED"));
     mvc.perform(post(approval).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(review)).andExpect(status().isOk());
     String staleReview="{\"ownerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"ownerSubject\":\""+id+"\",\"entryVersion\":1,\"expectedRevision\":1,\"requestId\":\""+UUID.randomUUID()+"\",\"action\":\"APPROVE\"}";
     mvc.perform(post(approval).header("Authorization","Bearer "+secondToken).contentType(MediaType.APPLICATION_JSON).content(staleReview)).andExpect(status().isConflict());
