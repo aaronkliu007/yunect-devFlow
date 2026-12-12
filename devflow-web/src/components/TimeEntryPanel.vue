@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, useId } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
 import { formatRecoveryDraft } from '../formatRecoveryDraft'
-import { localDate, validDueDate } from '../planDates'
+import { beijingDate, validDueDate } from '../planDates'
 import { recoveryIdentity } from '../recoveryIdentity'
 import type { PersonalTimeEdit } from '../types'
 import ProjectTimeActivities from './ProjectTimeActivities.vue'
@@ -28,7 +28,7 @@ function persistPending(value: Request | null):boolean { if (!pendingKey) return
 const registrationStorageWarning=ref(false),registrationCleanup=ref(false),registrationReadError=ref(false)
 function clearRegistrationStorage():void{if(persistPending(null)){registrationCleanup.value=false;registrationStorageWarning.value=false}else registrationCleanup.value=true}
 function warnRegistrationUnload(event:BeforeUnloadEvent):void{event.preventDefault();event.returnValue=true}
-const defaultRegistrationDate=()=>validDueDate(props.initialRegistrationDate) ? props.initialRegistrationDate : localDate(Date.now()); const registrationSeed = ref(defaultRegistrationDate()); const date = ref(registrationSeed.value); const hours = ref(''); const activity = ref('研发'); const description = ref('')
+const defaultRegistrationDate=()=>validDueDate(props.initialRegistrationDate) ? props.initialRegistrationDate : beijingDate(Date.now()); const registrationSeed = ref(defaultRegistrationDate()); const date = ref(registrationSeed.value); const hours = ref(''); const activity = ref('研发'); const description = ref('')
 const pending = ref<Request | null>(null); const busy = ref(false); const error = ref(''); const notice = ref(''); const entries = ref<Entry[] | null>(null)
 const receipt=ref<Entry|null>(null)
 const cursor = ref<string | null>(null); const from = ref(props.initialRange?.from ?? ''); const to = ref(props.initialRange?.to ?? ''); const appliedFilters = ref('')

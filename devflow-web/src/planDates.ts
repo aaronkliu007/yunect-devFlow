@@ -17,3 +17,8 @@ export function addCalendarDays(date:string,days:number):string {
  const result=new Date(`${date}T00:00:00Z`);result.setUTCDate(result.getUTCDate()+days)
  return result.toISOString().slice(0,10)
 }
+export function beijingWeek(now:number,previous=false):[string,string] {
+ const today=beijingDate(now), weekday=new Date(`${today}T00:00:00Z`).getUTCDay()
+ const start=addCalendarDays(today,-((weekday+6)%7)-(previous?7:0))
+ return [start,addCalendarDays(start,6)]
+}

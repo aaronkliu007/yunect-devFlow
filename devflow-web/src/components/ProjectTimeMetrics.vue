@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
+import {addCalendarDays,beijingDate} from '../planDates'
 import type {ProjectSelection} from '../types'
 type Activity={activity:string;entryCount:number;hours:number}
 type Person={actorIssuer:string;actorSubject:string;entryCount:number;hours:number}
@@ -8,9 +9,8 @@ type WorkItem={workItemId:string;entryCount:number;hours:number}
 type Summary={entryCount:number;hours:number;activities:Activity[];people?:Person[];workItems?:WorkItem[]}
 const props=defineProps<{accessToken:string;active:boolean;selection:ProjectSelection;activityFilterEnabled?:boolean}>()
 const emit=defineEmits<{'session-expired':[];'open-detail':[range:{from:string;to:string;activity?:string;activeOnly?:boolean;actorIssuer?:string;actorSubject?:string;workItemId?:string}]}>()
-function iso(d:Date):string{return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
 function validDate(value:string):boolean{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value);if(!m)return false;const y=Number(m[1]),month=Number(m[2]),day=Number(m[3]),d=new Date(y,month-1,day);return y>=1000&&d.getFullYear()===y&&d.getMonth()===month-1&&d.getDate()===day}
-function dates():[string,string]{const end=new Date(),start=new Date(end);start.setDate(start.getDate()-6);return [iso(start),iso(end)]}
+function dates():[string,string]{const end=beijingDate(Date.now());return [addCalendarDays(end,-6),end]}
 const initial=dates(),from=ref(initial[0]),to=ref(initial[1]),appliedFrom=ref(''),appliedTo=ref(''),data=ref<Summary|null>(null),busy=ref(false),error=ref('');let generation=0
 const allowed=computed(()=>props.selection.permissions?.includes('VIEW_PROJECT_TIME')===true)
 const path=computed(()=>`/api/v1/tenants/${encodeURIComponent(props.selection.tenant)}/projects/${encodeURIComponent(props.selection.project)}/time-entries/summary`)

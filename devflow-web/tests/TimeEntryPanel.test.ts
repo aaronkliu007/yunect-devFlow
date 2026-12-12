@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import TimeEntryPanel from '../src/components/TimeEntryPanel.vue'
-import { localDate } from '../src/planDates'
+import { beijingDate } from '../src/planDates'
 it('defaults a new time entry to today without creating a draft',async()=>{
  const props={accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:true};const view=render(TimeEntryPanel,{props})
- expect(screen.getByLabelText('工作日期')).toHaveValue(localDate(Date.now()));expect(view.emitted('dirty-change')?.slice(-1)[0]).toEqual([false])
+ expect(screen.getByLabelText('工作日期')).toHaveValue(beijingDate(Date.now()));expect(view.emitted('dirty-change')?.slice(-1)[0]).toEqual([false])
  await fireEvent.update(screen.getByLabelText('工作日期'),'2026-11-19');expect(view.emitted('dirty-change')?.slice(-1)[0]).toEqual([true])
 })
 it('preserves a selected registration date instead of replacing it with today',()=>{
@@ -296,7 +296,7 @@ it('does not retry another users pending time entry after an account switch', as
   await fireEvent.click(screen.getByRole('button', { name: '登记工时' })); expect(await screen.findByRole('alert')).toBeVisible()
   await view.rerender({ accessToken: token('bob') })
   expect(screen.queryByRole('button', { name: '重试登记' })).not.toBeInTheDocument()
-  expect(screen.getByLabelText('工作日期')).toHaveValue(localDate(Date.now()))
+  expect(screen.getByLabelText('工作日期')).toHaveValue(beijingDate(Date.now()))
   expect(mock).toHaveBeenCalledTimes(1)
 })
 it('clears an unsaved correction when switching to a different user',async()=>{

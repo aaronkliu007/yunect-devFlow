@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {workflowRequest,WorkflowError} from '../api/workflow'
+import {addCalendarDays,beijingDate} from '../planDates'
 import type {ProjectSelection} from '../types'
 type Entry={project:{project:{tenantId:{value:string};localId:string};name:string};entryCount:number;hours:number}
 const props=defineProps<{accessToken:string;active:boolean;drilldownEnabled?:boolean}>()
 const emit=defineEmits<{'session-expired':[];open:[project:ProjectSelection];'open-time':[project:ProjectSelection,range:{from:string;to:string;activeOnly:boolean}]}>()
-function iso(d:Date):string{return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
-function initial():[string,string]{const end=new Date(),start=new Date(end);start.setDate(start.getDate()-6);return [iso(start),iso(end)]}
+function initial():[string,string]{const end=beijingDate(Date.now());return [addCalendarDays(end,-6),end]}
 const dates=initial(),rows=ref<Entry[]|null>(null),incomplete=ref(false),busy=ref(false),error=ref(''),keyword=ref(''),from=ref(dates[0]),to=ref(dates[1]),appliedFrom=ref(''),appliedTo=ref('');let generation=0
 const visible=computed(()=>(rows.value??[]).filter(row=>row.project.name.toLocaleLowerCase().includes(keyword.value.trim().toLocaleLowerCase())))
 function valid(row:Entry):boolean{return Number.isSafeInteger(row.entryCount)&&row.entryCount>=0&&typeof row.hours==='number'&&Number.isFinite(row.hours)&&row.hours>=0}

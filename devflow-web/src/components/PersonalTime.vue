@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
-import { localDate } from '../planDates'
+import { beijingWeek } from '../planDates'
 import { recoveryIdentity } from '../recoveryIdentity'
 import type { PersonalTimeEntry, PersonalTimeEdit, ProjectSelection } from '../types'
 import PersonalSearch, {type SearchOpen} from './PersonalSearch.vue'
@@ -154,12 +154,8 @@ async function load(previousQuery?:string): Promise<void> {
 }
 function queryWeek(previous: boolean): void {
   if (busy.value || !props.active || !props.accessToken) return
-  const start = new Date()
-  start.setHours(12, 0, 0, 0)
-  start.setDate(start.getDate() - ((start.getDay() + 6) % 7) - (previous ? 7 : 0))
-  const end = new Date(start.getTime())
-  end.setDate(end.getDate() + 6)
-  from.value = localDate(start.getTime()); to.value = localDate(end.getTime())
+  const [start, end] = beijingWeek(Date.now(), previous)
+  from.value = start; to.value = end
   void load()
 }
 async function exportCsv(): Promise<void> {

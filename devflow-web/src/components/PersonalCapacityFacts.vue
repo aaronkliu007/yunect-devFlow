@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
-import {localDate} from '../planDates'
+import {beijingDate} from '../planDates'
 import PersonalCapacityRecord from './PersonalCapacityRecord.vue'
 const props=defineProps<{accessToken:string;active:boolean;recordsEnabled?:boolean;plansEnabled?:boolean;registerEnabled?:boolean;registrationBlocked?:boolean}>()
 const emit=defineEmits<{'session-expired':[];'register-date':[date:string,project:{tenant:string;project:string;name:string}]}>()
@@ -10,7 +10,7 @@ type Project=Day['projects'][number]['project']
 type Plan={project:Project;plannedHours:number}
 type Declaration={date:string;standardHours:number|null;leaveHours:number|null;overtimeHours:number|null}
 const recordEditing=ref(false);defineExpose({canClose:()=>!recordEditing.value})
-const expanded=ref(false),date=ref(localDate(Date.now())),day=ref<Day|null>(null),plans=ref<Plan[]|null>(null),planIncomplete=ref(false),busy=ref(false),error=ref('');let generation=0
+const expanded=ref(false),date=ref(beijingDate(Date.now())),day=ref<Day|null>(null),plans=ref<Plan[]|null>(null),planIncomplete=ref(false),busy=ref(false),error=ref('');let generation=0
 const declaration=ref<Declaration|null>(null)
 function cents(value:unknown):number|null{if(typeof value!=='number'||!Number.isFinite(value)||value<0||value>24||Math.abs(value*100-Math.round(value*100))>0.000001)return null;return Math.round(value*100)}
 const reportedDifference=computed(()=>{if(!day.value||day.value.scopeIncomplete||recordEditing.value||!declaration.value||declaration.value.date!==date.value)return null;const standard=cents(declaration.value.standardHours),leave=cents(declaration.value.leaveHours),overtime=cents(declaration.value.overtimeHours),reported=day.value.reportedHours;if(standard===null||leave===null||overtime===null||leave>standard||standard-leave+overtime>2400||typeof reported!=='number'||!Number.isFinite(reported)||reported<0||reported>10000||Math.abs(reported*100-Math.round(reported*100))>0.000001)return null;return (standard-leave+overtime-Math.round(reported*100))/100})

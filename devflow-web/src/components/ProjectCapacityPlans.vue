@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
-import {localDate} from '../planDates'
+import {beijingDate} from '../planDates'
 import type {ProjectSelection} from '../types'
 import ProjectCapacityBatch from './ProjectCapacityBatch.vue'
 import ProjectCapacitySnapshots from './ProjectCapacitySnapshots.vue'
@@ -13,7 +13,7 @@ type Input=Member & {date:string;requestId:string;expectedVersion:number;hours:s
 const base=computed(()=>`/api/v1/tenants/${encodeURIComponent(props.selection.tenant)}/projects/${encodeURIComponent(props.selection.project)}`)
 const canManage=computed(()=>!!props.selection.permissions?.includes('MANAGE_PROJECT'))
 const canViewTime=computed(()=>!!props.selection.permissions?.includes('VIEW_PROJECT_TIME'))
-const date=ref(localDate(Date.now())),rows=ref<Plan[]|null>(null),incomplete=ref(false),error=ref(''),busy=ref(false),open=ref(false),editing=ref(false),query=ref(''),members=ref<Member[]|null>(null),member=ref<Member|null>(null),hours=ref(''),note=ref(''),expected=ref(0),pending=ref<Input|null>(null);let generation=0
+const date=ref(beijingDate(Date.now())),rows=ref<Plan[]|null>(null),incomplete=ref(false),error=ref(''),busy=ref(false),open=ref(false),editing=ref(false),query=ref(''),members=ref<Member[]|null>(null),member=ref<Member|null>(null),hours=ref(''),note=ref(''),expected=ref(0),pending=ref<Input|null>(null);let generation=0
 const history=ref<Plan[]|null>(null),historyIncomplete=ref(false)
 const batchOpen=ref(false),snapshotOpen=ref(false),snapshotsView=ref<InstanceType<typeof ProjectCapacitySnapshots>|null>(null)
 type ComparisonRow=Member & {plannedHours:number|null;reportedHours:number|null}
