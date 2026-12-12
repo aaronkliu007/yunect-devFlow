@@ -17,6 +17,7 @@ final class TenantScopedReleaseAssignments implements ReleaseAssignmentPort {
  @Override public Assignment cancel(TrustedRequestContext a,ProjectRef p,UUID id,UUID request){return delegate(a,p).cancel(a,p,id,request);}
  @Override public Assignment get(TrustedRequestContext a,ProjectRef p,UUID id){return delegate(a,p).get(a,p,id);}
  @Override public Page mine(TrustedRequestContext a,ProjectRef p,Long before,int limit){return delegate(a,p).mine(a,p,before,limit);}
+ @Override public Page myRequestedResults(TrustedRequestContext a,ProjectRef p,Long before,int limit){return delegate(a,p).myRequestedResults(a,p,before,limit);}
  @Override public Summary summary(TrustedRequestContext a,ProjectRef p,UUID version){return delegate(a,p).summary(a,p,version);}
  @Override public Page forVersion(TrustedRequestContext a,ProjectRef p,UUID version,Long before,int limit){return delegate(a,p).forVersion(a,p,version,before,limit);}
 }

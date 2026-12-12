@@ -16,6 +16,7 @@ public interface ReleaseAssignmentPort {
  Assignment cancel(TrustedRequestContext actor,ProjectRef project,UUID assignment,UUID request);
  Assignment get(TrustedRequestContext actor,ProjectRef project,UUID assignment);
  Page mine(TrustedRequestContext actor,ProjectRef project,Long before,int limit);
+ Page myRequestedResults(TrustedRequestContext actor,ProjectRef project,Long before,int limit);
  Summary summary(TrustedRequestContext actor,ProjectRef project,UUID version);
  Page forVersion(TrustedRequestContext actor,ProjectRef project,UUID version,Long before,int limit);
 }

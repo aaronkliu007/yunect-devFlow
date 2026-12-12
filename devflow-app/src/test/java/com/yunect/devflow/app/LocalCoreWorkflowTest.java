@@ -281,6 +281,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
       .andExpect(jsonPath("$.result.items[?(@.assignment.id == '"+assignment+"')]").isEmpty());
     mvc.perform(get(versions+"/"+version+"/review-summary").header("Authorization","Bearer "+token)).andExpect(status().isOk())
       .andExpect(jsonPath("$.result.pending").value(0)).andExpect(jsonPath("$.result.approved").value(1));
+    mvc.perform(get("/api/v1/my/release-reviews/requested-results").header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[?(@.assignment.id == '"+assignment+"')].assignment.rationale").value(org.hamcrest.Matchers.hasItem("已核对发布范围")));
+    mvc.perform(get("/api/v1/my/release-reviews/requested-results").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[?(@.assignment.id == '"+assignment+"')]").isEmpty());
     mvc.perform(post(versions+"/"+version+"/reviews").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"requestId\":\""+UUID.randomUUID()+"\",\"versionRevision\":1,\"outcome\":\"APPROVED\",\"rationale\":\"test passed\",\"evidence\":\"verified execution\"}"))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.outcome").value("APPROVED"));
