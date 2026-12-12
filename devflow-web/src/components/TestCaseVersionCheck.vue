@@ -3,10 +3,14 @@ import {onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import type {ProjectSelection} from '../types'
 type CaseVersion={id:string;version:number;title:string;steps:string;expected:string}
-const props=defineProps<{accessToken:string;selection:ProjectSelection;caseId:string;version:number;active:boolean;blocked?:boolean}>()
+const props=defineProps<{accessToken:string;selection:ProjectSelection;caseId:string;version:number;active:boolean;blocked?:boolean;autoCheck?:boolean}>()
 const emit=defineEmits<{'access-denied':[status:number]}>()
-const latest=ref<CaseVersion|null>(null),show=ref(false),busy=ref(false),error=ref('');let generation=0
-watch(()=>[props.accessToken,props.selection.tenant,props.selection.project,props.caseId,props.version,props.active],()=>{generation++;latest.value=null;show.value=false;busy.value=false;error.value=''},{flush:'sync'})
+const latest=ref<CaseVersion|null>(null),show=ref(false),busy=ref(false),error=ref('');let generation=0,autoAttempt=''
+watch(()=>[props.accessToken,props.selection.tenant,props.selection.project,props.caseId,props.version,props.active],()=>{generation++;autoAttempt='';latest.value=null;show.value=false;busy.value=false;error.value=''},{flush:'sync'})
+watch(()=>[props.autoCheck,props.active,props.blocked,props.accessToken,props.selection.tenant,props.selection.project,props.caseId,props.version,busy.value],()=>{
+ if(!props.autoCheck || !props.active || props.blocked || !props.accessToken || !props.caseId || !Number.isSafeInteger(props.version) || props.version<1 || busy.value)return
+ const key=JSON.stringify([props.selection.tenant,props.selection.project,props.caseId,props.version]);if(key===autoAttempt)return;autoAttempt=key;void check()
+},{immediate:true})
 onBeforeUnmount(()=>{generation++})
 async function check():Promise<void>{
  if(!props.active || !props.accessToken || props.blocked || busy.value)return
