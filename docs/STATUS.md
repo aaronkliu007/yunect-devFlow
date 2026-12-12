@@ -18,12 +18,14 @@
 | 需求（版本、验收条件、分解、Excel 导入） | requirement | `devflow.modules.requirement.enabled` | I | 真实 Excel 模板试点 |
 | 测试管理（用例、评审、计划、执行、证据） | test / attachment | 按模块开关 | I | — |
 | 工时（登记、审批、周期锁定、导出） | time | `devflow.modules.time.enabled` | I | 成本核算未做 |
-| 个人工作台与跨项目聚合 | personal | 按能力显示 | I、B | 聚合有数量上限，大数据量性能未验收 |
+| 个人工作台与跨项目聚合 | personal | 按能力显示 | I、B | 汇总有数量上限；可分批查看，筛选排序限已加载内容，大数据量性能未验收 |
 | AI 协作（建议、运行记录、人工确认） | ai | `devflow.modules.ai-runtime.enabled` | I（模拟模型） | 没有与真实模型联调 |
 | 代码引用、GitLab 自动关联、设计、发布、周报、基线、容量 | code / design / release / weekly / baseline / capacity | 可选 | U、I | 试点验收 |
 | msgFlow 讨论交接 | app | `devflow.msgflow.open-api.*` | B（双产品浏览器测试） | 实际部署 |
 | 租户×模块分库 | app（TenantModuleCoreRouting） | `devflow.data-isolation.mode` | I（本地 MySQL、MockMvc、回环 HTTP） | `isolation-dev` 仅供本地集成；`pilot`/`prod` 配置会拒绝启动，真实部署未验收 |
 | Foundation 依赖 | 全部 | `0.1.0-rc.20` | I | 已发布并验证独立消费者；后端分两轮回归，11 个专项跳过 |
+
+2026-12-12：个人工作台汇总不完整时可按批次继续浏览跨项目待办，筛选和排序作用于已加载内容；继续加载时复核已展示项目的权限。双租户、受限模块账号和临时 MySQL 的 MockMvc 集成场景及前端组件测试通过；浏览器以模拟接口检查交互。批次游标不是数据快照，项目范围变化时需刷新；未进行真实部署及大规模性能验收。
 
 2026-12-10（含未提交改动）：个人工作台快捷操作后的列表刷新失败时，明确提示状态已更新但列表未刷新；离开工作台后忽略过期刷新结果。`PersonalPortfolioShortcut` 7 项、`PersonalQuickStart` 22 项组件测试及前端类型检查通过；本次未做浏览器视觉验收或实际部署验证。
 

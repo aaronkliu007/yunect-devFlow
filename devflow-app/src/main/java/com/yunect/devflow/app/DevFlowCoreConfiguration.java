@@ -166,6 +166,7 @@ public class DevFlowCoreConfiguration {
                 && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) {
             capabilities.add("personal-portfolio");
             capabilities.add("personal-portfolio-server");
+            capabilities.add("personal-portfolio-batches");
             capabilities.add("personal-portfolio-iteration");
             capabilities.add("personal-work-dependency-summary");
         }

@@ -831,6 +831,13 @@ class TenantSharedCoreWebTest {
                             .andExpect(jsonPath("$.result.incomplete").value(false))
                             .andExpect(jsonPath("$.result.items[?(@.item.title == 'Task')].deferred").value(org.hamcrest.Matchers.hasItem(true)))
                             .andExpect(jsonPath("$.result.items[?(@.item.title == 'Task B')].deferred").value(org.hamcrest.Matchers.hasItem(false)));
+                    mvc.perform(get("/api/v1/my/work-items/batches").header("Authorization","Bearer "+token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].item.title").value(org.hamcrest.Matchers.hasItems("Task","Task B")));
+                    mvc.perform(get("/api/v1/my/work-items/batches").param("cursor","invalid!").header("Authorization","Bearer "+token))
+                            .andExpect(status().isBadRequest());
+                    String portfolioValidation="{\"projects\":[{\"tenant\":\"team\",\"project\":\"p\"},{\"tenant\":\"team-b\",\"project\":\"p\"}]}";
+                    mvc.perform(post("/api/v1/my/work-items/batches/validate").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(portfolioValidation))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.denied.length()").value(0));
                     mvc.perform(get("/api/v1/my/work-items").param("tenant","team-b").param("project","p").param("keyword","Task B").header("Authorization","Bearer "+token))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1))
                             .andExpect(jsonPath("$.result.items[0].item.title").value("Task B"))
@@ -863,6 +870,8 @@ class TenantSharedCoreWebTest {
                             .andExpect(jsonPath("$.result.items[0].item.title").value("Task"));
                     mvc.perform(get("/api/v1/my/work-items").param("tenant","team-b").param("project","p").param("keyword","Task B").header("Authorization","Bearer "+token))
                             .andExpect(status().isForbidden());
+                    mvc.perform(post("/api/v1/my/work-items/batches/validate").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(portfolioValidation))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.denied.length()").value(1)).andExpect(jsonPath("$.result.denied[0].tenant").value("team-b"));
                     jdbc.update(
                             "UPDATE tenant_memberships SET status='SUSPENDED' WHERE tenant_id='team-b' AND subject_id=?",
                             accountB.toString());

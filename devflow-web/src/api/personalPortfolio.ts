@@ -9,11 +9,36 @@ type ProjectSummary = { project: { localId: string }; name: string }
 type Invitation = { status: string; project: { tenantId: { value: string }; localId: string } }
 type InvitationCursor = { ownerTenant: string; projectId: string; id: string }
 type WorkItem = Omit<PortfolioItem, 'project'>
+type PortfolioEntry = { project: { project: { tenantId: { value: string }; localId: string }; name: string }; item: WorkItem; priority?: PortfolioItem['priority']; dueDate?: string | null; deferred?:boolean|null;manualRank?:number|null; blockReason?:string|null;iterationId?:string|null;iterationName?:string|null;iterationAvailable?:boolean;acknowledged?:boolean|null;handoffExpectedBy?:string|null;handoffKind?:string|null;handoffAvailable?:boolean|null;dependency?:DependencySummary|null;publicNumber?:number|null }
+type PortfolioBatch = {items:PortfolioEntry[];incomplete:boolean;nextCursor:string|null;deferredIncomplete?:boolean;acknowledgementIncomplete?:boolean;handoffIncomplete?:boolean}
+export type PortfolioResult = { items: PortfolioItem[]; incomplete: boolean; deferredIncomplete?:boolean; orderRevision?:number|null; orderIncomplete?:boolean; acknowledgementIncomplete?:boolean; handoffIncomplete?:boolean; nextCursor?:string|null }
+function mapPortfolioEntry(entry:PortfolioEntry):PortfolioItem {return { ...entry.item, priority: entry.priority, dueDate: entry.dueDate, deferred:entry.deferred,manualRank:entry.manualRank,blockReason:entry.blockReason,iterationId:entry.iterationId,iterationName:entry.iterationName,iterationAvailable:entry.iterationAvailable,acknowledged:entry.acknowledged,handoffExpectedBy:entry.handoffExpectedBy,handoffKind:entry.handoffKind,handoffAvailable:entry.handoffAvailable,dependency:entry.dependency,publicNumber:entry.publicNumber, project: { tenant: entry.project.project.tenantId.value, project: entry.project.project.localId, name: entry.project.name } }}
+export async function loadPersonalPortfolioBatch(token:string,current:()=>boolean,cursor?:string):Promise<PortfolioResult> {
+  if(!current())throw new DOMException('Cancelled','AbortError')
+  const result=await workflowRequest<PortfolioBatch>(token,`/api/v1/my/work-items/batches${cursor ? `?${new URLSearchParams({cursor})}` : ''}`)
+  if(!current())throw new DOMException('Cancelled','AbortError')
+  if(!Array.isArray(result.items)||typeof result.incomplete!=='boolean'||result.nextCursor!==null && (typeof result.nextCursor!=='string'||!result.nextCursor||result.nextCursor.length>4096))throw new Error('待办批次信息无效，请刷新。')
+  return {...result,items:result.items.map(mapPortfolioEntry)}
+}
+export async function validatePortfolioProjects(token:string,current:()=>boolean,items:PortfolioItem[]):Promise<Set<string>> {
+  const projects=new Map<string,{tenant:string;project:string}>()
+  for(const item of items){const {tenant,project}=item.project;projects.set(JSON.stringify([tenant,project]),{tenant,project})}
+  const values=[...projects.values()],denied=new Set<string>()
+  for(let start=0;start<values.length;start+=100){
+    if(!current())throw new DOMException('Cancelled','AbortError')
+    const chunk=values.slice(start,start+100),expected=new Set(chunk.map(item=>JSON.stringify([item.tenant,item.project])))
+    const result=await workflowRequest<{denied:{tenant:string;project:string}[]}>(token,'/api/v1/my/work-items/batches/validate','POST',{projects:chunk})
+    if(!current())throw new DOMException('Cancelled','AbortError')
+    if(!Array.isArray(result.denied))throw new Error('项目权限核验结果无效。')
+    for(const item of result.denied){const key=JSON.stringify([item?.tenant,item?.project]);if(!expected.has(key)||denied.has(key))throw new Error('项目权限核验结果无效。');denied.add(key)}
+  }
+  return denied
+}
 const maxPages = 20
 const maxProjects = 200
 
 /** Discovers sources through their public APIs; incomplete sources are never reported as a complete portfolio. */
-export async function loadPersonalPortfolio(token: string, current: () => boolean, serverAggregation = false, scope?:ProjectSelection, before?:string, keyword?:string): Promise<{ items: PortfolioItem[]; incomplete: boolean; deferredIncomplete?:boolean; orderRevision?:number|null; orderIncomplete?:boolean; acknowledgementIncomplete?:boolean; handoffIncomplete?:boolean; nextCursor?:string|null }> {
+export async function loadPersonalPortfolio(token: string, current: () => boolean, serverAggregation = false, scope?:ProjectSelection, before?:string, keyword?:string): Promise<PortfolioResult> {
   if (serverAggregation) {
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
     if((before || keyword) && !scope) throw new Error('项目分页和搜索需要指定项目')
@@ -21,10 +46,10 @@ export async function loadPersonalPortfolio(token: string, current: () => boolea
     if(before) params?.set('before',before)
     if(keyword) params?.set('keyword',keyword)
     const query=params ? `?${params}` : ''
-    const result = await workflowRequest<{ items: { project: { project: { tenantId: { value: string }; localId: string }; name: string }; item: WorkItem; priority?: PortfolioItem['priority']; dueDate?: string | null; deferred?:boolean|null;manualRank?:number|null; blockReason?:string|null;iterationId?:string|null;iterationName?:string|null;iterationAvailable?:boolean;acknowledged?:boolean|null;handoffExpectedBy?:string|null;handoffKind?:string|null;handoffAvailable?:boolean|null;dependency?:DependencySummary|null;publicNumber?:number|null }[]; incomplete: boolean; deferredIncomplete?:boolean;orderRevision?:number|null;orderIncomplete?:boolean; acknowledgementIncomplete?:boolean;handoffIncomplete?:boolean;nextCursor?:string|null }>(token, '/api/v1/my/work-items'+query)
+    const result = await workflowRequest<{ items: PortfolioEntry[]; incomplete: boolean; deferredIncomplete?:boolean;orderRevision?:number|null;orderIncomplete?:boolean; acknowledgementIncomplete?:boolean;handoffIncomplete?:boolean;nextCursor?:string|null }>(token, '/api/v1/my/work-items'+query)
     if (!current()) throw new DOMException('Cancelled', 'AbortError')
     if(result.nextCursor != null && (typeof result.nextCursor !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result.nextCursor))) throw new Error('项目分页信息无效，请刷新。')
-    return { items: result.items.map(entry => ({ ...entry.item, priority: entry.priority, dueDate: entry.dueDate, deferred:entry.deferred,manualRank:entry.manualRank,blockReason:entry.blockReason,iterationId:entry.iterationId,iterationName:entry.iterationName,iterationAvailable:entry.iterationAvailable,acknowledged:entry.acknowledged,handoffExpectedBy:entry.handoffExpectedBy,handoffKind:entry.handoffKind,handoffAvailable:entry.handoffAvailable,dependency:entry.dependency,publicNumber:entry.publicNumber, project: { tenant: entry.project.project.tenantId.value, project: entry.project.project.localId, name: entry.project.name } })), incomplete: result.incomplete, deferredIncomplete:result.deferredIncomplete,orderRevision:result.orderRevision,orderIncomplete:result.orderIncomplete,acknowledgementIncomplete:result.acknowledgementIncomplete,handoffIncomplete:result.handoffIncomplete,nextCursor:result.nextCursor ?? null }
+    return { items: result.items.map(mapPortfolioEntry), incomplete: result.incomplete, deferredIncomplete:result.deferredIncomplete,orderRevision:result.orderRevision,orderIncomplete:result.orderIncomplete,acknowledgementIncomplete:result.acknowledgementIncomplete,handoffIncomplete:result.handoffIncomplete,nextCursor:result.nextCursor ?? null }
   }
   let incomplete = false
   let fatal: unknown = null

@@ -3,6 +3,49 @@ import {afterEach,expect,it,vi} from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 
 afterEach(()=>vi.unstubAllGlobals())
+it('removes an earlier project if its access is revoked while loading another batch',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const row=(project:string,id:string,title:string)=>({project:{project:{tenantId:{value:'t'},localId:project},name:project},item:{id:{value:id},title,status:'TODO',type:'TASK'},priority:'NORMAL'})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url==='/api/v1/my/work-items')return ok({items:[],incomplete:true})
+  if(url==='/api/v1/my/work-items/batches')return ok({items:[row('revoked','a','已撤权任务')],incomplete:false,nextCursor:'batch1'})
+  if(url.includes('/my/work-items/batches?cursor=batch1'))return ok({items:[row('allowed','b','仍可访问任务')],incomplete:false,nextCursor:null})
+  if(url==='/api/v1/my/work-items/batches/validate')return ok({denied:[{tenant:'t',project:'revoked'}]})
+  throw Error('unexpected request '+url)
+ }))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,batchEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'按批次查看全部待办'}))
+ expect(await screen.findByText('已撤权任务')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'加载更多项目待办'}))
+ expect(await screen.findByText('仍可访问任务')).toBeVisible()
+ expect(screen.queryByText('已撤权任务')).toBeNull()
+ expect(screen.getByRole('alert')).toHaveTextContent('权限已变化')
+})
+it('traverses global portfolio batches and refreshes previously loaded batches',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const summary=(id:string)=>({project:{tenantId:{value:'t'},localId:id},name:id})
+ const row=(project:string,id:string,title:string)=>({project:summary(project),item:{id:{value:id},title,status:'TODO',type:'TASK'},priority:'NORMAL'})
+ let refreshed=false
+ const fetcher=vi.fn(async(url:string)=>{
+  if(url==='/api/v1/my/work-items')return ok({items:[],incomplete:true})
+  if(url==='/api/v1/my/work-items/batches/validate')return ok({denied:[]})
+  if(url==='/api/v1/my/work-items/batches')return ok({items:[row('first','a','第一项目任务')],incomplete:false,nextCursor:'batch1'})
+  if(url.includes('/my/work-items/batches?cursor=batch1'))return ok({items:[row('later','b',refreshed?'后续任务已更新':'后续项目任务')],incomplete:false,nextCursor:null})
+  throw Error('unexpected request '+url)
+ })
+ vi.stubGlobal('fetch',fetcher)
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,batchEnabled:true,orderEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'按批次查看全部待办'}))
+ expect(await screen.findByText('第一项目任务')).toBeVisible()
+ expect(screen.queryByRole('option',{name:'手动排序'})).toBeNull()
+ await fireEvent.click(screen.getByRole('button',{name:'加载更多项目待办'}))
+ expect(await screen.findByText('后续项目任务')).toBeVisible()
+ refreshed=true;await fireEvent.click(screen.getByRole('button',{name:'刷新'}))
+ expect(await screen.findByText('后续任务已更新')).toBeVisible()
+ expect(screen.getByText('第一项目任务')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'返回待办汇总'}))
+ expect(await screen.findByRole('button',{name:'按批次查看全部待办'})).toBeVisible()
+})
 it('searches all assigned work in the selected project and can clear the server search',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
  const summary={project:{tenantId:{value:'t'},localId:'p'},name:'大项目'}

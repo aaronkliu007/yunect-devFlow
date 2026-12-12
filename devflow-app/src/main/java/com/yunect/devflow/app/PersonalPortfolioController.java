@@ -66,7 +66,8 @@ public final class PersonalPortfolioController {
     Result collect(JwtAuthenticationToken auth) { return collect(auth,null); }
     Result collect(JwtAuthenticationToken auth,ProjectRef scope) { return collect(auth,scope,null); }
     Result collect(JwtAuthenticationToken auth,ProjectRef scope,UUID before) { return collect(auth,scope,before,null); }
-    Result collect(JwtAuthenticationToken auth,ProjectRef scope,UUID before,String keyword) {
+    Result collect(JwtAuthenticationToken auth,ProjectRef scope,UUID before,String keyword) { return collect(auth,scope,before,keyword,true); }
+    Result collect(JwtAuthenticationToken auth,ProjectRef scope,UUID before,String keyword,boolean includeOrder) {
         var actor = identities.authenticatedSubject(auth);
         if (!actor.issuer().equals(actor.issuer().strip()) || !actor.subject().equals(actor.subject().strip())) throw new SecurityException("identity cannot be normalized for filtering");
         if(scope!=null) projects.get(contexts.forProject(auth,scope),scope);
@@ -127,7 +128,7 @@ public final class PersonalPortfolioController {
               catch (RuntimeException failure) { LOG.warn("Personal portfolio project read failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
         }
         Long orderRevision=null;boolean orderIncomplete=false;
-        if(orders.isPresent()){try{var order=orders.orElseThrow().get(actor);orderRevision=order.revision();var visible=new HashSet<PersonalWorkOrderPort.WorkKey>();for(var row:result)visible.add(new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value()));var ranks=new HashMap<PersonalWorkOrderPort.WorkKey,Integer>();for(var key:order.items())if(visible.contains(key))ranks.put(key,ranks.size());for(int i=0;i<result.size();i++){var row=result.get(i);var key=new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value());result.set(i,new Entry(row.project(),row.item(),row.priority(),row.dueDate(),row.deferred(),ranks.get(key),row.blockReason(),row.iterationId(),row.iterationName(),row.iterationAvailable(),row.acknowledged(),row.handoffExpectedBy(),row.handoffKind(),row.handoffAvailable(),row.dependency(),row.publicNumber()));}}catch(RuntimeException failure){orderIncomplete=true;LOG.warn("Personal work order unavailable: {}",failure.getClass().getSimpleName());}}
+        if(includeOrder && orders.isPresent()){try{var order=orders.orElseThrow().get(actor);orderRevision=order.revision();var visible=new HashSet<PersonalWorkOrderPort.WorkKey>();for(var row:result)visible.add(new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value()));var ranks=new HashMap<PersonalWorkOrderPort.WorkKey,Integer>();for(var key:order.items())if(visible.contains(key))ranks.put(key,ranks.size());for(int i=0;i<result.size();i++){var row=result.get(i);var key=new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value());result.set(i,new Entry(row.project(),row.item(),row.priority(),row.dueDate(),row.deferred(),ranks.get(key),row.blockReason(),row.iterationId(),row.iterationName(),row.iterationAvailable(),row.acknowledged(),row.handoffExpectedBy(),row.handoffKind(),row.handoffAvailable(),row.dependency(),row.publicNumber()));}}catch(RuntimeException failure){orderIncomplete=true;LOG.warn("Personal work order unavailable: {}",failure.getClass().getSimpleName());}}
         return new Result(result, incomplete, deferredIncomplete,orderRevision,orderIncomplete,acknowledgementIncomplete,handoffIncomplete,nextCursor);
     }
 }
