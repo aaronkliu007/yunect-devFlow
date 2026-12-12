@@ -4,6 +4,31 @@ import WorkItemReturn from '../src/components/WorkItemReturn.vue'
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 const props={accessToken:'token',tenant:'t',project:'p',workItemId:'w1'}
 afterEach(()=>{vi.unstubAllGlobals();sessionStorage.clear()})
+it('shows authorized local names in the current handoff and its history',async()=>{
+ const issuer='https://devflow.local.invalid',actor='11111111-1111-4111-8111-111111111111',recipient='22222222-2222-4222-8222-222222222222'
+ const event={version:3,actorIssuer:issuer,actorSubject:actor,recipientIssuer:issuer,recipientSubject:recipient,reason:'继续跟进',returnedAt:'2026-12-13T00:00:00Z',kind:'TRANSFER'}
+ const fetcher=vi.fn(async(url:string)=>url.endsWith('/availability')?ok({version:3,canReturn:false,currentReturn:event}):url.endsWith('/members/local-names')?ok({[actor]:'张三',[recipient]:'李四'}):ok({items:[event],nextBefore:null}))
+ vi.stubGlobal('fetch',fetcher);render(WorkItemReturn,{props:{...props,localNamesEnabled:true,transferEnabled:true}})
+ expect(await screen.findByText('张三 转交：继续跟进')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'交接记录'}));expect(await screen.findByText('李四')).toBeVisible();expect(screen.getByText('张三')).toBeVisible();expect(screen.queryByText('张三 转交：继续跟进')).toBeNull();await fireEvent.click(screen.getByRole('button',{name:'收起交接记录'}));expect(screen.getByText('张三 转交：继续跟进')).toBeVisible()
+ expect(fetcher.mock.calls.some(([url])=>url.endsWith('/members/local-names'))).toBe(true)
+})
+it('does not show stale local names after changing identity or expose raw local IDs on lookup failure',async()=>{
+ const issuer='https://devflow.local.invalid',actor='11111111-1111-4111-8111-111111111111';let resolveOld!:(value:unknown)=>void
+ const event={version:3,actorIssuer:issuer,actorSubject:actor,recipientIssuer:'external',recipientSubject:'recipient',reason:'继续跟进',returnedAt:'2026-12-13T00:00:00Z'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{if(url.endsWith('/availability'))return ok({version:3,canReturn:false,currentReturn:event});if(url.endsWith('/members/local-names')){if((options?.headers as Record<string,string>)?.Authorization==='Bearer old')return new Promise(resolve=>{resolveOld=resolve});throw Error('offline')}return ok({items:[],nextBefore:null})}))
+ const view=render(WorkItemReturn,{props:{...props,accessToken:'old',localNamesEnabled:true}});await waitFor(()=>expect(resolveOld).toBeDefined());await view.rerender({accessToken:'new'});expect(await screen.findByText('名称暂不可用 退回：继续跟进')).toBeVisible();resolveOld(ok({[actor]:'旧用户可见名称'}));await waitFor(()=>expect(screen.queryByText(/旧用户可见名称/)).toBeNull());expect(screen.queryByText(new RegExp(actor))).toBeNull()
+})
+it('clears handoff details and reports project access loss when local name lookup is denied',async()=>{
+ const issuer='https://devflow.local.invalid',actor='11111111-1111-4111-8111-111111111111'
+ const event={version:3,actorIssuer:issuer,actorSubject:actor,recipientIssuer:'external',recipientSubject:'recipient',reason:'敏感交接',returnedAt:'2026-12-13T00:00:00Z'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/availability')?ok({version:3,canReturn:false,currentReturn:event}):url.endsWith('/members/local-names')?{ok:false,status:403,json:async()=>({})}:ok({items:[],nextBefore:null})))
+ const view=render(WorkItemReturn,{props:{...props,localNamesEnabled:true}});await waitFor(()=>expect(view.emitted('access-denied')?.[0]).toEqual([403]));expect(screen.queryByText(/敏感交接/)).toBeNull()
+})
+it('keeps the current handoff summary visible if the history cannot be loaded',async()=>{
+ const event={version:3,actorIssuer:'iss',actorSubject:'dev',recipientIssuer:'iss',recipientSubject:'manager',reason:'需跟进',returnedAt:'2026-12-13T00:00:00Z'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/availability')?ok({version:3,canReturn:false,currentReturn:event}):Promise.reject(Error('offline'))))
+ render(WorkItemReturn,{props});expect(await screen.findByText('dev 退回：需跟进')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'退回记录'}));expect(await screen.findByText(/记录暂不可用/)).toBeVisible();expect(screen.getByText('dev 退回：需跟进')).toBeVisible()
+})
 it('distinguishes same-name recipients and keeps the chosen name while submitting the exact identity',async()=>{
  const members=[{issuer:'local',subject:'a',displayName:'李明'},{issuer:'local',subject:'b',displayName:'李明'}]
  const fetcher=vi.fn(async(url:string,options?:RequestInit)=>{if(url.endsWith('/availability'))return ok({version:2,canReturn:true});if(url.includes('/members/choices'))return ok({members,incomplete:false});if(options?.method==='POST')return ok({version:3,returnedAt:'2026-12-13T00:00:00Z'});throw Error(url)})
