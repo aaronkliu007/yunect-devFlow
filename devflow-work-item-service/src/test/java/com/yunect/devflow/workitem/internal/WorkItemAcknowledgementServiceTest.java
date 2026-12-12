@@ -43,6 +43,15 @@ import static org.junit.jupiter.api.Assertions.*;
    assertEquals(saved?manual:java.time.LocalDate.of(2026,12,14),items.plan(actor,project,item.id()).plan().dueDate());assertEquals(1,items.planHistory(actor,project,item.id()).size());
   }finally{pool.shutdownNow();}
  }
+ @Test void failedAutomaticPlanHistoryRollsBackAcknowledgementAndAllowsRetry(){
+  var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
+  var tenant=new TenantId("ack-rollback");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("iss","developer",true);var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));
+  var items=new JdbcWorkItemService(ds,access,(s,p)->true);var clock=java.time.Clock.fixed(java.time.Instant.parse("2026-12-11T02:00:00Z"),java.time.ZoneId.of("Asia/Shanghai"));var service=new WorkItemAcknowledgementService(ds,access,clock);var item=items.create(actor,new CreateWorkItemCommand(project,"失败回滚"));items.assign(actor,project,item.id(),1,user);var request=UUID.randomUUID();var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);
+  jdbc.execute("ALTER TABLE work_item_plan_history ADD CONSTRAINT reject_ack_test CHECK (tenant_id <> 'ack-rollback')");
+  try{assertThrows(RuntimeException.class,()->service.acknowledge(actor,project,item.id(),2,request));}finally{jdbc.execute("ALTER TABLE work_item_plan_history DROP CHECK reject_ack_test");}
+  assertFalse(service.current(actor,project,item.id()).acknowledged());assertNull(items.plan(actor,project,item.id()).plan().dueDate());assertEquals(2,items.get(actor,project,item.id()).version());assertTrue(items.planHistory(actor,project,item.id()).isEmpty());
+  assertTrue(service.acknowledge(actor,project,item.id(),2,request).acknowledged());assertEquals(java.time.LocalDate.of(2026,12,14),items.plan(actor,project,item.id()).plan().dueDate());assertEquals(3,items.get(actor,project,item.id()).version());assertEquals(1,items.planHistory(actor,project,item.id()).size());
+ }
  @Test void confirmsOnlyCurrentAssignmentAndRetainsHistoryAcrossReassignment(){
   var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
   var tenant=new TenantId("t");var project=new ProjectRef(tenant,"p");var manager=new SubjectRef("iss","manager",true);var user=new SubjectRef("iss","developer",true);var stranger=new SubjectRef("other","developer",true);var actor=new TrustedRequestContext(manager,tenant,"r");var developer=new TrustedRequestContext(user,tenant,"r");var other=new TrustedRequestContext(stranger,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());
