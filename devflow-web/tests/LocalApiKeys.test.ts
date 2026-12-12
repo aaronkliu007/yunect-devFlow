@@ -10,7 +10,7 @@ it('creates a scoped key, shows its secret once, and revokes it',async()=>{
   const fetcher=vi.fn(async (_url:RequestInfo|URL,init?:RequestInit)=>({ok:true,status:200,json:async()=>init?.method==='POST'?{id:'id-1',secret:'dfk_secret'}:[key]}))
   vi.stubGlobal('fetch',fetcher)
   render(LocalApiKeys,{props:{accessToken:'session'}})
-  await screen.findByRole('button',{name:'撤销'})
+  await screen.findByRole('button',{name:'撤销 msgFlow id-1'})
   expect(screen.getByTitle('查看工作项')).toBeVisible()
   await fireEvent.click(screen.getByRole('checkbox',{name:'测试用例'}))
   await fireEvent.click(screen.getByRole('checkbox',{name:'创建工作项'}))
@@ -20,7 +20,7 @@ it('creates a scoped key, shows its secret once, and revokes it',async()=>{
   const request=fetcher.mock.calls.find(([,options])=>options?.method==='POST')?.[1]
   expect(JSON.parse(String(request?.body)).scopes).toContain('test-cases:read')
   expect(JSON.parse(String(request?.body)).scopes).toContain('work-items:write')
-  await fireEvent.click(await screen.findByRole('button',{name:'撤销'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'撤销 msgFlow id-1'}))
   await waitFor(()=>expect(fetcher).toHaveBeenCalledWith('/api/local-auth/api-keys/id-1',expect.objectContaining({method:'DELETE'})))
 })
 
@@ -63,8 +63,18 @@ it('refreshes the list after an uncertain creation and can revoke the key',async
   return {ok:true,status:200,json:async()=>issued&&!revoked?[key]:[]}
  });vi.stubGlobal('fetch',fetcher)
  render(LocalApiKeys,{props:{accessToken:'session'}});await screen.findByText('暂无密钥');await fireEvent.click(screen.getByRole('button',{name:'创建密钥'}));await screen.findByText(/密钥可能已生成/)
- await fireEvent.click(screen.getByRole('button',{name:'刷新密钥列表'}));await screen.findByRole('button',{name:'撤销'});await fireEvent.click(screen.getByRole('button',{name:'撤销'}))
+ await fireEvent.click(screen.getByRole('button',{name:'刷新密钥列表'}));await screen.findByRole('button',{name:'撤销 msgFlow orphan'});await fireEvent.click(screen.getByRole('button',{name:'撤销 msgFlow orphan'}))
  await waitFor(()=>expect(screen.getByText('暂无密钥')).toBeVisible());expect(fetcher).toHaveBeenCalledWith('/api/local-auth/api-keys/orphan',expect.objectContaining({method:'DELETE'}))
+})
+
+it('distinguishes same-named keys before revocation',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+ const confirm=vi.fn(()=>true);vi.stubGlobal('confirm',confirm)
+ const keys=['first-id','second-id'].map((id,index)=>({id,name:'msgFlow',scopes:['work-items:read'],createdAt:`2026-12-12T12:00:0${index}Z`,expiresAt:'2027-01-11T12:00:00Z',status:'ACTIVE'}))
+ const fetcher=vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>init?.method==='DELETE'?{ok:true,status:204}:{ok:true,status:200,json:async()=>keys});vi.stubGlobal('fetch',fetcher)
+ render(LocalApiKeys,{props:{accessToken:'session'}});await screen.findByRole('button',{name:'撤销 msgFlow second-id'})
+ expect(screen.getByTitle(/密钥标识：first-id/)).toBeVisible();expect(screen.getByTitle(/密钥标识：second-id/)).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'撤销 msgFlow second-id'}));expect(confirm).toHaveBeenCalledWith(expect.stringContaining('密钥标识：second-id'));expect(fetcher).toHaveBeenCalledWith('/api/local-auth/api-keys/second-id',expect.objectContaining({method:'DELETE'}))
 })
 
 it('does not claim there are no keys when the list could not be loaded',async()=>{
