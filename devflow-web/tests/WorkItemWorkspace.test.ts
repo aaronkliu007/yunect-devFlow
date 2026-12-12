@@ -739,6 +739,21 @@ it('selects an authorized project member for the assignee filter', async () => {
   expect(url.searchParams.get('assigneeSubject')).toBe('alex')
 })
 
+it('shows readable and disambiguated assignees in the compact filter and clears only that filter',async()=>{
+ const respond=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})}),alice={issuer:'issuer-a',subject:'id-1',displayName:'李明'},other={issuer:'issuer-a',subject:'id-2',displayName:'李明'}
+ const fetcher=vi.fn(async(path:string)=>path.includes('/members/choices')?respond({members:[alice,other],incomplete:false}):path.includes('/work-items/page')?respond({items:[],nextCursor:null}):respond([]));vi.stubGlobal('fetch',fetcher)
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true}})
+ await screen.findByLabelText('搜索负责人');await fireEvent.update(screen.getByLabelText('工作项关键字'),'接口');await fireEvent.update(screen.getByLabelText('搜索负责人'),'李明');await fireEvent.click(screen.getByRole('button',{name:'搜索项目成员'}))
+ const first=await screen.findByRole('button',{name:'选择成员 李明 · id-1（issuer-a）'});expect(screen.getByRole('button',{name:'选择成员 李明 · id-2（issuer-a）'})).toBeVisible();await fireEvent.click(first)
+ expect(screen.getByText(/负责人：李明 · id-1/)).toBeVisible();expect(screen.getByLabelText('搜索负责人')).toHaveValue('');await fireEvent.click(screen.getByRole('button',{name:'应用筛选'}));await waitFor(()=>expect(fetcher.mock.calls.some(([path])=>path.includes('assigneeSubject=id-1'))).toBe(true))
+ await fireEvent.click(screen.getByRole('button',{name:'清除负责人筛选'}));expect(screen.getByLabelText('工作项关键字')).toHaveValue('接口');expect(screen.queryByRole('button',{name:'清除负责人筛选'})).toBeNull()
+})
+it('does not retain a selected assignee name across project changes',async()=>{
+ const respond=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(path:string)=>path.includes('/members/choices')?respond({members:[{issuer:'issuer',subject:'user',displayName:'甲项目成员'}],incomplete:false}):path.includes('/work-items/page')?respond({items:[],nextCursor:null}):respond([])))
+ const view=render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目甲',permissions:['VIEW']},compact:true,active:true}});await screen.findByLabelText('搜索负责人');await fireEvent.click(screen.getByRole('button',{name:'搜索项目成员'}));await fireEvent.click(await screen.findByRole('button',{name:'选择成员 甲项目成员（issuer）'}));expect(screen.getByText(/负责人：甲项目成员/)).toBeVisible()
+ await view.rerender({selection:{tenant:'t',project:'other',name:'项目乙',permissions:['VIEW']}});await waitFor(()=>expect(screen.queryByText(/负责人：甲项目成员/)).toBeNull())
+})
+
 it('shows the local assignee name for a saved work item',async()=>{
  const id='11111111-1111-4111-8111-111111111111';const respond=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
  vi.stubGlobal('fetch',vi.fn(async(path:string)=>path.endsWith('/members/local-names')?respond({[id]:'developer'}):respond([{id:{value:'item'},title:'任务',status:'TODO',version:1,assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:id}])))
