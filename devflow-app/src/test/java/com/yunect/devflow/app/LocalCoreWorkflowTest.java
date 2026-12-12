@@ -76,6 +76,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.members[0].subject").value(memberId)).andExpect(jsonPath("$.result.members[0].displayName").value("developer"));
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("query","devel").param("purpose","testing").header("Authorization","Bearer "+token))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0));
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("purpose","work-item-return").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.members[*].subject",org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem(id.toString()))));
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("purpose","work-item-return").param("query","local-user").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.members[*].subject",org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem(id.toString()))));
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("query","local-user").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.members[*].subject",org.hamcrest.Matchers.hasItem(id.toString())));
     var item=UUID.randomUUID();var url="/api/v1/tenants/local-team/projects/project/work-items";
     mvc.perform(post(url).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+item+"\",\"title\":\"local task\"}"))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.id.value").value(item.toString()));

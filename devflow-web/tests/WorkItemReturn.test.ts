@@ -4,6 +4,17 @@ import WorkItemReturn from '../src/components/WorkItemReturn.vue'
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 const props={accessToken:'token',tenant:'t',project:'p',workItemId:'w1'}
 afterEach(()=>{vi.unstubAllGlobals();sessionStorage.clear()})
+it('distinguishes same-name recipients and keeps the chosen name while submitting the exact identity',async()=>{
+ const members=[{issuer:'local',subject:'a',displayName:'李明'},{issuer:'local',subject:'b',displayName:'李明'}]
+ const fetcher=vi.fn(async(url:string,options?:RequestInit)=>{if(url.endsWith('/availability'))return ok({version:2,canReturn:true});if(url.includes('/members/choices'))return ok({members,incomplete:false});if(options?.method==='POST')return ok({version:3,returnedAt:'2026-12-13T00:00:00Z'});throw Error(url)})
+ vi.stubGlobal('fetch',fetcher);const view=render(WorkItemReturn,{props:{...props,transferEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'转交工作项'}))
+ expect(await screen.findByRole('button',{name:'选择 李明 · a（local）'})).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'选择 李明 · b（local）'}))
+ expect(screen.getByText('接收人：李明 · b')).toBeVisible();expect(screen.queryByRole('button',{name:'选择 李明 · a（local）'})).toBeNull()
+ await fireEvent.update(screen.getByLabelText('转交说明'),'请继续处理');await fireEvent.click(screen.getByRole('button',{name:'确认转交'}));await waitFor(()=>expect(view.emitted('changed')).toBeTruthy())
+ const request=fetcher.mock.calls.find(([,options])=>options?.method==='POST')!;expect(JSON.parse(String(request[1]!.body))).toMatchObject({recipientIssuer:'local',recipientSubject:'b',kind:'TRANSFER'})
+})
 it('returns the work to a selected authorized recipient with a reason',async()=>{
  const fetcher=vi.fn(async(url:string,options?:RequestInit)=>{if(url.endsWith('/returns/availability'))return ok({version:2,canReturn:true});if(url.includes('/members/choices'))return ok({members:[{issuer:'iss',subject:'manager'}],incomplete:false});if(url.endsWith('/returns') && options?.method==='POST')return ok({version:3,returnedAt:'2026-11-20T08:00:00Z'});throw new Error(`unexpected ${url}`)});vi.stubGlobal('fetch',fetcher);const view=render(WorkItemReturn,{props});await fireEvent.click(await screen.findByRole('button',{name:'退回工作项'}));await fireEvent.click(await screen.findByRole('button',{name:'选择 manager（iss）'}));await fireEvent.update(screen.getByLabelText('退回原因'),'需要调整范围');await fireEvent.click(screen.getByRole('button',{name:'确认退回'}));await waitFor(()=>expect(view.emitted('changed')).toBeTruthy());const call=fetcher.mock.calls.find(([url,options])=>url.endsWith('/returns') && options?.method==='POST')!;expect(JSON.parse(call[1]!.body as string)).toMatchObject({expectedVersion:2,recipientIssuer:'iss',recipientSubject:'manager',reason:'需要调整范围',requestId:expect.any(String)})
 })

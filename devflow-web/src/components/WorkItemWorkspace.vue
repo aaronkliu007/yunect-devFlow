@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {recoveryIdentity} from '../recoveryIdentity'
+import {memberLabel} from '../projectMemberLabel'
 import {workItemLink} from '../objectLink'
 import MsgFlowDiscussionSource from './MsgFlowDiscussionSource.vue'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -73,7 +74,6 @@ const appliedCriteria = ref<ItemFilters>({ type: 'ALL', priority: 'ALL', status:
 const memberQuery = ref(''); const memberChoices = ref<ProjectMember[] | null>(null); const membersIncomplete = ref(false)
 const selectedFilterMember=ref<ProjectMember|null>(null),selectedFilterText=ref('')
 const selectedFilterLabel=computed(()=>{const member=selectedFilterMember.value;if(member && member.issuer===issuerFilter.value.trim() && member.subject===subjectFilter.value.trim())return selectedFilterText.value;return issuerFilter.value.trim()==='https://devflow.local.invalid'?'成员名称不可用':subjectFilter.value.trim()})
-function memberLabel(member:ProjectMember,choices:ProjectMember[] | null):string{const name=member.displayName || member.subject;const duplicates=(choices??[]).filter(candidate=>(candidate.displayName || candidate.subject)===name);if(duplicates.length<2)return name;const subjectDuplicate=duplicates.filter(candidate=>candidate.subject===member.subject).length>1;return `${name} · ${member.subject}${subjectDuplicate ? ` · ${member.issuer}` : ''}`}
 function filterMemberLabel(member:ProjectMember):string{return memberLabel(member,memberChoices.value)}
 const newAssigneeLabel=ref('')
 function chooseNewAssignee(member:ProjectMember):void{newAssigneeLabel.value=memberLabel(member,newMembers.value);newAssignee.value=member;choosingNewMember.value=false}
