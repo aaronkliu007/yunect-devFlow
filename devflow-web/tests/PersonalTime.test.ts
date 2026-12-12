@@ -341,3 +341,13 @@ it('hides project time entries when approval status access is revoked',async()=>
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/approval-states')?{ok:false,status:403}:{ok:true,json:async()=>({success:true,result:{items:[{project,entry,workItemTitle:'敏感任务'}],incomplete:false}})}))
  render(PersonalTime,{props:{accessToken:'token',active:true,approvalEnabled:true}});expect(await screen.findByText('项目访问权限已变化，相关工时已隐藏。')).toBeVisible();expect(screen.queryByText('敏感任务')).toBeNull()
 })
+
+it('finds returned time entries beyond the first visible page without misrepresenting totals',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'};const items=Array.from({length:55},(_,index)=>({project,entry:{id:`e${index}`,workItemId:{value:`i${index}`},workDate:'2026-11-19',hours:1,activity:'研发',description:'',version:1,voided:false},workItemTitle:`任务${index}`}));const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const fetcher=vi.fn(async(url:string,init?:RequestInit)=>url.endsWith('/approval-states')?ok(Object.fromEntries((JSON.parse(init!.body as string).ids as string[]).map(id=>[id,{status:id==='e54'?'RETURNED':'DRAFT',revision:0,entryVersion:1}]))):ok({items,incomplete:false}));vi.stubGlobal('fetch',fetcher)
+ render(PersonalTime,{props:{accessToken:'token',active:true,approvalEnabled:true}});await screen.findByText('任务0');expect(screen.queryByText('任务54')).toBeNull();await fireEvent.update(screen.getByLabelText('审批状态筛选'),'RETURNED');expect(await screen.findByText('任务54')).toBeVisible();expect(screen.queryByText('任务0')).toBeNull();expect(screen.getByRole('button',{name:'导出工时'})).toBeDisabled();expect(screen.queryByText(/有效工时 55.00 小时/)).toBeNull()
+})
+it('does not claim an empty approval filter when some statuses cannot be read',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},entry={id:'a',workItemId:{value:'i'},workDate:'2026-11-19',hours:1,activity:'研发',description:'',version:1,voided:false};const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/approval-states')?{ok:false,status:503}:ok({items:[{project,entry,workItemTitle:'任务'}],incomplete:false})));render(PersonalTime,{props:{accessToken:'token',active:true,approvalEnabled:true}});await screen.findByText('任务');await fireEvent.update(screen.getByLabelText('审批状态筛选'),'RETURNED');expect(await screen.findByText(/部分审批状态不可用，筛选结果可能不完整/)).toBeVisible();expect(screen.queryByText('当前审批状态下没有工时记录。')).toBeNull()
+})
