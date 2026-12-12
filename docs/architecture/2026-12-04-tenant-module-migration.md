@@ -46,7 +46,7 @@ DEVFLOW_MIGRATION_RESOURCES_1_MAXPOOLSIZE=1
 java -jar devflow-app.jar --devflow-migrate-tenant-modules
 ```
 
-当前支持的模块为 `project`、`work-item`、`requirement`、`time`、`personal-workbench`、`baseline`、`release`、`weekly`、`capacity`、`test-management`、`design-artifact`、`attachments`、`code-reference` 和 `ai-runtime`。未知模块会在任何迁移执行前拒绝；资源加载时检查连接的 MySQL 服务器、数据库和账号身份。按试点方案，同一租户的不同模块可以使用同一数据库，但必须使用不同账号；不同租户不得共用同一个数据库，同一服务器上的账号不得复用。MySQL 中 schema 和 database 是同一概念，同库内的模块边界需要通过表级授权等措施落实。这些身份检查不验证实际授权范围、迁移权限、物理拓扑或跨模块读取权限；通过预检不代表试点隔离已完成。
+当前支持的模块为 `project`、`work-item`、`requirement`、`time`、`personal-workbench`、`baseline`、`release`、`weekly`、`capacity`、`test-management`、`design-artifact`、`attachments`、`code-reference` 和 `ai-runtime`。未知模块会在任何迁移执行前拒绝；资源加载时检查连接的 MySQL 服务器、数据库和账号身份。按试点方案，同一租户的不同模块可以使用同一数据库，但必须使用不同账号；不同租户不得共用同一个数据库，同一服务器上的账号不得复用。 为避免 MySQL 数据库名大小写规则差异造成别名绕过，同一服务器上仅大小写不同的库名会被保守视为同一库；控制库和租户库也不能仅以大小写区分。MySQL 中 schema 和 database 是同一概念，同库内的模块边界需要通过表级授权等措施落实。这些身份检查不验证实际授权范围、迁移权限、物理拓扑或跨模块读取权限；通过预检不代表试点隔离已完成。
 
 租户注册、本地账户等产品级数据不在此命令范围内；个人工作台中的跨租户数据与完整运行时路由也仍需完成隔离设计和验收。当前测试使用临时 MySQL 上的独立账号，覆盖两租户需求库、工作项库、重复迁移和错误模块拒绝；并单独检查环境变量绑定。
 

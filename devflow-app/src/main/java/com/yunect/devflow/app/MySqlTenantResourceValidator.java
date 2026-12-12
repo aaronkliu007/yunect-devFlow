@@ -3,6 +3,7 @@ package com.yunect.devflow.app;
 import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
@@ -34,10 +35,10 @@ final class MySqlTenantResourceValidator {
                 if (blank(server) || blank(schema) || blank(account) || result.next())
                     throw new IllegalStateException("database identity unavailable");
                 var owner = schemas.putIfAbsent(
-                        new SchemaIdentity(server, schema), entry.getKey().tenant());
+                        new SchemaIdentity(normalize(server), normalize(schema)), entry.getKey().tenant());
                 if (owner != null && !owner.equals(entry.getKey().tenant()))
                     throw new IllegalStateException("database schema assigned to multiple tenants");
-                if (!accounts.add(new AccountIdentity(server, account)))
+                if (!accounts.add(new AccountIdentity(normalize(server), account)))
                     throw new IllegalStateException("database account assigned to multiple tenant modules");
             } catch (SQLException exception) {
                 throw new IllegalStateException("unable to verify tenant module database identity", exception);
@@ -52,9 +53,9 @@ final class MySqlTenantResourceValidator {
         var controlId = identify(control);
         for (var source : sources.values()) {
             var tenantId = identify(Objects.requireNonNull(source, "data source is required"));
-            if (controlId.server().equals(tenantId.server()) && controlId.schema().equals(tenantId.schema()))
+            if (normalize(controlId.server()).equals(normalize(tenantId.server())) && normalize(controlId.schema()).equals(normalize(tenantId.schema())))
                 throw new IllegalStateException("control and tenant databases must be separate");
-            if (controlId.server().equals(tenantId.server()) && controlId.account().equals(tenantId.account()))
+            if (normalize(controlId.server()).equals(normalize(tenantId.server())) && controlId.account().equals(tenantId.account()))
                 throw new IllegalStateException("control and tenant database accounts must be separate");
         }
     }
@@ -74,5 +75,9 @@ final class MySqlTenantResourceValidator {
 
     private static boolean blank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private static String normalize(String value) {
+        return value.toLowerCase(Locale.ROOT);
     }
 }
