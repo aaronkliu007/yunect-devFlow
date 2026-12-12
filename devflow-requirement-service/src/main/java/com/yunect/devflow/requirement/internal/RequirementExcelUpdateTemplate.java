@@ -33,7 +33,7 @@ public final class RequirementExcelUpdateTemplate {
    if(blank(row.number)&&blank(row.version)&&blank(row.title)&&blank(row.description))continue;n++;
    long number=0,version=0;
    try{var text=row.number==null?"":row.number.trim().toUpperCase(java.util.Locale.ROOT);if(!text.matches("REQ-[0-9]{1,18}"))throw new IllegalArgumentException();number=Long.parseLong(text.substring(4));if(number<1)throw new IllegalArgumentException();}catch(RuntimeException e){errors.add("第 "+n+" 条：需求编号格式无效。");}
-   try{var text=row.version==null?"":row.version.trim();if(!text.matches("[0-9]{1,18}"))throw new IllegalArgumentException();version=Long.parseLong(text);if(version<1)throw new IllegalArgumentException();}catch(RuntimeException e){errors.add("第 "+n+" 条：基线版本无效。");}
+   try{var text=row.version==null?"":row.version.trim();if(text.matches("[0-9]{1,18}\\.0+"))text=text.substring(0,text.indexOf('.'));if(!text.matches("[0-9]{1,18}"))throw new IllegalArgumentException();version=Long.parseLong(text);if(version<1)throw new IllegalArgumentException();}catch(RuntimeException e){errors.add("第 "+n+" 条：基线版本无效。");}
    if(number>0&&!numbers.add(number))errors.add("第 "+n+" 条：需求编号重复。");
    if(blank(row.title)||row.title.length()>255)errors.add("第 "+n+" 条：标题不能为空或超过 255 个字符。");
    var description=row.description==null?"":row.description;
