@@ -12,7 +12,16 @@ output=$3
 
 partial=$(mktemp "${output}.partial.XXXXXXXX")
 checksum_tmp=$(mktemp "${output}.checksum.XXXXXXXX")
-trap 'rm -f -- "$partial" "$checksum_tmp"' EXIT
+cleanup() {
+  local result=$?
+  if (( result != 0 )); then
+    # Remove only links to this run's temporary files; never remove a replacement.
+    [[ "$output" -ef "$partial" ]] && rm -f -- "$output"
+    [[ "$output.sha256" -ef "$checksum_tmp" ]] && rm -f -- "$output.sha256"
+  fi
+  rm -f -- "$partial" "$checksum_tmp"
+}
+trap cleanup EXIT
 mysqldump --defaults-extra-file="$config" --single-transaction --quick --skip-lock-tables --no-tablespaces \
   --set-gtid-purged=OFF --routines --events --triggers --skip-add-drop-table "$database" | gzip -c > "$partial"
 gzip -t -- "$partial"
