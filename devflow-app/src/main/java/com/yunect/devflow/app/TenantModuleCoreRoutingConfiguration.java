@@ -154,6 +154,12 @@ class TenantModuleCoreRoutingConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "devflow.modules.work-item", name = "enabled", havingValue = "true", matchIfMissing = true)
+    TenantScopedWorkItemCustomFields tenantWorkItemCustomFields(TenantModuleDataSources sources, ProjectAccessPort access) {
+        return new TenantScopedWorkItemCustomFields(sources, access);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "devflow.modules.work-item", name = "enabled", havingValue = "true", matchIfMissing = true)
     TenantScopedWorkItemAcknowledgementService tenantWorkItemAcknowledgements(TenantModuleDataSources sources, ProjectAccessPort access) {
         return new TenantScopedWorkItemAcknowledgementService(sources, access);
     }

@@ -133,6 +133,7 @@ public class DevFlowCoreConfiguration {
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)
                 && environment.getProperty("devflow.modules.work-item.enabled", Boolean.class, true)
                 && "database".equals(environment.getProperty("devflow.authorization.mode", "memory"))) {
+            capabilities.add("work-item-custom-fields");
             capabilities.add("work-item-workflow-configuration");
             capabilities.add("work-item-workflow-history-page");
         }
@@ -524,6 +525,13 @@ public class DevFlowCoreConfiguration {
                 DataSource dataSource, ProjectAccessPort access) {
             WorkItemSchemaMigrator.migrate(dataSource);
             return new com.yunect.devflow.workitem.internal.WorkItemWorkflowConfiguration(dataSource, access);
+        }
+
+        @Bean
+        @ConditionalOnProperty(prefix = "devflow.authorization", name = "mode", havingValue = "database")
+        com.yunect.devflow.workitem.api.WorkItemCustomFieldsPort workItemCustomFields(DataSource dataSource, ProjectAccessPort access) {
+            WorkItemSchemaMigrator.migrate(dataSource);
+            return new com.yunect.devflow.workitem.internal.WorkItemCustomFields(dataSource, access);
         }
 
         @Bean

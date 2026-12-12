@@ -453,6 +453,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(put(upgradePath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(upgradeBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(3));
     mvc.perform(put(upgradePath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(upgradeBody)).andExpect(status().isConflict());
     mvc.perform(get(casePath+"/plans/"+pinnedPlan+"/cases").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].caseVersion").value(2));
+    // Custom fields use project permissions and keep independently versioned value history.
+    var fieldId=UUID.randomUUID();var fieldRoot="/api/v1/tenants/local-team/projects/project/work-item-custom-fields";var fieldValue=url+"/"+versionedTask+"/custom-fields/"+fieldId;var fieldRequest=UUID.randomUUID();
+    String fieldBody="{\"id\":\""+fieldId+"\",\"name\":\"Customer ref\",\"type\":\"TEXT\"}";
+    mvc.perform(post(fieldRoot).header("Authorization","Bearer "+refreshedMemberToken).contentType(MediaType.APPLICATION_JSON).content(fieldBody)).andExpect(status().isForbidden());
+    mvc.perform(post(fieldRoot).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(fieldBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(1));
+    String valueBody="{\"expectedRevision\":0,\"fieldRevision\":1,\"requestId\":\""+fieldRequest+"\",\"value\":\"C-12\"}";
+    mvc.perform(put(fieldValue).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(valueBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.revision").value(1));
+    mvc.perform(put(fieldValue).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(valueBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result.value").value("C-12"));
+    mvc.perform(get(fieldValue+"/history").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].newValue").value("C-12"));
+    mvc.perform(put(fieldRoot+"/"+fieldId).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":1,\"name\":\"Customer ref\",\"enabled\":false}")).andExpect(status().isOk());
+    mvc.perform(get(url+"/"+versionedTask+"/custom-fields").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].value").value("C-12"));
     mvc.perform(post("/api/local-auth/logout").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
     mvc.perform(get(url+"/"+item).header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
    });

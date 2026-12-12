@@ -1810,3 +1810,9 @@ it('compares the linked and newer requirement descriptions inside the task',asyn
  await fireEvent.click(await screen.findByRole('button',{name:'查看详情 接口任务'}));await fireEvent.click(await screen.findByRole('button',{name:'比较需求版本 接口任务'}));expect(await screen.findByText('旧正文')).toBeVisible();expect(screen.getByText('新正文')).toBeVisible();expect(screen.getByText('验收条件请在需求详情中核对。')).toBeVisible();expect(fetcher.mock.calls.every(([,options])=>!options?.method || options.method==='GET')).toBe(true)
  await fireEvent.click(screen.getByRole('button',{name:'收起比较'}));expect(screen.queryByText('新正文')).not.toBeInTheDocument()
 })
+
+it('protects a custom field draft in the work item detail and saves it',async()=>{
+ const item={id:{value:'i1'},title:'接口任务',status:'TODO',type:'TASK',version:1},field={id:'f1',name:'客户编号',type:'TEXT',enabled:true,revision:1},ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ const fetcher=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({version:1,details:{description:'',reproduction:'',expected:'',actual:''}})).mockResolvedValueOnce(ok([{field,value:null,revision:0}])).mockResolvedValueOnce(ok({field,value:'X-01',revision:1}));vi.stubGlobal('fetch',fetcher)
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},compact:true,active:true,customFieldsEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看详情 接口任务'}));await fireEvent.click(await screen.findByRole('button',{name:'编辑字段值 客户编号'}));await fireEvent.update(screen.getByLabelText('字段值 客户编号'),'X-01');expect(screen.getByRole('button',{name:'关闭详情'})).toBeDisabled();await fireEvent.click(screen.getByRole('button',{name:'保存字段值'}));expect(await screen.findByText('字段值已保存。')).toBeVisible();await waitFor(()=>expect(screen.getByRole('button',{name:'关闭详情'})).toBeEnabled())
+})
