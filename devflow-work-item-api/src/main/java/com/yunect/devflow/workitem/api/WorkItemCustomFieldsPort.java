@@ -3,6 +3,7 @@ package com.yunect.devflow.workitem.api;
 import com.yunect.devflow.project.api.ProjectRef;
 import com.yunect.devflow.security.api.TrustedRequestContext;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** Project-scoped optional fields and per-item values. */
@@ -24,6 +25,7 @@ public interface WorkItemCustomFieldsPort {
     default Field configure(TrustedRequestContext actor,ProjectRef project,UUID id,long expectedRevision,String name,boolean enabled){return configure(actor,project,id,expectedRevision,name,enabled,List.of());}
     FieldHistoryPage fieldHistory(TrustedRequestContext actor,ProjectRef project,UUID id,Long before,int limit);
     List<Value> values(TrustedRequestContext actor,ProjectRef project,WorkItemId item);
+    Map<UUID,Map<UUID,String>> valuesForItems(TrustedRequestContext actor,ProjectRef project,List<UUID> items,List<UUID> fields);
     HistoryPage history(TrustedRequestContext actor,ProjectRef project,WorkItemId item,UUID field,Long before,int limit);
     Value setValue(TrustedRequestContext actor,ProjectRef project,WorkItemId item,UUID field,long expectedRevision,long fieldRevision,UUID requestId,String value);
 }

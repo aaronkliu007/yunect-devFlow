@@ -15,6 +15,7 @@ final class TenantScopedWorkItemCustomFields implements WorkItemCustomFieldsPort
  public Field configure(TrustedRequestContext a,ProjectRef p,UUID id,long revision,String name,boolean enabled,List<String> options){return delegate(a,p).configure(a,p,id,revision,name,enabled,options);}
  public FieldHistoryPage fieldHistory(TrustedRequestContext a,ProjectRef p,UUID id,Long before,int limit){return delegate(a,p).fieldHistory(a,p,id,before,limit);}
  public List<Value> values(TrustedRequestContext a,ProjectRef p,WorkItemId item){return delegate(a,p).values(a,p,item);}
+ public Map<UUID,Map<UUID,String>> valuesForItems(TrustedRequestContext a,ProjectRef p,List<UUID> items,List<UUID> fields){return delegate(a,p).valuesForItems(a,p,items,fields);}
  public HistoryPage history(TrustedRequestContext a,ProjectRef p,WorkItemId item,UUID id,Long before,int limit){return delegate(a,p).history(a,p,item,id,before,limit);}
  public Value setValue(TrustedRequestContext a,ProjectRef p,WorkItemId item,UUID id,long expected,long fieldRevision,UUID request,String value){return delegate(a,p).setValue(a,p,item,id,expected,fieldRevision,request,value);}
 }

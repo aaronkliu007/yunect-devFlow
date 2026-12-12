@@ -474,6 +474,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(get(url+"/planned-page").param("customFieldId",selectId.toString()).param("customFieldValue","Client").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(versionedTask.toString()));
     mvc.perform(get(url+"/planned-page").param("customFieldId",selectId.toString()).header("Authorization","Bearer "+token)).andExpect(status().isBadRequest());
     mvc.perform(get(url+"/export.csv").param("customFieldId",selectId.toString()).param("customFieldValue","Client").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString(versionedTask.toString())));
+    mvc.perform(get(url+"/export.csv").param("customFieldId",selectId.toString()).param("customFieldValue","Client").param("exportField",fieldId.toString(),selectId.toString()).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("自定义：Customer ref"))).andExpect(content().string(org.hamcrest.Matchers.containsString("\"C-12\",\"Client\"")));
+    mvc.perform(get(url+"/export.csv").param("exportField",UUID.randomUUID().toString()).header("Authorization","Bearer "+token)).andExpect(status().isBadRequest());
     mvc.perform(post("/api/local-auth/logout").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
     mvc.perform(get(url+"/"+item).header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
    });
