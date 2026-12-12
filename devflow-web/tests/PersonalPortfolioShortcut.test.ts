@@ -5,6 +5,14 @@ import {clearQuickStatuses,setQuickStatus} from '../src/quickStatusMemory'
 
 afterEach(() => { vi.unstubAllGlobals(); clearQuickStatuses() })
 
+it('offers reopening completed tasks from the completed work filter',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
+ vi.stubGlobal('fetch',vi.fn(async()=>ok({items:[{project,item:{id:{value:'task'},title:'已完成任务',status:'DONE',type:'TASK'}},{project,item:{id:{value:'defect'},title:'已完成缺陷',status:'DONE',type:'DEFECT'}}],incomplete:false})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,quickStartEnabled:true}})
+ await screen.findByRole('button',{name:'已完成'});await fireEvent.click(screen.getByRole('button',{name:'已完成'}))
+ expect(await screen.findByRole('button',{name:'重新打开 已完成任务'})).toBeVisible();expect(screen.queryByRole('button',{name:'重新打开 已完成缺陷'})).toBeNull()
+})
+
 it('recovers an in-memory pending operation when the completed task is absent from the refreshed list',async()=>{
  const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`,key=`devflow.quick-status.v2:${JSON.stringify(['issuer','alice','t','p','task'])}`
  setQuickStatus(key,JSON.stringify({itemId:'task',request:{requestId:'c088b515-7639-4af0-a91e-6b3f0e370ad1',expectedVersion:3,status:'DONE'}}))

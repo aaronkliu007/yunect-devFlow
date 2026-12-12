@@ -32,6 +32,20 @@ it('keeps the original request when the status response does not confirm the wor
  await fireEvent.click(screen.getByRole('button',{name:/重试/}));await waitFor(()=>expect(view.emitted().changed).toHaveLength(1));expect(requests[1]).toBe(requests[0])
 })
 afterEach(()=>{vi.unstubAllGlobals();sessionStorage.clear();clearQuickStatuses()})
+it('reopens an assigned completed task when the workflow permits it',async()=>{
+ const fetcher=vi.fn(async(path:string,options?:RequestInit)=>path.endsWith('/my-permissions')?ok(['UPDATE_WORK_ITEM']):path.endsWith('/work-item-workflows/TASK')?ok({edges:[{from:'DONE',to:'IN_PROGRESS'}]}):options?.method==='PATCH'?ok(receipt(path,options)):ok({version:5,status:'DONE',type:'TASK',assigneeIssuer:'issuer',assigneeSubject:'alice'}))
+ vi.stubGlobal('fetch',fetcher);const view=render(PersonalQuickStart,{props:{accessToken:token,item:{...item,status:'DONE'},blocked:false,workflowEnabled:true}})
+ await fireEvent.click(screen.getByRole('button',{name:'重新打开 处理需求'}));await waitFor(()=>expect(view.emitted().changed).toHaveLength(1));const call=fetcher.mock.calls.find(([,options])=>options?.method==='PATCH');expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({expectedVersion:5,status:'IN_PROGRESS'})
+})
+it('respects a workflow that disallows reopening and does not reopen completed defects',async()=>{
+ const fetcher=vi.fn(async(path:string)=>path.endsWith('/my-permissions')?ok(['UPDATE_WORK_ITEM']):path.endsWith('/work-item-workflows/TASK')?ok({edges:[]}):ok({version:5,status:'DONE',type:'TASK',assigneeIssuer:'issuer',assigneeSubject:'alice'}))
+ vi.stubGlobal('fetch',fetcher);const view=render(PersonalQuickStart,{props:{accessToken:token,item:{...item,status:'DONE'},blocked:false,workflowEnabled:true}});await fireEvent.click(screen.getByRole('button',{name:'重新打开 处理需求'}));expect(await screen.findByText(/当前流程不允许重新打开/)).toBeVisible();expect(fetcher).toHaveBeenCalledTimes(3);view.unmount()
+ render(PersonalQuickStart,{props:{accessToken:token,item:{...item,status:'DONE',type:'DEFECT'},blocked:false,workflowEnabled:true}});expect(screen.queryByRole('button',{name:/重新打开/})).toBeNull()
+})
+it('retries an uncertain reopen with the original request after the task refreshes',async()=>{
+ const requests:string[]=[];vi.stubGlobal('fetch',vi.fn(async(path:string,options?:RequestInit)=>{if(path.endsWith('/my-permissions'))return ok(['UPDATE_WORK_ITEM']);if(options?.method==='PATCH'){requests.push(String(options.body));if(requests.length===1)throw Error('lost');return ok(receipt(path,options))}return ok({version:requests.length?6:5,status:requests.length?'IN_PROGRESS':'DONE',type:'TASK',assigneeIssuer:'issuer',assigneeSubject:'alice'})}))
+ const first=render(PersonalQuickStart,{props:{accessToken:token,item:{...item,status:'DONE'},blocked:false,workflowEnabled:false}});await fireEvent.click(screen.getByRole('button',{name:'重新打开 处理需求'}));await screen.findByText(/操作结果未确认/);first.unmount();const second=render(PersonalQuickStart,{props:{accessToken:token,item:{...item,status:'IN_PROGRESS'},blocked:false,workflowEnabled:false}});await fireEvent.click(screen.getByRole('button',{name:'重试重新打开 处理需求'}));await waitFor(()=>expect(second.emitted().changed).toHaveLength(1));expect(requests[1]).toBe(requests[0])
+})
 it('marks an assigned task blocked from the workbench with a reason and allowed workflow',async()=>{
  const fetcher=vi.fn(async(path:string,options?:RequestInit)=>{if(path.endsWith('/my-permissions'))return ok(['UPDATE_WORK_ITEM']);if(path.endsWith('/work-item-workflows/TASK'))return ok({edges:[{from:'TODO',to:'BLOCKED'}]});if(options?.method==='PATCH')return ok(receipt(path,options));return ok({version:3,status:'TODO',type:'TASK',assigneeIssuer:'issuer',assigneeSubject:'alice'})})
  vi.stubGlobal('fetch',fetcher);const view=render(PersonalQuickStart,{props:{accessToken:token,item,blocked:false,workflowEnabled:true}})
