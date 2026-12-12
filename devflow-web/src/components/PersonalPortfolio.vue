@@ -85,7 +85,8 @@ watch(focusOnly,active=>{if(!active)recentAcknowledged.value=null},{flush:'sync'
 type PendingMark={tenant:string;project:string;id:string;deferred:boolean;requestId:string;resumeOn?:string}
 const deferredIncomplete=ref(false),markBusy=ref(false),markUncertain=ref(false),markPending=ref<PendingMark|null>(null),markStorageWarning=ref(false)
 const deferTarget=ref<PortfolioItem|null>(null),deferMode=ref<'date'|'manual'>('date'),deferDate=ref('')
-function beijingToday():string{const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const part=(type:string)=>parts.find(value=>value.type===type)?.value ?? '';return `${part('year')}-${part('month')}-${part('day')}`}
+function beijingDay(timestamp:number):string{const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(timestamp));const part=(type:string)=>parts.find(value=>value.type===type)?.value ?? '';return `${part('year')}-${part('month')}-${part('day')}`}
+function beijingToday():string{return beijingDay(Date.now())}
 function nextCalendarDay():string{const date=new Date(`${beijingToday()}T00:00:00Z`);date.setUTCDate(date.getUTCDate()+1);return date.toISOString().slice(0,10)}
 type WorkKey={tenant:string;project:string;id:string}
 type PendingOrder={expectedRevision:number;requestId:string;items:WorkKey[]}
@@ -102,6 +103,7 @@ const acknowledgementFilter=ref<'all'|'pending'|'accepted'|'unknown'>('all');con
 const projectFilter = ref(''); const includeDescendants=ref(true); const scopeProjects=ref<Set<string>|null>(null),scopeFor=ref(''),scopeBusy=ref(false),scopeIncomplete=ref(false),scopeError=ref(''),directory=ref<PortfolioItem['project'][]>([]),directoryIncomplete=ref(false);let scopeGeneration=0,directoryGeneration=0
 const iterationFilter=ref(''); const typeFilter = ref<'ALL' | 'TASK' | 'DEFECT'>('ALL'); const keyword = ref('')
 const clock=ref(Date.now());let clockTimer:ReturnType<typeof setInterval>|undefined
+const deferredRefreshPending=ref(false)
 function updateClock():void{clock.value=Date.now()}
 onMounted(()=>{clockTimer=setInterval(updateClock,60000);document.addEventListener('visibilitychange',updateClock);document.addEventListener('keydown',focusSearchShortcut)})
 onBeforeUnmount(()=>{if(clockTimer)clearInterval(clockTimer);document.removeEventListener('visibilitychange',updateClock);document.removeEventListener('keydown',focusSearchShortcut)})
@@ -199,6 +201,7 @@ const labels: Record<PortfolioItem['status'], string> = { TODO: '待处理', IN_
 const priorityLabels: Record<NonNullable<PortfolioItem['priority']>, string> = { LOW: '低', NORMAL: '普通', HIGH: '高', URGENT: '紧急' }
 async function load(): Promise<'loaded' | 'failed' | 'cancelled'> {
   if (!props.active || !props.accessToken) return 'cancelled'
+  deferredRefreshPending.value=false
   recentAcknowledged.value=null
   if(props.hierarchyFilterEnabled && includeDescendants.value && projectFilter.value)void loadScope()
   if (ackTarget.value && !ackPending.value) { ackContextGeneration++; ackTarget.value=null; ackContext.value=null; ackContextLoading.value=false; ackContextError.value='' }
@@ -246,6 +249,8 @@ async function load(): Promise<'loaded' | 'failed' | 'cancelled'> {
   } finally { if (generation === current) loading.value = false }
 }
 const scopeChangeDisabled=computed(()=>loading.value || batchBusy.value || scopedMoreBusy.value || !!ackTarget.value || ackPending.value || !!deferTarget.value || markBusy.value || !!markPending.value || orderBusy.value || !!orderPending.value || !!props.quickStartEnabled && shownItems.value.some(hasPendingQuickStart))
+watch(()=>beijingDay(clock.value),(current,previous)=>{if(current!==previous && props.active && props.accessToken && props.deferScheduleEnabled)deferredRefreshPending.value=true})
+watch([deferredRefreshPending,scopeChangeDisabled,()=>props.opening,()=>props.active],([pending,blocked,opening,active])=>{if(pending && active && !blocked && !opening){deferredRefreshPending.value=false;void load()}})
 async function loadNextBatch():Promise<void>{
  const before=batchCursor.value,seq=generation,token=props.accessToken;if(!batchMode.value || !before || scopeChangeDisabled.value || !props.active)return
  batchBusy.value=true;batchError.value='';let verifying=false
@@ -361,7 +366,7 @@ watch(() => props.dependencyEnabled, enabled => { if (!enabled) dependencyFilter
       <p v-if="sortOrder === 'focus'" class="workspace-meta">排序依据：{{ acknowledgementEnabled ? '完成或接手逾期' : '逾期' }}、今天到期、阻塞{{defectVerificationEnabled ? '、待复测' : ''}}{{acknowledgementEnabled ? '、待接手' : ''}}{{dependencyEnabled ? '、前置未完成' : ''}}、紧急、高优先级；逾期及今日到期事项按较早日期和优先级排列，已完成置后（按本机日期）。</p><p v-if="focusDependencyIncomplete" class="workspace-alert" role="status">部分前置状态未知，重点列表可能不完整。</p><p v-if="focusFactsIncomplete" class="workspace-alert" role="status">部分工作项的计划日期或优先级不可用，重点列表可能不完整。</p>
       <p v-if="loading" role="status">正在汇总各项目工作项…</p>
       <p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
-      <div v-if="deferTarget" class="workspace-form" role="group" aria-label="设置稍后处理"><strong>{{deferTarget.title}}</strong><label>恢复方式<select v-model="deferMode" aria-label="恢复方式"><option value="date">指定日期恢复</option><option value="manual">手动恢复</option></select></label><label v-if="deferMode==='date'">恢复日期<input v-model="deferDate" type="date" :min="nextCalendarDay()" aria-label="恢复日期"></label><span v-if="deferMode==='date'" class="workspace-meta">按北京时间到期后，下次刷新工作台时恢复。</span><div class="review-actions"><button class="button button-primary" type="button" @click="confirmDeferred">确认稍后处理</button><button class="button button-secondary" type="button" @click="deferTarget=null;error=''">取消</button></div></div>
+      <div v-if="deferTarget" class="workspace-form" role="group" aria-label="设置稍后处理"><strong>{{deferTarget.title}}</strong><label>恢复方式<select v-model="deferMode" aria-label="恢复方式"><option value="date">指定日期恢复</option><option value="manual">手动恢复</option></select></label><label v-if="deferMode==='date'">恢复日期<input v-model="deferDate" type="date" :min="nextCalendarDay()" aria-label="恢复日期"></label><span v-if="deferMode==='date'" class="workspace-meta">按北京时间到期后恢复待办；正在处理其他操作时稍后更新。</span><div class="review-actions"><button class="button button-primary" type="button" @click="confirmDeferred">确认稍后处理</button><button class="button button-secondary" type="button" @click="deferTarget=null;error=''">取消</button></div></div>
       <div v-if="markUncertain && markPending" class="workspace-alert" role="status">操作结果尚未确认，请重试核对。 <button class="button button-secondary" type="button" :disabled="markBusy || !accessToken" @click="sendMark">重试核对</button></div>
       <p v-if="markStorageWarning && markPending" class="workspace-alert">浏览器无法保存重试信息，请在刷新前重试核对。</p>
       <p v-if="deferredIncomplete" class="workspace-alert" role="status">稍后处理标记暂不可用，请刷新后重试。</p>
