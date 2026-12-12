@@ -62,6 +62,7 @@ class LocalAuthWebTest {
   var spoofed=org.springframework.security.oauth2.jwt.Jwt.withTokenValue("spoof.token.signature").header("alg","RS256").issuer("https://identity.example.test").subject(localId.toString()).claim("client_id","local-session").build();
   when(decoder.decode("spoof.token.signature")).thenReturn(spoofed);
   when(decoder.decode("bad.token.signature")).thenThrow(new org.springframework.security.oauth2.jwt.BadJwtException("invalid"));
+  when(decoder.decode("unavailable.token.signature")).thenThrow(new org.springframework.security.oauth2.jwt.JwtException("identity unavailable"));
   new WebApplicationContextRunner().withUserConfiguration(Web.class,LocalSecurityConfiguration.class)
    .withBean(org.springframework.security.oauth2.jwt.JwtDecoder.class,()->decoder)
    .withPropertyValues("devflow.local-auth.enabled=true","yun.oidc.mode=resource-server","yun.oidc.external-security-chain=true")
@@ -75,6 +76,9 @@ class LocalAuthWebTest {
     verify(context.getBean(LocalAccountStore.class),never()).changePassword(any(),any(),any());
     mvc.perform(get("/private").header("Authorization","Bearer header.payload.signature")).andExpect(status().isOk()).andExpect(content().string("oidc-user"));
     mvc.perform(get("/private").header("Authorization","Bearer bad.token.signature")).andExpect(status().isUnauthorized());
+    org.junit.jupiter.api.Assertions.assertThrows(org.springframework.security.authentication.AuthenticationServiceException.class,
+      ()->mvc.perform(get("/private").header("Authorization","Bearer unavailable.token.signature")));
+    mvc.perform(get("/private").header("Authorization","Bearer "+localToken)).andExpect(status().isOk()).andExpect(content().string(localId.toString()));
     when(sessions.authenticate(localToken)).thenReturn(Optional.empty());mvc.perform(get("/private").header("Authorization","Bearer "+localToken)).andExpect(status().isUnauthorized());
     verify(decoder,never()).decode(localToken);
    });

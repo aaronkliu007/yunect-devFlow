@@ -26,9 +26,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  @Test void localLoginSupportsProjectWorkAndLogoutWithoutIdentity() {
   new WebApplicationContextRunner().withUserConfiguration(DevFlowApplication.class)
    .withPropertyValues("spring.datasource.url="+DB.getJdbcUrl(),"spring.datasource.username="+DB.getUsername(),"spring.datasource.password="+DB.getPassword(),"spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
-     "devflow.local-auth.enabled=true","yun.oidc.mode=off","devflow.authorization.mode=database","devflow.project.api.enabled=true","devflow.work-item.api.enabled=true","devflow.requirement.api.enabled=true","devflow.modules.requirement.enabled=true","devflow.modules.test-management.enabled=true","devflow.modules.time.enabled=true","devflow.modules.release.enabled=true","devflow.modules.baseline.enabled=true","devflow.modules.personal-workbench.enabled=true")
+     "devflow.local-auth.enabled=true","yun.oidc.mode=off","devflow.identity.live-check.enabled=true","devflow.authorization.mode=database","devflow.project.api.enabled=true","devflow.work-item.api.enabled=true","devflow.requirement.api.enabled=true","devflow.modules.requirement.enabled=true","devflow.modules.test-management.enabled=true","devflow.modules.time.enabled=true","devflow.modules.release.enabled=true","devflow.modules.baseline.enabled=true","devflow.modules.personal-workbench.enabled=true")
    .run(context->{
-    assertThat(context).hasNotFailed();var source=context.getBean(DataSource.class);var id=UUID.randomUUID();
+    assertThat(context).hasNotFailed();assertThat(context).doesNotHaveBean(IdentityAvailabilityFilter.class);var source=context.getBean(DataSource.class);var id=UUID.randomUUID();
     new LocalAccountBootstrap(source,new LocalAccountStore(source,new Pbkdf2PasswordHasher())).createFirst(id,"local-user","DevFlow-test-2026".toCharArray());
     var tenant=new TenantId("local-team");new JdbcTenantBootstrap(source).createFirst(tenant,"Team",new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,id.toString(),true));
     var jdbc=new JdbcTemplate(source);

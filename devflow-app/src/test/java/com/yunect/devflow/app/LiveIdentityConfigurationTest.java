@@ -40,13 +40,22 @@ class LiveIdentityConfigurationTest {
             assertThat(context).hasNotFailed();
             assertThat(context).doesNotHaveBean("activeIdentityTokenDecoder");
         });
-        runner.withPropertyValues("devflow.identity.live-check.enabled=true",
+        runner.withPropertyValues("yun.oidc.mode=resource-server", "devflow.identity.live-check.enabled=true",
                 "devflow.identity.introspection-uri=https://identity.example.test/introspect")
                 .run(context -> assertThat(context).hasFailed());
     }
+    @Test void localOnlyModeIgnoresResidualOidcLiveCheckConfiguration() {
+        new ApplicationContextRunner().withUserConfiguration(LiveIdentityConfiguration.class, IdentityAvailabilityFilter.class)
+                .withPropertyValues("yun.oidc.mode=off", "devflow.identity.live-check.enabled=true")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean("activeIdentityTokenDecoder");
+                    assertThat(context).doesNotHaveBean(IdentityAvailabilityFilter.class);
+                });
+    }
     @Test void liveCheckRejectsRevocationMismatchAndUnavailableIdentity() {
         new ApplicationContextRunner().withUserConfiguration(LocalIdentity.class, LiveIdentityConfiguration.class)
-                .withPropertyValues("spring.profiles.active=live-identity-unit-test", "devflow.identity.live-check.enabled=true",
+                .withPropertyValues("spring.profiles.active=live-identity-unit-test", "yun.oidc.mode=resource-server", "devflow.identity.live-check.enabled=true",
                         "devflow.identity.introspection-uri=https://identity.example.test/introspect",
                         "devflow.identity.introspection-client-id=test-client", "devflow.identity.introspection-client-secret=test-secret")
                 .run(context -> {
