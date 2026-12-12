@@ -27,7 +27,7 @@ import RequirementTree from './RequirementTree.vue'
 import { formatRecoveryDraft } from '../formatRecoveryDraft'
 import { validDueDate } from '../planDates'
 
-const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; msgFlowSourceEnabled?:boolean; localNamesEnabled?:boolean; requirementLinksEnabled?: boolean; timeEnabled?: boolean; timeActivityFilterEnabled?:boolean; timeActivityDirectoryEnabled?:boolean; timeChangeRetryEnabled?:boolean; timePeriodLockEnabled?:boolean; timeApprovalEnabled?:boolean; timeApprovalQueueEnabled?:boolean; estimateEnabled?: boolean; acknowledgementEnabled?:boolean; acknowledgementHistoryEnabled?:boolean; statusRepairEnabled?:boolean; returnEnabled?:boolean; returnHandoffDetailsEnabled?:boolean; transferEnabled?:boolean; defectVerificationEnabled?: boolean; testReferencesEnabled?:boolean; targetVersionEnabled?: boolean; milestoneEnabled?:boolean; iterationEnabled?: boolean; hierarchyEnabled?: boolean; dependencyEnabled?:boolean; childInitialPlanEnabled?:boolean; childInitialPriorityEnabled?:boolean; childReceiptEnabled?:boolean; returnToPersonalTime?:boolean; standaloneInitialPlanEnabled?:boolean; standaloneInitialPriorityEnabled?:boolean; publicNumberEnabled?: boolean; codeReferenceEnabled?: boolean; repositoryCatalogEnabled?:boolean; repositorySearchEnabled?:boolean; repositoryHistoryEnabled?:boolean; referenceMarkerEnabled?:boolean; pipelineEnabled?:boolean; attachmentsEnabled?: boolean; resumeReasonEnabled?:boolean; statusRetryEnabled?:boolean; workflowConfigurationEnabled?:boolean; compact?: boolean; active?: boolean; plannedListEnabled?:boolean; exportEnabled?:boolean; priorityFilterEnabled?:boolean; dueDateFilterEnabled?:boolean }>()
+const props = defineProps<{ accessToken: string; selection?: ProjectSelection | null; msgFlowSourceEnabled?:boolean; localNamesEnabled?:boolean; requirementLinksEnabled?: boolean; autoRequirementCheck?:boolean; timeEnabled?: boolean; timeActivityFilterEnabled?:boolean; timeActivityDirectoryEnabled?:boolean; timeChangeRetryEnabled?:boolean; timePeriodLockEnabled?:boolean; timeApprovalEnabled?:boolean; timeApprovalQueueEnabled?:boolean; estimateEnabled?: boolean; acknowledgementEnabled?:boolean; acknowledgementHistoryEnabled?:boolean; statusRepairEnabled?:boolean; returnEnabled?:boolean; returnHandoffDetailsEnabled?:boolean; transferEnabled?:boolean; defectVerificationEnabled?: boolean; testReferencesEnabled?:boolean; targetVersionEnabled?: boolean; milestoneEnabled?:boolean; iterationEnabled?: boolean; hierarchyEnabled?: boolean; dependencyEnabled?:boolean; childInitialPlanEnabled?:boolean; childInitialPriorityEnabled?:boolean; childReceiptEnabled?:boolean; returnToPersonalTime?:boolean; standaloneInitialPlanEnabled?:boolean; standaloneInitialPriorityEnabled?:boolean; publicNumberEnabled?: boolean; codeReferenceEnabled?: boolean; repositoryCatalogEnabled?:boolean; repositorySearchEnabled?:boolean; repositoryHistoryEnabled?:boolean; referenceMarkerEnabled?:boolean; pipelineEnabled?:boolean; attachmentsEnabled?: boolean; resumeReasonEnabled?:boolean; statusRetryEnabled?:boolean; workflowConfigurationEnabled?:boolean; compact?: boolean; active?: boolean; plannedListEnabled?:boolean; exportEnabled?:boolean; priorityFilterEnabled?:boolean; dueDateFilterEnabled?:boolean }>()
 const msgFlowOrigin=(import.meta.env.VITE_MSGFLOW_ORIGIN as string | undefined) ?? ''
 const bulkSelected=ref<string[]>([]),bulkDirty=ref(false)
 const createOpen = ref(false)
@@ -877,13 +877,20 @@ async function openDetails(item: Item, opener?: HTMLElement, isCurrentExternal:(
   detailOpener = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
   const scopeCurrent=captureRequestScope(),isCurrent=()=>scopeCurrent() && isCurrentExternal()
   const token = props.accessToken; const requestPath = path.value
-  busy.value = true; error.value = ''; notice.value = ''
+  let opened=false;busy.value = true; error.value = ''; notice.value = ''
   try {
     const result = await workflowRequest<DetailView>(token, `${requestPath}/${encodeURIComponent(item.id.value)}/details`)
     if (!isCurrent() || props.accessToken !== token || path.value !== requestPath) return
     detailsId.value = item.id.value; detailVersion.value = result.version; originalDetails.value = { ...result.details }; editDetails.value = { ...result.details }; detailHistoryId.value = null; detailConflict.value = false; latestDetails.value = null
+    opened=true
     if (props.compact && props.active) { busy.value = false; await nextTick(); if(isCurrent())focusDetailClose() }
   } catch (cause) { if (isCurrent() && props.accessToken === token && path.value === requestPath) failed(cause) } finally { if(scopeCurrent())busy.value = false }
+  if(opened && isCurrent() && props.active && props.compact && props.requirementLinksEnabled && props.autoRequirementCheck && detailsId.value===item.id.value)
+    setTimeout(()=>{if(isCurrent() && props.active && detailsId.value===item.id.value)void autoCheckLinkedRequirement(item,isCurrent)},0)
+}
+async function autoCheckLinkedRequirement(item:Item,isCurrent:()=>boolean):Promise<void>{
+  await showLink(item)
+  if(isCurrent() && props.active && detailsId.value===item.id.value && links.value[item.id.value])await checkLinkedRequirement(item)
 }
 function closeDetails(refreshIteration=true): void {
   if (busy.value || linkUpgrade.value || attachmentDirty.value || hierarchyDirty.value || codeDirty.value || targetVersionDirty.value || iterationDirty.value || detailsDirty.value || planDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value || returnDirty.value || acknowledgementPending.value) return
@@ -911,7 +918,13 @@ function trapDetailFocus(event: KeyboardEvent): void {
   if (event.shiftKey && (document.activeElement === first || !panel?.contains(document.activeElement))) { event.preventDefault(); last.focus() }
   else if (!event.shiftKey && (document.activeElement === last || !panel?.contains(document.activeElement))) { event.preventDefault(); first.focus() }
 }
-watch(() => props.active, active => { if (active && props.compact && detailsId.value) void nextTick(focusDetailClose) })
+watch(() => props.active, active => {
+  if(active && props.compact && detailsId.value)void nextTick(()=>{
+    focusDetailClose()
+    const item=items.value?.find(entry=>entry.id.value===detailsId.value)
+    if(item && props.requirementLinksEnabled && props.autoRequirementCheck)void autoCheckLinkedRequirement(item,captureRequestScope())
+  })
+})
 async function saveDetails(item: Item): Promise<void> {
   if (!canQuery.value || !canUpdate.value || detailsId.value !== item.id.value || !editDetails.value || detailConflict.value || planDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value || returnDirty.value || acknowledgementPending.value) return
   const isCurrent=captureRequestScope()

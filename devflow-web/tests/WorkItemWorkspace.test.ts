@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -1780,4 +1780,25 @@ it('keeps an out-of-range initial plan editable without sending a create request
  render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']},compact:true,active:true,standaloneInitialPlanEnabled:true}})
  await fireEvent.click(await screen.findByRole('button',{name:'新建工作项'}));await fireEvent.update(screen.getByLabelText('工作项标题'),'有计划的任务');await fireEvent.update(screen.getByLabelText('新工作项计划完成'),'0999-01-01');await fireEvent.submit(screen.getByRole('button',{name:'创建工作项'}).closest('form')!)
  expect(await screen.findByText(/1000-01-01/)).toBeVisible();expect(mock.mock.calls.filter(call=>call[1]?.method==='POST')).toHaveLength(0);expect(screen.getByLabelText('新工作项计划完成')).toBeEnabled()
+})
+
+it('automatically checks the linked requirement when opening a task from the workbench',async()=>{
+ const item={id:{value:'i1'},title:'接口任务',status:'TODO',type:'TASK',version:1};const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ const fetcher=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({version:1,details:{description:'',reproduction:'',expected:'',actual:''}})).mockResolvedValueOnce(ok({link:{requirementId:'r1',requirementVersion:2}})).mockResolvedValueOnce(ok({id:'r1',version:2,title:'旧需求'})).mockResolvedValueOnce(ok({items:[{id:'r1',version:4,title:'新需求'}],nextBefore:3}));vi.stubGlobal('fetch',fetcher)
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},compact:true,active:true,requirementLinksEnabled:true,autoRequirementCheck:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 接口任务'}));expect(await screen.findByText('当前已有关联需求的第 4 版，请核对变更。')).toBeVisible();expect(screen.getByRole('button',{name:'查看最新需求 第 4 版'})).toBeVisible();expect(fetcher).toHaveBeenCalledTimes(5)
+})
+it('keeps a task usable if automatic requirement version checking fails',async()=>{
+ const item={id:{value:'i1'},title:'接口任务',status:'TODO',type:'TASK',version:1};const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({version:1,details:{description:'正文',reproduction:'',expected:'',actual:''}})).mockResolvedValueOnce(ok({link:{requirementId:'r1',requirementVersion:2}})).mockResolvedValueOnce(ok({id:'r1',version:2,title:'旧需求'})).mockRejectedValueOnce(new Error('offline')))
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,requirementLinksEnabled:true,autoRequirementCheck:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 接口任务'}));expect(await screen.findByText('暂时无法核对最新版本，请稍后重试。')).toBeVisible();expect(screen.getByLabelText('工作说明')).toHaveValue('正文');expect(screen.getByRole('button',{name:'检查需求更新'})).toBeEnabled()
+})
+
+it('checks the linked requirement after a workbench jump activates the task page',async()=>{
+ const item={id:{value:'i1'},title:'接口任务',status:'TODO',type:'TASK',version:1},ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ const fetcher=vi.fn().mockResolvedValueOnce(ok(item)).mockResolvedValueOnce(ok({version:1,details:{description:'',reproduction:'',expected:'',actual:''}})).mockResolvedValueOnce(ok({link:{requirementId:'r1',requirementVersion:2}})).mockResolvedValueOnce(ok({id:'r1',version:2,title:'旧需求'})).mockResolvedValueOnce(ok({items:[{id:'r1',version:4,title:'新需求'}]}));vi.stubGlobal('fetch',fetcher)
+ let child:{openAssigned:(id:string)=>Promise<boolean>}|null=null;const active=ref(false)
+ const Harness=defineComponent({setup:()=>()=>h(WorkItemWorkspace,{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:active.value,requirementLinksEnabled:true,autoRequirementCheck:true,ref:(value:unknown)=>{child=value as typeof child}})})
+ render(Harness);expect(await child!.openAssigned('i1')).toBe(true);expect(fetcher).toHaveBeenCalledTimes(2);active.value=true;await nextTick();expect(await screen.findByText('当前已有关联需求的第 4 版，请核对变更。')).toBeVisible()
 })
