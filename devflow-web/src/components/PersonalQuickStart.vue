@@ -6,7 +6,7 @@ import {getQuickStatus,setQuickStatus,deleteQuickStatus} from '../quickStatusMem
 import type {PortfolioItem} from '../api/personalPortfolio'
 
 const props=defineProps<{accessToken:string;item:PortfolioItem;blocked:boolean;workflowEnabled:boolean}>()
-const emit=defineEmits<{changed:[];'session-expired':[]}>()
+const emit=defineEmits<{changed:[retried:boolean];'session-expired':[]}>()
 type QuickStatus = 'IN_PROGRESS' | 'DONE' | 'BLOCKED'
 const busy=ref(false),message=ref(''),pending=ref<{expectedVersion:number;status:QuickStatus;requestId:string;reason?:string}|null>(null),storageWarning=ref(false),resumeOpen=ref(false),resumeReason=ref('')
 const pendingFromStatus=ref<string|null>(null)
@@ -72,7 +72,7 @@ async function start(override?:QuickStatus):Promise<void>{
    const [permissions,current]=await Promise.all([workflowRequest<string[]>(token,`${base}/my-permissions`),workflowRequest<{version:number;status:string;type:string;assigneeIssuer:string|null;assigneeSubject:string|null}>(token,`${base}/work-items/${encodeURIComponent(item.id.value)}`)])
    if(seq!==generation)return
    if(!permissions.includes('UPDATE_WORK_ITEM')||current.assigneeIssuer!==identity.issuer||current.assigneeSubject!==identity.subject){message.value='权限或处理人已变化，请刷新工作台。';return}
-   if(pending.value){await transition(token,base,item.id.value,pending.value);if(seq!==generation)return;clearStored(pending.value.requestId);if(pending.value.status==='BLOCKED')persistBlockDraft('');else clearDraft();pending.value=null;emit('changed');return}
+   if(pending.value){await transition(token,base,item.id.value,pending.value);if(seq!==generation)return;clearStored(pending.value.requestId);if(pending.value.status==='BLOCKED')persistBlockDraft('');else clearDraft();pending.value=null;emit('changed',true);return}
    if(current.status!==item.status||!Number.isSafeInteger(current.version)||current.version<1||current.type!==item.type){message.value='工作项状态已变化，请刷新工作台。';return}
    if(props.workflowEnabled){const rules=await workflowRequest<{edges:{from:string;to:string}[]}>(token,`${base}/work-item-workflows/${current.type}`);if(seq!==generation)return;if(!Array.isArray(rules.edges)||!rules.edges.some(edge=>edge.from===item.status&&edge.to===target)){message.value=`当前流程不允许${target==='BLOCKED'?'标记阻塞':actionLabel()}，请打开工作项查看。`;return}}
    if(!pending.value && target){if(stored()){message.value='该项目有待确认的状态操作，请先打开工作项处理。';return}pendingFromStatus.value=item.status;pending.value={expectedVersion:current.version,status:target,requestId:crypto.randomUUID(),...(target==='BLOCKED'?{reason:blockReason.value.trim()}:item.status==='BLOCKED'?{reason:resumeReason.value.trim()}:{})};const key=storageKey(),value=JSON.stringify({itemId:item.id.value,fromStatus:item.status,request:pending.value});try{if(!key)throw Error();sessionStorage.setItem(key,value);if(item.status==='BLOCKED')clearDraft();storageWarning.value=false}catch{if(key)setQuickStatus(key,value);storageWarning.value=true}}
@@ -80,7 +80,7 @@ async function start(override?:QuickStatus):Promise<void>{
   const request=pending.value;if(!request)return
   await transition(token,base,item.id.value,request)
   if(seq!==generation)return
-  clearStored(request.requestId);if(request.status==='BLOCKED')persistBlockDraft('');else clearDraft();pending.value=null;emit('changed')
+  clearStored(request.requestId);if(request.status==='BLOCKED')persistBlockDraft('');else clearDraft();pending.value=null;emit('changed',false)
 }catch(cause){if(seq!==generation)return;if(cause instanceof WorkflowError&&cause.status===401){emit('session-expired')}else if(cause instanceof WorkflowError&&[400,403,409].includes(cause.status)){if(pending.value){if(pending.value.reason){if(pending.value.status==='BLOCKED'){blockReason.value=pending.value.reason;blockOpen.value=true}else persistDraft(pending.value.reason);if(cause.status===409)conflictReason.value=pending.value.reason}clearStored(pending.value.requestId)}pending.value=null;message.value='工作项状态或权限已变化，请刷新后重试。'}else message.value=pending.value?'操作结果未确认，请重试。':'暂时无法检查工作项，请重试。'}finally{if(seq===generation)busy.value=false}
 }
 </script>

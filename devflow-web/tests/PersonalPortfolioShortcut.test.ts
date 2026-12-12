@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 import {clearQuickStatuses,setQuickStatus} from '../src/quickStatusMemory'
@@ -120,8 +120,16 @@ it('reports a successful status change separately when refreshing the work list 
    : {ok:false,status:500}))
  render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,quickStartEnabled:true},global:{stubs:{PersonalQuickStart:{template:'<button @click="$emit(\'changed\')">模拟更新</button>'}}}})
  await fireEvent.click(await screen.findByRole('button',{name:'模拟更新'}))
- expect(await screen.findByText('状态已更新，工作列表刷新失败，请重试刷新。')).toBeVisible()
- expect(screen.queryByText('工作项状态已更新。')).toBeNull()
+ expect(await screen.findByText('操作已确认，但工作列表刷新失败，请重试刷新。')).toBeVisible()
+ expect(screen.queryByText('操作已确认，工作列表已刷新。')).toBeNull()
+})
+
+it('distinguishes a retried receipt from the current state shown after refresh',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'};let loads=0
+ vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,status:200,json:async()=>({success:true,result:{items:[{project,item:{id:{value:'i'},title:'任务',status:++loads===1?'TODO':'BLOCKED',type:'TASK'}}],incomplete:false}})})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,quickStartEnabled:true},global:{stubs:{PersonalQuickStart:{template:'<button @click="$emit(\'changed\', true)">确认重试</button>'}}}})
+ await fireEvent.click(await screen.findByRole('button',{name:'确认重试'}))
+ expect(await screen.findByText('上次操作已确认，当前状态请以列表为准。')).toBeVisible();expect(within(screen.getByRole('table',{name:'分配给我的工作项'})).getByText('已阻塞')).toBeVisible()
 })
 
 it('does not show a stale status notice after leaving the workbench during refresh', async () => {
@@ -136,5 +144,5 @@ it('does not show a stale status notice after leaving the workbench during refre
  await view.rerender({accessToken:'token',active:false,serverAggregation:true,quickStartEnabled:true})
  finish(result)
  await new Promise(resolve=>setTimeout(resolve,0))
- expect(screen.queryByText('工作项状态已更新。')).toBeNull()
+ expect(screen.queryByText('操作已确认，工作列表已刷新。')).toBeNull()
 })

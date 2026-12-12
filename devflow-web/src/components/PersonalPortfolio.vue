@@ -297,7 +297,7 @@ function clearProjectScope():void {
 }
 function searchScoped():void{if(scopeChangeDisabled.value || !scopedProject.value || !keyword.value.trim())return;scopedSearch.value=keyword.value.trim();scopedPageCount=1;visibleLimit.value=50;void load()}
 function cancelScopedSearch():void{if(scopeChangeDisabled.value)return;scopedSearch.value='';scopedPageCount=1;visibleLimit.value=50;keyword.value='';void load()}
-async function quickChanged():Promise<void>{const result=await load();if(result==='loaded')quickNotice.value='工作项状态已更新。';else if(result==='failed')quickNotice.value='状态已更新，工作列表刷新失败，请重试刷新。'}
+async function quickChanged(retried:boolean):Promise<void>{const result=await load();if(result==='loaded')quickNotice.value=retried?'上次操作已确认，当前状态请以列表为准。':'操作已确认，工作列表已刷新。';else if(result==='failed')quickNotice.value='操作已确认，但工作列表刷新失败，请重试刷新。'}
 async function sendMark():Promise<void>{
  if(!props.deferEnabled || markBusy.value || orderBusy.value || !!orderPending.value || !markPending.value)return
  const token=props.accessToken,seq=generation,pending={...markPending.value};markBusy.value=true;error.value=''
