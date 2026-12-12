@@ -30,7 +30,7 @@ async function loadWork():Promise<void>{
    for(let page=0;page<20;page++){
     const batch=await loadPersonalPortfolioBatch(token,current,cursor);batchPages++
     if(batch.incomplete)throw new MetricsIncompleteError('工作项数据不完整，暂不显示统计。')
-    for(const item of batch.items){const key=JSON.stringify([item?.project?.tenant,item?.project?.project,item?.id?.value]);rows.set(key,item)}
+    for(const item of batch.items){const key=JSON.stringify([item?.project?.tenant,item?.project?.project,item?.id?.value]);if(rows.has(key))throw new MetricsIncompleteError('工作项数据已变化，请刷新统计。');rows.set(key,item)}
     if(!batch.nextCursor){cursor=undefined;break}
     if(cursors.has(batch.nextCursor))throw new MetricsIncompleteError('工作项数据不完整，暂不显示统计。')
     cursors.add(batch.nextCursor);cursor=batch.nextCursor

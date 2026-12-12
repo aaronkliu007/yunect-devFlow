@@ -59,7 +59,7 @@ it('calculates assigned work across batches when the summary is truncated',async
  const fetcher=vi.fn(async(path:string)=>{
   if(path==='/api/v1/my/work-items')return ok({items:[],incomplete:true})
   if(path==='/api/v1/my/work-items/batches')return ok({items:[work('one','TODO')],incomplete:false,nextCursor:'next'})
-  if(path.includes('/batches?cursor=next'))return ok({items:[work('one','TODO'),work('two','DONE')],incomplete:false,nextCursor:null})
+  if(path.includes('/batches?cursor=next'))return ok({items:[work('two','DONE')],incomplete:false,nextCursor:null})
   if(path==='/api/v1/my/work-items/batches/validate')return ok({denied:[]})
   throw Error('unexpected '+path)
  });vi.stubGlobal('fetch',fetcher)
@@ -80,10 +80,20 @@ it('does not expose batch totals after project access is revoked',async()=>{
  expect(await screen.findByText('项目访问权限已变化，请刷新统计。')).toBeVisible();expect(screen.queryByTestId('metric-work-total')).not.toBeInTheDocument()
 })
 it('rejects repeated batch cursors instead of showing partial totals',async()=>{
- const fetcher=vi.fn(async(path:string)=>path==='/api/v1/my/work-items'?ok({items:[],incomplete:true}):ok({items:[work('one','TODO')],incomplete:false,nextCursor:'same'}))
+ const fetcher=vi.fn(async(path:string)=>path==='/api/v1/my/work-items'?ok({items:[],incomplete:true}):ok({items:[],incomplete:false,nextCursor:'same'}))
  vi.stubGlobal('fetch',fetcher)
  render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:true,timeEnabled:false,serverAggregation:true,batchEnabled:true}})
  expect(await screen.findByText('工作项数据不完整，暂不显示统计。')).toBeVisible();expect(screen.queryByTestId('metric-work-total')).not.toBeInTheDocument();expect(fetcher).toHaveBeenCalledTimes(3)
+})
+it('does not present totals when work items repeat across batches',async()=>{
+ const fetcher=vi.fn(async(path:string)=>{
+  if(path==='/api/v1/my/work-items')return ok({items:[],incomplete:true})
+  if(path==='/api/v1/my/work-items/batches')return ok({items:[work('one','TODO')],incomplete:false,nextCursor:'next'})
+  if(path.includes('/batches?cursor=next'))return ok({items:[work('one','DONE')],incomplete:false,nextCursor:null})
+  throw Error('unexpected '+path)
+ });vi.stubGlobal('fetch',fetcher)
+ render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:true,timeEnabled:false,serverAggregation:true,batchEnabled:true}})
+ expect(await screen.findByText('工作项数据已变化，请刷新统计。')).toBeVisible();expect(screen.queryByTestId('metric-work-total')).not.toBeInTheDocument()
 })
 it('requests only active records for metrics when the service supports status filtering',async()=>{
  const fetcher=vi.fn().mockResolvedValue(ok({items:[],incomplete:false}));vi.stubGlobal('fetch',fetcher)
