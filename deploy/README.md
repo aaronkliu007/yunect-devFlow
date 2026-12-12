@@ -135,3 +135,18 @@ docker compose -p devflow-local-demo -f deploy/compose.smoke.yml -f deploy/compo
 2026-12-03 本地验证：使用缓存依赖构建，临时 MySQL 与容器启动后交互初始化账号和租户，通过 HTTP 完成登录、项目、需求、需求分解任务、关联测试用例及执行、版本、发布评审和工时登记。该验证未覆盖真实浏览器、真实用户、多用户并发或正式分库。
 
 同日应用集成测试进一步通过真实项目成员权限接口授予复测权限，验证普通成员不能授权、管理员可以授权，随后完成失败测试关联缺陷、复测退回及复测通过。测试使用临时 MySQL 和 MockMvc，本地账号与项目授权，不依赖 Identity 或 AI；它不代表真实浏览器或生产隔离已验收。
+
+### 可选：后端同时接受本地会话和 OIDC 令牌
+
+本地账号默认可独立使用。如需联调外部 OIDC 资源服务器，可在现有本地账号和数据库授权配置之外设置：
+
+```properties
+devflow.local-auth.enabled=true
+yun.oidc.mode=resource-server
+yun.oidc.external-security-chain=true
+yun.oidc.issuer=https://identity.example.com
+yun.oidc.audience=devflow
+yun.oidc.jwk-set-uri=https://identity.example.com/oauth2/jwks
+```
+
+将示例地址和受众替换为身份服务实际配置，签发方不能使用 DevFlow 保留的 `https://devflow.local.invalid`。外部用户仍须按 DevFlow 租户和项目权限授权；Open API 仍使用 DevFlow API Key。该配置是后端联调入口，真实身份服务、前端登录流程和生产部署尚需各自验收；不启用 OIDC 时保持 `yun.oidc.mode=off`。

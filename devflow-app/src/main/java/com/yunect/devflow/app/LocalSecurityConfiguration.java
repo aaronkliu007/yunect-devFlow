@@ -59,6 +59,8 @@ public class LocalSecurityConfiguration {
         String mode=environment.getProperty("yun.oidc.mode","off");
         if (!"off".equals(mode) && !("resource-server".equals(mode) && "true".equalsIgnoreCase(environment.getProperty("yun.oidc.external-security-chain"))))
             throw new IllegalStateException("local authentication requires OIDC off or explicit resource-server chain composition");
+        if ("resource-server".equals(mode) && LOCAL_ISSUER.equals(environment.getProperty("yun.oidc.issuer")))
+            throw new IllegalStateException("OIDC issuer must not use the reserved local issuer");
         http.authorizeHttpRequests(auth -> auth.requestMatchers("/api/local-auth/login","/actuator/health","/actuator/health/**").permitAll().anyRequest().authenticated());
         http.csrf(csrf -> csrf.disable()).sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
         http.exceptionHandling(e -> e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)));

@@ -21,7 +21,7 @@
 
 ## 当前限制
 
-- 根 POM 当前锁定 Foundation `0.1.0-rc.18`（2026-12-07 升级，与 msgFlow 对齐；后端全量测试 631 项通过、7 项跳过）；模型适配的真实服务验收尚未完成。
+- 根 POM 当前锁定 Foundation `0.1.0-rc.20`；该版本已发布并通过独立消费者校验。本次升级后的全量业务回归和真实身份、模型服务验收尚未完成。
 - DevFlow 已有本地账号、会话、API Key、首个租户初始化和本地成员管理的实现，使用说明见 [Open API 与本地账号](docs/integrations/devflow-open-api.md)。OIDC 为可选接入，真实身份服务联调以及本地认证与 OIDC 并存尚未完成。内存授权仅供开发使用。
 - 租户×模块分库路由可通过 `isolation-dev` profile 在本地集成验证，要求本地认证、数据库授权和 MySQL；`pilot`、`prod`、`production` 仍在满足隔离要求前拒绝启动。不能将本地测试环境视为已具备试点隔离或正式交付条件。
 - 独立的租户模块库迁移入口及其本地验证范围见[租户模块数据库迁移入口](docs/architecture/2026-12-04-tenant-module-migration.md)；它不会解除分库模式启动保护。

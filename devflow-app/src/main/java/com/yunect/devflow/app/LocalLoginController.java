@@ -23,7 +23,7 @@ public final class LocalLoginController {
     public LocalLoginController(LocalSessionService sessions,LocalAccountStore accounts){this.sessions=sessions;this.accounts=accounts;}
     public record Credentials(String username,String password) {}
     @GetMapping("/me") public ResponseEntity<?> me(JwtAuthenticationToken actor) {
-        if(actor==null || !actor.isAuthenticated() || !"local-session".equals(actor.getToken().getClaimAsString("client_id")))
+        if(!localSession(actor))
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).cacheControl(CacheControl.noStore()).build();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("issuer",LocalSecurityConfiguration.LOCAL_ISSUER,"subject",actor.getToken().getSubject()));
     }
@@ -31,11 +31,15 @@ public final class LocalLoginController {
     @PostMapping("/password") public ResponseEntity<Void> password(JwtAuthenticationToken actor,@RequestBody PasswordChange input) {
         if(input==null)return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).build();
         try {
-            if(actor==null || !actor.isAuthenticated() || !"local-session".equals(actor.getToken().getClaimAsString("client_id")))return ResponseEntity.status(HttpStatus.UNAUTHORIZED).cacheControl(CacheControl.noStore()).build();
+            if(!localSession(actor))return ResponseEntity.status(HttpStatus.UNAUTHORIZED).cacheControl(CacheControl.noStore()).build();
             boolean changed=accounts.changePassword(UUID.fromString(actor.getToken().getSubject()),input.currentPassword(),input.newPassword());
             return changed?ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build():ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).build();
         } catch(IllegalArgumentException | org.yunect.foundation.security.WeakCredentialException invalid) {return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).build();}
         finally {if(input.currentPassword()!=null)Arrays.fill(input.currentPassword(),'\0');if(input.newPassword()!=null)Arrays.fill(input.newPassword(),'\0');}
+    }
+    private static boolean localSession(JwtAuthenticationToken actor) {
+        return actor!=null && actor.isAuthenticated() && LocalSecurityConfiguration.LOCAL_ISSUER.equals(actor.getToken().getClaimAsString("iss"))
+                && "local-session".equals(actor.getToken().getClaimAsString("client_id"));
     }
     @PostMapping("/login") public ResponseEntity<?> login(@RequestBody Credentials input,HttpServletRequest request) throws UnknownHostException {
         if(input==null || input.password()==null || input.password().length()>1024) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).cacheControl(CacheControl.noStore()).build();

@@ -59,6 +59,8 @@ class LocalAuthWebTest {
   var localId=UUID.randomUUID();var localToken="a".repeat(43);var decoder=mock(org.springframework.security.oauth2.jwt.JwtDecoder.class);
   var jwt=org.springframework.security.oauth2.jwt.Jwt.withTokenValue("header.payload.signature").header("alg","RS256").issuer("https://identity.example.test").subject("oidc-user").build();
   when(decoder.decode("header.payload.signature")).thenReturn(jwt);
+  var spoofed=org.springframework.security.oauth2.jwt.Jwt.withTokenValue("spoof.token.signature").header("alg","RS256").issuer("https://identity.example.test").subject(localId.toString()).claim("client_id","local-session").build();
+  when(decoder.decode("spoof.token.signature")).thenReturn(spoofed);
   when(decoder.decode("bad.token.signature")).thenThrow(new org.springframework.security.oauth2.jwt.BadJwtException("invalid"));
   new WebApplicationContextRunner().withUserConfiguration(Web.class,LocalSecurityConfiguration.class)
    .withBean(org.springframework.security.oauth2.jwt.JwtDecoder.class,()->decoder)
@@ -67,10 +69,20 @@ class LocalAuthWebTest {
     assertThat(context).hasNotFailed();var sessions=context.getBean(LocalSessionService.class);when(sessions.authenticate(localToken)).thenReturn(Optional.of(localId));
     var mvc=MockMvcBuilders.webAppContextSetup((WebApplicationContext)context.getSourceApplicationContext()).apply(springSecurity()).build();
     mvc.perform(get("/private").header("Authorization","Bearer "+localToken)).andExpect(status().isOk()).andExpect(content().string(localId.toString()));
+    mvc.perform(get("/api/local-auth/me").header("Authorization","Bearer "+localToken)).andExpect(status().isOk());
+    mvc.perform(get("/api/local-auth/me").header("Authorization","Bearer spoof.token.signature")).andExpect(status().isUnauthorized());
+    mvc.perform(post("/api/local-auth/password").header("Authorization","Bearer spoof.token.signature").contentType(MediaType.APPLICATION_JSON).content("{\"currentPassword\":\"x\",\"newPassword\":\"y\"}")).andExpect(status().isUnauthorized());
+    verify(context.getBean(LocalAccountStore.class),never()).changePassword(any(),any(),any());
     mvc.perform(get("/private").header("Authorization","Bearer header.payload.signature")).andExpect(status().isOk()).andExpect(content().string("oidc-user"));
     mvc.perform(get("/private").header("Authorization","Bearer bad.token.signature")).andExpect(status().isUnauthorized());
     when(sessions.authenticate(localToken)).thenReturn(Optional.empty());mvc.perform(get("/private").header("Authorization","Bearer "+localToken)).andExpect(status().isUnauthorized());
     verify(decoder,never()).decode(localToken);
    });
+ }
+ @Test void externalIssuerCannotImpersonateReservedLocalIssuer() {
+  new WebApplicationContextRunner().withUserConfiguration(Web.class,LocalSecurityConfiguration.class)
+   .withBean(org.springframework.security.oauth2.jwt.JwtDecoder.class,()->mock(org.springframework.security.oauth2.jwt.JwtDecoder.class))
+   .withPropertyValues("devflow.local-auth.enabled=true","yun.oidc.mode=resource-server","yun.oidc.external-security-chain=true","yun.oidc.issuer=https://devflow.local.invalid")
+   .run(context->assertThat(context).hasFailed());
  }
 }
