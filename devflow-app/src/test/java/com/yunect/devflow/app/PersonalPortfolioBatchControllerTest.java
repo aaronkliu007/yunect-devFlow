@@ -36,6 +36,10 @@ class PersonalPortfolioBatchControllerTest {
   var all=new HashSet<ProjectRef>();first.items().forEach(row->all.add(row.project().project()));var cursor=first.nextCursor();int pages=1;
   while(cursor!=null && pages++<20){var next=controller.collect(auth,cursor);assertFalse(next.incomplete());next.items().forEach(row->all.add(row.project().project()));cursor=next.nextCursor();}
   assertNull(cursor);assertEquals(new HashSet<>(refs),all);
+  // A removal at the front and an addition at the end keeps the page size unchanged.
+  // The previously returned boundary must still be present before advancing.
+  when(projects.listPage(context,tenant,null,30)).thenReturn(new ProjectPage(refs.subList(1,31).stream().map(ref->new ProjectSummary(ref,ref.localId())).toList(),"p030"));
+  assertThrows(IllegalArgumentException.class,()->controller.collect(auth,first.nextCursor()));
   when(projects.listPage(context,tenant,null,30)).thenReturn(new ProjectPage(refs.subList(0,29).stream().map(ref->new ProjectSummary(ref,ref.localId())).toList(),"p028"));
   assertThrows(IllegalArgumentException.class,()->controller.collect(auth,first.nextCursor()));assertThrows(IllegalArgumentException.class,()->controller.collect(auth,"!"));
  }

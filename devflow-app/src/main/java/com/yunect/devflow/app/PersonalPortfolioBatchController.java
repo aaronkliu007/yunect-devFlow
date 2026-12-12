@@ -61,7 +61,8 @@ public final class PersonalPortfolioBatchController {
         var state=encoded==null?new Cursor("",0,null,"",""):decode(encoded);
         String projectCursor=state.projects().isEmpty()?null:state.projects();int offset=state.offset();UUID before=state.before();
         var page=PersonalProjectPages.page(auth,identities,memberships,projects,invitations,projectCursor);
-        if(offset>page.projects().size() || !state.tenant().isEmpty() && (offset>=page.projects().size() || !state.tenant().equals(page.projects().get(offset).tenantId().value()) || !state.project().equals(page.projects().get(offset).localId())))throw new IllegalArgumentException("project list changed; restart portfolio");
+        int anchorIndex=offset==page.projects().size() && before==null ? offset-1 : offset;
+        if(offset>page.projects().size() || !state.tenant().isEmpty() && (anchorIndex<0 || anchorIndex>=page.projects().size() || !state.tenant().equals(page.projects().get(anchorIndex).tenantId().value()) || !state.project().equals(page.projects().get(anchorIndex).localId())))throw new IllegalArgumentException("project list changed; restart portfolio");
         boolean incomplete=page.incomplete(),deferredIncomplete=false,acknowledgementIncomplete=false,handoffIncomplete=false;
         int workPages=0,projectPages=1;var rows=new ArrayList<PersonalPortfolioController.Entry>();var visited=new HashSet<String>();if(projectCursor!=null)visited.add(projectCursor);
         while(workPages<MAX_WORK_PAGES){
@@ -83,7 +84,7 @@ public final class PersonalPortfolioBatchController {
         if(!denied.isEmpty()){rows.removeIf(row->denied.contains(row.project().project()));incomplete=true;}
         String next=null;
         if(page==null)next=encode(new Cursor(projectCursor,0,null,"",""));
-        else if(offset<page.projects().size() || page.nextCursor()!=null){var ref=offset<page.projects().size()?page.projects().get(offset):null;next=encode(new Cursor(projectCursor==null?"":projectCursor,offset,before,ref==null?"":ref.tenantId().value(),ref==null?"":ref.localId()));}
+        else if(offset<page.projects().size() || page.nextCursor()!=null){var ref=offset<page.projects().size()?page.projects().get(offset):offset>0?page.projects().get(offset-1):null;next=encode(new Cursor(projectCursor==null?"":projectCursor,offset,before,ref==null?"":ref.tenantId().value(),ref==null?"":ref.localId()));}
         return new Batch(rows,next,incomplete,deferredIncomplete,acknowledgementIncomplete,handoffIncomplete);
     }
 }
