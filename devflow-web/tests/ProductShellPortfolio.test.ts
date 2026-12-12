@@ -2,6 +2,12 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue
 import { afterEach, expect, it, vi } from 'vitest'
 import ProductShell from '../src/components/ProductShell.vue'
 afterEach(() => { vi.unstubAllGlobals(); history.replaceState(null, '', location.pathname) })
+it('removes requested review results if access is revoked when opening the case',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})}),project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},review={id:'r',caseId:'c',caseVersion:1,title:'授权测试',status:'COMPLETED',decision:'CHANGES_REQUESTED',notes:'补充边界'}
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>path==='/api/v1/my/test-reviews/requested-results'?ok({items:[{project,review}],incomplete:false}):path==='/api/v1/my/test-reviews'?ok({items:[],incomplete:false}):path.endsWith('/my-permissions')?{ok:false,status:403}:ok({items:[],incomplete:false,nextCursor:null})))
+ render(ProductShell,{props:{productVersion:'test',modules:['project','test-management'],capabilities:['project-directory','test-management-api','personal-test-reviews','personal-test-review-results'],projectName:'',projectIdentifier:'',accessToken:'token'}})
+ await fireEvent.click(await screen.findByRole('button',{name:'我发起的结果'}));await fireEvent.click(await screen.findByRole('button',{name:'查看评审用例 授权测试'}));await waitFor(()=>expect(screen.queryByText('补充边界')).not.toBeInTheDocument());expect(screen.getByText(/部分项目或测试评审未能汇总/)).toBeVisible();expect(location.hash).not.toBe('#/test-cases')
+})
 it.each([true,false])('opens a personal task plan only with update permission: %s',async allowed=>{
  const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={id:{value:'i'},title:'接口开发',status:'TODO',type:'TASK',version:1}

@@ -16,6 +16,20 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Testcontainers
 class TestManagementServiceTest {
+    @Test void requestedReviewResultsAreScopedAndKeepHistoricalVersions() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);
+        var tenant=new TenantId("review-results");var project=new ProjectRef(tenant,"p");var otherProject=new ProjectRef(tenant,"other");
+        var requester=new SubjectRef("issuer","requester",true);var other=new SubjectRef("issuer","other",true);var reviewer=new SubjectRef("issuer","reviewer",true);
+        var actor=new TrustedRequestContext(requester,tenant,"r");var otherActor=new TrustedRequestContext(other,tenant,"o");var reviewerActor=new TrustedRequestContext(reviewer,tenant,"v");
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());for(var user:List.of(requester,other))access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES));access.grant(reviewer,project,Set.of(ProjectAction.VIEW));access.grant(requester,otherProject,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES));access.grant(reviewer,otherProject,Set.of(ProjectAction.VIEW));
+        var service=new TestManagementService(ds,access,(a,p,id,v)->{},(s,p)->true);var caseId=UUID.randomUUID();service.create(actor,project,caseId,"用例","步骤","结果",null,null);
+        var first=UUID.randomUUID();var second=UUID.randomUUID();var pending=UUID.randomUUID();service.requestReview(actor,project,caseId,first,1,reviewer);service.submitReview(reviewerActor,project,first,UUID.randomUUID(),"CHANGES_REQUESTED","补充边界");
+        service.revise(actor,project,caseId,1,"新版","新步骤","结果",null,null);service.requestReview(actor,project,caseId,second,2,reviewer);service.submitReview(reviewerActor,project,second,UUID.randomUUID(),"APPROVED","");service.requestReview(otherActor,project,caseId,pending,2,other);service.submitReview(otherActor,project,pending,UUID.randomUUID(),"APPROVED","");
+        var page=service.myRequestedReviewResults(actor,project,null,1);assertEquals(1,page.items().size());assertNotNull(page.nextCursor());var rest=service.myRequestedReviewResults(actor,project,page.nextCursor(),1);assertEquals(1,rest.items().size());assertNull(rest.nextCursor());
+        assertEquals(Set.of(first,second),Set.of(page.items().getFirst().id(),rest.items().getFirst().id()));assertEquals(List.of(pending),service.myRequestedReviewResults(otherActor,project,null,10).items().stream().map(r->r.id()).toList());assertTrue(service.myRequestedReviewResults(actor,otherProject,null,10).items().isEmpty());assertTrue(service.myRequestedReviewResults(actor,project,null,10).items().stream().anyMatch(r->r.caseVersion()==1 && r.decision().equals("CHANGES_REQUESTED")));
+        var foreign=new ProjectRef(new TenantId("other-review-tenant"),"p");assertThrows(TenantAccessDeniedException.class,()->service.myRequestedReviewResults(actor,foreign,null,10));
+        access.revoke(requester,project);assertThrows(ProjectAccessDeniedException.class,()->service.myRequestedReviewResults(actor,project,null,10));
+    }
     @Test void releasePlanLinksAreScopedAndIdempotent() {
         var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword()); TestManagementSchemaMigrator.migrate(ds);
         var user=new SubjectRef("issuer","version-plan",true); var tenant=new TenantId("version-plan"); var project=new ProjectRef(tenant,"p"); var other=new ProjectRef(tenant,"other"); var actor=new TrustedRequestContext(user,tenant,"r");

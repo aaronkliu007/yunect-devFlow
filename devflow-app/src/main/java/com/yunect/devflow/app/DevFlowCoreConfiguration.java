@@ -348,6 +348,7 @@ public class DevFlowCoreConfiguration {
                 capabilities.add("personal-test-executions-result-filter");
                 capabilities.add("personal-test-executions-keyword-filter");
                 capabilities.add("personal-test-reviews");
+                capabilities.add("personal-test-review-results");
             }
         }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)
