@@ -26,7 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  @Test void localLoginSupportsProjectWorkAndLogoutWithoutIdentity() {
   new WebApplicationContextRunner().withUserConfiguration(DevFlowApplication.class)
    .withPropertyValues("spring.datasource.url="+DB.getJdbcUrl(),"spring.datasource.username="+DB.getUsername(),"spring.datasource.password="+DB.getPassword(),"spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
-     "devflow.local-auth.enabled=true","yun.oidc.mode=off","devflow.authorization.mode=database","devflow.project.api.enabled=true","devflow.work-item.api.enabled=true","devflow.requirement.api.enabled=true","devflow.modules.requirement.enabled=true","devflow.modules.test-management.enabled=true","devflow.modules.time.enabled=true","devflow.modules.release.enabled=true","devflow.modules.baseline.enabled=true")
+     "devflow.local-auth.enabled=true","yun.oidc.mode=off","devflow.authorization.mode=database","devflow.project.api.enabled=true","devflow.work-item.api.enabled=true","devflow.requirement.api.enabled=true","devflow.modules.requirement.enabled=true","devflow.modules.test-management.enabled=true","devflow.modules.time.enabled=true","devflow.modules.release.enabled=true","devflow.modules.baseline.enabled=true","devflow.modules.personal-workbench.enabled=true")
    .run(context->{
     assertThat(context).hasNotFailed();var source=context.getBean(DataSource.class);var id=UUID.randomUUID();
     new LocalAccountBootstrap(source,new LocalAccountStore(source,new Pbkdf2PasswordHasher())).createFirst(id,"local-user","DevFlow-test-2026".toCharArray());
@@ -92,6 +92,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
       .content("{\"id\":\""+recoveryTask+"\",\"title\":\"recovery task\"}")).andExpect(status().isOk());
     mvc.perform(put(recoveryPath+"/assignee").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"expectedVersion\":1,\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+id+"\"}")).andExpect(status().isOk());
+    var resumeDate=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(2);String deferPath="/api/v1/my/deferred-work-items/local-team/project/"+recoveryTask;String deferBody="{\"deferred\":true,\"requestId\":\""+UUID.randomUUID()+"\",\"resumeOn\":\""+resumeDate+"\"}";
+    mvc.perform(put(deferPath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(deferBody)).andExpect(status().isOk());
+    mvc.perform(put(deferPath).header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content(deferBody)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/my/work-items").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[?(@.item.id.value == '"+recoveryTask+"')].deferredResumeOn").value(org.hamcrest.Matchers.hasItem(resumeDate.toString())));
+    jdbc.update("UPDATE personal_deferred_work SET resume_on=? WHERE item_id=?",java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")),recoveryTask.toString());
+    mvc.perform(put(deferPath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(deferBody)).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/my/work-items").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[?(@.item.id.value == '"+recoveryTask+"')].deferred").value(org.hamcrest.Matchers.hasItem(false)));
     mvc.perform(patch(recoveryPath+"/status").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"expectedVersion\":2,\"status\":\"IN_PROGRESS\"}")).andExpect(status().isOk());
     String completion="{\"expectedVersion\":3,\"status\":\"DONE\",\"requestId\":\""+UUID.randomUUID()+"\"}";

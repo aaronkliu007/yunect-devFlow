@@ -135,7 +135,7 @@ class ModuleDatabaseIsolationPocTest {
                 case "flowattach" -> com.yunect.devflow.attachment.internal.AttachmentSchemaMigrator.migrate(migration);
                 case "flowtest" -> com.yunect.devflow.test.internal.TestManagementSchemaMigrator.migrate(migration);
                 case "flowrelease" -> com.yunect.devflow.release.internal.ReleaseSchemaMigrator.migrate(migration);
-                case "flowpersonal" -> com.yunect.devflow.personal.internal.PersonalSchemaMigrator.migrate(migration);
+                case "flowpersonal" -> com.yunect.devflow.personal.internal.PersonalSchemaMigrator.migrateTenant(migration);
                 case "flowcapacity" -> com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.migrate(migration);
                 case "flowtime" -> com.yunect.devflow.time.internal.TimeSchemaMigrator.migrate(migration);
             }
@@ -161,6 +161,7 @@ class ModuleDatabaseIsolationPocTest {
         var snapshot=snapshots.capture(actor,project,date);assertEquals(snapshot.id(),snapshots.capture(actor,project,date).id());assertEquals(1,snapshot.members().size());assertEquals(0,new java.math.BigDecimal("6.00").compareTo(snapshot.members().getFirst().plannedHours()));assertEquals(0,new java.math.BigDecimal("4.00").compareTo(snapshot.members().getFirst().reportedHours()));
         var deferred=new TenantScopedDeferredWork(sources,access,items);var deferRequest=java.util.UUID.randomUUID();deferred.set(subject,tenant.value(),project.localId(),item.id().value(),deferRequest,true);deferred.set(subject,tenant.value(),project.localId(),item.id().value(),deferRequest,true);
         assertTrue(deferred.find(subject,tenant.value(),project.localId(),List.of(item.id().value())).contains(item.id().value()));
+        var resumeOn=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(2);var scheduledRequest=java.util.UUID.randomUUID();deferred.set(subject,tenant.value(),project.localId(),item.id().value(),scheduledRequest,true,resumeOn);assertEquals(resumeOn,deferred.states(subject,tenant.value(),project.localId(),List.of(item.id().value())).get(item.id().value()).resumeOn());deferred.set(subject,tenant.value(),project.localId(),item.id().value(),scheduledRequest,true,resumeOn);
         assertThrows(ProjectAccessDeniedException.class,()->deferred.set(new SubjectRef("iss","other",true),tenant.value(),project.localId(),item.id().value(),java.util.UUID.randomUUID(),true));
         var versions=new TenantScopedProjectReleaseVersionService(sources,access);var release=java.util.UUID.randomUUID();versions.create(actor,project,release,"v1.0",null);
         var targets=new TenantScopedRequirementTargetVersionService(sources,access,requirements,versions);targets.change(actor,project,requirement,1,0,java.util.UUID.randomUUID(),release,1L);

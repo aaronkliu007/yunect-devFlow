@@ -227,6 +227,7 @@ public class DevFlowCoreConfiguration {
                 capabilities.add("personal-recent-projects-remove");
                 if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) {
                     capabilities.add("personal-deferred-work");
+                    capabilities.add("personal-deferred-resume-date");
                     capabilities.add("personal-work-order");
                     capabilities.add("personal-saved-views");
                     capabilities.add("personal-saved-views-iteration");
