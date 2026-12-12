@@ -129,6 +129,7 @@ const requirementKeyword = ref(''); const appliedRequirementKeyword = ref('')
 const linkUpgrade=ref<{itemId:string;target:RequirementChoice;expectedVersion:number;uncertain:boolean}|null>(null)
 const links = ref<Record<string, RequirementLink | null>>({}); const latestRequirements=ref<Record<string,RequirementChoice|'unavailable'>>({}); const linkHistoryId = ref<string | null>(null); const linkEvents = ref<LinkEvent[]>([])
 let autoRequirementGeneration=0
+watch(()=>props.active,active=>{if(!active)autoRequirementGeneration++},{flush:'sync'})
 const requirementComparison=ref<{itemId:string;before:RequirementComparisonVersion;after:RequirementComparisonVersion}|null>(null)
 const criteriaComparison=ref<{before:string;after:string}|null>(null),criteriaComparisonBusy=ref(false),criteriaComparisonError=ref('');let criteriaComparisonGeneration=0
 watch(requirementComparison,()=>{criteriaComparisonGeneration++;criteriaComparison.value=null;criteriaComparisonBusy.value=false;criteriaComparisonError.value=''},{flush:'sync'})
@@ -973,6 +974,8 @@ async function autoCheckLinkedRequirement(item:Item,isCurrent:()=>boolean):Promi
 }
 function closeDetails(refreshIteration=true): void {
   if (busy.value || linkUpgrade.value || customFieldsDirty.value || attachmentDirty.value || hierarchyDirty.value || codeDirty.value || targetVersionDirty.value || iterationDirty.value || detailsDirty.value || planDirty.value || timeDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value || returnDirty.value || acknowledgementPending.value) return
+  autoRequirementGeneration++
+  if(props.compact && detailsId.value){const id=detailsId.value,remainingLinks={...links.value},remainingVersions={...latestRequirements.value};delete remainingLinks[id];delete remainingVersions[id];links.value=remainingLinks;latestRequirements.value=remainingVersions}
   if (timeItem.value?.id.value === detailsId.value) timeItem.value = null
   if(acknowledgementRefreshRequired.value){items.value=items.value?.filter(item=>item.id.value!==detailsId.value)??null;acknowledgementRefreshRequired.value=false;notice.value='已接手，请刷新列表以获取最新工作项。'}
   requirementComparison.value=null;detailsId.value = null; acknowledgedPlan.value=null; editDetails.value = null; originalDetails.value = null; detailHistoryId.value = null; handoffId.value = null
@@ -997,13 +1000,21 @@ function trapDetailFocus(event: KeyboardEvent): void {
   if (event.shiftKey && (document.activeElement === first || !panel?.contains(document.activeElement))) { event.preventDefault(); last.focus() }
   else if (!event.shiftKey && (document.activeElement === last || !panel?.contains(document.activeElement))) { event.preventDefault(); first.focus() }
 }
+let autoRequirementOnReturn=false
+function checkRequirementOnReturn():void{
+  if(!autoRequirementOnReturn || !props.active || busy.value)return
+  autoRequirementOnReturn=false
+  const item=items.value?.find(entry=>entry.id.value===detailsId.value)
+  if(item && props.requirementLinksEnabled && props.autoRequirementCheck)void autoCheckLinkedRequirement(item,captureRequestScope())
+}
 watch(() => props.active, active => {
-  if(active && props.compact && detailsId.value)void nextTick(()=>{
-    focusDetailClose()
-    const item=items.value?.find(entry=>entry.id.value===detailsId.value)
-    if(item && props.requirementLinksEnabled && props.autoRequirementCheck)void autoCheckLinkedRequirement(item,captureRequestScope())
+  if(!active){autoRequirementOnReturn=false;return}
+  if(props.compact && detailsId.value)void nextTick(()=>{
+    if(!props.active || !detailsId.value)return
+    focusDetailClose();autoRequirementOnReturn=true;checkRequirementOnReturn()
   })
 })
+watch(busy,()=>{if(!busy.value)checkRequirementOnReturn()})
 async function saveDetails(item: Item): Promise<void> {
   if (!canQuery.value || !canUpdate.value || detailsId.value !== item.id.value || !editDetails.value || detailConflict.value || planDirty.value || estimateDirty.value || verificationDirty.value || handoffDirty.value || returnDirty.value || acknowledgementPending.value) return
   const isCurrent=captureRequestScope()
