@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { WorkflowError,workflowRequest } from '../api/workflow'
 const props=defineProps<{accessToken:string}>()
-const emit=defineEmits<{close:[];'session-expired':[]}>()
+const emit=defineEmits<{close:[];'session-expired':[];'context-changed':[pending:boolean]}>()
 type Tenant={id:{value:string};name:string}
 type Member={id:string;username:string;status:'ACTIVE'|'SUSPENDED';administrator?:boolean}
 const dialog=ref<HTMLDialogElement|null>(null),tenants=ref<Tenant[]>([]),tenant=ref(''),allowed=ref(false),username=ref(''),password=ref(''),busy=ref(false),message=ref(''),tenantWarning=ref('')
@@ -12,6 +12,11 @@ const entryMode=ref<'new'|'existing'>('new')
 const memberSearch=ref(''),appliedMemberSearch=ref('')
 let generation=0
 let memberGeneration=0
+let live=true
+let creating=false
+function invalidate(){live=false;generation++;memberGeneration++;allowed.value=false;tenants.value=[];members.value=[];tenant.value='';username.value='';password.value='';message.value='';tenantWarning.value='';nextCursor.value=null}
+watch(()=>props.accessToken,()=>{const pending=creating;invalidate();emit('context-changed',pending);emit('close')},{flush:'sync'})
+onBeforeUnmount(invalidate)
 function clearMemberAccess(){memberGeneration++;members.value=[];nextCursor.value=null;listBusy.value=false;listError.value='';allowed.value=false;permissionState.value='denied'}
 function failed(error:unknown){if(error instanceof WorkflowError&&error.status===401)emit('session-expired');message.value='操作未完成，请检查权限和输入后重试。'}
 function changeTenant(event:Event){
@@ -20,24 +25,25 @@ function changeTenant(event:Event){
  if((username.value||password.value)&&!window.confirm('切换租户将清空尚未提交的账号信息，确定切换？')){select.value=tenant.value;return}
  username.value='';password.value='';tenant.value=next
 }
-onMounted(async()=>{dialog.value?.showModal();busy.value=true;try{const result=await workflowRequest<{items:Tenant[];incomplete:boolean}>(props.accessToken,'/api/v1/my/tenants');tenants.value=result.items;if(result.items.length===1)tenant.value=result.items[0]!.id.value;if(result.incomplete)tenantWarning.value='租户列表不完整，请联系管理员。'}catch(error){failed(error)}finally{busy.value=false}})
+onMounted(async()=>{dialog.value?.showModal();busy.value=true;try{const result=await workflowRequest<{items:Tenant[];incomplete:boolean}>(props.accessToken,'/api/v1/my/tenants');if(!live)return;tenants.value=result.items;if(result.items.length===1)tenant.value=result.items[0]!.id.value;if(result.incomplete)tenantWarning.value='租户列表不完整，请联系管理员。'}catch(error){if(live)failed(error)}finally{if(live)busy.value=false}})
 watch(tenant,async value=>{const current=++generation;memberGeneration++;members.value=[];nextCursor.value=null;memberSearch.value='';appliedMemberSearch.value='';listBusy.value=false;listError.value='';section.value='create';allowed.value=false;permissionState.value=value?'checking':'idle';message.value='';if(!value)return;try{const response=await fetch(`/api/v1/tenants/${encodeURIComponent(value)}/local-members/capability`,{headers:{Authorization:`Bearer ${props.accessToken}`},cache:'no-store'});if(current!==generation)return;if(response.status===401)emit('session-expired');if(!response.ok)throw new Error('unavailable');const result=await response.json();if(current===generation){allowed.value=result.canManage===true;permissionState.value=allowed.value?'allowed':'denied'}}catch{if(current===generation){permissionState.value='error';message.value='无法检查成员管理权限。'}}})
 async function create(){
  if(!allowed.value||busy.value||!username.value.trim()||(entryMode.value==='new'&&password.value.length<12))return
- busy.value=true;message.value='';const existing=entryMode.value==='existing'
+ busy.value=true;creating=true;message.value='';const existing=entryMode.value==='existing'
  try{
   const response=await fetch(`/api/v1/tenants/${encodeURIComponent(tenant.value)}/local-members${existing?'/existing':''}`,{method:'POST',headers:{Authorization:`Bearer ${props.accessToken}`,'Content-Type':'application/json'},body:JSON.stringify(existing?{username:username.value.trim()}:{username:username.value.trim(),password:password.value}),cache:'no-store'})
+  if(!live)return
   if(response.status===401){emit('session-expired');return}
   if(response.status===403){clearMemberAccess();return}
   if(!response.ok){
    if(response.status>=400&&response.status<500&&response.status!==408){message.value=existing?'添加失败，请检查账号或成员状态。':'创建失败，请检查账号是否重复或密码规则。';return}
    throw new Error('result unknown')
   }
-  const created=await response.json()
+  const created=await response.json();if(!live)return
   if(typeof created?.username!=='string'||!created.username)throw new Error('invalid response')
   message.value=`账号 ${created.username} ${existing?'已加入当前租户':'已创建'}。请在项目成员设置中授予项目权限。`;username.value='';password.value=''
- }catch{message.value=`${existing?'添加':'创建'}结果未确认，操作可能已成功。重试前请在成员列表中核对该账号；如无法确认，请联系管理员。`}
- finally{busy.value=false}
+ }catch{if(live)message.value=`${existing?'添加':'创建'}结果未确认，操作可能已成功。重试前请在成员列表中核对该账号；如无法确认，请联系管理员。`}
+ finally{creating=false;if(live)busy.value=false}
 }
 async function loadMembers(more=false){
  if(!allowed.value||listBusy.value||busy.value)return

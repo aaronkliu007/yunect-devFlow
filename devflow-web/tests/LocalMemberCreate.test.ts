@@ -95,6 +95,31 @@ it('ignores a previous tenant permission response after changing tenants',async(
  await waitFor(()=>expect(screen.queryByLabelText('登录名')).not.toBeInTheDocument())
  expect(screen.getByText('当前账号没有该租户的成员管理权限。')).toBeVisible()
 })
+it('clears member data and closes when the access token changes',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>path==='/api/v1/my/tenants'
+  ? {ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'原租户'}],incomplete:false}})}
+  : {ok:true,json:async()=>({canManage:true})}))
+ const view=render(LocalMemberCreate,{props:{accessToken:'old'}})
+ await screen.findByLabelText('登录名');await fireEvent.update(screen.getByLabelText('登录名'),'developer');await fireEvent.update(screen.getByLabelText('初始密码'),'DevFlow-2026')
+ await view.rerender({accessToken:'new'})
+ expect(view.emitted('close')).toHaveLength(1);expect(view.emitted('context-changed')?.[0]).toEqual([false]);expect(screen.queryByLabelText('登录名')).not.toBeInTheDocument();expect(screen.queryByRole('option',{name:'原租户'})).not.toBeInTheDocument()
+})
+it('ignores an old create response after the access token changes',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+ let finish!:(value:{ok:boolean;status:number})=>void
+ const pending=new Promise<{ok:boolean;status:number}>(resolve=>{finish=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(path:string,options?:RequestInit)=>{
+  if(path==='/api/v1/my/tenants')return {ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'原租户'}],incomplete:false}})}
+  if(path.endsWith('/capability'))return {ok:true,json:async()=>({canManage:true})}
+  if(options?.method==='POST')return pending
+  throw Error('unexpected request '+path)
+ }))
+ const view=render(LocalMemberCreate,{props:{accessToken:'old'}})
+ await screen.findByLabelText('登录名');await fireEvent.update(screen.getByLabelText('登录名'),'developer');await fireEvent.update(screen.getByLabelText('初始密码'),'DevFlow-2026');await fireEvent.click(screen.getByRole('button',{name:'创建账号'}))
+ await view.rerender({accessToken:'new'});finish({ok:false,status:401})
+ await waitFor(()=>expect(view.emitted('close')).toHaveLength(1));expect(view.emitted('context-changed')?.[0]).toEqual([true]);expect(view.emitted('session-expired')).toBeUndefined();expect(screen.queryByLabelText('初始密码')).not.toBeInTheDocument()
+})
 it('lists tenant members and suspends only after confirmation',async()=>{
  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
  vi.stubGlobal('confirm',()=>true)
