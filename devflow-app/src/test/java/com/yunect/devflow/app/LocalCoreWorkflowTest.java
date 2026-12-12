@@ -26,7 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  @Test void localLoginSupportsProjectWorkAndLogoutWithoutIdentity() {
   new WebApplicationContextRunner().withUserConfiguration(DevFlowApplication.class)
    .withPropertyValues("spring.datasource.url="+DB.getJdbcUrl(),"spring.datasource.username="+DB.getUsername(),"spring.datasource.password="+DB.getPassword(),"spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
-     "devflow.local-auth.enabled=true","yun.oidc.mode=off","devflow.authorization.mode=database","devflow.project.api.enabled=true","devflow.work-item.api.enabled=true","devflow.requirement.api.enabled=true","devflow.modules.requirement.enabled=true","devflow.modules.test-management.enabled=true","devflow.modules.time.enabled=true","devflow.modules.release.enabled=true")
+     "devflow.local-auth.enabled=true","yun.oidc.mode=off","devflow.authorization.mode=database","devflow.project.api.enabled=true","devflow.work-item.api.enabled=true","devflow.requirement.api.enabled=true","devflow.modules.requirement.enabled=true","devflow.modules.test-management.enabled=true","devflow.modules.time.enabled=true","devflow.modules.release.enabled=true","devflow.modules.baseline.enabled=true")
    .run(context->{
     assertThat(context).hasNotFailed();var source=context.getBean(DataSource.class);var id=UUID.randomUUID();
     new LocalAccountBootstrap(source,new LocalAccountStore(source,new Pbkdf2PasswordHasher())).createFirst(id,"local-user","DevFlow-test-2026".toCharArray());
@@ -306,6 +306,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.id").value(entry.toString()));
     mvc.perform(get(time).header("Authorization","Bearer "+token)).andExpect(status().isOk())
       .andExpect(jsonPath("$.result[0].id").value(entry.toString()));
+    mvc.perform(get("/api/v1/delivery/baselines").header("Authorization","Bearer "+token)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.result.items[0].registeredHours").value(2)).andExpect(jsonPath("$.result.items[0].registeredHoursStatus").value("AVAILABLE"));
     // A second review with an old queue revision must not approve the entry twice.
     mvc.perform(put("/api/v1/tenants/local-team/projects/project/members/permissions").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+memberId+"\",\"permissions\":[\"VIEW\",\"VERIFY_DEFECT\",\"VIEW_PROJECT_TIME\",\"MANAGE_PROJECT_TIME\"],\"expectedRevision\":2}")).andExpect(status().isOk());
