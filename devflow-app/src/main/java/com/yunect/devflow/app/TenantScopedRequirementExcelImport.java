@@ -19,4 +19,9 @@ final class TenantScopedRequirementExcelImport implements RequirementExcelImport
  public Preview getPreview(TrustedRequestContext actor,ProjectRef project,UUID id){return delegate(actor,project).getPreview(actor,project,id);}
  public void cancelPreview(TrustedRequestContext actor,ProjectRef project,UUID id){delegate(actor,project).cancelPreview(actor,project,id);}
  public Preview confirm(TrustedRequestContext actor,ProjectRef project,UUID id,UUID request){return delegate(actor,project).confirm(actor,project,id,request);}
+ public byte[] updateTemplate(TrustedRequestContext actor,ProjectRef project){return delegate(actor,project).updateTemplate(actor,project);}
+ public UUID createUpdatePreview(TrustedRequestContext actor,ProjectRef project,String filename,InputStream input){return delegate(actor,project).createUpdatePreview(actor,project,filename,input);}
+ public UpdatePreview getUpdatePreview(TrustedRequestContext actor,ProjectRef project,UUID id){return delegate(actor,project).getUpdatePreview(actor,project,id);}
+ public void cancelUpdatePreview(TrustedRequestContext actor,ProjectRef project,UUID id){delegate(actor,project).cancelUpdatePreview(actor,project,id);}
+ public UpdatePreview confirmUpdate(TrustedRequestContext actor,ProjectRef project,UUID id,UUID request){return delegate(actor,project).confirmUpdate(actor,project,id,request);}
 }

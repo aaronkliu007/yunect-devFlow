@@ -199,6 +199,7 @@ public class DevFlowCoreConfiguration {
             capabilities.add("requirement-acceptance-criteria");
             capabilities.add("requirement-acceptance-owner");
             capabilities.add("requirement-excel-import");
+            capabilities.add("requirement-excel-update");
         }
         if (environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false)) {
             capabilities.add("design-artifact-api");
