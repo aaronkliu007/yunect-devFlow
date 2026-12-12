@@ -525,14 +525,15 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .portfolio-table.personal-title-navigation th:first-child { width: 46%; }
 .portfolio-table.personal-title-navigation th:nth-child(2) { width: 24%; }
 .portfolio-table.personal-title-navigation th:nth-child(n+3) { width: auto; }
-.portfolio-table.personal-review-results { min-width: 850px; }
-.portfolio-table.personal-review-results th:first-child { width: 27%; }
-.portfolio-table.personal-review-results th:nth-child(2) { width: 18%; }
-.portfolio-table.personal-review-results th:nth-child(3) { width: 8%; }
-.portfolio-table.personal-review-results th:nth-child(4) { width: 10%; }
-.portfolio-table.personal-review-results th:nth-child(5) { width: 23%; }
-.portfolio-table.personal-review-results th:nth-child(6) { width: 14%; }
-.portfolio-table.personal-review-results td.personal-review-note { white-space: normal; }
+.portfolio-table.personal-review-results { min-width: 980px; }
+.portfolio-table.personal-review-results th:first-child { width: 24%; }
+.portfolio-table.personal-review-results th:nth-child(2) { width: 15%; }
+.portfolio-table.personal-review-results th:nth-child(3) { width: 7%; }
+.portfolio-table.personal-review-results th:nth-child(4) { width: 12%; }
+.portfolio-table.personal-review-results th:nth-child(5) { width: 9%; }
+.portfolio-table.personal-review-results th:nth-child(6) { width: 21%; }
+.portfolio-table.personal-review-results th:nth-child(7) { width: 12%; }
+.portfolio-table.personal-review-results td.personal-review-note, .portfolio-table.personal-review-results td.personal-review-person { white-space: normal; overflow-wrap: anywhere; }
 .personal-review-note span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
 .personal-review-note span.expanded { display: block; }
 .portfolio-table.has-deferred { min-width: 900px; }
