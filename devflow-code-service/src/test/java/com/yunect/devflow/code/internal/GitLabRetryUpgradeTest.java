@@ -72,7 +72,10 @@ import static org.junit.jupiter.api.Assertions.*;
   query.retryTyped(actor, project, repo.id(), event.id(), sha, "REQ", 1, UUID.randomUUID());
   query.retryTyped(actor, project, repo.id(), event.id(), sha, "TASK", 1, UUID.randomUUID());
   runner.run(10);
-  assertEquals(List.of("RETRY", "RETRY"), query.typedCandidates(actor, project, repo.id(), event.id()).stream().map(GitLabEventQuery.TypedCandidate::state).toList());
+  var candidates = query.typedCandidates(actor, project, repo.id(), event.id());
+  assertEquals(List.of("RETRY", "RETRY"), candidates.stream().map(GitLabEventQuery.TypedCandidate::state).toList());
+  assertEquals(jdbc.queryForObject("SELECT retry_after FROM code_gitlab_typed_candidates WHERE event_id=? AND object_type='REQ'", java.sql.Timestamp.class, event.id().toString()).toLocalDateTime(), candidates.getFirst().retryAfter());
+  assertEquals(jdbc.queryForObject("SELECT retry_after FROM code_gitlab_link_candidates WHERE event_id=?", java.sql.Timestamp.class, event.id().toString()).toLocalDateTime(), candidates.getLast().retryAfter());
   assertEquals(1, jdbc.queryForObject("SELECT missing_attempts FROM code_gitlab_typed_candidates WHERE event_id=? AND object_type='REQ'", Integer.class, event.id().toString()));
   assertEquals(1, jdbc.queryForObject("SELECT missing_attempts FROM code_gitlab_link_candidates WHERE event_id=?", Integer.class, event.id().toString()));
  }

@@ -79,3 +79,13 @@ it('reextracts references from a saved push and refreshes its candidate statuses
 it('allows an uncertain re-extraction to be retried and explains partial push limits',async()=>{
  const revision='a'.repeat(40);let writes=0;vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{if(init?.method==='POST'){if(++writes===1)throw new Error('offline');return {ok:true,json:async()=>({success:true,result:{added:0,overflow:true,incomplete:true}})}}return {ok:true,json:async()=>({success:true,result:url.endsWith('/typed-candidates')||url.endsWith('/candidates')?[]:url.endsWith('/commits')?[{revision,url:'https://git.example/repo/commit/'+revision,message:'REQ-1'}]:{items:[{id:'e',ref:'refs/heads/main',totalCommits:3,includedCommits:1,incomplete:true,receivedAt:'2026-11-22T10:00:00'}],nextCursor:null}})}}));render(GitLabEventHistory,{props:{accessToken:'token',tenant:'t',project:'p',repositoryId:'r',reextractEnabled:true}});await fireEvent.click(screen.getByRole('button',{name:'查看推送记录'}));await fireEvent.click(await screen.findByRole('button',{name:'查看推送 refs/heads/main 2026-11-22T10:00:00'}));await fireEvent.click(await screen.findByRole('button',{name:'重新提取引用'}));expect(await screen.findByText('提取结果未确认，可再次提取并核对列表。')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'重新提取引用'}));expect(await screen.findByText(/该推送提交不完整/)).toHaveTextContent('引用超出上限');expect(writes).toBe(2)
 })
+
+it('shows when a pending automatic reference may be retried without claiming it will run',async()=>{
+ const revision='a'.repeat(40)
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/typed-candidates')?[{revision,type:'REQ',number:12,state:'RETRY',failureReason:'OBJECT_NOT_FOUND_OR_TYPE_MISMATCH',retryAfter:'2026-11-22T10:10:00'}]:url.endsWith('/candidates')?[]:url.endsWith('/commits')?[{revision,url:'https://git.example/team/repo/commit/'+revision,message:'REQ-12'}]:{items:[{id:'e',ref:'refs/heads/main',totalCommits:1,includedCommits:1,incomplete:false,receivedAt:'2026-11-22T10:00:00'}],nextCursor:null}})})))
+ render(GitLabEventHistory,{props:{accessToken:'token',tenant:'t',project:'p',repositoryId:'r'}})
+ await fireEvent.click(screen.getByRole('button',{name:'查看推送记录'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'查看推送 refs/heads/main 2026-11-22T10:00:00'}))
+ expect(await screen.findByText(/2026-11-22 10:10:00 UTC 后可重试/)).toBeVisible()
+ expect(screen.getByRole('button',{name:'重新处理 REQ-00012'})).toBeVisible()
+})
