@@ -1,7 +1,22 @@
-import {fireEvent,render,screen} from '@testing-library/vue'
+import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import DeliveryWeeklyActions from '../src/components/DeliveryWeeklyActions.vue'
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
+it('resolves local assignees per project and searches by their names',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000',project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={id:{value:'a'},title:'联调任务',status:'TODO',type:'TASK',assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:id}
+ const fetcher=vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/weekly-period')?{week:'2026-12-07',timezone:'Asia/Shanghai'}:url.endsWith('/members/local-names')?{[id]:'张明'}:{items:[{project,action:{itemId:'a',version:1,item}}],incomplete:false}})}));vi.stubGlobal('fetch',fetcher)
+ render(DeliveryWeeklyActions,{props:{accessToken:'token',active:true}});expect(await screen.findByText('张明')).toBeVisible();expect(screen.queryByText(id)).not.toBeInTheDocument();await fireEvent.update(screen.getByLabelText('搜索行动项'),'张明');expect(screen.getByRole('button',{name:'联调任务'})).toBeVisible()
+})
+it('removes only the project whose member lookup is forbidden',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000',row=(project:string)=>({project:{project:{tenantId:{value:'t'},localId:project},name:project},action:{itemId:project,version:1,item:{id:{value:project},title:`任务${project}`,status:'TODO',type:'TASK',assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:id}}})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/projects/denied/members/local-names')?{ok:false,status:403}:({ok:true,json:async()=>({success:true,result:url.endsWith('/weekly-period')?{week:'2026-12-07',timezone:'Asia/Shanghai'}:url.endsWith('/members/local-names')?{[id]:'张明'}:{items:[row('denied'),row('allowed')],incomplete:false}})})))
+ render(DeliveryWeeklyActions,{props:{accessToken:'token',active:true}});expect(await screen.findByText('张明')).toBeVisible();await waitFor(()=>expect(screen.queryByText('任务denied')).not.toBeInTheDocument());expect(screen.getByText('任务allowed')).toBeVisible();expect(screen.getByText('部分项目、工作项或编号不可用，列表和编号查询可能不完整。')).toBeVisible()
+})
+it('warns that a name search can be incomplete when name resolution fails',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174000',project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={id:{value:'a'},title:'联调任务',status:'TODO',type:'TASK',assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:id}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/members/local-names')?{ok:false,status:503}:({ok:true,json:async()=>({success:true,result:url.endsWith('/weekly-period')?{week:'2026-12-07',timezone:'Asia/Shanghai'}:{items:[{project,action:{itemId:'a',version:1,item}}],incomplete:false}})})))
+ render(DeliveryWeeklyActions,{props:{accessToken:'token',active:true}});expect(await screen.findByText('名称暂不可用')).toBeVisible();await fireEvent.update(screen.getByLabelText('搜索行动项'),'张明');expect(screen.getByText('部分负责人名称暂不可用，按姓名搜索的结果可能不完整。')).toBeVisible();expect(screen.queryByText(id)).not.toBeInTheDocument()
+})
 it('uses the Beijing day boundary for action deadlines',async()=>{
  const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-12T15:59:00Z'))
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={id:{value:'a'},title:'跨日行动项',status:'TODO',type:'TASK',assigneeSubject:null}
