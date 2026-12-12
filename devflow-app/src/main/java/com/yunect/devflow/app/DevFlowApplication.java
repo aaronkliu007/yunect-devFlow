@@ -7,6 +7,15 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class DevFlowApplication {
 
     public static void main(String[] args) {
+        if (java.util.Arrays.asList(args).contains("--devflow-check-isolation")) {
+            if (args.length != 1) throw new IllegalArgumentException("isolation check accepts no additional arguments");
+            var environment = LocalTenantBootstrapCommand.loadConfiguration(System.getenv());
+            TenantReadinessPreflight.run(environment, System.out);
+            TenantReadIsolationAudit.run(environment, System.out);
+            TenantWriteIsolationAudit.run(environment, System.out);
+            System.out.println("Isolation checks completed. These samples do not establish pilot or production readiness.");
+            return;
+        }
         if (java.util.Arrays.asList(args).contains("--devflow-audit-write-isolation")) {
             if (args.length != 1) throw new IllegalArgumentException("write isolation audit accepts no additional arguments");
             TenantWriteIsolationAudit.run(LocalTenantBootstrapCommand.loadConfiguration(System.getenv()), System.out);
