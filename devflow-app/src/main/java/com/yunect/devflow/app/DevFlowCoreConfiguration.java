@@ -206,6 +206,7 @@ public class DevFlowCoreConfiguration {
             if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false))
                 capabilities.add("personal-design-reviews");
                 capabilities.add("personal-design-review-results");
+                capabilities.add("personal-design-review-disposition");
         }
         if (environment.getProperty("devflow.modules.attachments.enabled", Boolean.class, false)) {
             if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false))

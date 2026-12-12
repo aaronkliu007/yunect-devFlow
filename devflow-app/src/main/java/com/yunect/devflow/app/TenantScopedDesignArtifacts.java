@@ -22,6 +22,8 @@ final class TenantScopedDesignArtifacts implements DesignArtifactPort {
  public Page searchArtifacts(TrustedRequestContext a,ProjectRef p,UUID after,int limit,String q){return service(a,p).searchArtifacts(a,p,after,limit,q);}
  public DesignReview requestReview(TrustedRequestContext a,ProjectRef p,UUID artifact,UUID id,long v,SubjectRef r){return service(a,p).requestReview(a,p,artifact,id,v,r);}
  public DesignReviewPage myReviews(TrustedRequestContext a,ProjectRef p,UUID after,int limit){return service(a,p).myReviews(a,p,after,limit);}
+ public Map<UUID,DesignReviewDisposition> myReviewDispositions(TrustedRequestContext a,ProjectRef p,List<UUID> ids){return service(a,p).myReviewDispositions(a,p,ids);}
+ public DesignReviewDisposition setMyReviewDisposition(TrustedRequestContext a,ProjectRef p,UUID id,long revision,boolean handled,UUID request){return service(a,p).setMyReviewDisposition(a,p,id,revision,handled,request);}
  public DesignReviewPage myRequestedReviewResults(TrustedRequestContext a,ProjectRef p,UUID after,int limit){return service(a,p).myRequestedReviewResults(a,p,after,limit);}
  public DesignReviewPage reviewHistory(TrustedRequestContext a,ProjectRef p,UUID artifact,UUID after,int limit){return service(a,p).reviewHistory(a,p,artifact,after,limit);}
  public DesignReview myReview(TrustedRequestContext a,ProjectRef p,UUID id){return service(a,p).myReview(a,p,id);}
