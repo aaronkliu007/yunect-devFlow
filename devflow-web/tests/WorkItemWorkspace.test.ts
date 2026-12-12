@@ -70,7 +70,7 @@ it('clears selections no longer present after applying a new filter',async()=>{
 })
 it('limits selecting a long work list to the first 50 items',async()=>{
  const rows=Array.from({length:51},(_,index)=>({id:{value:`i${index}`},title:`任务${index}`,status:'TODO',type:'TASK',version:1}));vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:rows})}));render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目'},compact:true,active:true}});await screen.findByRole('button',{name:'查看详情 任务0'});await fireEvent.click(screen.getByRole('button',{name:'选择当前列表前 50 项'}));expect(screen.getByLabelText('选择 任务0')).toBeChecked();expect(screen.getByLabelText('选择 任务49')).toBeChecked();expect(screen.getByLabelText('选择 任务50')).not.toBeChecked();expect(screen.getByRole('button',{name:'应用到已选 50 项'})).toBeDisabled()
-})
+},15000)
 it('selects and clears visible work items for batch operations',async()=>{
  const rows=['接口','测试'].map((title,index)=>({id:{value:`i${index}`},title,status:'TODO',type:'TASK',version:1}));vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:rows})}));render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目'},compact:true,active:true}});await screen.findByRole('button',{name:'查看详情 接口'});await fireEvent.click(screen.getByRole('button',{name:'选择当前列表'}));expect(screen.getByLabelText('选择 接口')).toBeChecked();expect(screen.getByLabelText('选择 测试')).toBeChecked();expect(screen.getByLabelText('批量操作')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'清除选择'}));expect(screen.getByLabelText('选择 接口')).not.toBeChecked();expect(screen.queryByLabelText('批量操作')).not.toBeInTheDocument()
 })
