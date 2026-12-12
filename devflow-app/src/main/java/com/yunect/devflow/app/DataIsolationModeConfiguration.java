@@ -16,8 +16,11 @@ class DataIsolationModeConfiguration {
             boolean localIsolation = environment.acceptsProfiles(Profiles.of("isolation-dev"));
             boolean deployed = environment.acceptsProfiles(Profiles.of("pilot", "prod", "production"));
             if ("tenant-module".equals(mode) && localIsolation && !deployed) {
+                String oidc=environment.getProperty("yun.oidc.mode", "off");
+                boolean supportedIdentity="off".equals(oidc) || ("resource-server".equals(oidc)
+                        && "true".equalsIgnoreCase(environment.getProperty("yun.oidc.external-security-chain")));
                 if (!environment.getProperty("devflow.local-auth.enabled", Boolean.class, false)
-                        || !"off".equals(environment.getProperty("yun.oidc.mode", "off"))
+                        || !supportedIdentity
                         || !"database".equals(environment.getProperty("devflow.authorization.mode"))
                         || !environment.getProperty("spring.datasource.url", "").startsWith("jdbc:mysql://"))
                     throw new IllegalStateException("isolation-dev requires local authentication, database authorization and MySQL");

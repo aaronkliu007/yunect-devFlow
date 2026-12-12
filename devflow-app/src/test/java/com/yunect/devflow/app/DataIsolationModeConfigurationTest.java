@@ -29,6 +29,8 @@ class DataIsolationModeConfigurationTest {
         isolation.withPropertyValues("devflow.local-auth.enabled=false").run(context -> assertThat(context).hasFailed());
         isolation.withPropertyValues("devflow.authorization.mode=memory").run(context -> assertThat(context).hasFailed());
         isolation.withPropertyValues("yun.oidc.mode=resource-server").run(context -> assertThat(context).hasFailed());
+        isolation.withPropertyValues("yun.oidc.mode=resource-server", "yun.oidc.external-security-chain=true")
+                .run(context -> assertThat(context).hasNotFailed());
         isolation.withPropertyValues("spring.datasource.url=jdbc:h2:mem:test").run(context -> assertThat(context).hasFailed());
         for (var profile : new String[]{"pilot", "prod", "production"})
             isolation.withPropertyValues("spring.profiles.active=isolation-dev," + profile).run(context -> assertThat(context).hasFailed());

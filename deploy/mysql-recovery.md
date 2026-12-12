@@ -35,6 +35,14 @@ python3 deploy/isolated_restore_point.py verify /secure/backups/point-001
 
 恢复演练时，先在隔离环境创建各个**空数据库**和独占的空附件目录。使用相同的逻辑名和租户标识编写数组格式的 `target-map.json`，库名可改为演练库名；自动生成清单可取其 `databases` 数组并修改目标库名，目标映射不携带源服务器标识。必须覆盖恢复点中的全部库且目标库不得重复。运维须确保恢复全程无其他写入：
 
+空库预检依赖恢复账号能够看到目标库的表、存储过程和事件。对每个目标库，须由数据库管理员将 `CREATE`、`CREATE ROUTINE` 和 `EVENT` **直接授予恢复账号的库级权限**；只通过角色或全局授权获得这些权限时，当前预检会拒绝恢复。导入备份可能还需要其他权限，应由管理员根据备份内容另行配置。不要将该恢复账号用于应用运行。例如，按实际库名、账号及主机范围替换下列占位值，在 MySQL 管理会话中分别为每个目标库执行：
+
+```sql
+GRANT CREATE, CREATE ROUTINE, EVENT ON `目标空库`.* TO '恢复账号'@'主机范围';
+```
+
+预检只确认这些直接授权及账号可见的对象；仍须由管理员确保目标库专用、确实为空，并在整个恢复期间禁止其他写入。
+
 ```sh
 python3 deploy/isolated_restore_point.py restore devflow-mysql /run/secrets/restore.cnf target-map.json /secure/backups/point-001 /data/devflow/restore-attachments
 ```
@@ -44,6 +52,8 @@ python3 deploy/isolated_restore_point.py restore devflow-mysql /run/secrets/rest
 2026-12-10：使用临时 MySQL 8.4 容器验证两个数据库与附件的备份、校验和恢复，验证目标库非空时其他目标不被导入；另以模拟测试检查损坏备份及重复映射。未验证多实例、并发写入、旧数据转换或真实部署切换。
 
 本流程将一个 MySQL 数据库恢复到事先创建的**专用空库**，并可将本地附件目录恢复到专用空目录，不覆盖现有数据。不包含身份服务、部署配置或密钥，也不支持按租户或模块单独恢复。数据库脚本需要 Bash、MySQL 8 客户端、`gzip`、`sha256sum`、`awk` 和 `mktemp`；附件脚本需要 Python 3。两个备份输出均要求文件系统支持硬链接。
+
+单库脚本和 Docker 配套恢复点也使用上述空库权限检查，恢复账号同样需要对目标库直接授予 `CREATE`、`CREATE ROUTINE` 和 `EVENT`；权限不足时会在导入前拒绝执行。
 
 ## 准备
 

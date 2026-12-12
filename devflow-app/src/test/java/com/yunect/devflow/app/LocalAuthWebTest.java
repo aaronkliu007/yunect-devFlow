@@ -55,4 +55,22 @@ class LocalAuthWebTest {
     mvc.perform(get("/private").header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
    });
  }
+ @Test void localSessionsAndOidcTokensCanShareOneChainWithoutIdentityFallback() {
+  var localId=UUID.randomUUID();var localToken="a".repeat(43);var decoder=mock(org.springframework.security.oauth2.jwt.JwtDecoder.class);
+  var jwt=org.springframework.security.oauth2.jwt.Jwt.withTokenValue("header.payload.signature").header("alg","RS256").issuer("https://identity.example.test").subject("oidc-user").build();
+  when(decoder.decode("header.payload.signature")).thenReturn(jwt);
+  when(decoder.decode("bad.token.signature")).thenThrow(new org.springframework.security.oauth2.jwt.BadJwtException("invalid"));
+  new WebApplicationContextRunner().withUserConfiguration(Web.class,LocalSecurityConfiguration.class)
+   .withBean(org.springframework.security.oauth2.jwt.JwtDecoder.class,()->decoder)
+   .withPropertyValues("devflow.local-auth.enabled=true","yun.oidc.mode=resource-server","yun.oidc.external-security-chain=true")
+   .run(context->{
+    assertThat(context).hasNotFailed();var sessions=context.getBean(LocalSessionService.class);when(sessions.authenticate(localToken)).thenReturn(Optional.of(localId));
+    var mvc=MockMvcBuilders.webAppContextSetup((WebApplicationContext)context.getSourceApplicationContext()).apply(springSecurity()).build();
+    mvc.perform(get("/private").header("Authorization","Bearer "+localToken)).andExpect(status().isOk()).andExpect(content().string(localId.toString()));
+    mvc.perform(get("/private").header("Authorization","Bearer header.payload.signature")).andExpect(status().isOk()).andExpect(content().string("oidc-user"));
+    mvc.perform(get("/private").header("Authorization","Bearer bad.token.signature")).andExpect(status().isUnauthorized());
+    when(sessions.authenticate(localToken)).thenReturn(Optional.empty());mvc.perform(get("/private").header("Authorization","Bearer "+localToken)).andExpect(status().isUnauthorized());
+    verify(decoder,never()).decode(localToken);
+   });
+ }
 }

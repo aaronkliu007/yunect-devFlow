@@ -153,14 +153,33 @@ class IsolatedRestorePointTest(unittest.TestCase):
             limited_command, limited_client = point.options(name, '/tmp/limited.cnf', 'hidden_target')
             with self.assertRaises(point.InsufficientMetadataPrivileges):
                 point.database_empty(limited_command, limited_client, 'hidden_target')
+            with tempfile.TemporaryDirectory() as shell_dir:
+                shell_root = Path(shell_dir)
+                shell_dump = shell_root / 'restore.sql.gz'
+                with gzip.open(shell_dump, 'wb') as stream:
+                    stream.write(b'SELECT 1;\n')
+                (shell_root / 'restore.sql.gz.sha256').write_bytes((point.file_hash(shell_dump) + '\n').encode('ascii'))
+                shell_script = Path(__file__).resolve().parents[1] / 'restore-mysql.sh'
+                for local, remote in ((shell_script, '/tmp/restore-mysql.sh'), (shell_dump, '/tmp/restore.sql.gz'),
+                                      (shell_root / 'restore.sql.gz.sha256', '/tmp/restore.sql.gz.sha256')):
+                    subprocess.run(['docker', 'cp', str(local), name + ':' + remote], check=True, capture_output=True)
+                shell_command = ['docker', 'exec', name, 'bash', '/tmp/restore-mysql.sh', '/tmp/limited.cnf', 'hidden_target', '/tmp/restore.sql.gz']
+                rejected = subprocess.run(shell_command, capture_output=True, text=True, encoding='utf-8', errors='replace')
+                self.assertNotEqual(0, rejected.returncode, 'shell restore must reject insufficient metadata privileges')
+                self.assertIn('账号缺少直接授予的元数据检查权限', rejected.stderr)
             sql = ("GRANT CREATE ROUTINE, EVENT ON hidden_target.* TO 'restore_limited'@'%'; "
                    "GRANT CREATE, CREATE ROUTINE, EVENT ON control_dst.* TO 'root'@'localhost'; "
                    "GRANT CREATE, CREATE ROUTINE, EVENT ON team_dst.* TO 'root'@'localhost'; "
                    "GRANT CREATE, CREATE ROUTINE, EVENT ON work_dst.* TO 'root'@'localhost';")
             subprocess.run(['docker', 'exec', '-i', name, 'mysql', '--defaults-extra-file=/tmp/test.cnf'], input=sql, text=True, check=True)
             self.assertFalse(point.database_empty(limited_command, limited_client, 'hidden_target'), 'visible routines and events must prevent restore')
+            rejected = subprocess.run(shell_command, capture_output=True, text=True, encoding='utf-8', errors='replace')
+            self.assertNotEqual(0, rejected.returncode, 'shell restore must reject an existing routine or event')
+            self.assertIn('目标库不存在、不为空', rejected.stderr)
             subprocess.run(['docker', 'exec', name, 'mysql', '--defaults-extra-file=/tmp/test.cnf', '-e', 'DROP PROCEDURE hidden_target.existing_proc; DROP EVENT hidden_target.existing_event'], check=True)
             self.assertTrue(point.database_empty(limited_command, limited_client, 'hidden_target'), 'empty database with direct grants must be accepted')
+            shell_result = subprocess.run(shell_command, capture_output=True, text=True, encoding='utf-8', errors='replace')
+            self.assertEqual(0, shell_result.returncode, 'shell restore must accept an empty database with direct grants: ' + shell_result.stderr)
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory); source = root / 'source'; source.mkdir(); (source / 'file').write_text('attachment', encoding='utf-8')
                 target = root / 'target'; target.mkdir(); archive = root / 'point'

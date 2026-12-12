@@ -15,13 +15,17 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
@@ -51,12 +55,24 @@ public class LocalSecurityConfiguration {
     @Bean @ConditionalOnMissingBean(LocalApiKeyService.class)
     LocalApiKeyService localApiKeys(DataSource source) { return new LocalApiKeyService(source); }
 
-    @Bean SecurityFilterChain localSecurityFilterChain(HttpSecurity http,LocalSessionService sessions,LocalApiKeyService keys,Environment environment) throws Exception {
-        if (!"off".equals(environment.getProperty("yun.oidc.mode","off"))) throw new IllegalStateException("local and OIDC authentication cannot yet be enabled together");
+    @Bean SecurityFilterChain localSecurityFilterChain(HttpSecurity http,LocalSessionService sessions,LocalApiKeyService keys,Environment environment,ObjectProvider<JwtDecoder> decoders) throws Exception {
+        String mode=environment.getProperty("yun.oidc.mode","off");
+        if (!"off".equals(mode) && !("resource-server".equals(mode) && "true".equalsIgnoreCase(environment.getProperty("yun.oidc.external-security-chain"))))
+            throw new IllegalStateException("local authentication requires OIDC off or explicit resource-server chain composition");
         http.authorizeHttpRequests(auth -> auth.requestMatchers("/api/local-auth/login","/actuator/health","/actuator/health/**").permitAll().anyRequest().authenticated());
         http.csrf(csrf -> csrf.disable()).sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
         http.exceptionHandling(e -> e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)));
-        http.addFilterBefore(new LocalBearerFilter(sessions,keys),AnonymousAuthenticationFilter.class);
+        if ("resource-server".equals(mode)) {
+            var decoder=decoders.getIfUnique();if(decoder==null)throw new IllegalStateException("OIDC decoder is required for combined authentication");
+            var bearer=new DefaultBearerTokenResolver();
+            http.oauth2ResourceServer(resource->resource.bearerTokenResolver(request->{
+                String path=request.getRequestURI().substring(request.getContextPath().length());
+                if(path.startsWith("/api/open/"))return null;
+                String token=bearer.resolve(request);
+                return token!=null && token.matches("[A-Za-z0-9_-]{43}")?null:token;
+            }).jwt(jwt->jwt.decoder(decoder)));
+            http.addFilterBefore(new LocalBearerFilter(sessions,keys),BearerTokenAuthenticationFilter.class);
+        } else http.addFilterBefore(new LocalBearerFilter(sessions,keys),AnonymousAuthenticationFilter.class);
         return http.build();
     }
 
