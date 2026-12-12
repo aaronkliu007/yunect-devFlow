@@ -5,6 +5,35 @@ import {defineComponent,h,ref} from 'vue'
 afterEach(()=>vi.unstubAllGlobals())
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 const props={accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},active:true}
+it.each(['work-item','requirement'] as const)('shows authorized local member names in the %s tree',async(kind)=>{
+ const id='00000000-0000-4000-8000-000000000123',issuer='https://devflow.local.invalid'
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url.endsWith('/members/local-names'))return ok({[id]:'李明'})
+  if(url.includes('/lifecycle/batch'))return ok({r1:{requirementVersion:1,lifecycle:{status:'IN_PROGRESS',acceptanceOutdated:false},ownerIssuer:issuer,ownerSubject:id}})
+  return ok({items:[kind==='work-item'?{id:{value:'w1'},version:1,title:'研发任务',status:'TODO',type:'TASK',assigneeIssuer:issuer,assigneeSubject:id}:{id:'r1',version:1,title:'需求'}],nextCursor:null})
+ }))
+ render(RequirementTree,{props:{...props,kind,localNamesEnabled:true,lifecycleEnabled:true,acceptanceOwnerEnabled:true}})
+ expect(await screen.findByText('李明')).toBeVisible();expect(screen.queryByText(id)).not.toBeInTheDocument()
+})
+it('clears tree data if member-name access is revoked',async()=>{
+ const id='00000000-0000-4000-8000-000000000123'
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/members/local-names')?{ok:false,status:403}:ok({items:[{id:{value:'w1'},version:1,title:'受保护任务',status:'TODO',type:'TASK',assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:id}],nextCursor:null})))
+ const view=render(RequirementTree,{props:{...props,kind:'work-item',localNamesEnabled:true}})
+ await waitFor(()=>expect(view.emitted()['access-denied']?.[0]).toEqual([403]));expect(screen.queryByText('受保护任务')).not.toBeInTheDocument();expect(screen.queryByText(id)).not.toBeInTheDocument()
+})
+it('does not show a delayed member name after switching projects',async()=>{
+ const id='00000000-0000-4000-8000-000000000123';let finish!:(value:ReturnType<typeof ok>)=>void
+ const delayed=new Promise<ReturnType<typeof ok>>(resolve=>{finish=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url.endsWith('/members/local-names'))return delayed
+  if(url.includes('/projects/p/'))return ok({items:[{id:{value:'w1'},version:1,title:'旧项目任务',status:'TODO',type:'TASK',assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:id}],nextCursor:null})
+  return ok({items:[],nextCursor:null})
+ }))
+ const view=render(RequirementTree,{props:{...props,kind:'work-item',localNamesEnabled:true}})
+ await screen.findByText('成员名称加载中');await view.rerender({selection:{tenant:'t',project:'other',name:'其他'}})
+ finish(ok({[id]:'旧项目成员'}));await waitFor(()=>expect(screen.queryByText('旧项目任务')).not.toBeInTheDocument())
+ expect(screen.queryByText('旧项目成员')).not.toBeInTheDocument()
+})
 it('refreshes applied search results after an item changes without applying pending input',async()=>{
  let done=false;const item=()=>({id:{value:'i'},version:done?2:1,title:'接口任务',status:done?'DONE':'TODO',type:'TASK'});const urls:string[]=[];vi.stubGlobal('fetch',vi.fn(async(url:string)=>{urls.push(url);return ok({items:[item()],nextCursor:null})}));
  const parent=defineComponent({setup(){const tree=ref<InstanceType<typeof RequirementTree>|null>(null);return()=>h('div',[h('button',{onClick:()=>tree.value?.refresh()},'外部刷新'),h(RequirementTree,{...props,kind:'work-item',ref:tree})])}});render(parent);await screen.findByRole('button',{name:'接口任务'});await fireEvent.update(screen.getByLabelText('搜索工作项树'),'接口');await fireEvent.click(screen.getByRole('button',{name:'搜索工作项'}));await screen.findByRole('button',{name:'接口任务'});await fireEvent.update(screen.getByLabelText('搜索工作项树'),'未应用');done=true;await fireEvent.click(screen.getByRole('button',{name:'外部刷新'}));expect(await within(await screen.findByRole('table',{name:'工作项搜索结果'})).findByText('已完成')).toBeVisible();expect(screen.getByLabelText('搜索工作项树')).toHaveValue('未应用');expect(screen.getByText('搜索结果：接口')).toBeVisible();expect(urls.filter(url=>url.includes('/page?')).slice(-1)[0]).toContain(encodeURIComponent('接口'));
