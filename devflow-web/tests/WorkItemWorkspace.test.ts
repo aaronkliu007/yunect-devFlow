@@ -35,6 +35,9 @@ it('distinguishes same-name members in assignment choices without displaying ide
  expect(choice).not.toHaveTextContent('provider')
  await fireEvent.click(choice)
  expect(screen.getByLabelText('负责人账号标识')).toHaveValue('b')
+ expect(screen.getByText('已选择负责人：李明 · b')).toBeVisible()
+ await fireEvent.update(screen.getByLabelText('负责人账号标识'),'a')
+ expect(screen.queryByText('已选择负责人：李明 · b')).not.toBeInTheDocument()
 })
 it('keeps compact project list actions together and offers each only once', async () => {
  const result = {items: [], nextCursor: null}

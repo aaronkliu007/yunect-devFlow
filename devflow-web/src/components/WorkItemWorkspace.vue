@@ -79,6 +79,11 @@ const newAssigneeLabel=ref('')
 function chooseNewAssignee(member:ProjectMember):void{newAssigneeLabel.value=memberLabel(member,newMembers.value);newAssignee.value=member;choosingNewMember.value=false}
 watch(()=>[props.accessToken,tenant.value,project.value],()=>{selectedFilterMember.value=null})
 const assignmentMemberQuery = ref(''); const assignmentMemberChoices = ref<ProjectMember[] | null>(null); const assignmentMembersIncomplete = ref(false)
+const selectedAssignment = ref<{member:ProjectMember;label:string}|null>(null)
+const selectedAssignmentLabel = computed(() => {
+ const selected=selectedAssignment.value
+ return selected && selected.member.issuer===assigneeIssuer.value.trim() && selected.member.subject===assigneeSubject.value.trim() ? selected.label : ''
+})
 const blockingId = ref<string | null>(null); const blockReason = ref(''); const blockMode=ref<'block'|'resume'>('block'); const statusPending=ref<{expectedVersion:number;status:Status;reason:string;requestId:string}|null>(null);const statusUncertain=ref(false)
 const filtersPending = computed(() => unassignedFilter.value !== !!appliedCriteria.value.unassigned || dueFromFilter.value !== appliedCriteria.value.dueFrom || dueToFilter.value !== appliedCriteria.value.dueTo || priorityFilter.value !== appliedCriteria.value.priority || statusFilter.value !== appliedCriteria.value.status || issuerFilter.value.trim() !== appliedCriteria.value.issuer || subjectFilter.value.trim() !== appliedCriteria.value.subject || keywordFilter.value.trim() !== appliedCriteria.value.keyword || iterationFilter.value !== appliedCriteria.value.iteration || typeFilter.value !== appliedCriteria.value.type)
 const requestId = ref<string | null>(null)
@@ -405,7 +410,7 @@ async function searchAssignmentMembers(): Promise<void> {
   } catch (cause) { if(!isCurrent())return; assignmentMemberChoices.value = null; failed(cause) } finally { if(isCurrent())busy.value = false }
 }
 function chooseAssignee(member: ProjectMember): void {
-  assigneeIssuer.value = member.issuer; assigneeSubject.value = member.subject; assignmentMemberChoices.value = null
+  selectedAssignment.value={member,label:memberLabel(member,assignmentMemberChoices.value)}; assigneeIssuer.value = member.issuer; assigneeSubject.value = member.subject; assignmentMemberChoices.value = null
 }
 function chooseFilterMember(member: ProjectMember): void {
   unassignedFilter.value = false; issuerFilter.value = member.issuer; subjectFilter.value = member.subject; selectedFilterText.value=filterMemberLabel(member);selectedFilterMember.value=member; memberQuery.value='';memberChoices.value = null
@@ -674,7 +679,7 @@ async function showHistory(item: Item): Promise<void> {
 function editAssignee(item: Item): void {
   if (linkingId.value) { error.value = '请先保存或取消当前关联。'; return }
   if (assigningId.value && assigningId.value !== item.id.value) { error.value = '请先保存或取消当前分派。'; return }
-  assigningId.value = item.id.value; assigneeIssuer.value = item.assigneeIssuer ?? ''; assigneeSubject.value = item.assigneeSubject ?? ''; assignmentMemberQuery.value = ''; assignmentMemberChoices.value = null; assignmentMembersIncomplete.value = false; error.value = ''
+  selectedAssignment.value=null; assigningId.value = item.id.value; assigneeIssuer.value = item.assigneeIssuer ?? ''; assigneeSubject.value = item.assigneeSubject ?? ''; assignmentMemberQuery.value = ''; assignmentMemberChoices.value = null; assignmentMembersIncomplete.value = false; error.value = ''
 }
 async function saveAssignee(item: Item, clear = false): Promise<void> {
   if (!canQuery.value || !canUpdate.value || assigningId.value !== item.id.value) return
@@ -1144,7 +1149,7 @@ async function showPlanHistory(item: Item): Promise<void> {
           <p>只可分派给当前有权查看此项目的成员；跨中心成员需先接受邀请。</p>
           <div class="workspace-row"><label>搜索可分派成员<input v-model="assignmentMemberQuery" aria-label="搜索可分派成员" maxlength="120" :disabled="busy" /></label><button class="button button-secondary" type="button" :disabled="!canQuery" @click="searchAssignmentMembers">搜索可分派成员</button></div>
           <div v-if="assignmentMemberChoices" class="workspace-history"><p v-if="!assignmentMemberChoices.length && !assignmentMembersIncomplete">没有找到可分派成员。</p><p v-if="assignmentMembersIncomplete">结果较多，请输入更完整的账号或身份来源缩小范围。</p><div class="review-actions"><button v-for="member in assignmentMemberChoices" :key="JSON.stringify([member.issuer, member.subject])" class="button button-secondary member-choice" type="button" :aria-label="`分派给 ${memberLabel(member,assignmentMemberChoices)}（${member.issuer}）`" :title="member.issuer" @click="chooseAssignee(member)">{{ memberLabel(member,assignmentMemberChoices) }}</button></div></div>
-          <div class="workspace-row"><label>身份签发方<input v-model="assigneeIssuer" aria-label="负责人身份签发方" :disabled="busy" /></label><label>账号标识<input v-model="assigneeSubject" aria-label="负责人账号标识" :disabled="busy" /></label></div>
+          <p v-if="selectedAssignmentLabel" role="status">已选择负责人：{{ selectedAssignmentLabel }}</p><div class="workspace-row"><label>身份签发方<input v-model="assigneeIssuer" aria-label="负责人身份签发方" :disabled="busy" /></label><label>账号标识<input v-model="assigneeSubject" aria-label="负责人账号标识" :disabled="busy" /></label></div>
           <div class="review-actions"><button class="button button-primary" type="button" :disabled="busy" @click="saveAssignee(item)">保存负责人</button><button v-if="item.assigneeSubject" class="button button-secondary" type="button" :disabled="busy" @click="saveAssignee(item, true)">清空负责人</button><button class="button button-secondary" type="button" :disabled="busy" @click="assigningId = null">取消</button></div>
         </div>
         <div v-if="assignmentHistoryId === item.id.value" class="work-item-events"><p v-if="!assignmentEvents.length">暂无分派记录。</p><p v-for="event in assignmentEvents" :key="event.version">{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.actorSubject }} · {{ event.oldSubject ?? '未分派' }} → {{ event.newSubject ?? '未分派' }}</p></div>
