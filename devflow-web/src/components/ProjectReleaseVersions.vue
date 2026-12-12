@@ -36,7 +36,11 @@ async function openReadiness(id:string,planId:string,isCurrent:()=>boolean=()=>t
  try{const version=await workflowRequest<Version>(token,`${base}/${encodeURIComponent(id)}`);if(seq!==generation||token!==props.accessToken||base!==path.value||!isCurrent())return false;if(version.id!==id||!version.name||!Number.isSafeInteger(version.revision)||version.revision<1)throw Error('版本信息不可用');readinessPlan.value=planId;readiness.value=version;return true}
  catch(e){if(seq===generation&&isCurrent())fail(e);return false}finally{if(seq===generation)busy.value=false}
 }
-defineExpose({canSwitchProject:()=>!busy.value && !dirty.value,openReadiness})
+function showReviewVersion(version:Version):boolean{
+ if(busy.value||dirty.value||!props.releaseAssignmentEnabled||!version?.id||!version.name||!Number.isSafeInteger(version.revision)||version.revision<1||!['PLANNED','RELEASED','ARCHIVED'].includes(version.status))return false
+ reviewVersion.value=version;readiness.value=null;history.value=null;references.value=null;workReferences.value=null;return true
+}
+defineExpose({canSwitchProject:()=>!busy.value && !dirty.value,openReadiness,showReviewVersion})
 function draft():string{return (creating.value || editing.value) ? JSON.stringify({name:name.value,plannedDate:date.value,createId:createId.value},null,2) : ''}
 function fail(e:unknown,extra=''):void{if(e instanceof WorkflowError && [401,403].includes(e.status)){const copy=[draft(),extra].filter(Boolean).join('\n\n');generation++;busy.value=false;items.value=null;reviewVersion.value=null;reviewDirty.value=false;assignmentDirty.value=false;readiness.value=null;history.value=null;references.value=null;referencesId.value='';referencesCursor.value=null;workReferences.value=null;workReferencesCursor.value=null;creating.value=false;editing.value=null;changing.value=null;createId.value=null;transitionId.value=null;name.value='';date.value='';emit('access-denied',e.status,copy)}error.value=e instanceof Error ? e.message : '项目版本暂不可用。'}
 const {numbers:requirementNumbers,unavailable:requirementNumbersUnavailable}=useObjectNumbers({enabled:()=>props.active && !!props.publicNumberEnabled,token:()=>props.accessToken,selection:()=>props.selection,ids:()=>(references.value??[]).map(item=>item.id),resource:'requirements',denied:status=>fail(new WorkflowError(status))})
