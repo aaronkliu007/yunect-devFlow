@@ -427,6 +427,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(post(memberDirectory+"/"+memberId+"/restore").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/summary").header("Authorization","Bearer "+refreshedMemberToken)).andExpect(status().isOk());
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_membership_events WHERE tenant_id=? AND subject_id=? AND action='RESTORED'",Integer.class,"local-team",memberId)).isEqualTo(1);
+    // A requirement change can be reflected in a new case revision without moving existing plan items.
+    var versionedRequirement=UUID.randomUUID();var versionedCase=UUID.randomUUID();var pinnedPlan=UUID.randomUUID();
+    mvc.perform(post(reqUrl).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+versionedRequirement+"\",\"title\":\"Versioned requirement\",\"description\":\"initial\"}")).andExpect(status().isOk());
+    mvc.perform(post(casePath).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+versionedCase+"\",\"title\":\"Pinned case\",\"steps\":\"original steps\",\"expected\":\"original expected\",\"requirementId\":\""+versionedRequirement+"\",\"requirementVersion\":1}")).andExpect(status().isOk());
+    mvc.perform(post(casePath+"/plans").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+pinnedPlan+"\",\"title\":\"Pinned plan\"}")).andExpect(status().isOk());
+    mvc.perform(post(casePath+"/plans/"+pinnedPlan+"/cases").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"caseId\":\""+versionedCase+"\",\"caseVersion\":1,\"expectedVersion\":1}")).andExpect(status().isOk());
+    mvc.perform(put(reqUrl+"/"+versionedRequirement).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"title\":\"Versioned requirement\",\"description\":\"updated\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));
+    String reviseCase="{\"expectedVersion\":1,\"title\":\"Pinned case\",\"steps\":\"original steps\",\"expected\":\"original expected\",\"requirementId\":\""+versionedRequirement+"\",\"requirementVersion\":2}";
+    mvc.perform(put(casePath+"/"+versionedCase).header("Authorization","Bearer "+refreshedMemberToken).contentType(MediaType.APPLICATION_JSON).content(reviseCase)).andExpect(status().isForbidden());
+    mvc.perform(put(casePath+"/"+versionedCase).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(reviseCase)).andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2)).andExpect(jsonPath("$.result.steps").value("original steps")).andExpect(jsonPath("$.result.requirementVersion").value(2));
+    mvc.perform(put(casePath+"/"+versionedCase).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(reviseCase)).andExpect(status().isConflict());
+    mvc.perform(get(casePath+"/plans/"+pinnedPlan+"/cases").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].caseVersion").value(1));
     mvc.perform(post("/api/local-auth/logout").header("Authorization","Bearer "+token)).andExpect(status().isNoContent());
     mvc.perform(get(url+"/"+item).header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
    });
