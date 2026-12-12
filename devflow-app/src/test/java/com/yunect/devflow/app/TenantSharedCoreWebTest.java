@@ -98,6 +98,7 @@ class TenantSharedCoreWebTest {
         ReleaseSchemaMigrator.migrate(migration);
         var releaseTables = tables(migration);
         releaseTables.removeAll(beforeRelease);
+        assertThat(releaseTables).contains("release_review_disposition_heads", "release_review_disposition_events");
         var beforePersonal = tables(migration);
         PersonalSchemaMigrator.migrateTenant(migration);
         var personalTables = tables(migration);
@@ -470,6 +471,19 @@ class TenantSharedCoreWebTest {
                     mvc.perform(post(dispositionA).header("Authorization","Bearer "+tokenB).contentType(MediaType.APPLICATION_JSON).content("{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRevision\":1,\"handled\":false}")).andExpect(status().isForbidden());
                     mvc.perform(get("/api/v1/my/design-reviews/requested-results").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].disposition.handled").value(true));
                     mvc.perform(get("/api/v1/my/design-reviews/requested-results").header("Authorization","Bearer "+tokenB)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].disposition.handled").value(false));
+                    // Both tenants may use the same version and review IDs, with separate follow-up state.
+                    var releaseVersion=UUID.randomUUID();var releaseReview=UUID.randomUUID();
+                    String releaseA="/api/v1/tenants/team/projects/p",releaseB="/api/v1/tenants/team-b/projects/p";
+                    for(var spec:List.of(new String[]{releaseA,token,account.toString()},new String[]{releaseB,tokenB,accountB.toString()})){
+                        mvc.perform(post(spec[0]+"/versions").header("Authorization","Bearer "+spec[1]).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+releaseVersion+"\",\"name\":\"Release\"}")).andExpect(status().isOk());
+                        mvc.perform(post(spec[0]+"/versions/"+releaseVersion+"/review-assignments").header("Authorization","Bearer "+spec[1]).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+releaseReview+"\",\"versionRevision\":1,\"reviewerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"reviewerSubject\":\""+spec[2]+"\"}")).andExpect(status().isOk());
+                        mvc.perform(post(spec[0]+"/review-assignments/"+releaseReview+"/response").header("Authorization","Bearer "+spec[1]).contentType(MediaType.APPLICATION_JSON).content("{\"requestId\":\""+UUID.randomUUID()+"\",\"outcome\":\"APPROVED\",\"rationale\":\"Checked\"}")).andExpect(status().isOk());
+                    }
+                    String releaseDisposition=releaseA+"/review-assignments/mine/"+releaseReview+"/disposition";
+                    mvc.perform(post(releaseDisposition).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRevision\":0,\"handled\":true}")).andExpect(status().isOk());
+                    mvc.perform(post(releaseDisposition).header("Authorization","Bearer "+tokenB).contentType(MediaType.APPLICATION_JSON).content("{\"requestId\":\""+UUID.randomUUID()+"\",\"expectedRevision\":1,\"handled\":false}")).andExpect(status().isForbidden());
+                    mvc.perform(get("/api/v1/my/release-reviews/requested-results").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].disposition.handled").value(true));
+                    mvc.perform(get("/api/v1/my/release-reviews/requested-results").header("Authorization","Bearer "+tokenB)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].disposition.handled").value(false));
                     mvc.perform(post(reqA + "/" + requirement + "/manual-tasks")
                                     .header("Authorization", "Bearer " + token)
                                     .contentType(MediaType.APPLICATION_JSON)
