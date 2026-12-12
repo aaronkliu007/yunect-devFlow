@@ -12,7 +12,7 @@
 |---|---|---|---|---|
 | 模块装配校验、组合根 | module-api / app | 基础模块不可关闭 | U | 组合根偏重，业务编排仍有部分留在 app 里 |
 | 租户注册、成员、项目授权、跨中心邀请 | tenant / project | `devflow.authorization.mode=database` | I | 组织归属、集团汇总尚未完成 |
-| 本地账号、会话、API Key | security-local | 默认开启 | I | 本地账号与 OIDC 并存未验证 |
+| 本地账号、会话、API Key | security-local | 默认开启 | I | 与模拟 OIDC 的共存已验证，真实身份服务联调待完成 |
 | OIDC 统一认证 | security-oidc | 可选 | U | 没有与真实身份服务联调 |
 | 工作项（层级、依赖、工作流、评论、编号） | work-item | `devflow.work-item.api.enabled` | I、B | 大规模性能未验收 |
 | 需求（版本、验收条件、分解、Excel 导入） | requirement | `devflow.modules.requirement.enabled` | I | 真实 Excel 模板试点 |
@@ -23,7 +23,7 @@
 | 代码引用、GitLab 自动关联、设计、发布、周报、基线、容量 | code / design / release / weekly / baseline / capacity | 可选 | U、I | 试点验收 |
 | msgFlow 讨论交接 | app | `devflow.msgflow.open-api.*` | B（双产品浏览器测试） | 实际部署 |
 | 租户×模块分库 | app（TenantModuleCoreRouting） | `devflow.data-isolation.mode` | I（本地 MySQL、MockMvc、回环 HTTP） | `isolation-dev` 仅供本地集成；`pilot`/`prod` 配置会拒绝启动，真实部署未验收 |
-| Foundation 依赖 | 全部 | `0.1.0-rc.18` | 见 git 记录 | 已与 msgFlow 对齐 |
+| Foundation 依赖 | 全部 | `0.1.0-rc.20` | I | 已发布并验证独立消费者；全量后端回归待完成 |
 
 2026-12-10（含未提交改动）：个人工作台快捷操作后的列表刷新失败时，明确提示状态已更新但列表未刷新；离开工作台后忽略过期刷新结果。`PersonalPortfolioShortcut` 7 项、`PersonalQuickStart` 22 项组件测试及前端类型检查通过；本次未做浏览器视觉验收或实际部署验证。
 
