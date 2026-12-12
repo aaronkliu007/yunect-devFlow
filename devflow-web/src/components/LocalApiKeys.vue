@@ -3,10 +3,11 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 const props=defineProps<{ accessToken:string }>()
 const emit=defineEmits<{close:[]; 'session-expired':[]; 'context-changed':[operation:'create'|'revoke'|'issued'|null]}>()
 type Key={id:string;name:string;scopes:string[];createdAt:string;expiresAt:string;status:'ACTIVE'|'REVOKED'|'EXPIRED'}
-const keys=ref<Key[]>([]),loading=ref(false),busy=ref(false),error=ref(''),secret=ref(''),name=ref('msgFlow'),days=ref(30)
+const keys=ref<Key[]>([]),loaded=ref(false),loading=ref(false),busy=ref(false),error=ref(''),secret=ref(''),name=ref('msgFlow'),days=ref(30)
 const scopes=ref<string[]>(['work-items:read','requirements:read'])
+const scopeText=(values:string[])=>values.map(s=>s==='work-items:read'?'查看工作项':s==='work-items:write'?'创建工作项':s==='requirements:read'?'查看需求':s==='requirements:write'?'创建需求':s==='test-cases:read'?'测试用例':s).join('、')
 let live=true,loadGeneration=0,operation:'create'|'revoke'|null=null
-function invalidate(){live=false;loadGeneration++;secret.value='';keys.value=[];error.value=''}
+function invalidate(){live=false;loadGeneration++;secret.value='';keys.value=[];loaded.value=false;error.value=''}
 watch(()=>props.accessToken,()=>{const pending=secret.value?'issued':operation;invalidate();emit('context-changed',pending);emit('close')},{flush:'sync'})
 onBeforeUnmount(invalidate)
 async function request(path:string,init:RequestInit={}):Promise<Response>{
@@ -17,7 +18,7 @@ async function request(path:string,init:RequestInit={}):Promise<Response>{
   if(!response.ok)throw new Error('操作失败，请检查输入后重试。')
   return response
 }
-async function load(){const current=++loadGeneration;loading.value=true;error.value='';try{const result=await (await request('/api/local-auth/api-keys')).json();if(live&&current===loadGeneration)keys.value=result}catch(e){if(live&&current===loadGeneration)error.value=e instanceof Error?e.message:'加载失败'}finally{if(live&&current===loadGeneration)loading.value=false}}
+async function load(){const current=++loadGeneration;loading.value=true;error.value='';try{const result=await (await request('/api/local-auth/api-keys')).json();if(!Array.isArray(result))throw new Error('密钥列表暂不可用，请重试。');if(live&&current===loadGeneration){keys.value=result;loaded.value=true}}catch(e){if(live&&current===loadGeneration){keys.value=[];loaded.value=false;error.value=e instanceof Error?e.message:'加载失败'}}finally{if(live&&current===loadGeneration)loading.value=false}}
 async function create(){if(!live||busy.value||!name.value.trim()||!scopes.value.length)return;busy.value=true;operation='create';error.value='';secret.value='';try{
   const response=await request('/api/local-auth/api-keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:name.value.trim(),scopes:scopes.value,validDays:days.value})})
   const created=await response.json();if(!live)return;if(typeof created?.secret!=='string'||!created.secret)throw new Error('invalid response');secret.value=created.secret;operation=null;await load()
@@ -36,10 +37,11 @@ onMounted(()=>{dialog.value?.showModal();void load()})
       <button class="button button-primary" type="submit" :disabled="busy || !name.trim() || !scopes.length">创建密钥</button>
     </form>
     <div v-if="secret" class="issued" role="status"><strong>请立即复制密钥，关闭后无法再次查看</strong><input :value="secret" readonly aria-label="新建的 API 密钥" @focus="($event.target as HTMLInputElement).select()"></div>
+    <button class="button" type="button" :disabled="loading || busy" @click="load">刷新密钥列表</button>
     <p v-if="error" role="alert" class="error">{{ error }}</p><p v-if="loading">加载中…</p>
-    <p v-else-if="!keys.length">暂无密钥</p>
-    <table v-else><thead><tr><th>名称</th><th>访问范围</th><th>到期时间</th><th>状态</th><th><span class="sr-only">操作</span></th></tr></thead>
-      <tbody><tr v-for="key in keys" :key="key.id"><td :title="key.name">{{ key.name }}</td><td>{{ key.scopes.map(s=>s==='work-items:read'?'查看工作项':s==='work-items:write'?'创建工作项':s==='requirements:read'?'查看需求':s==='requirements:write'?'创建需求':s==='test-cases:read'?'测试用例':s).join('、') }}</td><td>{{ new Date(key.expiresAt).toLocaleDateString() }}</td><td>{{ {ACTIVE:'有效',EXPIRED:'已过期',REVOKED:'已撤销'}[key.status] }}</td><td><button v-if="key.status==='ACTIVE'" class="link-button" type="button" :disabled="busy" @click="revoke(key)">撤销</button></td></tr></tbody>
+    <p v-else-if="loaded && !keys.length">暂无密钥</p>
+    <table v-else-if="loaded"><thead><tr><th>名称</th><th>访问范围</th><th>到期时间</th><th>状态</th><th><span class="sr-only">操作</span></th></tr></thead>
+      <tbody><tr v-for="key in keys" :key="key.id"><td :title="key.name">{{ key.name }}</td><td :title="scopeText(key.scopes)">{{ scopeText(key.scopes) }}</td><td>{{ new Date(key.expiresAt).toLocaleDateString() }}</td><td>{{ {ACTIVE:'有效',EXPIRED:'已过期',REVOKED:'已撤销'}[key.status] }}</td><td><button v-if="key.status==='ACTIVE'" class="link-button" type="button" :disabled="busy" @click="revoke(key)">撤销</button></td></tr></tbody>
     </table>
   </dialog>
 </template>

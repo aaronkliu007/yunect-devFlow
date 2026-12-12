@@ -11,6 +11,7 @@ it('creates a scoped key, shows its secret once, and revokes it',async()=>{
   vi.stubGlobal('fetch',fetcher)
   render(LocalApiKeys,{props:{accessToken:'session'}})
   await screen.findByRole('button',{name:'撤销'})
+  expect(screen.getByTitle('查看工作项')).toBeVisible()
   await fireEvent.click(screen.getByRole('checkbox',{name:'测试用例'}))
   await fireEvent.click(screen.getByRole('checkbox',{name:'创建工作项'}))
   await fireEvent.click(screen.getByRole('button',{name:'创建密钥'}))
@@ -50,4 +51,24 @@ it('warns that a lost create response may have issued a key',async()=>{
  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
  vi.stubGlobal('fetch',vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{if(init?.method==='POST')throw new TypeError('network');return {ok:true,status:200,json:async()=>[]}}))
  render(LocalApiKeys,{props:{accessToken:'session'}});await fireEvent.click(screen.getByRole('button',{name:'创建密钥'}));expect(await screen.findByRole('alert')).toHaveTextContent('密钥可能已生成')
+})
+
+it('refreshes the list after an uncertain creation and can revoke the key',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});vi.stubGlobal('confirm',()=>true)
+ let issued=false,revoked=false
+ const key={id:'orphan',name:'msgFlow',scopes:['work-items:read'],expiresAt:'2026-12-31T00:00:00Z',status:'ACTIVE'}
+ const fetcher=vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{
+  if(init?.method==='POST'){issued=true;throw new TypeError('lost response')}
+  if(init?.method==='DELETE'){revoked=true;return {ok:true,status:204}}
+  return {ok:true,status:200,json:async()=>issued&&!revoked?[key]:[]}
+ });vi.stubGlobal('fetch',fetcher)
+ render(LocalApiKeys,{props:{accessToken:'session'}});await screen.findByText('暂无密钥');await fireEvent.click(screen.getByRole('button',{name:'创建密钥'}));await screen.findByText(/密钥可能已生成/)
+ await fireEvent.click(screen.getByRole('button',{name:'刷新密钥列表'}));await screen.findByRole('button',{name:'撤销'});await fireEvent.click(screen.getByRole('button',{name:'撤销'}))
+ await waitFor(()=>expect(screen.getByText('暂无密钥')).toBeVisible());expect(fetcher).toHaveBeenCalledWith('/api/local-auth/api-keys/orphan',expect.objectContaining({method:'DELETE'}))
+})
+
+it('does not claim there are no keys when the list could not be loaded',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+ vi.stubGlobal('fetch',vi.fn(async()=>{throw new TypeError('network')}));render(LocalApiKeys,{props:{accessToken:'session'}})
+ await screen.findByRole('alert');expect(screen.queryByText('暂无密钥')).not.toBeInTheDocument();expect(screen.getByRole('button',{name:'刷新密钥列表'})).toBeEnabled()
 })
