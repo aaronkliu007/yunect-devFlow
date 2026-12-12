@@ -20,7 +20,16 @@ function registerDay(day:string):void{if(inlineDirty.value)return;closeInline();
 async function registerProjectDay(day:string,project:ProjectSelection):Promise<void>{if(inlineDirty.value)return;registerDay(day);registerProject.value=project;await nextTick();registerSearch.value?.selectProject(project)}
 function registerAssigned(id:string):void{if(registerProject.value)startRegistration(id,registerProject.value)}
 function registerProjectDenied():void{const project=registerProject.value;registerProject.value=null;if(project)registerSearch.value?.invalidateProject(project.tenant,project.project);error.value='项目权限已变化，请重新选择。'}
-function toggleRegistration():void{if(inlineDirty.value)return;closeInline();itemFilterOpen.value=false;registrationDate.value=null;registerProject.value=null;registerOpen.value=!registerOpen.value}
+async function toggleRegistration():Promise<void>{
+ if(inlineDirty.value)return;closeInline();itemFilterOpen.value=false;registrationDate.value=null;registerProject.value=null;registerOpen.value=!registerOpen.value
+ if(!registerOpen.value || !props.searchProjectEnabled || !projectFilter.value)return
+ const scope=projectFilter.value,token=props.accessToken
+ const project=knownProjects.value.find(p=>JSON.stringify([p.tenant,p.project])===scope)
+ if(!project)return
+ registerProject.value=project
+ await nextTick()
+ if(props.active && props.accessToken===token && registerOpen.value && projectFilter.value===scope && registerProject.value?.tenant===project.tenant && registerProject.value?.project===project.project)registerSearch.value?.selectProject(project)
+}
 function registerItem(item:SearchOpen):void{if(item.type!=='TASK' && item.type!=='DEFECT')return;startRegistration(item.id,item.project)}
 const inlineTarget=ref<{id:string;project:ProjectSelection;date:string|null}|null>(null),inlineDirty=ref(false)
 function startRegistration(id:string,project:ProjectSelection):void{if(inlineDirty.value)return;if(props.inlineRegistrationEnabled){inlineTarget.value={id,project,date:registrationDate.value};registerOpen.value=false}else emit('register',{id:{value:id},project,timeRegistration:true,...(registrationDate.value?{registrationDate:registrationDate.value}:{})})}

@@ -1,6 +1,15 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalTime from '../src/components/PersonalTime.vue'
+it('uses the selected time project to offer assigned work for registration',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目甲'};const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const fetcher=vi.fn(async(url:string)=>url.includes('/my/search/projects')||url.endsWith('/time-entries/projects')?ok({items:[project],incomplete:false}):url.includes('/work-items/mine/unfinished')?ok({items:[{id:{value:'i'},title:'接口开发',status:'TODO',type:'TASK'}],nextCursor:null}):ok({items:[],incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);const view=render(PersonalTime,{props:{accessToken:'token',active:true,registerEnabled:true,projectFilterEnabled:true,projectChoicesEnabled:true,searchProjectEnabled:true,serverUnfinishedEnabled:true}})
+ await screen.findByRole('option',{name:'项目甲'});await fireEvent.update(screen.getByLabelText('工时项目筛选'),JSON.stringify(['t','p']));await fireEvent.click(screen.getByRole('button',{name:'登记工时'}))
+ await waitFor(()=>expect(screen.getByLabelText('搜索项目')).toHaveValue(JSON.stringify(['t','p'])))
+ await fireEvent.click(await screen.findByRole('button',{name:'处理 接口开发'}))
+ expect(view.emitted('register')?.[0]).toEqual([{id:{value:'i'},project:{tenant:'t',project:'p',name:'项目甲'},timeRegistration:true}])
+})
 it('searches later accessible project batches when choosing work for time registration',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const project={project:{tenantId:{value:'t'},localId:'p2'},name:'后续项目'}
  const fetcher=vi.fn(async(url:string)=>url.includes('/my/search/batches')?url.includes('cursor=next')?ok({groups:[{project,kind:'WORK_ITEM',items:[{id:'i',title:'后续项目任务',type:'TASK',status:'TODO',version:1,code:'TASK-00123'}],nextCursor:null}],nextCursor:null,incomplete:false}):ok({groups:[],nextCursor:'next',incomplete:false}):ok({items:[],incomplete:false}))
