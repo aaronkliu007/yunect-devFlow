@@ -43,4 +43,10 @@ public final class JdbcTenantMembershipRepository implements TenantMembershipPor
         var rows=jdbc.query("SELECT m.issuer,m.subject_id FROM tenant_memberships m JOIN tenant_registry r ON BINARY r.tenant_id=BINARY m.tenant_id WHERE BINARY m.tenant_id=BINARY ? AND m.status='ACTIVE' AND r.status='ACTIVE' AND LOCATE(BINARY ?,BINARY m.subject_id)>0 ORDER BY BINARY m.subject_id,BINARY m.issuer LIMIT 51",(rs,n)->new TenantMemberCandidate(rs.getString(1),rs.getString(2)),tenant.value(),query.strip());
         return new TenantMemberCandidates(rows.subList(0,Math.min(50,rows.size())),rows.size()>50);
     }
+    @Override public com.yunect.devflow.tenant.api.TenantMemberSubjectPage activeSubjects(TrustedRequestContext context,TenantId tenant,String issuer,String after,int limit) {
+        new TenantBoundaryGuard().requireTenant(context,tenant);
+        if(issuer==null||issuer.isBlank()||issuer.length()>255||limit<1||limit>100||after!=null&&(after.isBlank()||after.length()>255))throw new IllegalArgumentException("invalid tenant member page");
+        var rows=jdbc.query("SELECT m.subject_id FROM tenant_memberships m JOIN tenant_registry r ON BINARY r.tenant_id=BINARY m.tenant_id WHERE BINARY m.tenant_id=BINARY ? AND BINARY m.issuer=BINARY ? AND m.status='ACTIVE' AND r.status='ACTIVE' AND (? IS NULL OR BINARY m.subject_id>BINARY ?) ORDER BY BINARY m.subject_id LIMIT ?",(rs,n)->rs.getString(1),tenant.value(),issuer,after,after,limit+1);
+        var visible=rows.subList(0,Math.min(limit,rows.size()));return new com.yunect.devflow.tenant.api.TenantMemberSubjectPage(visible,rows.size()>limit?visible.getLast():null);
+    }
 }

@@ -107,6 +107,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(get("/api/local-auth/profile").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("developer"));
     mvc.perform(put("/api/local-auth/profile").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content("{\"displayName\":\"林晓\"}"))
       .andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("林晓"));
+    for(int n=0;n<101;n++)jdbc.update("INSERT INTO local_accounts(id,username,password_hash,status,created_at,display_name) SELECT ?,?,password_hash,'ACTIVE',UTC_TIMESTAMP(6),? FROM local_accounts WHERE id=?",UUID.randomUUID().toString(),"aa-name-"+String.format(java.util.Locale.ROOT,"%03d",n),"林晓",id.toString());
+    var targetId=new LocalAccountStore(source,new Pbkdf2PasswordHasher()).findByUsername("x-target").orElseThrow();
+    mvc.perform(put("/api/v1/tenants/local-team/projects/project/members/permissions").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+targetId+"\",\"permissions\":[\"VIEW\"],\"expectedRevision\":0}")).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("query","x-target").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.members[0].subject").value(targetId.toString()));
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("query","x-target").param("purpose","testing").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0));
     mvc.perform(post("/api/v1/tenants/local-team/projects/project/members/local-names").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"ids\":[\""+memberId+"\"]}"))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.['"+memberId+"']").value("林晓"));
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("query","林晓").header("Authorization","Bearer "+token))
@@ -192,6 +200,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     String invitedUrl="/api/open/v1/tenants/guest-home/invited-projects";
     mvc.perform(get(invitedUrl).header("X-API-Key",guestKey)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
     mvc.perform(post("/api/v1/tenants/guest-home/invitations/local-team/project/"+invitationId+"/accept").header("Authorization","Bearer "+guestToken)).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("query","张三").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.members[0].subject").value(outsider.toString()));
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("query","张三").param("purpose","work-item-return").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0));
     mvc.perform(get(invitedUrl).header("X-API-Key",guestKey)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].project.tenantId.value").value("local-team"))
       .andExpect(jsonPath("$.result.items[0].project.localId").value("project"));
     mvc.perform(get("/api/open/v1/tenants/local-team/invited-projects").header("X-API-Key",guestKey)).andExpect(status().isForbidden());

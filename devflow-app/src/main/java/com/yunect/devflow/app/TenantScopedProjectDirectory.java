@@ -45,6 +45,7 @@ final class TenantScopedProjectDirectory implements ProjectDirectoryPort {
     @Override public ProjectMemberChoices searchMembersForWorkItemReturn(TrustedRequestContext a, ProjectRef p, String query) { return delegate(a,p).searchMembersForWorkItemReturn(a,p,query); }
     @Override public ProjectMemberChoices searchMembersForTesting(TrustedRequestContext a, ProjectRef p, String query) { return delegate(a,p).searchMembersForTesting(a,p,query); }
     @Override public ProjectGrantedMemberPage grantedMembers(TrustedRequestContext a, ProjectRef p, ProjectMemberCursor after, int limit) { return delegate(a,p).grantedMembers(a,p,after,limit); }
+    @Override public ProjectVisibleSubjectPage visibleSubjects(TrustedRequestContext a,ProjectRef p,String issuer,String after,int limit) { return delegate(a,p).visibleSubjects(a,p,issuer,after,limit); }
     @Override public ProjectMemberPermissions memberPermissions(TrustedRequestContext a, ProjectRef p, SubjectRef target) { return delegate(a,p).memberPermissions(a,p,target); }
     @Override public ProjectMemberPermissions replacePermissions(TrustedRequestContext a, ProjectRef p, SubjectRef target, Set<ProjectAction> permissions, long revision) { return delegate(a,p).replacePermissions(a,p,target,permissions,revision); }
     @Override public List<ProjectPermissionChange> history(TrustedRequestContext a, ProjectRef p) { return delegate(a,p).history(a,p); }

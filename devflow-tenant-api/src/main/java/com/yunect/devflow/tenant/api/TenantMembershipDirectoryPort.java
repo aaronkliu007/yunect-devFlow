@@ -10,4 +10,6 @@ public interface TenantMembershipDirectoryPort {
     }
     /** The caller must authorize directory search for the specific project before and after this call. */
     TenantMemberCandidates searchMembers(TrustedRequestContext context, TenantId tenant, String query);
+    /** Caller must authorize project directory access before and after this operation. */
+    TenantMemberSubjectPage activeSubjects(TrustedRequestContext context,TenantId tenant,String issuer,String after,int limit);
 }

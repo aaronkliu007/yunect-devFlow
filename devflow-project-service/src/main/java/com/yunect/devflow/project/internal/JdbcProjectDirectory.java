@@ -95,6 +95,14 @@ public final class JdbcProjectDirectory implements ProjectDirectoryPort {
     @Override public ProjectMemberChoices searchMembers(TrustedRequestContext context, ProjectRef project, String query) {
         return searchMembers(context, project, query, null);
     }
+    @Override public ProjectVisibleSubjectPage visibleSubjects(TrustedRequestContext context,ProjectRef project,String issuer,String after,int limit) {
+        if(issuer==null||issuer.isBlank()||issuer.length()>255||limit<1||limit>100||after!=null&&(after.isBlank()||after.length()>255))throw new IllegalArgumentException("invalid subject page");
+        access.requireAccess(context,project,ProjectAction.VIEW);
+        var sql="SELECT subject_id FROM (SELECT subject_id COLLATE utf8mb4_0900_bin AS subject_id FROM project_grants WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY issuer=BINARY ? AND action='VIEW' UNION SELECT target_subject COLLATE utf8mb4_0900_bin FROM project_invitations WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND BINARY target_issuer=BINARY ? AND status='ACCEPTED' AND expires_at>UTC_TIMESTAMP(6)) candidates WHERE (? IS NULL OR BINARY subject_id>BINARY ?) ORDER BY BINARY subject_id LIMIT ?";
+        var rows=jdbc.query(sql,(rs,n)->rs.getString(1),project.tenantId().value(),project.localId(),issuer,project.tenantId().value(),project.localId(),issuer,after,after,limit+1);
+        var scanned=rows.subList(0,Math.min(limit,rows.size()));var visible=scanned.stream().filter(subject->eligibility.canView(new SubjectRef(issuer,subject,true),project)).toList();
+        access.requireAccess(context,project,ProjectAction.VIEW);return new ProjectVisibleSubjectPage(visible,rows.size()>limit?scanned.getLast():null);
+    }
     @Override public ProjectGrantedMemberPage grantedMembers(TrustedRequestContext context,ProjectRef project,ProjectMemberCursor after,int limit) {
         access.requireAccess(context,project,ProjectAction.VIEW);access.requireAccess(context,project,ProjectAction.MANAGE_PROJECT);
         if(limit<1||limit>50||(after!=null&&(after.issuer()==null||after.issuer().isBlank()||after.issuer().length()>255||after.subject()==null||after.subject().isBlank()||after.subject().length()>255)))throw new IllegalArgumentException("invalid member cursor");

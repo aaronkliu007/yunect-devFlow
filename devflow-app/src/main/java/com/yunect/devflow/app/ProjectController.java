@@ -49,12 +49,24 @@ public final class ProjectController {
         if(localAccounts==null || eligibility==null)return ApiResponse.success(found);
         var ids=found.members().stream().filter(item->LocalSecurityConfiguration.LOCAL_ISSUER.equals(item.issuer())).map(item->{try{return UUID.fromString(item.subject());}catch(IllegalArgumentException invalid){return null;}}).filter(Objects::nonNull).toList();
         var names=localAccounts.displayNames(ids);var merged=new LinkedHashMap<String,ProjectMemberChoice>();
-        found.members().forEach(item->{String name=null;if(LocalSecurityConfiguration.LOCAL_ISSUER.equals(item.issuer()))try{name=names.get(UUID.fromString(item.subject()));}catch(IllegalArgumentException ignored){}merged.put(item.issuer()+"\0"+item.subject(),new ProjectMemberChoice(item.issuer(),item.subject(),name));});
-        var local=query==null || query.isBlank() || query.strip().length()>80?List.<LocalAccountStore.AccountChoice>of():localAccounts.search(query);ProjectAction action=switch(purpose==null?"":purpose){case "verification" -> ProjectAction.VERIFY_DEFECT;case "testing" -> ProjectAction.EXECUTE_TESTS;case "requirement-acceptance" -> ProjectAction.EDIT_REQUIREMENT;case "work-item-return" -> ProjectAction.UPDATE_WORK_ITEM;default -> null;};
-        for(var account:local){var subject=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,account.id().toString(),true);if("work-item-return".equals(purpose)&&context.subject().issuer().equals(subject.issuer())&&context.subject().subject().equals(subject.subject()))continue;
-            if(action==null?eligibility.canView(subject,project):eligibility.canPerform(subject,project,action))merged.put(subject.issuer()+"\0"+subject.subject(),new ProjectMemberChoice(subject.issuer(),subject.subject(),account.displayName()));}
+        ProjectAction action=switch(purpose==null?"":purpose){case "verification" -> ProjectAction.VERIFY_DEFECT;case "testing" -> ProjectAction.EXECUTE_TESTS;case "requirement-acceptance" -> ProjectAction.EDIT_REQUIREMENT;case "work-item-return" -> ProjectAction.UPDATE_WORK_ITEM;default -> null;};
+        String text=query==null?"":query.strip();boolean localIncomplete=false;
+        if(!text.isEmpty() && text.length()<=80){
+            var exact=localAccounts.findByUsername(text);if(exact.isPresent()){var subject=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,exact.get().toString(),true);boolean self="work-item-return".equals(purpose)&&context.subject().issuer().equals(subject.issuer())&&context.subject().subject().equals(subject.subject());if(!self && (action==null?eligibility.canView(subject,project):eligibility.canPerform(subject,project,action))){var label=localAccounts.displayNames(List.of(exact.get())).get(exact.get());if(label!=null)merged.put(subject.issuer()+"\0"+subject.subject(),new ProjectMemberChoice(subject.issuer(),subject.subject(),label));}}
+        }
+        found.members().forEach(item->{String name=null;if(LocalSecurityConfiguration.LOCAL_ISSUER.equals(item.issuer()))try{name=names.get(UUID.fromString(item.subject()));}catch(IllegalArgumentException ignored){}merged.putIfAbsent(item.issuer()+"\0"+item.subject(),new ProjectMemberChoice(item.issuer(),item.subject(),name));});
+        if(!text.isEmpty() && text.length()<=80){
+            String after=null;var seen=new HashSet<String>();String needle=text.toLowerCase(Locale.ROOT);
+            for(int pageNo=0;pageNo<5;pageNo++){
+                var page=projects.visibleSubjects(context,project,LocalSecurityConfiguration.LOCAL_ISSUER,after,100);if(page==null){localIncomplete=true;break;}
+                var subjects=page.subjects().stream().map(subject->{try{return UUID.fromString(subject);}catch(IllegalArgumentException invalid){return null;}}).filter(Objects::nonNull).toList();
+                var logins=localAccounts.names(subjects);var display=localAccounts.displayNames(subjects);
+                for(var id:subjects){var login=logins.get(id);var label=display.get(id);if(login==null||label==null||!login.toLowerCase(Locale.ROOT).contains(needle)&&!label.toLowerCase(Locale.ROOT).contains(needle))continue;var subject=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,id.toString(),true);if("work-item-return".equals(purpose)&&context.subject().issuer().equals(subject.issuer())&&context.subject().subject().equals(subject.subject()))continue;if(action==null?eligibility.canView(subject,project):eligibility.canPerform(subject,project,action))merged.putIfAbsent(subject.issuer()+"\0"+subject.subject(),new ProjectMemberChoice(subject.issuer(),subject.subject(),label));}
+                var next=page.nextSubject();if(next==null)break;if(!seen.add(next)||Objects.equals(after,next))throw new IllegalStateException("invalid subject cursor");after=next;if(pageNo==4)localIncomplete=true;
+            }
+        }
         access.requireAccess(context,project,ProjectAction.VIEW);var rows=List.copyOf(merged.values());
-        return ApiResponse.success(new ProjectMemberChoices(rows.subList(0,Math.min(20,rows.size())),found.incomplete() || local.size()>100 || rows.size()>20));
+        return ApiResponse.success(new ProjectMemberChoices(rows.subList(0,Math.min(20,rows.size())),found.incomplete() || localIncomplete || rows.size()>20));
     }
     @GetMapping("/{projectId}/my-permissions") public ApiResponse<Set<ProjectAction>> myPermissions(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
