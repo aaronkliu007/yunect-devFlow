@@ -133,8 +133,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     var batch2=mvc.perform(get(localAssignment).param("query","sparse-").param("after",batchCursor).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(20)).andReturn().getResponse().getContentAsString();
     java.util.List<String> batch2Ids=com.jayway.jsonpath.JsonPath.read(batch2,"$.result.members[*].subject");assertThat(batchIds).containsExactlyElementsOf(sparseIds.subList(0,20));assertThat(batch2Ids).containsExactlyElementsOf(sparseIds.subList(20,40));
     mvc.perform(get(localAssignment).param("query","discover").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
-    for(String uid:sparseIds)jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=?","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,uid);
-    for(String uid:sparseIds){jdbc.update("DELETE FROM tenant_memberships WHERE tenant_id=? AND issuer=? AND subject_id=?","local-team",LocalSecurityConfiguration.LOCAL_ISSUER,uid);jdbc.update("DELETE FROM local_accounts WHERE id=?",uid);}
+    for(String uid:sparseIds.subList(0,sparseIds.size()-1))jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=?","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,uid);
+    for(String uid:sparseIds.subList(0,sparseIds.size()-1)){jdbc.update("DELETE FROM tenant_memberships WHERE tenant_id=? AND issuer=? AND subject_id=?","local-team",LocalSecurityConfiguration.LOCAL_ISSUER,uid);jdbc.update("DELETE FROM local_accounts WHERE id=?",uid);}
     mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"username\":\"badname\",\"password\":\"DevFlow-test-2026\",\"displayName\":\""+"长".repeat(81)+"\"}")).andExpect(status().isBadRequest());
     assertThat(new LocalAccountStore(source,new Pbkdf2PasswordHasher()).findByUsername("badname")).isEmpty();
@@ -299,6 +299,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     var requirement=UUID.randomUUID();var reqUrl="/api/v1/tenants/local-team/projects/project/requirements";
     mvc.perform(post(reqUrl).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+requirement+"\",\"title\":\"local requirement\",\"description\":\"details\"}"))
       .andExpect(status().isOk());
+    // A member found after the first 500 remains subject to current project access at submission.
+    var pagedTask=UUID.randomUUID();String pagedRequirementUrl=reqUrl;var pagedRequirement=requirement;
+    String pagedBody="{\"requirementVersion\":1,\"tasks\":[{\"id\":\""+pagedTask+"\",\"title\":\"paged assignee task\",\"planning\":{\"assigneeIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"assigneeSubject\":\""+sparseIds.getLast()+"\",\"startDate\":null,\"dueDate\":null}}]}";
+    String pagedTasksUrl=pagedRequirementUrl+"/"+pagedRequirement+"/manual-tasks";
+    jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast(),"VIEW");
+    mvc.perform(post(pagedTasksUrl).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(pagedBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("ASSIGNEE_UNAVAILABLE"));
+    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast(),"VIEW");
+    mvc.perform(post(pagedTasksUrl).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(pagedBody)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
+    String pagedItemUrl="/api/v1/tenants/local-team/projects/project/work-items/"+pagedTask;
+    mvc.perform(get(pagedItemUrl).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value(sparseIds.getLast()));
+    mvc.perform(get(pagedItemUrl+"/requirement-link").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.link.requirementId").value(pagedRequirement.toString()));
+    jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=?","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast());
+    jdbc.update("DELETE FROM tenant_memberships WHERE tenant_id=? AND issuer=? AND subject_id=?","local-team",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast());
+    jdbc.update("DELETE FROM local_accounts WHERE id=?",sparseIds.getLast());
     var child=UUID.randomUUID();
     mvc.perform(post(reqUrl+"/"+requirement+"/manual-tasks").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"requirementVersion\":1,\"tasks\":[{\"id\":\""+child+"\",\"title\":\"implement requirement\"}]}"))
