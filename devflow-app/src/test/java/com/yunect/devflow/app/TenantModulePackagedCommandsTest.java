@@ -48,6 +48,35 @@ class TenantModulePackagedCommandsTest {
         try(var connection=DriverManager.getConnection(DB.getJdbcUrl().replace("/command_control","/df_genteam_project"),"generated_runtime",PASSWORD);var sql=connection.createStatement();var result=sql.executeQuery("SELECT COUNT(*) FROM project_catalog")){assertTrue(result.next());}
     }
 
+    @Test void generatedTenantLayoutMigratesTwoModulesWithSeparateRuntimeAccounts(@TempDir Path directory) throws Exception {
+        try(var connection=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var sql=connection.createStatement()){
+            sql.execute("CREATE DATABASE df_sharedteam");
+            sql.execute("CREATE TABLE df_sharedteam.project_probe (id INT)");sql.execute("CREATE TABLE df_sharedteam.work_probe (id INT)");
+            for(var user:java.util.List.of("shared_project_run","shared_work_run","shared_project_mig","shared_work_mig"))sql.execute("CREATE USER '"+user+"'@'%' IDENTIFIED BY '"+PASSWORD+"'");
+            sql.execute("GRANT SELECT ON df_sharedteam.project_probe TO 'shared_project_run'@'%'");sql.execute("GRANT SELECT ON df_sharedteam.work_probe TO 'shared_work_run'@'%'");
+            sql.execute("GRANT ALL ON df_sharedteam.* TO 'shared_project_mig'@'%'");sql.execute("GRANT ALL ON df_sharedteam.* TO 'shared_work_mig'@'%'");
+        }
+        var python=System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")?"python":"python3";
+        var script=Path.of("..","deploy","generate-isolation-config.py").toAbsolutePath().normalize();var config=directory.resolve("application.properties");var generatorLog=directory.resolve("generator.log");
+        var generate=new ProcessBuilder(python,script.toString(),"--tenant","sharedteam","--module","project","--module","work-item","--layout","tenant","--jdbc-template",DB.getJdbcUrl().replace("/command_control","/{database}"),"--output",config.toString()).redirectErrorStream(true).redirectOutput(generatorLog.toFile());
+        generate.environment().put("PYTHONIOENCODING","utf-8");var generated=generate.start();try{assertTrue(generated.waitFor(30,TimeUnit.SECONDS));assertEquals(0,generated.exitValue(),()->readLog(generatorLog));}finally{if(generated.isAlive())generated.destroyForcibly();}
+        assertFalse(Files.readString(config,StandardCharsets.UTF_8).contains(PASSWORD));
+        var jar=Path.of("target","devflow-app-1.0.0-SNAPSHOT.jar").toAbsolutePath();assertTrue(Files.isRegularFile(jar));var javaExecutable=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")?"java.exe":"java");
+        var log=directory.resolve("migration.log");var builder=new ProcessBuilder(javaExecutable.toString(),"-Dspring.config.location="+directory.toUri(),"-jar",jar.toString(),"--devflow-migrate-tenant-modules").redirectErrorStream(true).redirectOutput(log.toFile());
+        builder.environment().keySet().removeIf(key->{var k=key.toUpperCase(Locale.ROOT);return k.startsWith("DEVFLOW_")||k.startsWith("SPRING_")||k.startsWith("DF_DB_")||k.equals("JAVA_TOOL_OPTIONS");});
+        for(var module:java.util.List.of("PROJECT","WORK_ITEM")){String prefix="DF_DB_SHAREDTEAM_"+module;String name=module.equals("PROJECT")?"shared_project":"shared_work";builder.environment().put(prefix+"_RUNTIME_USER",name+"_run");builder.environment().put(prefix+"_RUNTIME_PASSWORD",PASSWORD);builder.environment().put(prefix+"_MIGRATION_USER",name+"_mig");builder.environment().put(prefix+"_MIGRATION_PASSWORD",PASSWORD);}
+        var command=builder.start();try{assertTrue(command.waitFor(90,TimeUnit.SECONDS));var output=readLog(log);assertFalse(output.contains(PASSWORD));assertEquals(0,command.exitValue(),output);assertTrue(output.contains("Migration targets match configured runtime databases."));}finally{if(command.isAlive())command.destroyForcibly();}
+        try(var connection=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var sql=connection.createStatement()){
+            sql.execute("GRANT SELECT ON df_sharedteam.project_catalog TO 'shared_project_run'@'%'");sql.execute("GRANT SELECT ON df_sharedteam.work_items TO 'shared_work_run'@'%'");
+        }
+        String sharedUrl=DB.getJdbcUrl().replace("/command_control","/df_sharedteam");
+        try(var project=DriverManager.getConnection(sharedUrl,"shared_project_run",PASSWORD);var work=DriverManager.getConnection(sharedUrl,"shared_work_run",PASSWORD);var p=project.createStatement();var w=work.createStatement()){
+            try(var result=p.executeQuery("SELECT COUNT(*) FROM project_catalog")){assertTrue(result.next());}
+            try(var result=w.executeQuery("SELECT COUNT(*) FROM work_items")){assertTrue(result.next());}
+            assertThrows(java.sql.SQLException.class,()->p.executeQuery("SELECT * FROM work_items"));assertThrows(java.sql.SQLException.class,()->w.executeQuery("SELECT * FROM project_catalog"));
+        }
+    }
+
     @Test void jarReadsConfigAndMigratesTheVerifiedTenantDatabase(@TempDir Path directory) throws Exception {
         try (var connection = DriverManager.getConnection(DB.getJdbcUrl(), "root", PASSWORD);
              var statement = connection.createStatement()) {

@@ -13,6 +13,29 @@ spec.loader.exec_module(generator)
 
 
 class IsolationConfigTest(unittest.TestCase):
+    def test_tenant_layout_shares_only_within_tenant_and_keeps_credentials_distinct(self):
+        template = 'jdbc:mysql://db:3306/{database}?sslMode=VERIFY_IDENTITY'
+        text = generator.generate(['team-b', 'team-a'], ['work-item', 'project'], template, layout='tenant')
+        self.assertEqual(text, generator.generate(['team-a', 'team-b'], ['project', 'work-item'], template, layout='tenant'))
+        properties = dict(line.split('=', 1) for line in text.splitlines() if line and not line.startswith('#'))
+        resources = [f'devflow.data-isolation.resources[{i}]' for i in range(4)]
+        self.assertEqual([properties[f'{p}.url'] for p in resources], [
+            'jdbc:mysql://db:3306/df_team_a?sslMode=VERIFY_IDENTITY',
+            'jdbc:mysql://db:3306/df_team_a?sslMode=VERIFY_IDENTITY',
+            'jdbc:mysql://db:3306/df_team_b?sslMode=VERIFY_IDENTITY',
+            'jdbc:mysql://db:3306/df_team_b?sslMode=VERIFY_IDENTITY'])
+        credentials = [properties[f'{p}.{field}'] for p in resources for field in ('username', 'password')]
+        self.assertEqual(len(credentials), len(set(credentials)))
+        for i, runtime in enumerate(resources):
+            migration = f'devflow.migration.resources[{i}]'
+            self.assertEqual(properties[f'{runtime}.url'], properties[f'{migration}.url'])
+            self.assertNotEqual(properties[f'{runtime}.username'], properties[f'{migration}.username'])
+        self.assertIn('表级授权', text)
+        with self.assertRaises(ValueError):
+            generator.generate(['a-b', 'a_b'], ['project'], template, layout='tenant')
+        with self.assertRaises(ValueError):
+            generator.generate(['a'], ['project'], template, layout='invalid')
+
     def test_both_resource_lists_use_the_same_target_with_distinct_credential_names(self):
         template = 'jdbc:mysql://db.example:3306/{database}?sslMode=VERIFY_IDENTITY'
         text = generator.generate(['team-b', 'team-a'], ['work-item', 'project'], template)
@@ -52,12 +75,13 @@ class IsolationConfigTest(unittest.TestCase):
     def test_writes_utf8_once_without_overwriting(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'resources.properties'
-            command = [sys.executable, str(SCRIPT), '--tenant', 'team-a', '--module', 'project',
+            command = [sys.executable, str(SCRIPT), '--tenant', 'team-a', '--module', 'project', '--layout', 'tenant',
                        '--jdbc-template', 'jdbc:mysql://db:3306/{database}', '--output', str(path)]
             env = {**os.environ, 'PYTHONIOENCODING': 'utf-8'}
             first = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', env=env)
             self.assertEqual(0, first.returncode, first.stderr)
             content = path.read_text(encoding='utf-8')
+            self.assertIn('jdbc:mysql://db:3306/df_team_a', content)
             second = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', env=env)
             self.assertNotEqual(0, second.returncode)
             self.assertEqual(content, path.read_text(encoding='utf-8'))

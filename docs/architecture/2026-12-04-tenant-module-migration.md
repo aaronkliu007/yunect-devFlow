@@ -35,6 +35,8 @@ python3 deploy/generate-isolation-config.py --tenant team-a --module project --m
 
 Windows 可使用 `python` 代替 `python3`。按实际启用模块重复 `--module`，按已准备的租户重复 `--tenant`。示例产生 `df_team_a_project`、`df_team_a_work_item` 两个库名；对 `project` 分别设置 `DF_DB_TEAM_A_PROJECT_RUNTIME_USER`、`DF_DB_TEAM_A_PROJECT_RUNTIME_PASSWORD`、`DF_DB_TEAM_A_PROJECT_MIGRATION_USER` 和 `DF_DB_TEAM_A_PROJECT_MIGRATION_PASSWORD`，其他资源按生成文件中的占位符设置。账号和密码通过安全方式注入环境，不放入文件或 JDBC 地址。可用 `SPRING_CONFIG_ADDITIONAL_LOCATION=file:/secure/devflow-resources.properties` 将文件加入迁移和运行命令；控制库、模块开关及其他配置仍须另行提供。输出文件已存在时工具拒绝覆盖。
 
+如采用同一租户的模块共库方案，可在上述命令中加入 `--layout tenant`。此时项目和工作项都指向 `df_team_a`，其他租户仍指向各自的库；每个模块的运行和迁移账号占位符仍各不相同。默认 `--layout module` 保持每个租户模块使用独立数据库。共库时必须按模块所属表配置运行账号权限，并核对不能读取或修改其他模块的表；仅指定不同账号并不能形成隔离。迁移所需授权需单独配置，迁移完成后应按实际运维方案收回或限制。
+
 该工具只生成配置，不创建数据库、账号或授权，不启用模块，也不运行迁移。请先核对生成的库名、实际服务器、TLS 配置和权限；库名或环境变量规范化后冲突、名称过长或资源超限时工具拒绝生成。生成清单覆盖指定租户与模块的笛卡尔积，按清单分配资源和连接预算；上线前仍须完成隔离、备份和恢复验收，且当前试点启动保护保持开启。
 
 示例环境变量（仅为格式说明，地址和账号须由部署人员配置）：
