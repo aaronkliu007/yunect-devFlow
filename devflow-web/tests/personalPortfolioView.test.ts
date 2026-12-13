@@ -2,6 +2,10 @@ import { fireEvent, render, screen, within, waitFor } from '@testing-library/vue
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 import { createApp } from 'vue'
+it('waits for an open quick-status explanation before refreshing deferred work at midnight',async()=>{
+ const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-12T15:59:00Z'));const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'};const result={items:[{project,item:{id:{value:'item-1'},title:'正在说明的任务',status:'TODO',type:'TASK'},deferred:false}],incomplete:false};const fetcher=vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',fetcher)
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,deferEnabled:true,deferScheduleEnabled:true,quickStartEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'标记阻塞 正在说明的任务'}));await fireEvent.update(screen.getByLabelText('阻塞原因'),'等待接口确认');clock.mockReturnValue(Date.parse('2026-12-12T16:00:00Z'));await fireEvent(document,new Event('visibilitychange'));expect(fetcher).toHaveBeenCalledTimes(1);expect(screen.getByLabelText('阻塞原因')).toHaveValue('等待接口确认');await fireEvent.click(screen.getByRole('button',{name:'取消'}));await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));expect(await screen.findByText('正在说明的任务')).toBeVisible()
+})
 it('classifies due dates at the Beijing day boundary',async()=>{
  const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-12T15:59:00Z'))
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'跨日任务',status:'TODO',type:'TASK'},dueDate:'2026-12-12'}

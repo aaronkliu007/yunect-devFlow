@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import {nextTick,ref,watch} from 'vue'
+import {nextTick,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import {recoveryIdentity} from '../recoveryIdentity'
 import {getQuickStatus,setQuickStatus,deleteQuickStatus} from '../quickStatusMemory'
 import type {PortfolioItem} from '../api/personalPortfolio'
 
 const props=defineProps<{accessToken:string;item:PortfolioItem;blocked:boolean;workflowEnabled:boolean}>()
-const emit=defineEmits<{changed:[retried:boolean, defectUnassigned?:boolean];'session-expired':[]}>()
+const emit=defineEmits<{changed:[retried:boolean, defectUnassigned?:boolean];'session-expired':[];'editing-change':[editing:boolean]}>()
 type QuickStatus = 'IN_PROGRESS' | 'DONE' | 'BLOCKED'
 const busy=ref(false),message=ref(''),pending=ref<{expectedVersion:number;status:QuickStatus;requestId:string;reason?:string}|null>(null),storageWarning=ref(false),resumeOpen=ref(false),resumeReason=ref('')
 const pendingFromStatus=ref<string|null>(null)
@@ -25,6 +25,8 @@ async function openReopen():Promise<void>{
  }catch(cause){if(seq!==generation)return;if(cause instanceof WorkflowError&&cause.status===401)emit('session-expired');else message.value=cause instanceof WorkflowError&&cause.status===403?'权限或处理人已变化，请刷新工作台。':'暂时无法核对重开说明，请重试。'}finally{if(seq===generation)busy.value=false}
 }
 const blockOpen=ref(false),blockReason=ref('')
+watch(()=>busy.value || blockOpen.value || resumeOpen.value || reopenOpen.value,editing=>emit('editing-change',editing),{immediate:true,flush:'sync'})
+onBeforeUnmount(()=>emit('editing-change',false))
 const blockInput=ref<HTMLTextAreaElement|null>(null),blockDraftWarning=ref(false)
 const resumeInput=ref<HTMLTextAreaElement|null>(null),draftWarning=ref(false),conflictReason=ref('')
 function draftKey():string|null{const identity=recoveryIdentity(props.accessToken);return identity?`devflow:resume-draft:${JSON.stringify([identity.issuer,identity.subject,props.item.project.tenant,props.item.project.project,props.item.id.value])}`:null}
