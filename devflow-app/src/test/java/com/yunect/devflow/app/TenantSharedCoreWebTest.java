@@ -1001,8 +1001,15 @@ class TenantSharedCoreWebTest {
                     mvc.perform(post("/api/v1/tenants/team/projects").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"projectId\":\"empty-portfolio\",\"name\":\"Empty portfolio\"}"))
                             .andExpect(status().isOk());
-                    mvc.perform(get("/api/v1/my/work-items/batches").header("Authorization","Bearer "+token))
-                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].item.title").value(org.hamcrest.Matchers.hasItems("Task","Task B")));
+                    try(var audit=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var sql=audit.createStatement()) {
+                        sql.execute("SET GLOBAL general_log = OFF");sql.execute("SET GLOBAL log_output = 'TABLE'");sql.execute("TRUNCATE TABLE mysql.general_log");sql.execute("SET GLOBAL general_log = ON");
+                        try{
+                            mvc.perform(get("/api/v1/my/work-items/batches").header("Authorization","Bearer "+token))
+                                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].item.title").value(org.hamcrest.Matchers.hasItems("Task","Task B")));
+                        }finally{sql.execute("SET GLOBAL general_log = OFF");}
+                        try(var rows=sql.executeQuery("SELECT COUNT(*) FROM mysql.general_log WHERE command_type='Query' AND argument LIKE 'SELECT DISTINCT project_id FROM work_items WHERE BINARY tenant_id%' AND argument LIKE '%empty-portfolio%' AND user_host LIKE 'shared_work%'")){assertTrue(rows.next());assertTrue(rows.getLong(1)>0,"tenant work account must execute batched project hint");}
+                        try(var rows=sql.executeQuery("SELECT COUNT(*) FROM mysql.general_log WHERE command_type='Query' AND argument LIKE 'SELECT w.id,w.title,w.status,w.version%' AND argument LIKE '%empty-portfolio%' AND user_host LIKE 'shared_work%'")){assertTrue(rows.next());assertEquals(0,rows.getLong(1),"empty project must not execute personal item page query");}
+                    }
                     mvc.perform(get("/api/v1/my/work-items/batches").param("cursor","invalid!").header("Authorization","Bearer "+token))
                             .andExpect(status().isBadRequest());
                     String portfolioValidation="{\"projects\":[{\"tenant\":\"team\",\"project\":\"p\"},{\"tenant\":\"team-b\",\"project\":\"p\"}]}";
