@@ -6,6 +6,56 @@ afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
 const project={project:{tenantId:{value:'t'},localId:'p'},name:'客户交付项目'}
 const group={project,kind:'REQUIREMENT',items:[{id:'1',title:'客户登录需求',type:'REQUIREMENT',status:null,version:2}],nextCursor:'next'}
 const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result:JSON.parse(JSON.stringify(result))})})
+it('removes prior results for a project revoked while later batches load',async()=>{
+ const first={...group,nextCursor:null},other={...first,project:{project:{tenantId:{value:'t'},localId:'p2'},name:'其他项目'},items:[{...first.items[0],id:'2',title:'其他需求'}]}
+ const fetcher=vi.fn(async(url:string)=>url.includes('/batches/validate')?ok({denied:[{tenant:'t',project:'p'}]}):url.includes('cursor=next')?ok({groups:[other],nextCursor:null,incomplete:false}):ok({groups:[first],nextCursor:'next',incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true,batchProjectValidationEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'123');await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ expect(await screen.findByText('其他需求')).toBeVisible();expect(screen.queryByText('客户登录需求')).not.toBeInTheDocument();expect(screen.getByText('部分项目或对象暂不可用，结果可能不完整。')).toBeVisible()
+})
+it('does not run project-result paging concurrently with project-batch loading',async()=>{
+ let finishBatch!:(value:ReturnType<typeof ok>)=>void;const pending=new Promise<ReturnType<typeof ok>>(resolve=>{finishBatch=resolve})
+ const fetcher=vi.fn(async(url:string)=>url.includes('/search/project?')?ok({...group,items:[{...group.items[0],id:'2',title:'后续需求'}],nextCursor:null}):url.includes('cursor=batch-next')?pending:ok({groups:[group],nextCursor:'batch-next',incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'登录');await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ const more=await screen.findByRole('button',{name:'加载更多 客户交付项目 需求'});await waitFor(()=>expect(more).toBeDisabled());await fireEvent.click(more);expect(fetcher.mock.calls.some(([url])=>url.includes('/search/project?'))).toBe(false)
+ finishBatch(ok({groups:[],nextCursor:null,incomplete:false}));await waitFor(()=>expect(more).toBeEnabled());await fireEvent.click(more);expect(await screen.findByText('后续需求')).toBeVisible()
+})
+it('does not retry a failed project batch while a project-result page is loading',async()=>{
+ let finishPage!:(value:ReturnType<typeof ok>)=>void;const pending=new Promise<ReturnType<typeof ok>>(resolve=>{finishPage=resolve})
+ const fetcher=vi.fn(async(url:string)=>url.includes('/search/project?')?pending:url.includes('cursor=batch-next')?{ok:false,status:503}:ok({groups:[group],nextCursor:'batch-next',incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'登录');await fireEvent.click(screen.getByRole('button',{name:'搜索'}));await screen.findByText('搜索暂时不可用，请重试。')
+ await fireEvent.click(screen.getByRole('button',{name:'加载更多 客户交付项目 需求'}));expect(await screen.findByRole('button',{name:'继续搜索更多项目'})).toBeDisabled()
+ finishPage(ok({...group,items:[],nextCursor:null}));await waitFor(()=>expect(screen.getByRole('button',{name:'继续搜索更多项目'})).toBeEnabled())
+})
+it('clears search results if project permissions cannot be rechecked',async()=>{
+ const first={...group,nextCursor:null};const fetcher=vi.fn(async(url:string)=>url.includes('/batches/validate')?{ok:false,status:503}:url.includes('cursor=next')?ok({groups:[],nextCursor:null,incomplete:false}):ok({groups:[first],nextCursor:'next',incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true,batchProjectValidationEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'123');await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ expect(await screen.findByText('项目权限暂无法核对，请重新搜索。')).toBeVisible();expect(screen.queryByText('客户登录需求')).not.toBeInTheDocument()
+})
+it('clears earlier search results if permission validation returns a malformed payload',async()=>{
+ const first={...group,nextCursor:null};const fetcher=vi.fn(async(url:string)=>url.includes('/batches/validate')?ok(null):url.includes('cursor=next')?ok({groups:[],nextCursor:null,incomplete:false}):ok({groups:[first],nextCursor:'next',incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true,batchProjectValidationEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'123');await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ expect(await screen.findByText('项目权限暂无法核对，请重新搜索。')).toBeVisible();expect(screen.queryByText('客户登录需求')).not.toBeInTheDocument()
+})
+it('removes revoked projects when an individual result page is loaded',async()=>{
+ const first={...group,items:[{...group.items[0],code:'REQ-00123'}],nextCursor:'next'}
+ const fetcher=vi.fn(async(url:string)=>url.includes('/batches/validate')?ok({denied:[{tenant:'t',project:'p'}]}):url.includes('/search/project?')?ok({...first,items:[{...first.items[0],id:'2',title:'不应展示'}],nextCursor:null}):ok({groups:[first],nextCursor:null,incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true,batchProjectValidationEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'123');await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ expect(await screen.findByText('部分项目或对象暂不可用，结果可能不完整。')).toBeVisible();expect(screen.queryByText('客户登录需求')).not.toBeInTheDocument();expect(screen.queryByText('不应展示')).not.toBeInTheDocument()
+})
+it('rechecks descendants against the selected root while combining batches',async()=>{
+ const child={project:{tenantId:{value:'t'},localId:'child'},name:'子项目'},second={project:child,kind:'REQUIREMENT',items:[{id:'2',title:'子项目需求',type:'REQUIREMENT',version:1,code:'REQ-00123'}],nextCursor:null}
+ const fetcher=vi.fn(async(url:string,_options?:RequestInit)=>url.endsWith('/projects')?ok({items:[project],incomplete:false}):url.includes('/batches/validate')?ok({denied:[{tenant:'t',project:'child'}]}):url.includes('cursor=next')?ok({groups:[second],nextCursor:null,incomplete:false}):ok({groups:[{...group,nextCursor:null}],nextCursor:'next',incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalSearch,{props:{accessToken:'token',active:true,projectFilterEnabled:true,hierarchyFilterEnabled:true,batchSearchEnabled:true,descendantBatchEnabled:true,batchProjectValidationEnabled:true}})
+ await screen.findByRole('option',{name:'客户交付项目'});await fireEvent.update(screen.getByLabelText('搜索项目'),JSON.stringify(['t','p']));await fireEvent.update(screen.getByLabelText('搜索需求、工作项、测试用例和设计成果'),'123');await fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ expect(await screen.findByText('部分项目或对象暂不可用，结果可能不完整。')).toBeVisible();expect(screen.queryByText('子项目需求')).not.toBeInTheDocument()
+ const call=fetcher.mock.calls.find(([url])=>url.includes('/batches/validate'));expect(JSON.parse(String(call?.[1]?.body)).root).toEqual({tenant:'t',project:'p'})
+})
 it('keeps the assigned-to-me filter across project and work-item pages',async()=>{
  const first={project,kind:'WORK_ITEM',items:[{id:'w1',title:'我的任务',type:'TASK',status:'TODO',version:1,code:'TASK-00123'}],nextCursor:'item-next'}
  const other={project:{project:{tenantId:{value:'t'},localId:'p2'},name:'第二项目'},kind:'WORK_ITEM',items:[{id:'w2',title:'另一项目任务',type:'TASK',status:'TODO',version:1,code:'TASK-01123'}],nextCursor:null}
@@ -227,6 +277,30 @@ it('restores keyboard focus to a refreshed search result or the search field if 
  let calls=0;const fetcher=vi.fn(async()=>ok({groups:++calls<3?[group]:[],incomplete:false}));vi.stubGlobal('fetch',fetcher)
  const view=render(PersonalSearch,{props:{accessToken:'token',active:true}});const field=screen.getByLabelText('搜索需求、工作项、测试用例和设计成果');await fireEvent.update(field,'登录');await fireEvent.click(screen.getByRole('button',{name:'搜索'}));let result=await screen.findByRole('button',{name:'查看 客户登录需求'});result.focus();await fireEvent.click(result);await view.rerender({active:false});(document.activeElement as HTMLElement)?.blur();await view.rerender({active:true});result=await screen.findByRole('button',{name:'查看 客户登录需求'});await waitFor(()=>expect(result).toHaveFocus())
  await fireEvent.click(result);await view.rerender({active:false});(document.activeElement as HTMLElement)?.blur();await view.rerender({active:true});await screen.findByText('没有找到匹配结果。');await waitFor(()=>expect(field).toHaveFocus())
+})
+it('restores focus to a result that returns in a later project batch',async()=>{
+ const later={...group,project:{project:{tenantId:{value:'t'},localId:'later'},name:'后续项目'},items:[{...group.items[0],id:'later',title:'后续项目需求',code:'REQ-00123'}],nextCursor:null}
+ let batchCalls=0,finish!:(value:ReturnType<typeof ok>)=>void;const pending=new Promise<ReturnType<typeof ok>>(resolve=>{finish=resolve})
+ const fetcher=vi.fn(async(url:string)=>url.includes('cursor=next-batch')?(++batchCalls===1?ok({groups:[later],nextCursor:null,incomplete:false}):pending):ok({groups:[],nextCursor:'next-batch',incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);const view=render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true}});const field=screen.getByLabelText('搜索需求、工作项、测试用例和设计成果')
+ await fireEvent.update(field,'123');await fireEvent.click(screen.getByRole('button',{name:'搜索'}));let hit=await screen.findByRole('button',{name:'查看 后续项目需求'});hit.focus();await fireEvent.click(hit)
+ await view.rerender({active:false});(document.activeElement as HTMLElement)?.blur();await view.rerender({active:true});await waitFor(()=>expect(batchCalls).toBe(2));expect(field).not.toHaveFocus()
+ finish(ok({groups:[later],nextCursor:null,incomplete:false}));hit=await screen.findByRole('button',{name:'查看 后续项目需求'});await waitFor(()=>expect(hit).toHaveFocus())
+})
+it('does not steal focus if the user starts typing while a later project batch reloads',async()=>{
+ const later={...group,project:{project:{tenantId:{value:'t'},localId:'later'},name:'后续项目'},items:[{...group.items[0],id:'later',title:'后续项目需求',code:'REQ-00123'}],nextCursor:null}
+ let batchCalls=0,finish!:(value:ReturnType<typeof ok>)=>void;const pending=new Promise<ReturnType<typeof ok>>(resolve=>{finish=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('cursor=next-batch')?(++batchCalls===1?ok({groups:[later],nextCursor:null,incomplete:false}):pending):ok({groups:[],nextCursor:'next-batch',incomplete:false})))
+ const view=render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true}});const field=screen.getByLabelText('搜索需求、工作项、测试用例和设计成果')
+ await fireEvent.update(field,'123');await fireEvent.click(screen.getByRole('button',{name:'搜索'}));await fireEvent.click(await screen.findByRole('button',{name:'查看 后续项目需求'}));await view.rerender({active:false});await view.rerender({active:true})
+ await waitFor(()=>expect(batchCalls).toBe(2));field.focus();finish(ok({groups:[later],nextCursor:null,incomplete:false}));await screen.findByRole('button',{name:'查看 后续项目需求'});expect(field).toHaveFocus()
+})
+it('returns focus to search after all project batches finish without the previous result',async()=>{
+ const later={...group,project:{project:{tenantId:{value:'t'},localId:'later'},name:'后续项目'},items:[{...group.items[0],id:'later',title:'后续项目需求',code:'REQ-00123'}],nextCursor:null};let batchCalls=0
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('cursor=next-batch')?ok({groups:++batchCalls===1?[later]:[],nextCursor:null,incomplete:false}):ok({groups:[],nextCursor:'next-batch',incomplete:false})))
+ const view=render(PersonalSearch,{props:{accessToken:'token',active:true,batchSearchEnabled:true}});const field=screen.getByLabelText('搜索需求、工作项、测试用例和设计成果')
+ await fireEvent.update(field,'123');await fireEvent.click(screen.getByRole('button',{name:'搜索'}));const hit=await screen.findByRole('button',{name:'查看 后续项目需求'});hit.focus();await fireEvent.click(hit)
+ await view.rerender({active:false});(document.activeElement as HTMLElement)?.blur();await view.rerender({active:true});await screen.findByText('没有找到匹配结果。');await waitFor(()=>expect(field).toHaveFocus())
 })
 it('does not steal focus when a user acts while search refresh is pending',async()=>{
  let calls=0,finish!:(value:unknown)=>void;const delayed=new Promise(resolve=>{finish=resolve});vi.stubGlobal('fetch',vi.fn(async()=>++calls===1?ok({groups:[group],incomplete:false}):delayed))

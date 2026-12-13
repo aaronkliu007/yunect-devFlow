@@ -324,6 +324,51 @@ it('removes a previously loaded project when validation after a batch denies it'
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/batches/validate')?ok({denied:[{tenant:'t',project:'first'}]}):url.includes('cursor=next')?ok({items:[{project:project('later'),entry:entry('第二条')}],nextCursor:null,incomplete:false}):ok({items:[{project:project('first'),entry:entry('第一条')}],nextCursor:'next',incomplete:false})))
  render(PersonalTime,{props:{accessToken:'token',active:true,timeBatchesEnabled:true}});await screen.findByText('第一条');await fireEvent.click(screen.getByRole('button',{name:'继续加载工时'}));await screen.findByText('第二条');expect(screen.queryByText('第一条')).not.toBeInTheDocument();expect(screen.getByText('部分项目未能查询或记录数量达到上限，当前结果可能不完整。')).toBeVisible();expect(screen.getByRole('button',{name:'导出工时'})).toBeDisabled()
 })
+it('skips empty project batches in one action and retains its cursor if a later request fails',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});let fail=true
+ const project={project:{tenantId:{value:'t'},localId:'later'},name:'后续项目'},entry={id:'e',workItemId:{value:'i'},workDate:'2026-11-19',hours:1,activity:'研发',description:'后续工时',voided:false}
+ const fetcher=vi.fn(async(url:string)=>{
+  if(url.includes('/batches/validate'))return ok({denied:[]})
+  const cursor=new URL(url,'http://localhost').searchParams.get('cursor')
+  if(cursor==='c2' && fail){fail=false;throw new Error('网络异常')}
+  if(cursor==='c2')return ok({items:[{project,entry}],nextCursor:null,incomplete:false})
+  return ok({items:[],nextCursor:cursor==='c1'?'c2':'c1',incomplete:false})
+ })
+ vi.stubGlobal('fetch',fetcher);render(PersonalTime,{props:{accessToken:'token',active:true,timeBatchesEnabled:true}})
+ expect(await screen.findByRole('alert')).toHaveTextContent('服务暂不可用')
+ await fireEvent.click(screen.getByRole('button',{name:'继续加载工时'}));expect(await screen.findByText('后续工时')).toBeVisible()
+ expect(fetcher.mock.calls.filter(([url])=>String(url).includes('cursor=c1'))).toHaveLength(2)
+ expect(screen.queryByRole('button',{name:'继续加载工时'})).not.toBeInTheDocument()
+})
+it('stops when empty batches repeat a cursor',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const fetcher=vi.fn(async(url:string)=>ok({items:[],nextCursor:url.includes('cursor=c1')?'c2':'c1',incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalTime,{props:{accessToken:'token',active:true,timeBatchesEnabled:true}})
+ expect(await screen.findByText('部分项目未能查询或记录数量达到上限，当前结果可能不完整。')).toBeVisible()
+ expect(screen.queryByRole('button',{name:'继续加载工时'})).not.toBeInTheDocument();expect(fetcher).toHaveBeenCalledTimes(3)
+})
+it('automatically finds later time records when the first project batches are empty',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const project={project:{tenantId:{value:'t'},localId:'later'},name:'后续项目'},entry={id:'e',workItemId:{value:'i'},workDate:'2026-11-19',hours:1,activity:'研发',description:'自动加载工时',voided:false}
+ const fetcher=vi.fn(async(url:string)=>url.includes('/batches/validate')?ok({denied:[]}):url.includes('cursor=c2')?ok({items:[{project,entry}],nextCursor:null,incomplete:false}):ok({items:[],nextCursor:url.includes('cursor=c1')?'c2':'c1',incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalTime,{props:{accessToken:'token',active:true,timeBatchesEnabled:true}})
+ expect(await screen.findByText('自动加载工时')).toBeVisible();expect(screen.queryByRole('button',{name:'继续加载工时'})).not.toBeInTheDocument()
+ expect(screen.getByRole('button',{name:'导出工时'})).toBeEnabled()
+})
+it('ignores an automatic batch response after changing identity',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const project={project:{tenantId:{value:'t'},localId:'old'},name:'旧项目'},entry={id:'e',workItemId:{value:'i'},workDate:'2026-11-19',hours:1,activity:'研发',description:'旧用户工时',voided:false}
+ let resolveOld!:(value:ReturnType<typeof ok>)=>void;const pending=new Promise<ReturnType<typeof ok>>(resolve=>{resolveOld=resolve})
+ const fetcher=vi.fn(async(url:string,options?:RequestInit)=>{
+  const auth=(options?.headers as Record<string,string> | undefined)?.Authorization
+  if(auth==='Bearer old' && url.includes('cursor=next'))return pending
+  return ok({items:[],nextCursor:auth==='Bearer old'?'next':null,incomplete:false})
+ })
+ vi.stubGlobal('fetch',fetcher);const view=render(PersonalTime,{props:{accessToken:'old',active:true,timeBatchesEnabled:true}})
+ await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes('cursor=next'))).toBe(true))
+ await view.rerender({accessToken:'new',active:true,timeBatchesEnabled:true});resolveOld(ok({items:[{project,entry}],nextCursor:null,incomplete:false}))
+ await screen.findByText('当前筛选条件下没有工时记录。');expect(screen.queryByText('旧用户工时')).not.toBeInTheDocument()
+})
 it('starts registration for a selected daily summary date',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/my/search?')?ok({groups:[{project,kind:'WORK_ITEM',items:[{id:'i',title:'接口联调',type:'TASK',status:'TODO',version:1}],nextCursor:null}],incomplete:false}):ok({items:[],incomplete:false})))

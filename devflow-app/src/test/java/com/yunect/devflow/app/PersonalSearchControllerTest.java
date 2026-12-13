@@ -15,6 +15,17 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class PersonalSearchControllerTest {
+ @Test void validatesSearchProjectsAndDescendantScopeWithoutLeakingDeniedProjects(){
+  var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var projects=mock(ProjectDirectoryPort.class);var hierarchy=mock(ProjectHierarchyPort.class);var auth=mock(JwtAuthenticationToken.class);
+  var tenant=new TenantId("t");var actor=new SubjectRef("iss","alice",true);var ctx=new TrustedRequestContext(actor,tenant,"r");var root=new ProjectRef(tenant,"root");var allowed=new ProjectRef(tenant,"allowed");var moved=new ProjectRef(tenant,"moved");var revoked=new ProjectRef(tenant,"revoked");
+  when(identities.authenticatedSubject(auth)).thenReturn(actor);when(contexts.forProject(eq(auth),any())).thenReturn(ctx);when(projects.get(eq(ctx),any())).thenAnswer(call->new ProjectSummary(call.getArgument(1),"项目"));when(projects.get(ctx,revoked)).thenThrow(new ProjectAccessDeniedException("revoked"));when(hierarchy.within(ctx,root,root)).thenReturn(true);when(hierarchy.within(ctx,root,allowed)).thenReturn(true);when(hierarchy.within(ctx,root,moved)).thenReturn(false);
+  var controller=new PersonalSearchController(identities,contexts,mock(TenantMembershipDirectoryPort.class),projects,mock(ProjectInvitationPort.class),Optional.empty(),Optional.empty(),Optional.empty(),Optional.empty(),false,true,false,false);controller.setHierarchy(hierarchy);
+  var keys=List.of(new PersonalSearchController.SearchProjectKey("t","allowed"),new PersonalSearchController.SearchProjectKey("t","moved"),new PersonalSearchController.SearchProjectKey("t","revoked"));
+  var result=new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules().valueToTree(controller.validateBatchProjects(auth,new PersonalSearchController.ValidateSearchProjects(keys,new PersonalSearchController.SearchProjectKey("t","root"))));
+  assertEquals(Set.of("moved","revoked"),java.util.stream.StreamSupport.stream(result.path("result").path("denied").spliterator(),false).map(row->row.path("project").asText()).collect(java.util.stream.Collectors.toSet()));
+  assertThrows(IllegalArgumentException.class,()->controller.validateBatchProjects(auth,new PersonalSearchController.ValidateSearchProjects(List.of(keys.getFirst(),keys.getFirst()),null)));
+  when(hierarchy.within(ctx,root,root)).thenReturn(false);assertThrows(ProjectHierarchyConflictException.class,()->controller.validateBatchProjects(auth,new PersonalSearchController.ValidateSearchProjects(keys,new PersonalSearchController.SearchProjectKey("t","root"))));
+ }
  @Test void projectBatchUsesCurrentSubjectForEveryWorkItemSearch(){
   var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var work=mock(WorkItemQueryService.class);var auth=mock(JwtAuthenticationToken.class);
   var tenant=new TenantId("t");var actor=new SubjectRef("iss","alice",true);var ctx=new TrustedRequestContext(actor,tenant,"r");var one=new ProjectRef(tenant,"one");var two=new ProjectRef(tenant,"two");var id1=UUID.randomUUID();var id2=UUID.randomUUID();

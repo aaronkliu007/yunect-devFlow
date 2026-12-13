@@ -1048,6 +1048,9 @@ class TenantSharedCoreWebTest {
                     mvc.perform(get("/api/v1/my/work-items/batches").param("cursor","invalid!").header("Authorization","Bearer "+token))
                             .andExpect(status().isBadRequest());
                     String portfolioValidation="{\"projects\":[{\"tenant\":\"team\",\"project\":\"p\"},{\"tenant\":\"team-b\",\"project\":\"p\"}]}";
+                    mvc.perform(post("/api/v1/my/search/batches/validate").header("Authorization","Bearer "+tokenB).contentType(MediaType.APPLICATION_JSON).content(portfolioValidation))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.denied.length()").value(1)).andExpect(jsonPath("$.result.denied[0].tenant").value("team"));
+                    mvc.perform(post("/api/v1/my/search/batches/validate").contentType(MediaType.APPLICATION_JSON).content(portfolioValidation)).andExpect(status().isUnauthorized());
                     mvc.perform(post("/api/v1/my/work-items/batches/validate").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(portfolioValidation))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.denied.length()").value(0));
                     mvc.perform(get("/api/v1/my/work-items").param("tenant","team-b").param("project","p").param("keyword","Task B").header("Authorization","Bearer "+token))

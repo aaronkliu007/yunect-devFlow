@@ -166,6 +166,7 @@ public class DevFlowCoreConfiguration {
             capabilities.add("work-item-acknowledgement");
             capabilities.add("work-item-acknowledgement-history");
             capabilities.add("personal-portfolio-acknowledgement");
+            capabilities.add("work-item-acknowledgement-auto-due");
         }
         if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)
                 && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) {
@@ -182,6 +183,7 @@ public class DevFlowCoreConfiguration {
                         || environment.getProperty("devflow.modules.design-artifact.enabled", Boolean.class, false))) {
             capabilities.add("personal-search");
             capabilities.add("personal-search-project-batches");
+            capabilities.add("personal-search-project-revalidation");
             if ("database".equals(environment.getProperty("devflow.authorization.mode", "memory")))
                 capabilities.add("personal-search-descendant-batches");
             capabilities.add("personal-search-project-choice-batches");

@@ -95,6 +95,19 @@ it('keeps a just accepted task actionable and shows the updated planned date',as
  await fireEvent.click(screen.getByRole('button',{name:'未完成'}));await fireEvent.click(screen.getByRole('button',{name:'今日重点'}))
  expect(screen.queryByRole('button',{name:'处理 刚接手任务'})).toBeNull()
 })
+it.each([
+ ['无日期任务', 'TASK', null, true, true],
+ ['已有日期任务', 'TASK', '2099-11-23', true, false],
+ ['缺陷', 'DEFECT', null, true, false],
+ ['旧服务任务', 'TASK', null, false, false],
+] as const)('only explains automatic due dates when applicable: %s',async(title,type,dueDate,enabled,visible)=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title,status:'TODO',type},priority:'NORMAL',dueDate,acknowledged:false}
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/acknowledgement')?ok({assignmentVersion:2,acknowledged:false,acknowledgedAt:null,canAcknowledge:true}):ok({items:[item],incomplete:false})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,acknowledgementEnabled:true,acknowledgementAutoDueEnabled:enabled}})
+ await fireEvent.click(await screen.findByRole('button',{name:`接手 ${title}`}));await screen.findByRole('button',{name:'确认接手'})
+ expect(!!screen.queryByText('接手后自动填写下一个工作日（周一至周五），不早于计划开始日期。')).toBe(visible)
+})
 it('confirms acceptance separately when the updated plan cannot be read',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'待核对日期',status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:null,acknowledged:false}
  const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
@@ -103,6 +116,33 @@ it('confirms acceptance separately when the updated plan cannot be read',async()
  await fireEvent.click(await screen.findByRole('button',{name:'接手 待核对日期'}));await fireEvent.click(await screen.findByRole('button',{name:'确认接手'}))
  expect(await screen.findByText('已接手，计划完成日期暂无法读取，请刷新列表。')).toHaveAttribute('role','status')
  expect(screen.queryByRole('button',{name:'接手 待核对日期'})).toBeNull()
+})
+it('refreshes an existing planned date after acceptance instead of retaining a stale value',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'并发修改的任务',status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:'2099-11-20',acknowledged:false}
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>url.endsWith('/acknowledgement')?ok(options?.method==='POST'?{assignmentVersion:2,acknowledged:true,acknowledgedAt:'2026-11-20T08:00:00Z',canAcknowledge:false}:{assignmentVersion:2,acknowledged:false,acknowledgedAt:null,canAcknowledge:true}):url.endsWith('/plan')?ok({version:4,plan:{dueDate:'2099-12-01'}}):ok({items:[item],incomplete:false})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,acknowledgementEnabled:true}})
+ expect(await screen.findByText('2099-11-20')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'接手 并发修改的任务'}));await fireEvent.click(await screen.findByRole('button',{name:'确认接手'}))
+ expect(await screen.findByText('2099-12-01')).toBeVisible();expect(screen.queryByText('2099-11-20')).not.toBeInTheDocument()
+})
+it('marks an old planned date unknown if reloading it after acceptance fails',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'日期暂不可用',status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:'2099-11-20',acknowledged:false}
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>url.endsWith('/plan')?{ok:false,status:503}:url.endsWith('/acknowledgement')?ok(options?.method==='POST'?{assignmentVersion:2,acknowledged:true,acknowledgedAt:'2026-11-20T08:00:00Z',canAcknowledge:false}:{assignmentVersion:2,acknowledged:false,acknowledgedAt:null,canAcknowledge:true}):ok({items:[item],incomplete:false})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,acknowledgementEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'接手 日期暂不可用'}));await fireEvent.click(await screen.findByRole('button',{name:'确认接手'}))
+ expect(await screen.findByText('已接手，计划完成日期暂无法读取，请刷新列表。')).toBeVisible();expect(screen.queryByText('2099-11-20')).not.toBeInTheDocument();expect(screen.getByText('日期未知')).toBeVisible()
+})
+it('updates both dates when two accepted tasks finish loading in reverse order',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item=(id:string,title:string)=>({project,item:{id:{value:id},title,status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:null,acknowledged:false})
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});let finishFirst!:(value:ReturnType<typeof ok>)=>void
+ const pending=new Promise<ReturnType<typeof ok>>(resolve=>{finishFirst=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>url.endsWith('/acknowledgement')?ok(options?.method==='POST'?{assignmentVersion:2,acknowledged:true,acknowledgedAt:'2026-11-20T08:00:00Z',canAcknowledge:false}:{assignmentVersion:2,acknowledged:false,acknowledgedAt:null,canAcknowledge:true}):url.endsWith('/1/plan')?pending:url.endsWith('/2/plan')?ok({plan:{dueDate:'2099-12-02'}}):ok({items:[item('1','第一个任务'),item('2','第二个任务')],incomplete:false})))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,acknowledgementEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'接手 第一个任务'}));await fireEvent.click(await screen.findByRole('button',{name:'确认接手'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'接手 第二个任务'}));await fireEvent.click(await screen.findByRole('button',{name:'确认接手'}))
+ expect(await screen.findByText('2099-12-02')).toBeVisible();finishFirst(ok({plan:{dueDate:'2099-12-01'}}));expect(await screen.findByText('2099-12-01')).toBeVisible()
+ expect(screen.getByText('已接手，当前计划完成日期：2099-12-02。')).toBeVisible()
 })
 it('exposes the automatically assigned date to assistive technology after acceptance',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={project,item:{id:{value:'1'},title:'待接手任务',status:'TODO',type:'TASK'},priority:'NORMAL',dueDate:null,acknowledged:false};const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});
