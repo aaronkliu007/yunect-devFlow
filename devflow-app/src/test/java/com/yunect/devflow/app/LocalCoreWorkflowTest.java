@@ -96,6 +96,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(get(localCandidates).param("query","discover").param("after",candidateCursor).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
     jdbc.update("UPDATE tenant_memberships SET status='ACTIVE' WHERE tenant_id=? AND issuer=? AND subject_id=?","local-team",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast());
     for(String uid:sparseIds)jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,uid,"VIEW");
+    String verificationChoices="/api/v1/tenants/local-team/projects/project/members/local-verification-choices";
+    var verificationFirst=mvc.perform(get(verificationChoices).param("query","discover").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0)).andReturn().getResponse().getContentAsString();
+    String verificationCursor=com.jayway.jsonpath.JsonPath.read(verificationFirst,"$.result.nextCursor");assertThat(verificationCursor).isNotNull();
+    mvc.perform(get(verificationChoices).param("query","discover").param("after",verificationCursor).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0));
+    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast(),"VERIFY_DEFECT");
+    mvc.perform(get(verificationChoices).param("query","discover").param("after",verificationCursor).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members[0].subject").value(sparseIds.getLast()));
+    mvc.perform(get(verificationChoices).param("query","discover").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
+    jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast(),"VERIFY_DEFECT");
     jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast(),"UPDATE_WORK_ITEM");
     String localChoices="/api/v1/tenants/local-team/projects/project/members/local-return-choices";
     var firstChoices=mvc.perform(get(localChoices).param("query","discover").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0)).andReturn().getResponse().getContentAsString();
