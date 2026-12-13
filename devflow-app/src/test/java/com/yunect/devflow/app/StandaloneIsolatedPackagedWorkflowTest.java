@@ -298,7 +298,7 @@ class StandaloneIsolatedPackagedWorkflowTest {
    var mapper=tools.jackson.databind.json.JsonMapper.shared();var sourceMap=dir.resolve("source-map.json");var targetMap=dir.resolve("target-map.json");Files.write(sourceMap,mapper.writeValueAsBytes(original));Files.write(targetMap,mapper.writeValueAsBytes(restored));
    var restoreTarget=Files.createDirectory(dir.resolve("restored-attachments"));var point=dir.resolve("restore-point");
    String python=System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")?"python":"python3";var scriptDir=System.getProperty("devflow.restore-scripts");var script=scriptDir==null?Path.of("..","deploy","isolated_restore_point.py").toAbsolutePath():Path.of(scriptDir,"isolated_restore_point.py").toAbsolutePath();assertTrue(Files.isRegularFile(script),"restore script not found");
-   command(dir,python,script.toString(),"backup",DB.getContainerId(),"/tmp/restore-test.cnf",sourceMap.toString(),attachments.toString(),point.toString());
+   command(dir,python,script.toString(),"backup","--allow-unverified-map",DB.getContainerId(),"/tmp/restore-test.cnf",sourceMap.toString(),attachments.toString(),point.toString());
    command(dir,python,script.toString(),"restore",DB.getContainerId(),"/tmp/restore-test.cnf",targetMap.toString(),point.toString(),restoreTarget.toString());
    try(var out=Files.newOutputStream(dir.resolve("application.properties"))){props.store(out,"restored resources");}
    env.put("SPRING_DATASOURCE_URL",DB.getJdbcUrl().replace("/isolated_control","/restored_control"));env.put("DEVFLOW_ATTACHMENTS_LOCAL_ROOT",restoreTarget.toString());process=builder.start();until=System.nanoTime()+Duration.ofSeconds(90).toNanos();ready=false;

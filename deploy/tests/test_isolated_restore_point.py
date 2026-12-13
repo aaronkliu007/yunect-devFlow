@@ -15,6 +15,29 @@ import isolated_restore_point as point
 
 
 class IsolatedRestorePointTest(unittest.TestCase):
+    def test_cli_requires_explicit_opt_in_for_manual_backup_mapping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'map.json'
+            values = [{'name': 'control', 'database': 'control', 'tenant': None}]
+            path.write_text(json.dumps(values), encoding='utf-8')
+            args = ['backup', 'mysql', '/run/config.cnf', str(path), '/attachments', '/point']
+            with mock.patch.object(point, 'backup') as backup:
+                with self.assertRaises(point.ManualMappingRequiresConfirmation):
+                    point.main(args)
+                backup.assert_not_called()
+                point.main(['backup', '--allow-unverified-map', *args[1:]])
+                backup.assert_called_once_with('mysql', '/run/config.cnf', values, '/attachments', '/point')
+
+    def test_cli_accepts_generated_inventory_without_manual_opt_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'map.json'
+            values = {'serverUuid': '11111111-1111-1111-1111-111111111111', 'databases': [
+                {'name': 'control', 'database': 'control', 'tenant': None}]}
+            path.write_text(json.dumps(values), encoding='utf-8')
+            with mock.patch.object(point, 'backup') as backup:
+                point.main(['backup', 'mysql', '/run/config.cnf', str(path), '/attachments', '/point'])
+                backup.assert_called_once_with('mysql', '/run/config.cnf', values, '/attachments', '/point')
+
     def test_partial_import_failure_warns_that_all_targets_must_be_reprepared(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); target = root / 'attachments'; target.mkdir(); restore_point = root / 'point'; restore_point.mkdir()
@@ -239,7 +262,9 @@ class IsolatedRestorePointTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     point.backup(name, '/tmp/test.cnf', {'serverUuid': '00000000-0000-0000-0000-000000000000', 'databases': source_map}, source, archive)
                 self.assertFalse(archive.exists())
-                point.backup(name, '/tmp/test.cnf', {'serverUuid': uuid_value, 'databases': source_map}, source, archive)
+                mapping_file = root / 'inventory.json'
+                mapping_file.write_text(json.dumps({'serverUuid': uuid_value, 'databases': source_map}), encoding='utf-8')
+                point.main(['backup', name, '/tmp/test.cnf', str(mapping_file), str(source), str(archive)])
                 point.verify(archive)
                 subprocess.run(['docker', 'exec', name, 'mysql', '--defaults-extra-file=/tmp/test.cnf', '-e', 'CREATE TABLE team_dst.existing(id INT)'], check=True)
                 with self.assertRaises(ValueError):

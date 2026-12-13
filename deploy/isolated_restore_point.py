@@ -22,6 +22,10 @@ class RestoreIncompleteError(RuntimeError):
     """A restore began writing; all target resources must be prepared again."""
 
 
+class ManualMappingRequiresConfirmation(ValueError):
+    """A manual list cannot verify the configured resource inventory."""
+
+
 def validate_mapping(mapping):
     if not isinstance(mapping, list) or not mapping or len(mapping) > 128:
         raise ValueError('invalid database mapping')
@@ -201,19 +205,29 @@ def restore(container, config, mapping, directory, target):
 
 
 def main(args):
+    manual_backup = len(args) == 7 and args[0] == 'backup' and args[1] == '--allow-unverified-map'
+    if manual_backup:
+        args = [args[0], *args[2:]]
     if len(args) == 6 and args[0] in ('backup', 'restore'):
         mapping = json.loads(Path(args[3]).read_text(encoding='utf-8'))
+        if args[0] == 'backup' and isinstance(mapping, list) and not manual_backup:
+            raise ManualMappingRequiresConfirmation()
+        if args[0] == 'backup' and isinstance(mapping, list):
+            print('警告：人工清单未自动核对模块库覆盖和源服务器身份，请确认已逐项核对。', file=sys.stderr)
         (backup if args[0] == 'backup' else restore)(args[1], args[2], mapping, args[4], args[5])
     elif len(args) == 2 and args[0] == 'verify':
         verify(args[1])
     else:
-        raise ValueError('usage: isolated_restore_point.py backup CONTAINER CNF MAP ATTACHMENTS NEW_POINT | restore CONTAINER CNF MAP POINT EMPTY_ATTACHMENTS | verify POINT')
+        raise ValueError('usage: isolated_restore_point.py backup [--allow-unverified-map] CONTAINER CNF MAP ATTACHMENTS NEW_POINT | restore CONTAINER CNF MAP POINT EMPTY_ATTACHMENTS | verify POINT')
     print('恢复点处理完成。')
 
 
 if __name__ == '__main__':
     try:
         main(sys.argv[1:])
+    except ManualMappingRequiresConfirmation:
+        print('人工备份清单无法自动验证模块库覆盖范围。请生成资源清单，或核对后添加 --allow-unverified-map。', file=sys.stderr)
+        sys.exit(1)
     except (RestoreIncompleteError, InsufficientMetadataPrivileges) as error:
         print(str(error), file=sys.stderr)
         sys.exit(1)
