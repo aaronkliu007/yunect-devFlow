@@ -8,12 +8,13 @@ export class WorkflowError extends Error {
   }
 }
 
-export async function workflowRequest<T>(token: string, path: string, method = 'GET', body?: unknown): Promise<T> {
+export async function workflowRequest<T>(token: string, path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   if (!token || !path.startsWith('/api/v1/')) throw new WorkflowError(401)
   let response: Response
   try {
     response = await fetch(path, {
       method,
+      ...(signal ? { signal } : {}),
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
