@@ -59,12 +59,26 @@ public final class JdbcProjectDirectory implements ProjectDirectoryPort {
         if (rows.size() != 1) throw new ProjectAccessDeniedException("project unavailable");
         return rows.getFirst();
     }
+    @Override public void requireVisibleAll(TrustedRequestContext context,List<ProjectRef> projects) {
+        Objects.requireNonNull(projects);
+        if(projects.size()<2 || projects.size()>100 || projects.stream().anyMatch(Objects::isNull)
+                || projects.stream().anyMatch(p->!p.tenantId().equals(projects.getFirst().tenantId()))) {
+            ProjectDirectoryPort.super.requireVisibleAll(context,projects);return;
+        }
+        access.requireAccessAll(context,projects,ProjectAction.VIEW);
+        var ids=projects.stream().map(ProjectRef::localId).collect(Collectors.toSet());
+        var args=new ArrayList<Object>();args.add(projects.getFirst().tenantId().value());args.addAll(ids);
+        var placeholders=String.join(",",Collections.nCopies(ids.size(),"?"));
+        var found=new HashSet<>(jdbc.queryForList("SELECT project_id FROM project_catalog WHERE BINARY tenant_id=BINARY ? AND BINARY project_id IN ("+placeholders+")",String.class,args.toArray()));
+        access.requireAccessAll(context,projects,ProjectAction.VIEW);
+        if(!found.equals(ids))throw new ProjectAccessDeniedException("project unavailable");
+    }
     @Override public List<ProjectSummary> list(TrustedRequestContext context, TenantId tenant) {
         requireTenant(context, tenant);
         var projects = jdbc.query("SELECT p.project_id,p.name FROM project_catalog p WHERE BINARY p.tenant_id=BINARY ? AND EXISTS (SELECT 1 FROM project_grants g WHERE BINARY g.tenant_id=BINARY p.tenant_id AND BINARY g.project_id=BINARY p.project_id AND BINARY g.issuer=BINARY ? AND BINARY g.subject_id=BINARY ? AND g.action='VIEW') ORDER BY p.name,p.project_id LIMIT 100",
                 (rs, n) -> new ProjectSummary(new ProjectRef(tenant, rs.getString(1)), rs.getString(2)),
                 tenant.value(), context.subject().issuer(), context.subject().subject());
-        projects.forEach(project -> access.requireAccess(context, project.project(), ProjectAction.VIEW));
+        access.requireAccessAll(context, projects.stream().map(ProjectSummary::project).toList(), ProjectAction.VIEW);
         return projects;
     }
     @Override public ProjectPage listPage(TrustedRequestContext context, TenantId tenant, String after, int limit) {
@@ -79,7 +93,7 @@ public final class JdbcProjectDirectory implements ProjectDirectoryPort {
                 (rs, n) -> new ProjectSummary(new ProjectRef(tenant, rs.getString(1)), rs.getString(2)),
                 tenant.value(), after, after, context.subject().issuer(), context.subject().subject(), limit + 1);
         var page = projects.stream().limit(limit).toList();
-        page.forEach(project -> access.requireAccess(context, project.project(), ProjectAction.VIEW));
+        access.requireAccessAll(context, page.stream().map(ProjectSummary::project).toList(), ProjectAction.VIEW);
         requireTenant(context, tenant);
         return new ProjectPage(page, projects.size() > limit ? page.getLast().project().localId() : null);
     }

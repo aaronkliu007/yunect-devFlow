@@ -19,6 +19,11 @@ final class PersonalProjectDiscovery {
     }
     static Result discover(JwtAuthenticationToken auth, OidcContextFactory identities, TenantMembershipDirectoryPort memberships,
             ProjectDirectoryPort projects, ProjectInvitationPort invitations, TenantId scope) {
+        return discover(auth,identities,memberships,projects,invitations,scope,MAX_PROJECTS);
+    }
+    static Result discover(JwtAuthenticationToken auth, OidcContextFactory identities, TenantMembershipDirectoryPort memberships,
+            ProjectDirectoryPort projects, ProjectInvitationPort invitations, TenantId scope, int projectLimit) {
+        if(projectLimit<1 || projectLimit>1000)throw new IllegalArgumentException("invalid project discovery limit");
         var tenants = memberships.choices(identities.authenticatedSubject(auth));
         boolean incomplete = tenants.incomplete();
         var discovered = new LinkedHashMap<ProjectRef, ProjectSummary>();
@@ -29,11 +34,11 @@ final class PersonalProjectDiscovery {
                 for (int pageNo = 0; pageNo < MAX_PAGES; pageNo++) {
                     var page = projects.listPage(context, tenant.id(), cursor, PAGE_SIZE);
                     for (var project : page.items()) {
-                        if (!discovered.containsKey(project.project()) && discovered.size() >= MAX_PROJECTS) { incomplete = true; break; }
+                        if (!discovered.containsKey(project.project()) && discovered.size() >= projectLimit) { incomplete = true; break; }
                         discovered.putIfAbsent(project.project(), project);
                     }
                     if (page.nextCursor() == null) break;
-                    if (Objects.equals(cursor, page.nextCursor()) || pageNo == MAX_PAGES - 1 || discovered.size() >= MAX_PROJECTS) { incomplete = true; break; }
+                    if (Objects.equals(cursor, page.nextCursor()) || pageNo == MAX_PAGES - 1 || discovered.size() >= projectLimit) { incomplete = true; break; }
                     cursor = page.nextCursor();
                 }
             } catch (RuntimeException failure) { LOG.warn("Personal portfolio project discovery failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
@@ -44,7 +49,7 @@ final class PersonalProjectDiscovery {
                     var page = invitations.incomingPage(context, tenant.id(), cursor, PAGE_SIZE);
                     for (var invitation : page.items()) {
                         if (invitation.status() != InvitationStatus.ACCEPTED || scope!=null && !scope.equals(invitation.project().tenantId())) continue;
-                        if (!discovered.containsKey(invitation.project()) && discovered.size() >= MAX_PROJECTS) { incomplete = true; break; }
+                        if (!discovered.containsKey(invitation.project()) && discovered.size() >= projectLimit) { incomplete = true; break; }
                         discovered.putIfAbsent(invitation.project(), new ProjectSummary(invitation.project(), ""));
                     }
                     if (page.nextCursor() == null) break;

@@ -7,6 +7,10 @@ import java.util.Set;
 public interface ProjectDirectoryPort {
     ProjectSummary create(TrustedRequestContext context, ProjectRef project, String name);
     ProjectSummary get(TrustedRequestContext context, ProjectRef project);
+    /** Verify that every project exists and is currently visible; never returns partial results. */
+    default void requireVisibleAll(TrustedRequestContext context, List<ProjectRef> projects) {
+        for (var project : projects) get(context, project);
+    }
     List<ProjectSummary> list(TrustedRequestContext context, TenantId tenant);
     ProjectPage listPage(TrustedRequestContext context, TenantId tenant, String after, int limit);
     ProjectMemberChoices searchMembers(TrustedRequestContext context, ProjectRef project, String query);

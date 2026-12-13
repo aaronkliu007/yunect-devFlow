@@ -91,12 +91,14 @@ public final class PersonalPortfolioController {
         var result = new ArrayList<Entry>();
         var hints = scope == null ? projectHints(auth,discovery.projects()) : Map.<TenantId,Set<ProjectRef>>of();
         for (var project : discovery.projects()) {
+            // A negative hint produces no project data to disclose. The hint port already
+            // authorized its candidates; positive hints still take the full access path below.
+            var tenantHints = hints.get(project.tenantId());
+            if (tenantHints != null && !tenantHints.contains(project)) continue;
             var projectRows = new ArrayList<PersonalWorkPage.Entry>();
             try {
                 var context = contexts.forProject(auth, project);
                 var summary = projects.get(context, project);
-                var tenantHints = hints.get(project.tenantId());
-                if (tenantHints != null && !tenantHints.contains(project)) continue;
                 UUID cursor = before, projectNextCursor = null;
                 var seenItems = new HashSet<UUID>(); var seenCursors = new HashSet<UUID>();
                 if (before != null) seenCursors.add(before);

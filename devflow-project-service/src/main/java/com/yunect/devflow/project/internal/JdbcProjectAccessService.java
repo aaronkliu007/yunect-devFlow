@@ -4,6 +4,10 @@ import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.security.api.*;
 import com.yunect.devflow.tenant.api.*;
 import java.util.Objects;
+import java.util.List;
+import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.Collections;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -28,6 +32,26 @@ public final class JdbcProjectAccessService implements ProjectAccessPort, Projec
         Objects.requireNonNull(project); Objects.requireNonNull(action);
         tenantGuard.requireTenant(context, project.tenantId());
         if (!allows(context.subject(), project, action)) throw new ProjectAccessDeniedException("project access denied");
+    }
+    @Override public void requireAccessAll(TrustedRequestContext context, List<ProjectRef> projects, ProjectAction action) {
+        Objects.requireNonNull(projects); Objects.requireNonNull(action);
+        if (projects.size()<2 || projects.size()>200 || projects.stream().anyMatch(Objects::isNull)
+                || projects.stream().anyMatch(p->!p.tenantId().equals(projects.getFirst().tenantId()))) {
+            ProjectAccessPort.super.requireAccessAll(context, projects, action); return;
+        }
+        for (var project : projects) tenantGuard.requireTenant(context, project.tenantId());
+        var tenantId=projects.getFirst().tenantId(); var subject=context.subject();
+        var tenant=tenants.findById(tenantId).orElseThrow(()->new ProjectAccessDeniedException("tenant unavailable"));
+        if (tenant.status()!=TenantStatus.ACTIVE || !tenant.id().equals(tenantId) || !memberships.isAllowed(subject,tenantId)) {
+            ProjectAccessPort.super.requireAccessAll(context, projects, action); return;
+        }
+        var unique=new HashSet<String>(); projects.forEach(p->unique.add(p.localId()));
+        var args=new ArrayList<Object>(); args.add(tenantId.value());args.add(subject.issuer());args.add(subject.subject());args.add(action.name());args.addAll(unique);
+        var placeholders=String.join(",",Collections.nCopies(unique.size(),"?"));
+        var granted=new HashSet<>(jdbc.queryForList("SELECT project_id FROM project_grants WHERE BINARY tenant_id=BINARY ? AND BINARY issuer=BINARY ? AND BINARY subject_id=BINARY ? AND BINARY action=BINARY ? AND BINARY project_id IN ("+placeholders+")",String.class,args.toArray()));
+        var current=tenants.findById(tenantId).orElseThrow(()->new ProjectAccessDeniedException("tenant unavailable"));
+        if (!granted.equals(unique) || !current.id().equals(tenantId) || current.status()!=TenantStatus.ACTIVE || !memberships.isAllowed(subject,tenantId))
+            ProjectAccessPort.super.requireAccessAll(context, projects, action);
     }
     @Override public boolean canView(SubjectRef subject, ProjectRef project) {
         return subject != null && subject.active() && project != null && allows(subject, project, ProjectAction.VIEW);

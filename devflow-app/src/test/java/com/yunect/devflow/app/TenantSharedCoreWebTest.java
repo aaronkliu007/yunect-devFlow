@@ -1031,6 +1031,9 @@ class TenantSharedCoreWebTest {
                     mvc.perform(post("/api/v1/tenants/team/projects").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"projectId\":\"empty-portfolio\",\"name\":\"Empty portfolio\"}"))
                             .andExpect(status().isOk());
+                    mvc.perform(post("/api/v1/tenants/team/projects").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"projectId\":\"empty-portfolio-2\",\"name\":\"Empty portfolio 2\"}"))
+                            .andExpect(status().isOk());
                     try(var audit=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var sql=audit.createStatement()) {
                         sql.execute("SET GLOBAL general_log = OFF");sql.execute("SET GLOBAL log_output = 'TABLE'");sql.execute("TRUNCATE TABLE mysql.general_log");sql.execute("SET GLOBAL general_log = ON");
                         try{
@@ -1038,6 +1041,8 @@ class TenantSharedCoreWebTest {
                                     .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].item.title").value(org.hamcrest.Matchers.hasItems("Task","Task B")));
                         }finally{sql.execute("SET GLOBAL general_log = OFF");}
                         try(var rows=sql.executeQuery("SELECT COUNT(*) FROM mysql.general_log WHERE command_type='Query' AND argument LIKE 'SELECT DISTINCT project_id FROM work_items WHERE BINARY tenant_id%' AND argument LIKE '%empty-portfolio%' AND user_host LIKE 'shared_work%'")){assertTrue(rows.next());assertTrue(rows.getLong(1)>0,"tenant work account must execute batched project hint");}
+                        try(var rows=sql.executeQuery("SELECT COUNT(*) FROM mysql.general_log WHERE command_type='Query' AND argument LIKE 'SELECT project_id FROM project_grants WHERE BINARY tenant_id%' AND argument LIKE '%empty-portfolio%' AND user_host LIKE 'shared_project%'")){assertTrue(rows.next());assertTrue(rows.getLong(1)>0,"tenant project account must authorize candidates in a batch");}
+                        try(var rows=sql.executeQuery("SELECT COUNT(*) FROM mysql.general_log WHERE command_type='Query' AND argument LIKE 'SELECT project_id FROM project_catalog WHERE BINARY tenant_id%' AND argument LIKE '%empty-portfolio%' AND argument LIKE '%empty-portfolio-2%' AND user_host LIKE 'shared_project%'")){assertTrue(rows.next());assertTrue(rows.getLong(1)>0,"tenant project account must recheck skipped projects in a batch");}
                         try(var rows=sql.executeQuery("SELECT COUNT(*) FROM mysql.general_log WHERE command_type='Query' AND argument LIKE 'SELECT w.id,w.title,w.status,w.version%' AND argument LIKE '%empty-portfolio%' AND user_host LIKE 'shared_work%'")){assertTrue(rows.next());assertEquals(0,rows.getLong(1),"empty project must not execute personal item page query");}
                     }
                     mvc.perform(get("/api/v1/my/work-items/batches").param("cursor","invalid!").header("Authorization","Bearer "+token))

@@ -954,7 +954,7 @@ public final class JdbcWorkItemService
         if (candidates.isEmpty()) return new PersonalProjectHints(java.util.Set.of());
         // Check every candidate before querying so an empty result cannot reveal whether
         // an unauthorized project has an assignment for this subject.
-        for (var project : candidates) access.requireAccess(context,project,ProjectAction.VIEW);
+        access.requireAccessAll(context,candidates,ProjectAction.VIEW);
         var byId=new java.util.HashMap<String,ProjectRef>();for(var project:candidates)byId.put(project.localId(),project);
         var args=new java.util.ArrayList<Object>();args.add(context.tenantId().value());args.add(subject.issuer());args.add(subject.subject());
         candidates.forEach(project -> args.add(project.localId()));

@@ -28,6 +28,8 @@ public interface WorkItemQueryService {
     record PersonalProjectHints(java.util.Set<ProjectRef> projects) {
         public PersonalProjectHints { projects = java.util.Set.copyOf(projects); }
     }
+    /** Returns projects with assignments for the caller, after authorizing every candidate for VIEW.
+     * An implementation unable to provide a complete hint must fail rather than return a partial set. */
     default PersonalProjectHints personalProjectHints(TrustedRequestContext context, List<ProjectRef> candidates) { throw new UnsupportedOperationException("personal project hints unavailable"); }
     PersonalWorkPage personalWorkPage(TrustedRequestContext context, ProjectRef project, UUID before, int limit);
     default PersonalWorkPage searchPersonalWork(TrustedRequestContext context, ProjectRef project, String keyword, UUID before, int limit) { throw new UnsupportedOperationException("personal work search unavailable"); }

@@ -2,6 +2,11 @@ import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {expect,it,vi,afterEach} from 'vitest'
 import TestCaseBulkCreate from '../src/components/TestCaseBulkCreate.vue'
 afterEach(()=>vi.unstubAllGlobals())
+it('warns when recovery storage is unavailable and retries the same case while the page remains open',async()=>{
+ sessionStorage.clear();const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'user'}))}.x`;const write=vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw new Error('quota')});let first='';let retry=false
+ const fetcher=vi.fn(async(_url:string,init:RequestInit)=>{const body=init.body as string;if(!retry){first=body;throw new Error('offline')}expect(body).toBe(first);return {ok:true,json:async()=>({success:true,result:JSON.parse(body)})}});vi.stubGlobal('fetch',fetcher)
+ try{render(TestCaseBulkCreate,{props:{accessToken:token,tenant:'t',project:'p'}});await fireEvent.update(screen.getByLabelText('批量用例内容'),'登录\t输入账号\t登录成功');await fireEvent.click(screen.getByRole('button',{name:'预览用例'}));await fireEvent.click(screen.getByRole('button',{name:'创建 1 个用例'}));expect(await screen.findByText('浏览器无法保存恢复记录，请保持页面打开并重试。')).toBeVisible();retry=true;await fireEvent.click(screen.getByRole('button',{name:'重试当前用例'}));expect(await screen.findByText('已创建 1 个用例。')).toBeVisible()}finally{write.mockRestore()}
+})
 it('restores an interrupted batch after checking project permissions and retries the same case id',async()=>{
  sessionStorage.clear();const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'user'}))}.x`;let first='';let retry=false
  const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{if(url.endsWith('/my-permissions'))return {ok:true,json:async()=>({success:true,result:['VIEW','MANAGE_TEST_CASES']})};const body=init!.body as string;if(!retry){first=body;throw new Error('offline')}expect(body).toBe(first);return {ok:true,json:async()=>({success:true,result:JSON.parse(body)})}});vi.stubGlobal('fetch',fetcher)

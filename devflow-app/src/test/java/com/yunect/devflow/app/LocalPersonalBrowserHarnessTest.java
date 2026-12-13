@@ -31,6 +31,10 @@ class LocalPersonalBrowserHarnessTest {
     var actor=new TrustedRequestContext(user,tenant,"browser-fixture");var project=new ProjectRef(tenant,"personal-project");app.getBean(ProjectDirectoryPort.class).create(actor,project,"工作台测试项目");
     if("true".equalsIgnoreCase(System.getenv("DEVFLOW_PERSONAL_MANY_PROJECTS_FIXTURE"))) {
      for(int index=0;index<200;index++) app.getBean(ProjectDirectoryPort.class).create(actor,new ProjectRef(tenant,String.format(Locale.ROOT,"zz-sample-%03d",index)),"测试项目 "+index);
+     if("true".equalsIgnoreCase(System.getenv("DEVFLOW_PERSONAL_MANY_PROJECTS_TIME_FIXTURE"))) {
+      var later=new ProjectRef(tenant,"zz-sample-199");var task=app.getBean(WorkItemCommandService.class).create(actor,new CreateWorkItemCommand(later,"后续项目工时联调"));
+      app.getBean(com.yunect.devflow.time.api.TimeEntryService.class).record(actor,later,new com.yunect.devflow.time.api.TimeEntryCommand(UUID.randomUUID(),task.id(),java.time.LocalDate.of(2026,12,13),java.math.BigDecimal.valueOf(2),"研发","后续项目投入"));
+     }
     }
     var reviewerId=UUID.randomUUID();new LocalAccountStore(source,new Pbkdf2PasswordHasher()).create(reviewerId,"browser-tester","temporary-password-123".toCharArray());
     var reviewer=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,reviewerId.toString(),true);

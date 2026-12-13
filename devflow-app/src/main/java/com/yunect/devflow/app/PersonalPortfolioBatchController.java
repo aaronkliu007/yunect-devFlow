@@ -77,10 +77,16 @@ public final class PersonalPortfolioBatchController {
             var ref=page.projects().get(offset);
             var tenantHints=hints.get(ref.tenantId());
             if(before==null && tenantHints!=null && !tenantHints.contains(ref)){
-                // The hint checks every candidate before its query. Recheck the skipped project
-                // so a concurrent permission change still marks this batch incomplete.
-                try{projects.get(contexts.forProject(auth,ref),ref);}catch(RuntimeException failure){incomplete=true;}
-                offset++;continue;
+                // Recheck a contiguous run of skipped projects together. A failed check
+                // marks the batch incomplete without disclosing project data.
+                var skipped=new ArrayList<ProjectRef>();
+                while(offset<page.projects().size()){
+                    var candidate=page.projects().get(offset);var candidateHints=hints.get(candidate.tenantId());
+                    if(!candidate.tenantId().equals(ref.tenantId()) || candidateHints==null || candidateHints.contains(candidate))break;
+                    skipped.add(candidate);offset++;
+                }
+                try{projects.requireVisibleAll(contexts.forProject(auth,ref),skipped);}catch(RuntimeException failure){incomplete=true;}
+                continue;
             }
             workPages++;
             try{

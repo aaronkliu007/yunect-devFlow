@@ -4,6 +4,20 @@ import RequirementExcelImport from '../src/components/RequirementExcelImport.vue
 const props={accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','EDIT_REQUIREMENT']}}
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 afterEach(()=>{vi.unstubAllGlobals();sessionStorage.clear()})
+it('protects a preview that cannot be saved locally until it is explicitly cancelled',async()=>{
+ const preview={id:'batch',state:'PREVIEW',items:[{id:'r',title:'待导入',description:''}]};vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok(preview)).mockResolvedValueOnce(ok(true)))
+ const view=render(RequirementExcelImport,{props});await fireEvent.change(screen.getByLabelText('选择需求表格'),{target:{files:[new File(['x'],'a.xlsx')]}});await fireEvent.click(screen.getByRole('button',{name:'预览'}));await screen.findByText('待导入');expect(screen.getByText('当前会话无法保存恢复信息，请保持页面打开直到导入完成。')).toBeVisible()
+ const exposed=(view.container.firstElementChild as any).__vueParentComponent.exposed;expect(exposed.canClose()).toBe(false);const event=new Event('beforeunload',{cancelable:true});window.dispatchEvent(event);expect(event.defaultPrevented).toBe(true)
+ await fireEvent.click(screen.getByRole('button',{name:'关闭'}));await waitFor(()=>expect(view.emitted('close')).toBeTruthy());expect(exposed.canClose()).toBe(true);const after=new Event('beforeunload',{cancelable:true});window.dispatchEvent(after);expect(after.defaultPrevented).toBe(false)
+})
+it('does not save a delayed preview after the import component is unmounted',async()=>{
+ const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`;let complete!:(value:unknown)=>void;vi.stubGlobal('fetch',vi.fn(()=>new Promise(resolve=>{complete=resolve})));const view=render(RequirementExcelImport,{props:{...props,accessToken:token}})
+ await fireEvent.change(screen.getByLabelText('选择需求表格'),{target:{files:[new File(['x'],'a.xlsx')]}});await fireEvent.click(screen.getByRole('button',{name:'预览'}));view.unmount();complete(ok({id:'batch',state:'PREVIEW',items:[]}));await new Promise(resolve=>setTimeout(resolve,0));expect(sessionStorage.length).toBe(0)
+})
+it('allows navigation when the preview has a recoverable local record',async()=>{
+ const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`;const preview={id:'batch',state:'PREVIEW',items:[{id:'r',title:'待导入',description:''}]};vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok(preview)))
+ const view=render(RequirementExcelImport,{props:{...props,accessToken:token}});await fireEvent.change(screen.getByLabelText('选择需求表格'),{target:{files:[new File(['x'],'a.xlsx')]}});await fireEvent.click(screen.getByRole('button',{name:'预览'}));await screen.findByText('待导入');expect((view.container.firstElementChild as any).__vueParentComponent.exposed.canClose()).toBe(true);const event=new Event('beforeunload',{cancelable:true});window.dispatchEvent(event);expect(event.defaultPrevented).toBe(false)
+})
 it('shows the specific requirement that prevents export',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:false,status:422,json:async()=>({errors:['需求 REQ-00501 的描述超过 Excel 单元格限制，请先在系统内缩短描述后继续导出。']})}));render(RequirementExcelImport,{props:{...props,updateEnabled:true}});await fireEvent.click(screen.getByRole('button',{name:'更新已有需求'}));await fireEvent.click(screen.getByRole('button',{name:'导出更新表'}));expect(await screen.findByRole('alert')).toHaveTextContent('REQ-00501')})
 it('downloads successive update batches and can restart from the first batch',async()=>{
  const response=(next:string|null)=>({ok:true,status:200,headers:new Headers(next?{'X-Next-After':next}:{}),blob:async()=>new Blob(['xlsx'])});const fetcher=vi.fn().mockResolvedValueOnce(response('500')).mockResolvedValueOnce(response(null)).mockResolvedValueOnce(response('500'));vi.stubGlobal('fetch',fetcher);vi.stubGlobal('URL',Object.assign(URL,{createObjectURL:vi.fn().mockReturnValue('blob:test'),revokeObjectURL:vi.fn()}));const click=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});

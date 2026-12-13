@@ -17,6 +17,24 @@ import static org.junit.jupiter.api.Assertions.*;
 @Testcontainers
 class JdbcProjectDirectoryTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("project_dir_test").withUsername("project_dir_test").withPassword("test_password");
+    @Test void projectPageRejectsGrantRevokedAfterListing() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());ProjectSchemaMigrator.migrate(ds);
+        var tenant=new TenantId("page-revoke");var actor=new SubjectRef("issuer","page-revoke-user",true);var ctx=new TrustedRequestContext(actor,tenant,"revoke-test");
+        TenantRegistryPort registry=id->Optional.of(new TenantRecord(id,"中心",TenantStatus.ACTIVE,Instant.EPOCH,Instant.EPOCH));
+        TenantMembershipPort members=(who,id)->true;TenantAdministrationPort admins=(who,id)->{};
+        var underlying=new JdbcProjectAccessService(ds,new TenantBoundaryGuard(),registry,members);var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);
+        var revokeDuringRead=new ProjectAccessPort(){
+            @Override public void requireAccess(TrustedRequestContext c,ProjectRef p,ProjectAction action){underlying.requireAccess(c,p,action);}
+            @Override public void requireAccessAll(TrustedRequestContext c,java.util.List<ProjectRef> projects,ProjectAction action){
+                jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action='VIEW'",tenant.value(),"p-b",actor.issuer(),actor.subject());
+                underlying.requireAccessAll(c,projects,action);
+            }
+        };
+        var directory=new JdbcProjectDirectory(ds,revokeDuringRead,registry,members,admins,new TenantBoundaryGuard(),underlying);
+        directory.create(ctx,new ProjectRef(tenant,"p-a"),"项目 A");directory.create(ctx,new ProjectRef(tenant,"p-b"),"项目 B");
+        assertThrows(ProjectAccessDeniedException.class,()->directory.listPage(ctx,tenant,null,100));
+        assertEquals(java.util.List.of("p-a"),directory.listPage(ctx,tenant,null,100).items().stream().map(p->p.project().localId()).toList());
+    }
     @Test void projectPagesOnlyContainAuthorizedProjectsAndContinueAfterTheLastId() {
         var ds = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
         ProjectSchemaMigrator.migrate(ds);
@@ -31,6 +49,9 @@ class JdbcProjectDirectoryTest {
         var access = new JdbcProjectAccessService(ds, new TenantBoundaryGuard(), registry, members);
         var directory = new JdbcProjectDirectory(ds, access, registry, members, admins, new TenantBoundaryGuard(), access);
         for (var id : java.util.List.of("p-a", "p-b", "p-c")) directory.create(ctx, new ProjectRef(tenant, id), "同名项目");
+        assertDoesNotThrow(()->directory.requireVisibleAll(ctx,java.util.List.of(new ProjectRef(tenant,"p-a"),new ProjectRef(tenant,"p-b"))));
+        new org.springframework.jdbc.core.JdbcTemplate(ds).update("INSERT INTO project_grants VALUES (?,?,?,?,?)",tenant.value(),"missing-project",alice.issuer(),alice.subject(),"VIEW");
+        assertThrows(ProjectAccessDeniedException.class,()->directory.requireVisibleAll(ctx,java.util.List.of(new ProjectRef(tenant,"p-a"),new ProjectRef(tenant,"missing-project"))));
         directory.replacePermissions(ctx, new ProjectRef(tenant, "p-b"), bob, Set.of(ProjectAction.VIEW), 0);
         var first = directory.listPage(ctx, tenant, null, 2);
         assertEquals(java.util.List.of("p-a", "p-b"), first.items().stream().map(p -> p.project().localId()).toList());

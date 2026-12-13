@@ -37,6 +37,12 @@ final class TenantScopedProjectDirectory implements ProjectDirectoryPort {
     }
     @Override public ProjectSummary create(TrustedRequestContext a, ProjectRef p, String name) { return delegate(a,p).create(a,p,name); }
     @Override public ProjectSummary get(TrustedRequestContext a, ProjectRef p) { return delegate(a,p).get(a,p); }
+    @Override public void requireVisibleAll(TrustedRequestContext a,List<ProjectRef> projects) {
+        Objects.requireNonNull(projects);if(projects.isEmpty())return;
+        var first=Objects.requireNonNull(projects.getFirst());
+        if(projects.stream().anyMatch(p->p==null || !p.tenantId().equals(first.tenantId()))) {ProjectDirectoryPort.super.requireVisibleAll(a,projects);return;}
+        delegate(a,first).requireVisibleAll(a,projects);
+    }
     @Override public List<ProjectSummary> list(TrustedRequestContext a, TenantId t) { return delegate(a,t).list(a,t); }
     @Override public ProjectPage listPage(TrustedRequestContext a, TenantId t, String after, int limit) { return delegate(a,t).listPage(a,t,after,limit); }
     @Override public ProjectMemberChoices searchMembers(TrustedRequestContext a, ProjectRef p, String query) { return delegate(a,p).searchMembers(a,p,query); }

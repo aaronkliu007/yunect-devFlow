@@ -113,7 +113,7 @@ public final class PersonalTimeController {
         if (descendants && (projectTenant==null || hierarchy==null)) throw new IllegalArgumentException("hierarchy scope unavailable");
         var root=projectTenant==null?null:new ProjectRef(new com.yunect.devflow.security.api.TenantId(projectTenant),projectId);
         if(descendants && !hierarchy.within(contexts.forProject(auth,root),root,root))throw new ProjectHierarchyConflictException();
-        var discovery = root != null && !descendants ? new PersonalProjectDiscovery.Result(List.of(root), false) : descendants ? PersonalProjectDiscovery.discover(auth,identities,memberships,projects,invitations,root.tenantId()) : PersonalProjectDiscovery.discover(auth, identities, memberships, projects, invitations);
+        var discovery = root != null && !descendants ? new PersonalProjectDiscovery.Result(List.of(root), false) : PersonalProjectDiscovery.discover(auth,identities,memberships,projects,invitations,descendants ? root.tenantId() : null,1000);
         var candidates=new LinkedHashSet<>(discovery.projects());if(descendants)candidates.add(root);
         boolean incomplete = discovery.incomplete() || (projectTenant != null && !candidates.contains(root)); var result = new ArrayList<Row>();
         for (var project : candidates) {
