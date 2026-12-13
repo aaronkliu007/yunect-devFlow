@@ -664,6 +664,9 @@ class TenantSharedCoreWebTest {
                     mvc.perform(put(defectPath + "/assignee").header("Authorization", "Bearer " + developerToken).contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"expectedVersion\":2," + developerIdentity + "}"))
                             .andExpect(status().isOk());
+                    mvc.perform(get("/api/v1/my/work-items").param("tenant","team").param("project","p").param("keyword","Acceptance defect").header("Authorization","Bearer "+developerToken))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(defect.toString()))
+                            .andExpect(jsonPath("$.result.items[0].severity").value("MAJOR")).andExpect(jsonPath("$.result.items[0].severityAvailable").value(true));
                     mvc.perform(patch(defectPath + "/status").header("Authorization", "Bearer " + developerToken).contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"expectedVersion\":3,\"status\":\"IN_PROGRESS\"}"))
                             .andExpect(status().isOk());

@@ -897,7 +897,7 @@ public final class JdbcWorkItemService
         }
         args.add(limit + 1);
         var rows = jdbc.query(
-                "SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,p.priority,p.due_date,CASE WHEN w.status='BLOCKED' THEN (SELECT h.reason FROM work_item_history h WHERE h.tenant_id=w.tenant_id AND h.project_id=w.project_id AND h.item_id=w.id AND h.new_status='BLOCKED' ORDER BY h.version DESC LIMIT 1) ELSE NULL END,iter.target_id FROM work_items w LEFT JOIN work_item_iteration_heads iter ON iter.tenant_id=w.tenant_id AND iter.project_id=w.project_id AND iter.item_id=w.id LEFT JOIN work_item_plans p ON p.tenant_id=w.tenant_id AND p.project_id=w.project_id AND p.item_id=w.id WHERE BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ? AND BINARY w.assignee_issuer=BINARY ? AND BINARY w.assignee_subject=BINARY ? AND w.status<>'DONE'"
+                "SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,p.priority,p.due_date,CASE WHEN w.status='BLOCKED' THEN (SELECT h.reason FROM work_item_history h WHERE h.tenant_id=w.tenant_id AND h.project_id=w.project_id AND h.item_id=w.id AND h.new_status='BLOCKED' ORDER BY h.version DESC LIMIT 1) ELSE NULL END,iter.target_id,s.severity FROM work_items w LEFT JOIN work_item_severity s ON s.tenant_id=w.tenant_id AND s.project_id=w.project_id AND s.item_id=w.id LEFT JOIN work_item_iteration_heads iter ON iter.tenant_id=w.tenant_id AND iter.project_id=w.project_id AND iter.item_id=w.id LEFT JOIN work_item_plans p ON p.tenant_id=w.tenant_id AND p.project_id=w.project_id AND p.item_id=w.id WHERE BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ? AND BINARY w.assignee_issuer=BINARY ? AND BINARY w.assignee_subject=BINARY ? AND w.status<>'DONE'"
                         + position + " ORDER BY w.created_at DESC,w.id DESC LIMIT ?",
                 (rs, n) -> new PersonalWorkPage.Entry(
                         new WorkItemView(
@@ -912,12 +912,18 @@ public final class JdbcWorkItemService
                         rs.getString(8) == null ? WorkItemPriority.NORMAL : WorkItemPriority.valueOf(rs.getString(8)),
                         rs.getObject(9, java.time.LocalDate.class),
                         rs.getString(10),
-                        rs.getString(11) == null ? null : UUID.fromString(rs.getString(11))),
+                        rs.getString(11) == null ? null : UUID.fromString(rs.getString(11)), personalSeverity(rs.getString(12)), personalSeverityAvailable(rs.getString(12))),
                 args.toArray());
         var selected = rows.subList(0, Math.min(limit, rows.size()));
         return new PersonalWorkPage(
                 selected, rows.size() > limit ? selected.getLast().item().id().value() : null);
     }
+
+    private static Severity personalSeverity(String value) {
+        if (value == null) return null;
+        try { return Severity.valueOf(value); } catch (IllegalArgumentException invalid) { return null; }
+    }
+    private static boolean personalSeverityAvailable(String value) { return value == null || personalSeverity(value) != null; }
 
     @Override
     public PersonalProjectHints personalProjectHints(TrustedRequestContext context, List<ProjectRef> candidates) {
@@ -974,7 +980,7 @@ public final class JdbcWorkItemService
         }
         args.add(limit + 1);
         var rows = jdbc.query(
-                "SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,p.priority,p.due_date,CASE WHEN w.status='BLOCKED' THEN (SELECT h.reason FROM work_item_history h WHERE h.tenant_id=w.tenant_id AND h.project_id=w.project_id AND h.item_id=w.id AND h.new_status='BLOCKED' ORDER BY h.version DESC LIMIT 1) ELSE NULL END,iter.target_id FROM work_items w LEFT JOIN work_item_iteration_heads iter ON iter.tenant_id=w.tenant_id AND iter.project_id=w.project_id AND iter.item_id=w.id LEFT JOIN work_item_plans p ON p.tenant_id=w.tenant_id AND p.project_id=w.project_id AND p.item_id=w.id WHERE BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ? AND BINARY w.assignee_issuer=BINARY ? AND BINARY w.assignee_subject=BINARY ?"
+                "SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,p.priority,p.due_date,CASE WHEN w.status='BLOCKED' THEN (SELECT h.reason FROM work_item_history h WHERE h.tenant_id=w.tenant_id AND h.project_id=w.project_id AND h.item_id=w.id AND h.new_status='BLOCKED' ORDER BY h.version DESC LIMIT 1) ELSE NULL END,iter.target_id,s.severity FROM work_items w LEFT JOIN work_item_severity s ON s.tenant_id=w.tenant_id AND s.project_id=w.project_id AND s.item_id=w.id LEFT JOIN work_item_iteration_heads iter ON iter.tenant_id=w.tenant_id AND iter.project_id=w.project_id AND iter.item_id=w.id LEFT JOIN work_item_plans p ON p.tenant_id=w.tenant_id AND p.project_id=w.project_id AND p.item_id=w.id WHERE BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ? AND BINARY w.assignee_issuer=BINARY ? AND BINARY w.assignee_subject=BINARY ?"
                         + position + " ORDER BY w.created_at DESC,w.id DESC LIMIT ?",
                 (rs, n) -> new PersonalWorkPage.Entry(
                         new WorkItemView(
@@ -989,7 +995,7 @@ public final class JdbcWorkItemService
                         rs.getString(8) == null ? WorkItemPriority.NORMAL : WorkItemPriority.valueOf(rs.getString(8)),
                         rs.getObject(9, java.time.LocalDate.class),
                         rs.getString(10),
-                        rs.getString(11) == null ? null : UUID.fromString(rs.getString(11))),
+                        rs.getString(11) == null ? null : UUID.fromString(rs.getString(11)), personalSeverity(rs.getString(12)), personalSeverityAvailable(rs.getString(12))),
                 args.toArray());
         var selected = rows.subList(0, Math.min(limit, rows.size()));
         return new PersonalWorkPage(
@@ -1008,9 +1014,9 @@ public final class JdbcWorkItemService
         page.items().forEach(item->args.add(item.id().value().toString()));
         var slots=String.join(",",java.util.Collections.nCopies(page.items().size(),"?"));
         var details=new java.util.HashMap<UUID,PersonalWorkPage.Entry>();
-        jdbc.query("SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,p.priority,p.due_date,CASE WHEN w.status='BLOCKED' THEN (SELECT h.reason FROM work_item_history h WHERE h.tenant_id=w.tenant_id AND h.project_id=w.project_id AND h.item_id=w.id AND h.new_status='BLOCKED' ORDER BY h.version DESC LIMIT 1) ELSE NULL END,iter.target_id FROM work_items w LEFT JOIN work_item_iteration_heads iter ON iter.tenant_id=w.tenant_id AND iter.project_id=w.project_id AND iter.item_id=w.id LEFT JOIN work_item_plans p ON p.tenant_id=w.tenant_id AND p.project_id=w.project_id AND p.item_id=w.id WHERE BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ? AND BINARY w.assignee_issuer=BINARY ? AND BINARY w.assignee_subject=BINARY ? AND w.id IN ("+slots+")",rs->{
+        jdbc.query("SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,p.priority,p.due_date,CASE WHEN w.status='BLOCKED' THEN (SELECT h.reason FROM work_item_history h WHERE h.tenant_id=w.tenant_id AND h.project_id=w.project_id AND h.item_id=w.id AND h.new_status='BLOCKED' ORDER BY h.version DESC LIMIT 1) ELSE NULL END,iter.target_id,s.severity FROM work_items w LEFT JOIN work_item_severity s ON s.tenant_id=w.tenant_id AND s.project_id=w.project_id AND s.item_id=w.id LEFT JOIN work_item_iteration_heads iter ON iter.tenant_id=w.tenant_id AND iter.project_id=w.project_id AND iter.item_id=w.id LEFT JOIN work_item_plans p ON p.tenant_id=w.tenant_id AND p.project_id=w.project_id AND p.item_id=w.id WHERE BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ? AND BINARY w.assignee_issuer=BINARY ? AND BINARY w.assignee_subject=BINARY ? AND w.id IN ("+slots+")",rs->{
             var id=UUID.fromString(rs.getString(1));var item=new WorkItemView(new WorkItemId(id),project,rs.getString(2),WorkItemStatus.valueOf(rs.getString(3)),rs.getLong(4),rs.getString(5),rs.getString(6),WorkItemType.valueOf(rs.getString(7)));
-            details.put(id,new PersonalWorkPage.Entry(item,rs.getString(8)==null?WorkItemPriority.NORMAL:WorkItemPriority.valueOf(rs.getString(8)),rs.getObject(9,java.time.LocalDate.class),rs.getString(10),rs.getString(11)==null?null:UUID.fromString(rs.getString(11))));
+            details.put(id,new PersonalWorkPage.Entry(item,rs.getString(8)==null?WorkItemPriority.NORMAL:WorkItemPriority.valueOf(rs.getString(8)),rs.getObject(9,java.time.LocalDate.class),rs.getString(10),rs.getString(11)==null?null:UUID.fromString(rs.getString(11)),personalSeverity(rs.getString(12)),personalSeverityAvailable(rs.getString(12))));
         },args.toArray());
         access.requireAccess(context,project,ProjectAction.VIEW);
         return new PersonalWorkPage(page.items().stream().map(item->details.get(item.id().value())).filter(java.util.Objects::nonNull).toList(),page.nextCursor());

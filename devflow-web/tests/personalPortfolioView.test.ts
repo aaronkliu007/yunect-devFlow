@@ -2,6 +2,15 @@ import { fireEvent, render, screen, within, waitFor } from '@testing-library/vue
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 import { createApp } from 'vue'
+it('shows defect severity while distinguishing unset from unavailable',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
+ const entry=(id:string,title:string,severity:string|null,severityAvailable:boolean)=>({project,item:{id:{value:id},title,status:'TODO',type:'DEFECT'},severity,severityAvailable})
+ const result={items:[entry('1','严重缺陷','MAJOR',true),entry('2','待分类缺陷',null,true),entry('3','不可用缺陷',null,false)],incomplete:false}
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result})}))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true}})
+ const first=(await screen.findByRole('button',{name:'处理 严重缺陷'})).closest('tr')!,second=screen.getByRole('button',{name:'处理 待分类缺陷'}).closest('tr')!,third=screen.getByRole('button',{name:'处理 不可用缺陷'}).closest('tr')!
+ expect(within(first).getByText('严重程度：严重')).toBeVisible();expect(within(second).getByText('严重程度：未设置')).toBeVisible();expect(within(third).getByText('严重程度不可用')).toBeVisible()
+})
 it('waits for an open quick-status explanation before refreshing deferred work at midnight',async()=>{
  const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-12T15:59:00Z'));const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'};const result={items:[{project,item:{id:{value:'item-1'},title:'正在说明的任务',status:'TODO',type:'TASK'},deferred:false}],incomplete:false};const fetcher=vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',fetcher)
  render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,deferEnabled:true,deferScheduleEnabled:true,quickStartEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'标记阻塞 正在说明的任务'}));await fireEvent.update(screen.getByLabelText('阻塞原因'),'等待接口确认');clock.mockReturnValue(Date.parse('2026-12-12T16:00:00Z'));await fireEvent(document,new Event('visibilitychange'));expect(fetcher).toHaveBeenCalledTimes(1);expect(screen.getByLabelText('阻塞原因')).toHaveValue('等待接口确认');await fireEvent.click(screen.getByRole('button',{name:'取消'}));await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));expect(await screen.findByText('正在说明的任务')).toBeVisible()
