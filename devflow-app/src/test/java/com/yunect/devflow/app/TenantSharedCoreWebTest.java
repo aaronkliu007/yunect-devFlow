@@ -1055,8 +1055,14 @@ class TenantSharedCoreWebTest {
                             .content("{\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+reporter+"\",\"permissions\":[\"VIEW\",\"CREATE_WORK_ITEM\",\"EXECUTE_TESTS\"],\"expectedRevision\":0}")).andExpect(status().isOk());
                     var reporterLogin=mvc.perform(post("/api/local-auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"reporter-d\",\"password\":\"temporary-password-123\"}")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
                     String reporterToken=com.jayway.jsonpath.JsonPath.read(reporterLogin,"$.token");var reported=UUID.randomUUID();
-                    String reportBody="{\"id\":\""+reported+"\",\"title\":\"登录失败\",\"reproduction\":\"打开登录页\",\"expected\":\"进入系统\",\"actual\":\"无响应\"}";
+                    String reportBody="{\"id\":\""+reported+"\",\"title\":\"登录失败\",\"type\":\"DEFECT\",\"severity\":\"MAJOR\",\"reproduction\":\"打开登录页\",\"expected\":\"进入系统\",\"actual\":\"无响应\"}";
                     mvc.perform(post(path+"/with-details").header("Authorization","Bearer "+reporterToken).contentType(MediaType.APPLICATION_JSON).content(reportBody)).andExpect(status().isOk());
+                    mvc.perform(get(path+"/"+reported+"/severity").header("Authorization","Bearer "+reporterToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.severity").value("MAJOR"));
+                    mvc.perform(post(path+"/with-details").header("Authorization","Bearer "+reporterToken).contentType(MediaType.APPLICATION_JSON).content(reportBody.replace("MAJOR","MINOR"))).andExpect(status().isConflict());
+                    var plannedDefect=UUID.randomUUID();String plannedBody="{\"id\":\""+plannedDefect+"\",\"title\":\"计划缺陷\",\"type\":\"DEFECT\",\"severity\":\"CRITICAL\",\"dueDate\":\"2026-12-20\"}";
+                    mvc.perform(post(path+"/with-initial-plan").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(plannedBody)).andExpect(status().isOk());
+                    mvc.perform(post(path+"/with-initial-plan").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content(plannedBody)).andExpect(status().isOk());
+                    mvc.perform(get(path+"/"+plannedDefect+"/severity").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.severity").value("CRITICAL"));
                     mvc.perform(post(path+"/with-details").header("Authorization","Bearer "+reporterToken).contentType(MediaType.APPLICATION_JSON).content(reportBody)).andExpect(status().isOk());
                     mvc.perform(get(path+"/"+reported+"/details").header("Authorization","Bearer "+reporterToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.details.reproduction").value("打开登录页"));
                     mvc.perform(put(path+"/"+reported+"/details").header("Authorization","Bearer "+reporterToken).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"actual\":\"覆盖\"}")).andExpect(status().isForbidden());

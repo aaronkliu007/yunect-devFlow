@@ -36,7 +36,7 @@ public final class WorkItemController {
         this.contexts = contexts; this.commands = commands; this.queries = queries; this.statuses = statuses; this.assignments = assignments; this.details = details; this.plans = plans; this.comments = comments;this.customFields=customFields;
     }
     public record CreateInput(UUID id, String title, WorkItemType type) {}
-    public record CreateWithDetailsInput(UUID id, String title, String description, String reproduction, String expected, String actual) {}
+    public record CreateWithDetailsInput(UUID id, String title, String description, String reproduction, String expected, String actual, WorkItemDetailsService.Severity severity) {}
     public record TransitionInput(long expectedVersion, WorkItemStatus status, String reason, UUID requestId) {}
     public record StatusRepairInput(long expectedVersion, String expectedRawStatus, WorkItemStatus status, String reason, UUID requestId) {}
     public record AssignmentInput(long expectedVersion, String issuer, String subject) {}
@@ -117,7 +117,7 @@ public final class WorkItemController {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(commands.createWithDetails(contexts.forProject(auth, project), new WorkItemId(input.id()),
                 new CreateWorkItemCommand(project, input.title(), WorkItemType.DEFECT),
-                new WorkItemDetails(input.description(), input.reproduction(), input.expected(), input.actual())));
+                new WorkItemDetails(input.description(), input.reproduction(), input.expected(), input.actual()), input.severity()));
     }
     @GetMapping public ApiResponse<List<WorkItemView>> list(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);

@@ -45,6 +45,9 @@ final class TenantScopedWorkItemCommandService implements IdempotentWorkItemComm
         Objects.requireNonNull(command);
         return delegate(actor, command.project()).createWithDetails(actor, id, command, details);
     }
+    @Override public WorkItemView createWithDetails(TrustedRequestContext actor, WorkItemId id, CreateWorkItemCommand command, WorkItemDetails details, WorkItemDetailsService.Severity severity) {
+        return delegate(actor, command.project()).createWithDetails(actor,id,command,details,severity);
+    }
     @Override public WorkItemView createWithInitialPlan(TrustedRequestContext actor, WorkItemId id, InitialWorkItemPlan initial) {
         Objects.requireNonNull(initial);
         return delegate(actor, initial.command().project()).createWithInitialPlan(actor, id, initial);

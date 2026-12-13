@@ -147,6 +147,7 @@
 | `work_item_estimates` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V12__work_item_estimates.sql` |
 | `work_item_history` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V2__add_status_history.sql` |
 | `work_item_initial_plans` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V18__initial_work_item_plans.sql` |
+| `work_item_initial_severities` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V40__initial_defect_severity.sql` |
 | `work_item_iteration_events` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V21__work_item_iterations.sql` |
 | `work_item_iteration_heads` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V21__work_item_iterations.sql` |
 | `work_item_milestone_events` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V35__work_item_milestones.sql` |

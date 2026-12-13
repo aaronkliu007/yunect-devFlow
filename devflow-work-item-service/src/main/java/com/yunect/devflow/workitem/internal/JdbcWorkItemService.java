@@ -77,7 +77,7 @@ public final class JdbcWorkItemService
                 initial.dueDate(),
                 initial.sourceRequirement(),
                 initial.sourceVersion(),
-                initial.priority());
+                initial.priority(), null);
     }
 
     @Override
@@ -93,7 +93,7 @@ public final class JdbcWorkItemService
                 initial.dueDate(),
                 null,
                 null,
-                initial.priority());
+                initial.priority(), initial.severity());
     }
 
     private WorkItemView createInitial(
@@ -105,10 +105,11 @@ public final class JdbcWorkItemService
             java.time.LocalDate dueDate,
             UUID sourceRequirement,
             Long sourceVersion,
-            WorkItemPriority priority) {
+            WorkItemPriority priority, Severity severity) {
         Objects.requireNonNull(context);
         Objects.requireNonNull(id);
         var project = command.project();
+        if (severity != null && command.type() != WorkItemType.DEFECT) throw new IllegalArgumentException("severity requires defect");
         access.requireAccess(context, project, ProjectAction.CREATE_WORK_ITEM);
         access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
         if (command.title().length() > 255 || command.title().getBytes(StandardCharsets.UTF_8).length > 1020)
@@ -155,6 +156,7 @@ public final class JdbcWorkItemService
                         priority.name());
                 if (sourceRequirement == null)
                     jdbc.update("INSERT INTO work_item_standalone_initial_creations (item_id) VALUES (?)", itemId);
+                insertInitialSeverity(context, tenant, projectId, itemId, severity);
                 if (assignee != null)
                     jdbc.update(
                             "INSERT INTO work_item_assignment_history VALUES (?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",
@@ -197,7 +199,7 @@ public final class JdbcWorkItemService
             });
         } catch (DuplicateKeyException duplicate) {
             var matches = jdbc.query(
-                    "SELECT p.tenant_id,p.project_id,p.actor_issuer,p.actor_subject,p.assignee_issuer,p.assignee_subject,p.start_date,p.due_date,w.original_title,w.item_type,p.source_requirement,p.source_version,p.initial_priority FROM work_item_initial_plans p JOIN work_items w ON w.id=p.item_id WHERE p.item_id=?"
+                    "SELECT p.tenant_id,p.project_id,p.actor_issuer,p.actor_subject,p.assignee_issuer,p.assignee_subject,p.start_date,p.due_date,w.original_title,w.item_type,p.source_requirement,p.source_version,p.initial_priority,(SELECT s.severity FROM work_item_initial_severities s WHERE s.tenant_id=p.tenant_id AND s.project_id=p.project_id AND s.item_id=p.item_id) FROM work_item_initial_plans p JOIN work_items w ON w.id=p.item_id WHERE p.item_id=?"
                             + (sourceRequirement == null
                                     ? " AND EXISTS (SELECT 1 FROM work_item_standalone_initial_creations marker WHERE marker.item_id=p.item_id)"
                                     : ""),
@@ -214,7 +216,8 @@ public final class JdbcWorkItemService
                             && Objects.equals(
                                     sourceRequirement == null ? null : sourceRequirement.toString(), rs.getString(11))
                             && Objects.equals(sourceVersion, rs.getObject(12, Long.class))
-                            && priority.name().equals(rs.getString(13)),
+                            && priority.name().equals(rs.getString(13))
+                            && Objects.equals(severity == null ? null : severity.name(), rs.getString(14)),
                     itemId);
             if (matches.size() != 1 || !matches.getFirst()) throw new WorkItemConflictException();
         }
@@ -283,6 +286,11 @@ public final class JdbcWorkItemService
 
     @Override
     public WorkItemView createWithDetails(TrustedRequestContext context, WorkItemId id, CreateWorkItemCommand command, WorkItemDetails initial) {
+        return createWithDetails(context,id,command,initial,null);
+    }
+
+    @Override
+    public WorkItemView createWithDetails(TrustedRequestContext context, WorkItemId id, CreateWorkItemCommand command, WorkItemDetails initial, Severity severity) {
         Objects.requireNonNull(id); Objects.requireNonNull(command); Objects.requireNonNull(initial);
         if (command.type() != WorkItemType.DEFECT) throw new IllegalArgumentException("initial defect details require defect type");
         if (command.title().length() > 255 || command.title().getBytes(StandardCharsets.UTF_8).length > 1020) throw new IllegalArgumentException("title too long");
@@ -295,15 +303,23 @@ public final class JdbcWorkItemService
                 jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,original_title,creator_issuer,creator_subject,item_type,created_at) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", itemId,tenant,projectId,command.title(),command.title(),context.subject().issuer(),context.subject().subject(),command.type().name());
                 jdbc.update("INSERT INTO work_item_details VALUES (?,?,?,?,?,?,?)",tenant,projectId,itemId,initial.description(),initial.reproduction(),initial.expected(),initial.actual());
                 jdbc.update("INSERT INTO work_item_detail_history VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",tenant,projectId,itemId,1,"","","","",initial.description(),initial.reproduction(),initial.expected(),initial.actual(),context.subject().issuer(),context.subject().subject());
+                insertInitialSeverity(context, tenant, projectId, itemId, severity);
             });
         } catch (DuplicateKeyException duplicate) {
-            var rows=jdbc.query("SELECT w.original_title,w.creator_issuer,w.creator_subject,w.item_type,h.new_description,h.new_reproduction,h.new_expected,h.new_actual,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject FROM work_items w JOIN work_item_detail_history h ON h.tenant_id=w.tenant_id AND h.project_id=w.project_id AND h.item_id=w.id AND h.version=1 WHERE w.id=? AND BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ?",
-                    (rs,n)->new Object[]{rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),new WorkItemDetails(rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8)),new WorkItemView(id,project,rs.getString(9),WorkItemStatus.valueOf(rs.getString(10)),rs.getLong(11),rs.getString(12),rs.getString(13),command.type())},itemId,tenant,projectId);
-            if (rows.size()!=1 || !command.title().equals(rows.getFirst()[0]) || !context.subject().issuer().equals(rows.getFirst()[1]) || !context.subject().subject().equals(rows.getFirst()[2]) || !command.type().name().equals(rows.getFirst()[3]) || !initial.equals(rows.getFirst()[4])) throw new WorkItemConflictException();
+            var rows=jdbc.query("SELECT w.original_title,w.creator_issuer,w.creator_subject,w.item_type,h.new_description,h.new_reproduction,h.new_expected,h.new_actual,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,(SELECT s.severity FROM work_item_initial_severities s WHERE s.tenant_id=w.tenant_id AND s.project_id=w.project_id AND s.item_id=w.id) FROM work_items w JOIN work_item_detail_history h ON h.tenant_id=w.tenant_id AND h.project_id=w.project_id AND h.item_id=w.id AND h.version=1 WHERE w.id=? AND BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ?",
+                    (rs,n)->new Object[]{rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),new WorkItemDetails(rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8)),new WorkItemView(id,project,rs.getString(9),WorkItemStatus.valueOf(rs.getString(10)),rs.getLong(11),rs.getString(12),rs.getString(13),command.type()),rs.getString(14)},itemId,tenant,projectId);
+            if (rows.size()!=1 || !command.title().equals(rows.getFirst()[0]) || !context.subject().issuer().equals(rows.getFirst()[1]) || !context.subject().subject().equals(rows.getFirst()[2]) || !command.type().name().equals(rows.getFirst()[3]) || !initial.equals(rows.getFirst()[4]) || !Objects.equals(severity==null?null:severity.name(),rows.getFirst()[6])) throw new WorkItemConflictException();
             access.requireAccess(context, project, ProjectAction.CREATE_WORK_ITEM);
             return (WorkItemView) rows.getFirst()[5];
         }
         return new WorkItemView(id,project,command.title(),WorkItemStatus.TODO,1,null,null,command.type());
+    }
+
+    private void insertInitialSeverity(TrustedRequestContext actor, String tenant, String project, String item, Severity severity) {
+        if (severity == null) return;
+        jdbc.update("INSERT INTO work_item_initial_severities VALUES (?,?,?,?)",tenant,project,item,severity.name());
+        jdbc.update("INSERT INTO work_item_severity VALUES (?,?,?,?,?)",tenant,project,item,severity.name(),1);
+        jdbc.update("INSERT INTO work_item_severity_history VALUES (?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",tenant,project,item,1,null,severity.name(),UUID.randomUUID().toString(),actor.subject().issuer(),actor.subject().subject());
     }
 
     @Override
