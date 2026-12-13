@@ -167,6 +167,14 @@ it('verifies the exact assigned execution before confirming a changed assignment
 it('ignores a delayed execution response after the initiating view changes',async()=>{
  let finish!:(value:unknown)=>void;const delayed=new Promise(resolve=>{finish=resolve}),fetcher=vi.fn().mockResolvedValueOnce(ok([item])).mockReturnValueOnce(delayed);vi.stubGlobal('fetch',fetcher);let component:{openExecution:(caseId:string,executionId:string,restore:boolean,current:()=>boolean)=>Promise<boolean>}|null=null;render(defineComponent({setup(){return()=>h(TestManagement,{ref:(v:unknown)=>{component=v as typeof component},accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},active:true})}}));await screen.findByRole('button',{name:'查看用例 登录校验'});let active=true;const result=component!.openExecution('r1','e1',true,()=>active);active=false;finish(ok({id:'e1',caseVersion:1,result:'FAIL',notes:'不应显示',actorSubject:'tester',executedAt:'2026-11-20'}));expect(await result).toBe(false);expect(fetcher).toHaveBeenCalledTimes(2);expect(screen.queryByText('不应显示')).not.toBeInTheDocument()
 })
+it('shows saving while a case creation request is in flight',async()=>{
+ let finish!:(value:unknown)=>void;const pending=new Promise(resolve=>{finish=resolve})
+ vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>url.endsWith('/test-cases') && init?.method==='POST'?pending:Promise.resolve(ok([item]))))
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+ await waitFor(()=>expect(screen.getByRole('button',{name:'新建用例'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'新建用例'}));await fireEvent.update(screen.getByLabelText('用例标题'),'新用例');await fireEvent.update(screen.getByLabelText('测试步骤'),'步骤');await fireEvent.update(screen.getByLabelText('预期结果'),'结果');await fireEvent.click(screen.getByRole('button',{name:'保存用例'}))
+ expect(screen.getByRole('button',{name:'正在保存…'})).toBeDisabled();expect(screen.queryByText('创建结果尚未确认，请重试同一请求。')).not.toBeInTheDocument()
+ finish(ok(item));expect(await screen.findByText('用例已保存。')).toBeVisible()
+})
 it('restores an uncertain case creation with its original id and content',async()=>{
  const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.s`;let original='';let reload=false
  const mock=vi.fn(async(url:string,options?:RequestInit)=>{if(url.endsWith('/my-permissions'))return ok(['VIEW','MANAGE_TEST_CASES']);if(url.endsWith('/test-cases') && options?.method==='POST'){if(!reload){original=options.body as string;throw new Error('offline')}expect(options.body).toBe(original);return ok(item)}return ok([item])});vi.stubGlobal('fetch',mock)
