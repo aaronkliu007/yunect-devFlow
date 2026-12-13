@@ -1914,3 +1914,34 @@ it('protects a custom field draft in the work item detail and saves it',async()=
  const fetcher=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({version:1,details:{description:'',reproduction:'',expected:'',actual:''}})).mockResolvedValueOnce(ok([{field,value:null,revision:0}])).mockResolvedValueOnce(ok({field,value:'X-01',revision:1}));vi.stubGlobal('fetch',fetcher)
  render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},compact:true,active:true,customFieldsEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看详情 接口任务'}));await fireEvent.click(await screen.findByRole('button',{name:'编辑字段值 客户编号'}));await fireEvent.update(screen.getByLabelText('字段值 客户编号'),'X-01');expect(screen.getByRole('button',{name:'关闭详情'})).toBeDisabled();await fireEvent.click(screen.getByRole('button',{name:'保存字段值'}));expect(await screen.findByText('字段值已保存。')).toBeVisible();await waitFor(()=>expect(screen.getByRole('button',{name:'关闭详情'})).toBeEnabled())
 })
+
+
+it('filters and exports work items with an unfilled custom field',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const item={id:{value:'i1'},title:'缺少客户信息',status:'TODO',version:1,type:'TASK'};const row={item,priority:'NORMAL',startDate:null,dueDate:null}
+ const fetcher=vi.fn(async(url:string)=>url.includes('/work-item-custom-fields')?ok([{id:'f1',name:'客户',type:'TEXT',enabled:true}]):url.includes('/export.csv')?{ok:true,blob:async()=>new Blob(['csv'])}:ok({items:[row],nextCursor:null}))
+ vi.stubGlobal('fetch',fetcher);vi.stubGlobal('URL',Object.assign(URL,{createObjectURL:vi.fn(()=> 'blob:export'),revokeObjectURL:vi.fn()}));const click=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,plannedListEnabled:true,exportEnabled:true,customFieldFilterEnabled:true,customFieldExportEnabled:true}})
+ await screen.findByRole('button',{name:'查看详情 缺少客户信息'});await fireEvent.focus(screen.getByLabelText('自定义字段筛选'));await screen.findByRole('option',{name:'客户'});await fireEvent.update(screen.getByLabelText('自定义字段筛选'),'f1');await fireEvent.click(screen.getByLabelText('筛选未填写字段'));expect(screen.queryByLabelText('自定义字段筛选值')).toBeNull()
+ await fireEvent.click(screen.getByRole('button',{name:'应用筛选'}));await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes('customFieldId=f1')&&url.includes('customFieldEmpty=true')&&!url.includes('customFieldValue='))).toBe(true))
+ await waitFor(()=>expect(screen.getByRole('button',{name:'导出工作项'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'导出工作项'}));await fireEvent.click(await screen.findByRole('button',{name:'确认导出'}));await screen.findByText('工作项已导出。')
+ const exported=String(fetcher.mock.calls.find(([url])=>url.includes('/export.csv'))?.[0]);expect(exported).toContain('customFieldEmpty=true');expect(exported).not.toContain('customFieldValue=');click.mockRestore()
+})
+
+
+it('refreshes the applied missing-field list after the field is filled without applying edited filters',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})}),item={id:{value:'i1'},title:'待补客户',status:'TODO',type:'TASK',version:1},row={item,priority:'NORMAL',startDate:null,dueDate:null},field={id:'f1',name:'客户',type:'TEXT',enabled:true,revision:1};let saved=false
+ const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.includes('/work-item-custom-fields'))return ok([field])
+  if(url.endsWith('/i1/details'))return ok({version:1,details:{description:'',reproduction:'',expected:'',actual:''}})
+  if(url.endsWith('/i1/custom-fields/f1')&&init?.method==='PUT'){saved=true;return ok({field,value:'ACME',revision:1})}
+  if(url.endsWith('/i1/custom-fields'))return ok([{field,value:null,revision:0}])
+  if(url.includes('/planned-page'))return ok({items:saved?[]:[row],nextCursor:null})
+  throw Error(url)
+ });vi.stubGlobal('fetch',fetcher)
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},compact:true,active:true,plannedListEnabled:true,customFieldFilterEnabled:true,customFieldsEnabled:true}})
+ await screen.findByRole('button',{name:'查看详情 待补客户'});await fireEvent.focus(screen.getByLabelText('自定义字段筛选'));await screen.findByRole('option',{name:'客户'});await fireEvent.update(screen.getByLabelText('自定义字段筛选'),'f1');await fireEvent.click(screen.getByLabelText('筛选未填写字段'));await fireEvent.click(screen.getByRole('button',{name:'应用筛选'}))
+ await waitFor(()=>expect(fetcher.mock.calls.filter(([url])=>url.includes('/planned-page')&&url.includes('customFieldEmpty=true')).length).toBe(1))
+ await fireEvent.update(screen.getByLabelText('工作项关键字'),'未应用的输入');await fireEvent.click(screen.getByRole('button',{name:'查看详情 待补客户'}));await fireEvent.click(await screen.findByRole('button',{name:'编辑字段值 客户'}));await fireEvent.update(screen.getByLabelText('字段值 客户'),'ACME');await fireEvent.click(screen.getByRole('button',{name:'保存字段值'}));await screen.findByText('字段值已保存。');await fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
+ expect(await screen.findByText('当前筛选条件下暂无工作项。')).toBeVisible();expect(screen.getByLabelText('工作项关键字')).toHaveValue('未应用的输入')
+ const calls=fetcher.mock.calls.map(([url])=>url).filter(url=>url.includes('/planned-page')&&url.includes('customFieldEmpty=true'));expect(calls).toHaveLength(2);expect(calls[1]).not.toContain('keyword=')
+})

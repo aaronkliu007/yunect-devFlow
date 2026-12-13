@@ -776,9 +776,12 @@ public final class JdbcWorkItemService
             if (criteria.severity().equals("UNSET")) filter.append("s.severity IS NOT NULL)");
             else { filter.append("BINARY s.severity=BINARY ?)"); args.add(criteria.severity()); }
         }
-        if (criteria.customFieldId() != null) {
-            filter.append(" AND EXISTS (SELECT 1 FROM work_item_custom_values cv JOIN work_item_custom_fields cf ON BINARY cf.tenant_id=BINARY cv.tenant_id AND BINARY cf.project_id=BINARY cv.project_id AND cf.id=cv.field_id WHERE BINARY cv.tenant_id=BINARY work_items.tenant_id AND BINARY cv.project_id=BINARY work_items.project_id AND cv.item_id=work_items.id AND cv.field_id=? AND (CASE WHEN cf.field_type='TEXT' THEN LOCATE(BINARY ?,BINARY cv.value)>0 ELSE BINARY cv.value=BINARY ? END))");
-            args.add(criteria.customFieldId().toString());args.add(criteria.customFieldValue());args.add(criteria.customFieldValue());
+        if (criteria.customFieldId() != null && criteria.customFieldEmpty()) {
+            filter.append(" AND EXISTS (SELECT 1 FROM work_item_custom_fields cf WHERE BINARY cf.tenant_id=BINARY work_items.tenant_id AND BINARY cf.project_id=BINARY work_items.project_id AND cf.id=?) AND NOT EXISTS (SELECT 1 FROM work_item_custom_values cv WHERE BINARY cv.tenant_id=BINARY work_items.tenant_id AND BINARY cv.project_id=BINARY work_items.project_id AND cv.item_id=work_items.id AND cv.field_id=? AND cv.value IS NOT NULL)");
+            args.add(criteria.customFieldId().toString());args.add(criteria.customFieldId().toString());
+        } else if (criteria.customFieldId() != null) {
+            filter.append(" AND EXISTS (SELECT 1 FROM work_item_custom_values cv JOIN work_item_custom_fields cf ON BINARY cf.tenant_id=BINARY cv.tenant_id AND BINARY cf.project_id=BINARY cv.project_id AND cf.id=cv.field_id WHERE BINARY cv.tenant_id=BINARY work_items.tenant_id AND BINARY cv.project_id=BINARY work_items.project_id AND cv.item_id=work_items.id AND cv.field_id=? AND (CASE WHEN cf.field_type='TEXT' THEN LOCATE(BINARY ?,BINARY cv.value)>0 WHEN cf.field_type='NUMBER' THEN CASE WHEN REGEXP_LIKE(?, '^-?[0-9]{1,12}([.][0-9]{1,4})?$', 'c') AND REGEXP_LIKE(cv.value, '^-?[0-9]{1,12}([.][0-9]{1,4})?$', 'c') THEN CAST(cv.value AS DECIMAL(16,4))=CAST(? AS DECIMAL(16,4)) ELSE FALSE END ELSE BINARY cv.value=BINARY ? END))");
+            args.add(criteria.customFieldId().toString());args.add(criteria.customFieldValue());args.add(criteria.customFieldValue());args.add(criteria.customFieldValue());args.add(criteria.customFieldValue());
         }
         if (criteria.dueFrom() != null || criteria.dueTo() != null) {
             filter.append(

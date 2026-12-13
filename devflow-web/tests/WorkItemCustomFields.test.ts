@@ -44,3 +44,20 @@ it('preserves the draft if refreshing a conflict fails or the field was disabled
 it('does not offer editing disabled fields or expose values after revocation',async()=>{
  const row={field:{id:'f1',name:'历史字段',type:'TEXT',enabled:false,revision:2},value:'历史值',revision:1};vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([row])).mockResolvedValueOnce({ok:false,status:403}));const view=render(WorkItemCustomFields,{props:{accessToken:'token',selection,itemId:'i1',canEdit:true}});await screen.findByText('历史值');expect(screen.queryByRole('button',{name:'编辑字段值 历史字段'})).not.toBeInTheDocument();await fireEvent.click(screen.getByRole('button',{name:'刷新'}));await waitFor(()=>expect(view.emitted('access-denied')).toContainEqual([403,'']));expect(screen.queryByText('历史值')).not.toBeInTheDocument()
 })
+
+
+it('reports externally changed field values after refresh but not the initial read',async()=>{
+ const field={id:'f1',name:'客户编号',type:'TEXT',enabled:true,revision:1},initial={field,value:null,revision:0}
+ const fetcher=vi.fn().mockResolvedValueOnce(ok([initial])).mockResolvedValueOnce(ok([{field,value:'C-01',revision:1}])).mockResolvedValueOnce(ok([{field,value:'C-01',revision:1}]))
+ vi.stubGlobal('fetch',fetcher);const view=render(WorkItemCustomFields,{props:{accessToken:'token',selection,itemId:'i1',canEdit:true}})
+ await screen.findByText('未填写');expect(view.emitted('changed')).toBeUndefined()
+ await fireEvent.click(screen.getByRole('button',{name:'刷新'}));await screen.findByText('C-01');expect(view.emitted('changed')).toEqual([['f1']])
+ await fireEvent.click(screen.getByRole('button',{name:'刷新'}));await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(3));expect(view.emitted('changed')).toEqual([['f1']])
+})
+
+
+it('ignores a refresh response after the detail is closed',async()=>{
+ const field={id:'f1',name:'客户编号',type:'TEXT',enabled:true,revision:1};let finish!:(v:unknown)=>void
+ const waiting=new Promise(resolve=>{finish=resolve});vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([{field,value:null,revision:0}])).mockReturnValueOnce(waiting))
+ const view=render(WorkItemCustomFields,{props:{accessToken:'token',selection,itemId:'i1',canEdit:true}});await screen.findByText('未填写');await fireEvent.click(screen.getByRole('button',{name:'刷新'}));view.unmount();finish(ok([{field,value:'C-01',revision:1}]));await new Promise(resolve=>setTimeout(resolve,0));expect(view.emitted('changed')).toBeUndefined()
+})

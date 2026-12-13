@@ -7,6 +7,30 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class DevFlowApplication {
 
     public static void main(String[] args) {
+        if (java.util.Arrays.asList(args).contains("--devflow-copy-legacy-capacity-global")) {
+            if (args.length != 1) throw new IllegalArgumentException("legacy capacity global copy accepts no additional arguments");
+            try { LegacyGlobalDataMigration.run(System.getenv(),System.out,LegacyGlobalDataMigration.Kind.CAPACITY); }
+            catch (java.sql.SQLException exception) { throw new IllegalStateException("legacy capacity global copy failed", exception); }
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--devflow-copy-legacy-personal-global")) {
+            if (args.length != 1) throw new IllegalArgumentException("legacy personal global copy accepts no additional arguments");
+            try { LegacyGlobalDataMigration.run(System.getenv(),System.out); }
+            catch (java.sql.SQLException exception) { throw new IllegalStateException("legacy personal global copy failed", exception); }
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--devflow-copy-legacy-deferred")) {
+            if (args.length != 1) throw new IllegalArgumentException("legacy deferred copy accepts no additional arguments");
+            try { LegacyDeferredMigration.run(System.getenv(),System.out); }
+            catch (java.sql.SQLException exception) { throw new IllegalStateException("legacy deferred copy failed", exception); }
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--devflow-inspect-legacy-split")) {
+            if (args.length != 1) throw new IllegalArgumentException("legacy split inventory accepts no additional arguments");
+            try { LegacySplitInventory.run(LocalCommandDataSource.from(LocalTenantBootstrapCommand.loadConfiguration(System.getenv())), System.out); }
+            catch (java.sql.SQLException exception) { throw new IllegalStateException("legacy inventory failed", exception); }
+            return;
+        }
         if (java.util.Arrays.asList(args).contains("--devflow-check-isolation")) {
             if (args.length != 1) throw new IllegalArgumentException("isolation check accepts no additional arguments");
             var environment = LocalTenantBootstrapCommand.loadConfiguration(System.getenv());

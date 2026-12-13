@@ -8,11 +8,11 @@ it('does not present inconsistent execution totals as release facts',async()=>{
  let summary={total:0,pending:0,blocked:0,passed:1,failed:0,skipped:0,cancelled:0,unknown:0}
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/execution-summary')?ok(summary):ok([{id:'plan',title:'回归测试',status:'ACTIVE',version:1}])))
  render(ReleaseTestPlans,{props:{accessToken:'token',selection,versionId:'v',active:true}})
- expect(await screen.findByText(/测试计划暂不可用/)).toBeVisible()
+ expect(await screen.findByText('执行统计暂不可用')).toBeVisible()
  expect(screen.queryByText('尚未派发')).not.toBeInTheDocument()
  summary={total:1,pending:1,blocked:2,passed:0,failed:0,skipped:0,cancelled:0,unknown:0}
- await fireEvent.click(screen.getByRole('button',{name:'重试'}))
- expect(await screen.findByText(/测试计划暂不可用/)).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'重新加载统计'}))
+ expect(await screen.findByText('执行统计暂不可用')).toBeVisible()
  expect(screen.queryByText(/其中阻塞 2/)).not.toBeInTheDocument()
 })
 it('links a plan and shows execution facts',async()=>{
@@ -140,4 +140,75 @@ it('clears a stale selection and retries a failed plan search',async()=>{
  await fireEvent.update(screen.getByLabelText('选择测试计划'),'old');await fireEvent.update(screen.getByLabelText('搜索测试计划'),'支付');await fireEvent.click(screen.getByRole('button',{name:'搜索计划'}))
  expect(await screen.findByText(/测试计划列表暂不可用/)).toBeVisible();expect(screen.getByLabelText('选择测试计划')).toHaveValue('');expect(screen.getByRole('button',{name:/^关联$/})).toBeDisabled()
  await fireEvent.click(screen.getByRole('button',{name:'重试搜索计划'}));expect(await screen.findByRole('option',{name:'支付回归'})).toBeInTheDocument()
+})
+
+
+it('keeps other release plans visible when one execution summary fails and reloads the missing result',async()=>{
+ let unavailable=true
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url.endsWith('/versions/v/test-plans'))return ok([{id:'a',title:'核心回归',status:'ACTIVE',version:1},{id:'b',title:'兼容性测试',status:'ACTIVE',version:1}])
+  if(url.endsWith('/plans/a/execution-summary'))return ok({total:1,pending:0,blocked:0,passed:1,failed:0,skipped:0,cancelled:0,unknown:0})
+  if(url.endsWith('/plans/b/execution-summary'))return unavailable?{ok:false,status:500}:ok({total:1,pending:1,blocked:0,passed:0,failed:0,skipped:0,cancelled:0,unknown:0})
+  throw Error(url)
+ }))
+ render(ReleaseTestPlans,{props:{accessToken:'token',selection,versionId:'v',active:true}})
+ expect(await screen.findByText(/核心回归/)).toBeVisible()
+ expect(screen.getByText(/兼容性测试/)).toBeVisible()
+ expect(await screen.findByText(/通过 1/)).toBeVisible()
+ expect(await screen.findByText('执行统计暂不可用')).toBeVisible()
+ unavailable=false
+ await fireEvent.click(screen.getByRole('button',{name:'重新加载统计'}))
+ expect(await screen.findByText(/待执行 1/)).toBeVisible()
+ expect(screen.queryByText('执行统计暂不可用')).toBeNull()
+})
+
+it('clears all release plans when one summary reports revoked access',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url.endsWith('/versions/v/test-plans'))return ok([{id:'a',title:'核心回归',status:'ACTIVE',version:1},{id:'b',title:'兼容性测试',status:'ACTIVE',version:1}])
+  if(url.endsWith('/plans/a/execution-summary'))return ok({total:1,pending:0,blocked:0,passed:1,failed:0,skipped:0,cancelled:0,unknown:0})
+  if(url.endsWith('/plans/b/execution-summary'))return {ok:false,status:403}
+  throw Error(url)
+ }))
+ const view=render(ReleaseTestPlans,{props:{accessToken:'token',selection,versionId:'v',active:true}})
+ expect(await screen.findByText(/无权查看测试执行/)).toBeVisible()
+ expect(screen.queryByText(/核心回归/)).toBeNull()
+ expect(view.emitted('access-denied')?.[0]).toEqual([403])
+})
+
+
+it('reports revoked access without waiting for an unrelated stalled summary',async()=>{
+ let resolveSlow!:(value:unknown)=>void
+ const slow=new Promise(resolve=>{resolveSlow=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url.endsWith('/versions/v/test-plans'))return ok([{id:'a',title:'核心回归',status:'ACTIVE',version:1},{id:'b',title:'兼容性测试',status:'ACTIVE',version:1}])
+  if(url.endsWith('/plans/a/execution-summary'))return slow
+  if(url.endsWith('/plans/b/execution-summary'))return {ok:false,status:403}
+  throw Error(url)
+ }))
+ const view=render(ReleaseTestPlans,{props:{accessToken:'token',selection,versionId:'v',active:true}})
+ expect(await screen.findByText(/无权查看测试执行/)).toBeVisible()
+ expect(view.emitted('access-denied')?.[0]).toEqual([403])
+ resolveSlow(ok({total:1,pending:0,blocked:0,passed:1,failed:0,skipped:0,cancelled:0,unknown:0}))
+ await new Promise(resolve=>setTimeout(resolve,0))
+ expect(screen.queryByText(/核心回归/)).toBeNull()
+})
+
+
+it('shows and opens an available plan while another summary is still pending',async()=>{
+ let resolveSlow!:(value:unknown)=>void
+ const slow=new Promise(resolve=>{resolveSlow=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url.endsWith('/versions/v/test-plans'))return ok([{id:'a',title:'核心回归',status:'ACTIVE',version:1},{id:'b',title:'兼容性测试',status:'ACTIVE',version:1}])
+  if(url.endsWith('/plans/a/execution-summary'))return ok({total:1,pending:0,blocked:0,passed:1,failed:0,skipped:0,cancelled:0,unknown:0})
+  if(url.endsWith('/plans/b/execution-summary'))return slow
+  if(url.includes('/plans/a/assignments/page'))return ok({items:[{id:'r',caseId:'c',caseVersion:1,title:'登录用例',assigneeSubject:'tester',status:'COMPLETED',outcome:'PASS'}],nextCursor:null})
+  throw Error(url)
+ }))
+ render(ReleaseTestPlans,{props:{accessToken:'token',selection,versionId:'v',active:true}})
+ expect(await screen.findByText(/通过 1/)).toBeVisible()
+ expect(screen.getByText('正在加载统计…')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'查看执行明细 核心回归'}))
+ expect(await screen.findByText('登录用例')).toBeVisible()
+ resolveSlow(ok({total:1,pending:1,blocked:0,passed:0,failed:0,skipped:0,cancelled:0,unknown:0}))
+ expect(await screen.findByText(/待执行 1/)).toBeVisible()
 })

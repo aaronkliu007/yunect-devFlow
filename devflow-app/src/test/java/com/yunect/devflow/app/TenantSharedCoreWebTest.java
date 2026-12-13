@@ -890,6 +890,36 @@ class TenantSharedCoreWebTest {
                     }
                     mvc.perform(get(pathB + "/planned-page").header("Authorization", "Bearer " + tokenB).param("customFieldId",choiceField.toString()).param("customFieldValue","Client A"))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    // Equal numeric values must match despite formatting, without crossing tenants sharing identifiers.
+                    var numberField = UUID.randomUUID();
+                    for (var spec : List.of(new String[]{fieldsA, path, token, "1.0000"}, new String[]{fieldsB, pathB, tokenB, "2.0000"})) {
+                        mvc.perform(post(spec[0]).header("Authorization", "Bearer " + spec[2]).contentType(MediaType.APPLICATION_JSON)
+                                        .content("{\"id\":\"" + numberField + "\",\"name\":\"Estimate\",\"type\":\"NUMBER\"}"))
+                                .andExpect(status().isOk());
+                        mvc.perform(put(spec[1] + "/" + id + "/custom-fields/" + numberField).header("Authorization", "Bearer " + spec[2]).contentType(MediaType.APPLICATION_JSON)
+                                        .content("{\"requestId\":\"" + UUID.randomUUID() + "\",\"expectedRevision\":0,\"fieldRevision\":1,\"value\":\"" + spec[3] + "\"}"))
+                                .andExpect(status().isOk());
+                    }
+                    mvc.perform(get(path + "/planned-page").header("Authorization", "Bearer " + token).param("customFieldId",numberField.toString()).param("customFieldValue","01.0"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(1));
+                    mvc.perform(get(pathB + "/planned-page").header("Authorization", "Bearer " + tokenB).param("customFieldId",numberField.toString()).param("customFieldValue","01.0"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
+                    mvc.perform(get(pathB + "/export.csv").header("Authorization", "Bearer " + tokenB).param("customFieldId",numberField.toString()).param("customFieldValue","2.0").param("exportField",numberField.toString()))
+                            .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("2.0000"))).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("1.0000"))));
+                    mvc.perform(get(path + "/planned-page").header("Authorization", "Bearer " + tokenB).param("customFieldId",numberField.toString()).param("customFieldValue","1"))
+                            .andExpect(status().isForbidden());
+                    // The same item and field are filled in tenant A but cleared in tenant B.
+                    mvc.perform(put(pathB + "/" + id + "/custom-fields/" + numberField).header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"requestId\":\"" + UUID.randomUUID() + "\",\"expectedRevision\":1,\"fieldRevision\":1,\"value\":null}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get(pathB + "/planned-page").header("Authorization", "Bearer " + tokenB).param("customFieldId",numberField.toString()).param("customFieldEmpty","true"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].item.id.value", org.hamcrest.Matchers.hasItem(id.toString())));
+                    mvc.perform(get(path + "/planned-page").header("Authorization", "Bearer " + token).param("customFieldId",numberField.toString()).param("customFieldEmpty","true"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].item.id.value", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem(id.toString()))));
+                    mvc.perform(get(pathB + "/export.csv").header("Authorization", "Bearer " + tokenB).param("customFieldId",numberField.toString()).param("customFieldEmpty","true"))
+                            .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString(id.toString())));
+                    mvc.perform(get(path + "/export.csv").header("Authorization", "Bearer " + tokenB).param("customFieldId",numberField.toString()).param("customFieldEmpty","true"))
+                            .andExpect(status().isForbidden());
                     mvc.perform(get(fieldsA + "/" + choiceField + "/history").header("Authorization", "Bearer " + tokenB)).andExpect(status().isForbidden());
                     mvc.perform(get(pathB + "/" + id).header("Authorization", "Bearer " + token))
                             .andExpect(status().isForbidden());
