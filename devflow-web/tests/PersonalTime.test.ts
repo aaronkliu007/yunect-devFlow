@@ -5,6 +5,7 @@ it('uses the selected time project to offer assigned work for registration',asyn
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目甲'};const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
  const fetcher=vi.fn(async(url:string)=>url.includes('/my/search/projects')||url.endsWith('/time-entries/projects')?ok({items:[project],incomplete:false}):url.includes('/work-items/mine/unfinished')?ok({items:[{id:{value:'i'},title:'接口开发',status:'TODO',type:'TASK'}],nextCursor:null}):ok({items:[],incomplete:false}))
  vi.stubGlobal('fetch',fetcher);const view=render(PersonalTime,{props:{accessToken:'token',active:true,registerEnabled:true,projectFilterEnabled:true,projectChoicesEnabled:true,searchProjectEnabled:true,serverUnfinishedEnabled:true}})
+ expect(screen.getByRole('heading',{name:'我的工时'})).toHaveClass('sr-only')
  await screen.findByRole('option',{name:'项目甲'});await fireEvent.update(screen.getByLabelText('工时项目筛选'),JSON.stringify(['t','p']));await fireEvent.click(screen.getByRole('button',{name:'登记工时'}))
  await waitFor(()=>expect(screen.getByLabelText('搜索项目')).toHaveValue(JSON.stringify(['t','p'])))
  await fireEvent.click(await screen.findByRole('button',{name:'登记工时 接口开发'}))

@@ -426,6 +426,7 @@ describe('personal-first navigation', () => {
  it('opens my work without exposing implementation details or fake controls', () => {
   render(ProductShell,{props:base})
   expect(screen.getByRole('heading',{name:'工作台'})).toBeVisible()
+  expect(screen.getByRole('heading',{name:'工作台'})).toHaveClass('sr-only')
   expect(screen.getByRole('button',{name:'选择项目'})).toBeVisible()
   expect(screen.queryByText(/装配|G1 本地候选/)).not.toBeInTheDocument()
   expect(screen.queryByPlaceholderText('搜索项目或工作项')).not.toBeInTheDocument()
