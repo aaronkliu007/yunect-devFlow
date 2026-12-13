@@ -8,6 +8,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.Calendar;
+import java.util.TimeZone;
 import javax.sql.DataSource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -1746,6 +1748,31 @@ public final class JdbcWorkItemService
 
     private static UUID nullableUuid(String value) {
         return value == null ? null : UUID.fromString(value);
+    }
+
+    private void requireDefect(ProjectRef project, WorkItemId id, boolean lock) {
+        var types=jdbc.query("SELECT item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?"+(lock?" FOR UPDATE":""),(rs,n)->rs.getString(1),project.tenantId().value(),project.localId(),id.value().toString());
+        if (types.size()!=1 || !"DEFECT".equals(types.getFirst())) throw new IllegalArgumentException("defect not found");
+    }
+    private SeverityState readSeverity(ProjectRef project, WorkItemId id) {
+        var rows=jdbc.query("SELECT severity,revision FROM work_item_severity WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=?",(rs,n)->new SeverityState(rs.getString(1)==null?null:Severity.valueOf(rs.getString(1)),rs.getLong(2)),project.tenantId().value(),project.localId(),id.value().toString());
+        return rows.isEmpty()?new SeverityState(null,0):rows.getFirst();
+    }
+    @Override public SeverityState severity(TrustedRequestContext actor, ProjectRef project, WorkItemId id) {
+        access.requireAccess(actor,project,ProjectAction.VIEW);requireDefect(project,id,false);var value=readSeverity(project,id);access.requireAccess(actor,project,ProjectAction.VIEW);return value;
+    }
+    @Override public SeverityState setSeverity(TrustedRequestContext actor, ProjectRef project, WorkItemId id, long expected, UUID requestId, Severity value) {
+        Objects.requireNonNull(id);Objects.requireNonNull(requestId);if(expected<0 || expected==Long.MAX_VALUE)throw new IllegalArgumentException("invalid revision");access.requireAccess(actor,project,ProjectAction.VIEW);access.requireAccess(actor,project,ProjectAction.UPDATE_WORK_ITEM);
+        try{return transactions.execute(status->{requireDefect(project,id,true);access.requireAccess(actor,project,ProjectAction.VIEW);access.requireAccess(actor,project,ProjectAction.UPDATE_WORK_ITEM);
+            var prior=jdbc.query("SELECT tenant_id,project_id,item_id,revision,current_severity,actor_issuer,actor_subject FROM work_item_severity_history WHERE request_id=?",(rs,n)->new Object[]{rs.getString(1),rs.getString(2),rs.getString(3),rs.getLong(4),rs.getString(5),rs.getString(6),rs.getString(7)},requestId.toString());
+            if(!prior.isEmpty()){var row=prior.getFirst();if(!project.tenantId().value().equals(row[0])||!project.localId().equals(row[1])||!id.value().toString().equals(row[2])||!Objects.equals(expected+1,row[3])||!Objects.equals(value==null?null:value.name(),row[4])||!actor.subject().issuer().equals(row[5])||!actor.subject().subject().equals(row[6]))throw new WorkItemConflictException();return new SeverityState(value,expected+1);}
+            var current=readSeverity(project,id);if(current.revision()!=expected)throw new WorkItemConflictException();long next=expected+1;
+            jdbc.update("INSERT INTO work_item_severity (tenant_id,project_id,item_id,severity,revision) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE severity=VALUES(severity),revision=VALUES(revision)",project.tenantId().value(),project.localId(),id.value().toString(),value==null?null:value.name(),next);
+            jdbc.update("INSERT INTO work_item_severity_history VALUES (?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",project.tenantId().value(),project.localId(),id.value().toString(),next,current.severity()==null?null:current.severity().name(),value==null?null:value.name(),requestId.toString(),actor.subject().issuer(),actor.subject().subject());return new SeverityState(value,next);
+        });}catch(DuplicateKeyException duplicate){throw new WorkItemConflictException();}
+    }
+    @Override public List<SeverityChange> severityHistory(TrustedRequestContext actor, ProjectRef project, WorkItemId id) {
+        access.requireAccess(actor,project,ProjectAction.VIEW);requireDefect(project,id,false);var rows=jdbc.query("SELECT revision,previous_severity,current_severity,actor_issuer,actor_subject,occurred_at FROM work_item_severity_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? ORDER BY revision DESC LIMIT 100",(rs,n)->new SeverityChange(rs.getLong(1),rs.getString(2)==null?null:Severity.valueOf(rs.getString(2)),rs.getString(3)==null?null:Severity.valueOf(rs.getString(3)),rs.getString(4),rs.getString(5),rs.getTimestamp(6,Calendar.getInstance(TimeZone.getTimeZone("UTC"))).toInstant()),project.tenantId().value(),project.localId(),id.value().toString());access.requireAccess(actor,project,ProjectAction.VIEW);return List.copyOf(rows);
     }
 
     @Override

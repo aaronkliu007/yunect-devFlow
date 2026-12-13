@@ -41,6 +41,7 @@ public final class WorkItemController {
     public record StatusRepairInput(long expectedVersion, String expectedRawStatus, WorkItemStatus status, String reason, UUID requestId) {}
     public record AssignmentInput(long expectedVersion, String issuer, String subject) {}
     public record DetailInput(long expectedVersion, String description, String reproduction, String expected, String actual) {}
+    public record SeverityInput(Long expectedRevision, UUID requestId, WorkItemDetailsService.Severity severity) {}
     public record PlanInput(long expectedVersion, String title, WorkItemPriority priority, java.time.LocalDate startDate, java.time.LocalDate dueDate) {}
     public record EstimateInput(long expectedVersion, java.math.BigDecimal hours, Boolean clear) {}
     public record VerificationInput(long expectedVersion, DefectVerificationResult result, String notes) {}
@@ -233,6 +234,15 @@ public final class WorkItemController {
             @PathVariable String tenantId, @PathVariable String projectId, @PathVariable UUID id) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(details.details(contexts.forProject(auth, project), project, new WorkItemId(id)));
+    }
+    @GetMapping("/{id}/severity") public ApiResponse<WorkItemDetailsService.SeverityState> severity(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID id) {
+        var project=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(details.severity(contexts.forProject(auth,project),project,new WorkItemId(id)));
+    }
+    @PutMapping("/{id}/severity") public ApiResponse<WorkItemDetailsService.SeverityState> setSeverity(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID id,@RequestBody SeverityInput input) {
+        if(input==null || input.expectedRevision()==null || input.requestId()==null)throw new IllegalArgumentException("severity input required");var project=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(details.setSeverity(contexts.forProject(auth,project),project,new WorkItemId(id),input.expectedRevision(),input.requestId(),input.severity()));
+    }
+    @GetMapping("/{id}/severity/history") public ApiResponse<List<WorkItemDetailsService.SeverityChange>> severityHistory(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID id) {
+        var project=new ProjectRef(new TenantId(tenantId),projectId);return ApiResponse.success(details.severityHistory(contexts.forProject(auth,project),project,new WorkItemId(id)));
     }
     @PutMapping("/{id}/details") public ApiResponse<WorkItemView> updateDetails(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID id, @RequestBody DetailInput input) {

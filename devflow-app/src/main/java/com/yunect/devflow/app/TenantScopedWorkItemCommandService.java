@@ -71,6 +71,9 @@ final class TenantScopedWorkItemCommandService implements IdempotentWorkItemComm
     @Override public List<WorkItemEstimateHistoryEntry> estimateHistory(TrustedRequestContext c, ProjectRef p, WorkItemId id) { return delegate(c,p).estimateHistory(c,p,id); }
     @Override public WorkItemDetailsView details(TrustedRequestContext c, ProjectRef p, WorkItemId id) { return delegate(c,p).details(c,p,id); }
     @Override public WorkItemView updateDetails(TrustedRequestContext c, ProjectRef p, WorkItemId id, long v, WorkItemDetails details) { return delegate(c,p).updateDetails(c,p,id,v,details); }
+    @Override public SeverityState severity(TrustedRequestContext c, ProjectRef p, WorkItemId id) { return delegate(c,p).severity(c,p,id); }
+    @Override public SeverityState setSeverity(TrustedRequestContext c, ProjectRef p, WorkItemId id, long v, UUID request, Severity severity) { return delegate(c,p).setSeverity(c,p,id,v,request,severity); }
+    @Override public List<SeverityChange> severityHistory(TrustedRequestContext c, ProjectRef p, WorkItemId id) { return delegate(c,p).severityHistory(c,p,id); }
     @Override public List<WorkItemDetailHistoryEntry> detailHistory(TrustedRequestContext c, ProjectRef p, WorkItemId id) { return delegate(c,p).detailHistory(c,p,id); }
     @Override public WorkItemView assign(TrustedRequestContext c, ProjectRef p, WorkItemId id, long v, SubjectRef assignee) { return delegate(c,p).assign(c,p,id,v,assignee); }
     @Override public List<WorkItemAssignmentEntry> assignmentHistory(TrustedRequestContext c, ProjectRef p, WorkItemId id) { return delegate(c,p).assignmentHistory(c,p,id); }
