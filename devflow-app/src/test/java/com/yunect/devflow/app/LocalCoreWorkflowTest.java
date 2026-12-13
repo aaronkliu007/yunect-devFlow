@@ -67,7 +67,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
       .content("{\"username\":\"x-target\",\"password\":\"DevFlow-test-2026\"}")).andExpect(status().isCreated());
     for(int n=0;n<101;n++)jdbc.update("INSERT INTO local_accounts(id,username,password_hash,status,created_at) SELECT ?,?,password_hash,'ACTIVE',UTC_TIMESTAMP(6) FROM local_accounts WHERE id=?",UUID.randomUUID().toString(),"a"+String.format(java.util.Locale.ROOT,"%03d",n)+"x-target",id.toString());
     mvc.perform(get("/api/v1/tenants/local-team/local-members/search").param("query","x-target").header("Authorization","Bearer "+token))
-      .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1)).andExpect(jsonPath("$.items[0].username").value("x-target")).andExpect(jsonPath("$.incomplete").value(true));
+      .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1)).andExpect(jsonPath("$.items[0].username").value("x-target")).andExpect(jsonPath("$.incomplete").value(false));
+    var pagedIds=new java.util.ArrayList<String>();
+    for(int n=0;n<120;n++){String uid=new UUID(0,n+1).toString();pagedIds.add(uid);jdbc.update("INSERT INTO local_accounts(id,username,password_hash,status,created_at) SELECT ?,?,password_hash,'ACTIVE',UTC_TIMESTAMP(6) FROM local_accounts WHERE id=?",uid,"paged-"+String.format(java.util.Locale.ROOT,"%03d",n),id.toString());jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,'ACTIVE')","local-team",LocalSecurityConfiguration.LOCAL_ISSUER,uid);}
+    var allPaged=new java.util.HashSet<String>();String after=null;
+    for(int page=0;page<3;page++){
+      var request=get("/api/v1/tenants/local-team/local-members/search").param("query","paged-").header("Authorization","Bearer "+token);if(after!=null)request.param("after",after);
+      var body=mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+      java.util.List<String> ids=com.jayway.jsonpath.JsonPath.read(body,"$.items[*].id");ids.forEach(uid->assertThat(allPaged.add(uid)).isTrue());after=com.jayway.jsonpath.JsonPath.read(body,"$.nextCursor");if(page<2)assertThat(after).isNotNull();else assertThat(after).isNull();
+    }
+    assertThat(allPaged).containsExactlyInAnyOrderElementsOf(pagedIds);
+    for(String uid:pagedIds){jdbc.update("DELETE FROM tenant_memberships WHERE tenant_id=? AND issuer=? AND subject_id=?","local-team",LocalSecurityConfiguration.LOCAL_ISSUER,uid);jdbc.update("DELETE FROM local_accounts WHERE id=?",uid);}
+    var sparseIds=new java.util.ArrayList<String>();
+    for(int n=0;n<501;n++){String uid=new UUID(0,n+1000).toString();sparseIds.add(uid);jdbc.update("INSERT INTO local_accounts(id,username,password_hash,status,created_at) SELECT ?,?,password_hash,'ACTIVE',UTC_TIMESTAMP(6) FROM local_accounts WHERE id=?",uid,n==500?"discover-target":"sparse-"+String.format(java.util.Locale.ROOT,"%03d",n),id.toString());jdbc.update("INSERT INTO tenant_memberships VALUES (?,?,?,'ACTIVE')","local-team",LocalSecurityConfiguration.LOCAL_ISSUER,uid);}
+    var sparseFirst=mvc.perform(get("/api/v1/tenants/local-team/local-members/search").param("query","discover").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0)).andExpect(jsonPath("$.incomplete").value(true)).andReturn().getResponse().getContentAsString();
+    String sparseCursor=com.jayway.jsonpath.JsonPath.read(sparseFirst,"$.nextCursor");
+    mvc.perform(get("/api/v1/tenants/local-team/local-members/search").param("query","discover").param("after",sparseCursor).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.items[0].username").value("discover-target"));
+    for(String uid:sparseIds){jdbc.update("DELETE FROM tenant_memberships WHERE tenant_id=? AND issuer=? AND subject_id=?","local-team",LocalSecurityConfiguration.LOCAL_ISSUER,uid);jdbc.update("DELETE FROM local_accounts WHERE id=?",uid);}
     mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"username\":\"badname\",\"password\":\"DevFlow-test-2026\",\"displayName\":\""+"长".repeat(81)+"\"}")).andExpect(status().isBadRequest());
     assertThat(new LocalAccountStore(source,new Pbkdf2PasswordHasher()).findByUsername("badname")).isEmpty();

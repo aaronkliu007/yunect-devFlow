@@ -35,7 +35,7 @@ final class LocalTenantMemberController {
     record Capability(boolean canManage) { }
     record Member(UUID id,String username,String displayName,String status,boolean administrator) { }
     record MemberPage(List<Member> items,String nextCursor) { MemberPage {items=List.copyOf(items);} }
-    record MemberSearch(List<Member> items,boolean incomplete) { MemberSearch {items=List.copyOf(items);} }
+    record MemberSearch(List<Member> items,String nextCursor,boolean incomplete) { MemberSearch {items=List.copyOf(items);} }
     @GetMapping("/capability") ResponseEntity<Capability> capability(JwtAuthenticationToken auth,@PathVariable String tenantId){
         var tenant=new TenantId(tenantId);var actor=identities.create(auth,tenant,UUID.randomUUID().toString());
         try{admins.requireAdministrator(actor,tenant);return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Capability(true));}
@@ -80,16 +80,32 @@ final class LocalTenantMemberController {
         admins.requireAdministrator(actor,tenant);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new MemberPage(found.stream().toList(),null));
     }
-    @GetMapping("/search") ResponseEntity<MemberSearch> search(JwtAuthenticationToken auth,@PathVariable String tenantId,@RequestParam String query){
+    @GetMapping("/search") ResponseEntity<MemberSearch> search(JwtAuthenticationToken auth,@PathVariable String tenantId,@RequestParam String query,@RequestParam(required=false) String after){
+        if(query==null || query.strip().isEmpty() || query.strip().length()>80 || query.codePoints().anyMatch(Character::isISOControl))throw new IllegalArgumentException("invalid search");
+        if(after!=null){try{if(!UUID.fromString(after).toString().equals(after))throw new IllegalArgumentException();}catch(IllegalArgumentException invalid){throw new IllegalArgumentException("invalid member cursor");}}
         var tenant=new TenantId(tenantId);var actor=identities.create(auth,tenant,UUID.randomUUID().toString());admins.requireAdministrator(actor,tenant);
-        var candidates=accounts.search(query);var found=new java.util.LinkedHashMap<UUID,Member>();
-        // Preserve an exact login-name match even if the bounded fuzzy candidate scan is incomplete.
-        var exact=accounts.findByUsername(query.strip());var ids=new java.util.LinkedHashSet<String>();exact.ifPresent(id->ids.add(id.toString()));candidates.forEach(account->ids.add(account.id().toString()));
-        var membership=memberships.findMany(actor,tenant,LocalSecurityConfiguration.LOCAL_ISSUER,List.copyOf(ids));
-        exact.ifPresent(id->{var member=membership.get(id.toString());if(member!=null)found.put(id,new Member(id,query.strip(),accounts.displayNames(List.of(id)).getOrDefault(id,query.strip()),member.status(),member.administrator()));});
-        for(var account:candidates){var member=membership.get(account.id().toString());if(member!=null)found.put(account.id(),new Member(account.id(),account.username(),account.displayName(),member.status(),member.administrator()));}
-        admins.requireAdministrator(actor,tenant);var rows=List.copyOf(found.values());
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new MemberSearch(rows.subList(0,Math.min(50,rows.size())),candidates.size()>100||rows.size()>50));
+        String text=query.strip().toLowerCase(java.util.Locale.ROOT);var exact=accounts.findByUsername(query.strip());var found=new java.util.ArrayList<Member>();
+        // Keep exact login lookup immediate, even when its membership sorts after many other members.
+        if(after==null)exact.ifPresent(id->memberships.find(actor,tenant,new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,id.toString(),true))
+            .ifPresent(member->found.add(new Member(id,query.strip(),accounts.displayNames(List.of(id)).getOrDefault(id,query.strip()),member.status(),member.administrator()))));
+        String cursor=after,next=null;int scanned=0;
+        while(scanned<500 && found.size()<50){
+            var page=memberships.list(actor,tenant,LocalSecurityConfiguration.LOCAL_ISSUER,cursor,100);var entries=page.items();
+            if(entries.isEmpty()){if(page.nextCursor()!=null)throw new IllegalStateException("invalid member cursor");next=null;break;}
+            var ids=entries.stream().map(entry->UUID.fromString(entry.subject())).toList();var names=accounts.names(ids);var displayNames=accounts.displayNames(ids);
+            for(int index=0;index<entries.size();index++){
+                var item=entries.get(index);var id=ids.get(index);cursor=item.subject();scanned++;
+                var login=names.get(id);var display=displayNames.get(id);
+                if(login!=null && (exact.isEmpty() || !exact.get().equals(id)) && (login.toLowerCase(java.util.Locale.ROOT).contains(text) || display!=null && display.toLowerCase(java.util.Locale.ROOT).contains(text)))found.add(new Member(id,login,display==null?login:display,item.status(),item.administrator()));
+                if(found.size()==50 || scanned==500){next=index+1<entries.size() || page.nextCursor()!=null ? cursor : null;break;}
+            }
+            if(found.size()==50 || scanned==500)break;
+            if(page.nextCursor()==null){next=null;break;}
+            if(!page.nextCursor().equals(cursor))throw new IllegalStateException("invalid member cursor");
+            next=cursor;
+        }
+        admins.requireAdministrator(actor,tenant);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new MemberSearch(found,next,next!=null));
     }
     @PostMapping("/{id}/suspend") ResponseEntity<Void> suspend(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable UUID id){
         var tenant=new TenantId(tenantId);var actor=identities.create(auth,tenant,UUID.randomUUID().toString());

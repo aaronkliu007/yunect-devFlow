@@ -2,23 +2,29 @@ import { fireEvent,render,screen,waitFor } from '@testing-library/vue'
 import { afterEach,expect,it,vi } from 'vitest'
 import LocalMemberCreate from '../src/components/LocalMemberCreate.vue'
 afterEach(()=>vi.unstubAllGlobals())
+it('continues a scoped member search and preserves results from earlier pages',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+ const cursor='00000000-0000-0000-0000-000000000001'
+ const fetcher=vi.fn(async(path:string)=>path==='/api/v1/my/tenants'?{ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})}:path.endsWith('/capability')?{ok:true,json:async()=>({canManage:true})}:path.includes('/search?')?{ok:true,json:async()=>path.includes('after=')?{items:[{id:'2',username:'dev-b',displayName:'张二',status:'ACTIVE'}],nextCursor:null,incomplete:false}:{items:[{id:'1',username:'dev-a',displayName:'张一',status:'ACTIVE'}],nextCursor:cursor,incomplete:true}}:{ok:true,json:async()=>({items:[],nextCursor:null})})
+ vi.stubGlobal('fetch',fetcher);render(LocalMemberCreate,{props:{accessToken:'token'}});await screen.findByLabelText('登录名');await fireEvent.click(screen.getByRole('button',{name:'成员列表'}));await fireEvent.update(screen.getByLabelText('查找成员'),'张');await fireEvent.click(screen.getByRole('button',{name:'查找'}));expect(await screen.findByText('张一')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'继续搜索'}));expect(await screen.findByText('张二')).toBeVisible();expect(screen.getByText('张一')).toBeVisible();expect(screen.queryByRole('button',{name:'继续搜索'})).not.toBeInTheDocument();expect(fetcher.mock.calls.some(([path])=>path.includes(`after=${cursor}`))).toBe(true)
+})
 it('creates an account with a display name and searches by name',async()=>{
  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
  const fetcher=vi.fn(async(path:string,options?:RequestInit)=>{
   if(path==='/api/v1/my/tenants')return {ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})}
   if(path.endsWith('/capability'))return {ok:true,json:async()=>({canManage:true})}
   if(options?.method==='POST')return {ok:true,json:async()=>({id:'1',username:'developer'})}
-  if(path.includes('/search?'))return {ok:true,json:async()=>({items:[{id:'1',username:'developer',displayName:'林晓',status:'ACTIVE'}],incomplete:true})}
+  if(path.includes('/search?'))return {ok:true,json:async()=>({items:[{id:'1',username:'developer',displayName:'林晓',status:'ACTIVE'}],nextCursor:'00000000-0000-0000-0000-000000000001',incomplete:true})}
   return {ok:true,json:async()=>({items:[],nextCursor:null})}
  });vi.stubGlobal('fetch',fetcher);render(LocalMemberCreate,{props:{accessToken:'token'}})
  await screen.findByLabelText('登录名');await fireEvent.update(screen.getByLabelText('登录名'),'developer');await fireEvent.update(screen.getByLabelText('显示名称（可选）'),'林晓');await fireEvent.update(screen.getByLabelText('初始密码'),'DevFlow-2026');await fireEvent.click(screen.getByRole('button',{name:'创建账号'}))
  expect(await screen.findByText(/账号 developer 已创建/)).toBeVisible();expect(fetcher).toHaveBeenCalledWith('/api/v1/tenants/t/local-members',expect.objectContaining({body:JSON.stringify({username:'developer',password:'DevFlow-2026',displayName:'林晓'})}))
- await fireEvent.click(screen.getByRole('button',{name:'成员列表'}));await fireEvent.update(screen.getByLabelText('查找成员'),'林晓');await fireEvent.click(screen.getByRole('button',{name:'查找'}));expect(await screen.findByText('林晓')).toBeVisible();expect(screen.getByText('developer')).toBeVisible();expect(screen.getByText(/搜索结果可能不完整/)).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'成员列表'}));await fireEvent.update(screen.getByLabelText('查找成员'),'林晓');await fireEvent.click(screen.getByRole('button',{name:'查找'}));expect(await screen.findByText('林晓')).toBeVisible();expect(screen.getByText('developer')).toBeVisible();expect(screen.getByText(/搜索尚未结束/)).toBeVisible()
 })
 it('does not claim no match when the bounded search is incomplete',async()=>{
  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
- vi.stubGlobal('fetch',vi.fn(async(path:string)=>path==='/api/v1/my/tenants'?{ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})}:path.endsWith('/capability')?{ok:true,json:async()=>({canManage:true})}:path.includes('/search?')?{ok:true,json:async()=>({items:[],incomplete:true})}:{ok:true,json:async()=>({items:[],nextCursor:null})}))
- render(LocalMemberCreate,{props:{accessToken:'token'}});await screen.findByLabelText('登录名');await fireEvent.click(screen.getByRole('button',{name:'成员列表'}));await fireEvent.update(screen.getByLabelText('查找成员'),'王');await fireEvent.click(screen.getByRole('button',{name:'查找'}));expect(await screen.findByText(/搜索结果可能不完整/)).toBeVisible();expect(screen.queryByText('未找到该成员')).not.toBeInTheDocument()
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>path==='/api/v1/my/tenants'?{ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})}:path.endsWith('/capability')?{ok:true,json:async()=>({canManage:true})}:path.includes('/search?')?{ok:true,json:async()=>({items:[],nextCursor:'00000000-0000-0000-0000-000000000001',incomplete:true})}:{ok:true,json:async()=>({items:[],nextCursor:null})}))
+ render(LocalMemberCreate,{props:{accessToken:'token'}});await screen.findByLabelText('登录名');await fireEvent.click(screen.getByRole('button',{name:'成员列表'}));await fireEvent.update(screen.getByLabelText('查找成员'),'王');await fireEvent.click(screen.getByRole('button',{name:'查找'}));expect(await screen.findByText(/搜索尚未结束/)).toBeVisible();expect(screen.queryByText('未找到该成员')).not.toBeInTheDocument()
 })
 it('searches tenant members without paging through the directory',async()=>{
  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
