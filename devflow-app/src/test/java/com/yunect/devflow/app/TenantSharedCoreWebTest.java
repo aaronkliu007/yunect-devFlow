@@ -178,6 +178,9 @@ class TenantSharedCoreWebTest {
                                 "shared_design", "flyway_design_artifact_history").entrySet())
                     sql.execute("GRANT SELECT ON " + schema + ".`" + entry.getValue() + "` TO '"
                             + entry.getKey() + suffix + "'@'%'");
+                for (var entry : Map.of("shared_attach", "flyway_attachment_history", "shared_code", "flyway_code_reference_history",
+                                "shared_baseline", "flyway_baseline_schema_history", "shared_weekly", "flyway_weekly_schema_history").entrySet())
+                    sql.execute("GRANT SELECT ON " + schema + ".`" + entry.getValue() + "` TO '" + entry.getKey() + suffix + "'@'%'");
                 for (var entry : Map.of(
                                 "shared_test", testTables, "shared_time", timeTables, "shared_release", releaseTables, "shared_personal", personalTables, "shared_capacity", capacityTables, "shared_design", designTables,
                                 "shared_attach", attachmentTables, "shared_code", codeTables, "shared_baseline", baselineTables, "shared_weekly", weeklyTables)
@@ -281,11 +284,11 @@ class TenantSharedCoreWebTest {
             assertThrows(SQLException.class, () -> sql.execute("CREATE TABLE must_not_exist(id INT)"));
         }
         var resourceProperties = new ArrayList<String>();
-        resourceProperties.add("devflow.data-isolation.max-connections=18");
+        resourceProperties.add("devflow.data-isolation.max-connections=26");
         int index = 0;
         for (var tenantName : List.of("team", "team-b")) {
             var suffix = tenantName.equals("team-b") ? "_b" : "";
-            for (var entry : Map.of(
+            var moduleAccounts = new HashMap<>(Map.of(
                             "project",
                             "shared_project",
                             "work-item",
@@ -297,8 +300,12 @@ class TenantSharedCoreWebTest {
                             "time",
                             "shared_time",
                             "release",
-                            "shared_release", "personal-workbench", "shared_personal", "capacity", "shared_capacity", "design-artifact", "shared_design")
-                    .entrySet()) {
+                            "shared_release", "personal-workbench", "shared_personal", "capacity", "shared_capacity", "design-artifact", "shared_design"));
+            moduleAccounts.put("attachments", "shared_attach");
+            moduleAccounts.put("code-reference", "shared_code");
+            moduleAccounts.put("baseline", "shared_baseline");
+            moduleAccounts.put("weekly", "shared_weekly");
+            for (var entry : moduleAccounts.entrySet()) {
                 var prefix = "devflow.data-isolation.resources[" + index++ + "].";
                 resourceProperties.add(prefix + "tenant=" + tenantName);
                 resourceProperties.add(prefix + "module=" + entry.getKey());
@@ -314,7 +321,12 @@ class TenantSharedCoreWebTest {
                 "devflow.work-item.api.enabled=true", "devflow.modules.requirement.enabled=true",
                 "devflow.modules.test-management.enabled=true", "devflow.modules.time.enabled=true",
                 "devflow.modules.release.enabled=true", "devflow.modules.capacity.enabled=true",
-                "devflow.modules.personal-workbench.enabled=true", "devflow.modules.design-artifact.enabled=true"));
+                "devflow.modules.personal-workbench.enabled=true", "devflow.modules.design-artifact.enabled=true",
+                "devflow.modules.attachments.enabled=true", "devflow.modules.code-reference.enabled=true",
+                "devflow.modules.baseline.enabled=true", "devflow.modules.weekly.enabled=true",
+                "devflow.weekly.zone=Asia/Shanghai", "devflow.weekly.capture.start=00:00", "devflow.weekly.capture.duration=P7D",
+                "devflow.weekly.generation.start=00:00", "devflow.weekly.generation.duration=P7D",
+                "devflow.attachments.local-root=" + configDir.resolve("attachments").toAbsolutePath().toString().replace("\\", "/")));
         java.nio.file.Files.write(configDir.resolve("application.properties"), standaloneProperties);
         var standaloneEnvironment = new java.util.HashMap<>(controlEnvironment);
         standaloneEnvironment.put("SPRING_CONFIG_LOCATION", configDir.toUri().toString());
@@ -342,7 +354,12 @@ class TenantSharedCoreWebTest {
                         "devflow.modules.time.enabled=true",
                         "devflow.modules.release.enabled=true",
                         "devflow.modules.capacity.enabled=true",
-                        "devflow.modules.personal-workbench.enabled=true", "devflow.modules.design-artifact.enabled=true")
+                        "devflow.modules.personal-workbench.enabled=true", "devflow.modules.design-artifact.enabled=true",
+                        "devflow.modules.attachments.enabled=true", "devflow.modules.code-reference.enabled=true",
+                        "devflow.modules.baseline.enabled=true", "devflow.modules.weekly.enabled=true",
+                "devflow.weekly.zone=Asia/Shanghai", "devflow.weekly.capture.start=00:00", "devflow.weekly.capture.duration=P7D",
+                "devflow.weekly.generation.start=00:00", "devflow.weekly.generation.duration=P7D",
+                        "devflow.attachments.local-root=" + configDir.resolve("attachments").toAbsolutePath().toString().replace("\\", "/"))
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(TenantModuleResourcePools.class);
@@ -486,6 +503,22 @@ class TenantSharedCoreWebTest {
                                     .content("{\"id\":\"" + requirement
                                             + "\",\"title\":\"Requirement B\",\"description\":\"B\"}"))
                             .andExpect(status().isOk());
+                    // Exercise the added modules through their restricted accounts in both tenant databases.
+                    String rootA="/api/v1/tenants/team/projects/p", rootB="/api/v1/tenants/team-b/projects/p";
+                    var baselineId=UUID.randomUUID(); var repositoryId=UUID.randomUUID();
+                    for(var spec:List.of(new String[]{rootA,token,account.toString(),"20"},new String[]{rootB,tokenB,accountB.toString(),"30"})) {
+                        mvc.perform(post(spec[0]+"/baseline").header("Authorization","Bearer "+spec[1]).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+baselineId+"\",\"initialPersonDays\":"+spec[3]+",\"approvalReference\":\"approval\",\"note\":\"pilot\"}")).andExpect(status().isOk());
+                        mvc.perform(put(spec[0]+"/weekly-reports/policy").header("Authorization","Bearer "+spec[1]).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"required\":true,\"ownerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"ownerSubject\":\""+spec[2]+"\",\"testMetricsEnabled\":false}")).andExpect(status().isOk());
+                        mvc.perform(post(spec[0]+"/repositories").header("Authorization","Bearer "+spec[1]).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\""+repositoryId+"\",\"name\":\"GitLab\",\"url\":\"https://git.example/team/repo\"}")).andExpect(status().isOk());
+                    }
+                    var attachmentId=UUID.randomUUID();
+                    var file=new org.springframework.mock.web.MockMultipartFile("file","note.txt","text/plain","attachment from tenant A".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    mvc.perform(multipart(rootA+"/work-item-attachments?id="+attachmentId+"&workItemId="+id).file(file).header("Authorization","Bearer "+token)).andExpect(status().isOk());
+                    mvc.perform(get(rootA+"/work-item-attachments/"+attachmentId+"/download").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(content().string("attachment from tenant A"));
+                    mvc.perform(get(rootA+"/work-item-attachments/"+attachmentId+"/download").header("Authorization","Bearer "+tokenB)).andExpect(status().isForbidden());
+                    mvc.perform(get(rootA+"/baseline").header("Authorization","Bearer "+tokenB)).andExpect(status().isForbidden());
+                    mvc.perform(get(rootA+"/weekly-reports/policy").header("Authorization","Bearer "+tokenB)).andExpect(status().isForbidden());
+                    mvc.perform(get(rootA+"/repositories").header("Authorization","Bearer "+tokenB)).andExpect(status().isForbidden());
                     // The same review identifiers in two tenants must remain isolated even when modules share a tenant database.
                     var designId=UUID.randomUUID();var reviewId=UUID.randomUUID();
                     String designA="/api/v1/tenants/team/projects/p/design-artifacts",designB="/api/v1/tenants/team-b/projects/p/design-artifacts";
