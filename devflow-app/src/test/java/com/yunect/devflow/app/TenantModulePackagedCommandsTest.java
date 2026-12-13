@@ -67,13 +67,21 @@ class TenantModulePackagedCommandsTest {
         for(var module:java.util.List.of("PROJECT","WORK_ITEM")){String prefix="DF_DB_SHAREDTEAM_"+module;String name=module.equals("PROJECT")?"shared_project":"shared_work";builder.environment().put(prefix+"_RUNTIME_USER",name+"_run");builder.environment().put(prefix+"_RUNTIME_PASSWORD",PASSWORD);builder.environment().put(prefix+"_MIGRATION_USER",name+"_mig");builder.environment().put(prefix+"_MIGRATION_PASSWORD",PASSWORD);}
         var command=builder.start();try{assertTrue(command.waitFor(90,TimeUnit.SECONDS));var output=readLog(log);assertFalse(output.contains(PASSWORD));assertEquals(0,command.exitValue(),output);assertTrue(output.contains("Migration targets match configured runtime databases."));}finally{if(command.isAlive())command.destroyForcibly();}
         try(var connection=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var sql=connection.createStatement()){
-            sql.execute("GRANT SELECT ON df_sharedteam.project_catalog TO 'shared_project_run'@'%'");sql.execute("GRANT SELECT ON df_sharedteam.work_items TO 'shared_work_run'@'%'");
+            sql.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON df_sharedteam.project_catalog TO 'shared_project_run'@'%'");sql.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON df_sharedteam.work_items TO 'shared_work_run'@'%'");
         }
         String sharedUrl=DB.getJdbcUrl().replace("/command_control","/df_sharedteam");
         try(var project=DriverManager.getConnection(sharedUrl,"shared_project_run",PASSWORD);var work=DriverManager.getConnection(sharedUrl,"shared_work_run",PASSWORD);var p=project.createStatement();var w=work.createStatement()){
             try(var result=p.executeQuery("SELECT COUNT(*) FROM project_catalog")){assertTrue(result.next());}
             try(var result=w.executeQuery("SELECT COUNT(*) FROM work_items")){assertTrue(result.next());}
             assertThrows(java.sql.SQLException.class,()->p.executeQuery("SELECT * FROM work_items"));assertThrows(java.sql.SQLException.class,()->w.executeQuery("SELECT * FROM project_catalog"));
+            // Exercise migrated business tables, with valid rows, in both directions.
+            String projectInsert="INSERT INTO project_catalog (tenant_id,project_id,name,creator_issuer,creator_subject,created_at) VALUES ('sharedteam','p1','Project','local','user',UTC_TIMESTAMP(6))";
+            String workInsert="INSERT INTO work_items (id,tenant_id,project_id,title,original_title,creator_issuer,creator_subject,created_at) VALUES ('00000000-0000-0000-0000-000000000001','sharedteam','p1','Task','Task','local','user',UTC_TIMESTAMP(6))";
+            assertEquals(1,p.executeUpdate(projectInsert));assertEquals(1,w.executeUpdate(workInsert));
+            assertEquals(1,p.executeUpdate("UPDATE project_catalog SET name='Updated' WHERE project_id='p1'"));assertEquals(1,w.executeUpdate("UPDATE work_items SET title='Updated' WHERE project_id='p1'"));
+            for(var statement:java.util.List.of(workInsert,"UPDATE work_items SET title='wrong' WHERE project_id='p1'","DELETE FROM work_items WHERE project_id='p1'")) assertEquals(1142,assertThrows(java.sql.SQLException.class,()->p.executeUpdate(statement)).getErrorCode());
+            for(var statement:java.util.List.of(projectInsert,"UPDATE project_catalog SET name='wrong' WHERE project_id='p1'","DELETE FROM project_catalog WHERE project_id='p1'")) assertEquals(1142,assertThrows(java.sql.SQLException.class,()->w.executeUpdate(statement)).getErrorCode());
+            assertEquals(1,w.executeUpdate("DELETE FROM work_items WHERE project_id='p1'"));assertEquals(1,p.executeUpdate("DELETE FROM project_catalog WHERE project_id='p1'"));
             // Table-scoped runtime grants must allow own writes while rejecting cross-module writes.
             assertEquals(1,p.executeUpdate("INSERT INTO project_probe VALUES (1)"));
             assertEquals(1,w.executeUpdate("INSERT INTO work_probe VALUES (1)"));
