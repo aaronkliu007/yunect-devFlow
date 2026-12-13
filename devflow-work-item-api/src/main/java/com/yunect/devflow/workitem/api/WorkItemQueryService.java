@@ -23,6 +23,11 @@ public interface WorkItemQueryService {
     WorkItemPage workItemPage(TrustedRequestContext context, ProjectRef project, WorkItemType type, UUID before, int limit);
     WorkItemPage searchWorkItems(TrustedRequestContext context, ProjectRef project, WorkItemFilter filter, UUID before, int limit);
     PlannedWorkItemPage searchWorkItemsWithPlans(TrustedRequestContext context, ProjectRef project, WorkItemFilter filter, UUID before, int limit);
+    /** A tenant-scoped hint for the supplied candidate projects; every returned project is authorized. */
+    record PersonalProjectHints(java.util.Set<ProjectRef> projects) {
+        public PersonalProjectHints { projects = java.util.Set.copyOf(projects); }
+    }
+    default PersonalProjectHints personalProjectHints(TrustedRequestContext context, List<ProjectRef> candidates) { throw new UnsupportedOperationException("personal project hints unavailable"); }
     PersonalWorkPage personalWorkPage(TrustedRequestContext context, ProjectRef project, UUID before, int limit);
     default PersonalWorkPage searchPersonalWork(TrustedRequestContext context, ProjectRef project, String keyword, UUID before, int limit) { throw new UnsupportedOperationException("personal work search unavailable"); }
     WorkItemPage unfinishedPersonalWork(TrustedRequestContext context, ProjectRef project, UUID before, int limit);

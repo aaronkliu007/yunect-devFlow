@@ -15,6 +15,18 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class PersonalPortfolioControllerTest {
+    @Test void projectHintsSkipEmptyQueriesAndFallBackWhenUnavailable() {
+        var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var workItems=mock(WorkItemQueryService.class);var auth=mock(JwtAuthenticationToken.class);
+        var subject=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var empty=new ProjectRef(tenant,"empty");var filled=new ProjectRef(tenant,"filled");var context=new TrustedRequestContext(subject,tenant,"test");var id=UUID.randomUUID();
+        when(identities.authenticatedSubject(auth)).thenReturn(subject);when(memberships.choices(subject)).thenReturn(new TenantChoices(List.of(new TenantChoice(tenant,"组织")),false));when(identities.create(eq(auth),eq(tenant),anyString())).thenReturn(context);when(projects.listPage(context,tenant,null,100)).thenReturn(new ProjectPage(List.of(new ProjectSummary(empty,"空"),new ProjectSummary(filled,"有任务")),null));when(invitations.incomingPage(context,tenant,null,100)).thenReturn(new ProjectInvitationPage(List.of(),null));when(contexts.forProject(eq(auth),any())).thenReturn(context);when(projects.get(eq(context),any())).thenAnswer(call->new ProjectSummary(call.getArgument(1),"项目"));
+        when(workItems.personalProjectHints(context,List.of(empty,filled))).thenReturn(new WorkItemQueryService.PersonalProjectHints(Set.of(filled))).thenThrow(new IllegalStateException("unavailable")).thenReturn(new WorkItemQueryService.PersonalProjectHints(Set.of(new ProjectRef(tenant,"outside"))));
+        when(workItems.personalWorkPage(context,empty,null,100)).thenReturn(new PersonalWorkPage(List.of(),null));when(workItems.personalWorkPage(context,filled,null,100)).thenReturn(new PersonalWorkPage(List.of(new PersonalWorkPage.Entry(new WorkItemView(new WorkItemId(id),filled,"任务"),WorkItemPriority.NORMAL,null)),null));
+        var controller=new PersonalPortfolioController(identities,contexts,memberships,projects,invitations,workItems,Optional.empty(),Optional.empty(),mock(ProjectIterationService.class));
+        var first=controller.collect(auth);assertFalse(first.incomplete());assertEquals(List.of(id),first.items().stream().map(row->row.item().id().value()).toList());verify(workItems,never()).personalWorkPage(context,empty,null,100);verify(projects).get(context,empty);
+        var fallback=controller.collect(auth);assertEquals(List.of(id),fallback.items().stream().map(row->row.item().id().value()).toList());assertFalse(fallback.incomplete());verify(workItems).personalWorkPage(context,empty,null,100);
+        var invalid=controller.collect(auth);assertFalse(invalid.incomplete());assertEquals(List.of(id),invalid.items().stream().map(row->row.item().id().value()).toList());verify(workItems,times(2)).personalWorkPage(context,empty,null,100);
+    }
+
     @Test void emptyProjectRechecksAccessWithoutRepeatingEnrichmentChecks() {
         var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var workItems=mock(WorkItemQueryService.class);var iterations=mock(ProjectIterationService.class);var auth=mock(JwtAuthenticationToken.class);
         var subject=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var project=new ProjectRef(tenant,"p");var context=new TrustedRequestContext(subject,tenant,"test");

@@ -18,6 +18,19 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdbcWorkItemServiceTest {
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
+    @Test void personalProjectHintsFilterCandidatesAndRecheckAccess() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var actor=new SubjectRef("issuer","hint-user",true);var other=new SubjectRef("issuer","someone-else",true);var tenant=new TenantId("hint-test");var p=new ProjectRef(tenant,"p");var empty=new ProjectRef(tenant,"empty");var excluded=new ProjectRef(tenant,"excluded");var ctx=new TrustedRequestContext(actor,tenant,"r");
+        for(var project:List.of(p,empty,excluded))access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));
+        var service=new JdbcWorkItemService(ds,access,(subject,scope)->true);var assigned=service.create(ctx,new CreateWorkItemCommand(p,"assigned"));service.assign(ctx,p,assigned.id(),1,actor);
+        var otherItem=service.create(ctx,new CreateWorkItemCommand(empty,"other"));service.assign(ctx,empty,otherItem.id(),1,other);
+        var excludedItem=service.create(ctx,new CreateWorkItemCommand(excluded,"excluded"));service.assign(ctx,excluded,excludedItem.id(),1,actor);
+        assertEquals(Set.of(p),service.personalProjectHints(ctx,List.of(p,empty)).projects());assertTrue(service.personalProjectHints(ctx,List.of()).projects().isEmpty());
+        assertThrows(IllegalArgumentException.class,()->service.personalProjectHints(ctx,List.of(p,p)));assertThrows(IllegalArgumentException.class,()->service.personalProjectHints(ctx,List.of(new ProjectRef(new TenantId("other-tenant"),"p"))));
+        access.revoke(actor,empty);assertThrows(ProjectAccessDeniedException.class,()->service.personalProjectHints(ctx,List.of(p,empty)));
+        access.grant(actor,empty,Set.of(ProjectAction.VIEW));access.revoke(actor,p);assertThrows(ProjectAccessDeniedException.class,()->service.personalProjectHints(ctx,List.of(p,empty)));
+    }
+
     @Test void unassignedMetricCountsOnlyVisibleProjectUnfinishedItems() {
         var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
         var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var actor=new SubjectRef("issuer","metric-owner",true);var tenant=new TenantId("unassigned-metric");var project=new ProjectRef(tenant,"p");var other=new ProjectRef(tenant,"other");var ctx=new TrustedRequestContext(actor,tenant,"r");

@@ -78,11 +78,24 @@ public final class PersonalPortfolioController {
         boolean handoffIncomplete = false;
         UUID nextCursor = null;
         var result = new ArrayList<Entry>();
+        var hints = new HashMap<TenantId, Set<ProjectRef>>();
+        if (scope == null) {
+            var groups = new LinkedHashMap<TenantId, List<ProjectRef>>();
+            for (var project : discovery.projects()) groups.computeIfAbsent(project.tenantId(), ignored -> new ArrayList<>()).add(project);
+            for (var group : groups.entrySet()) {
+                try {
+                    var candidates=group.getValue();var hint=workItems.personalProjectHints(contexts.forProject(auth,candidates.getFirst()),candidates);
+                    if(hint != null && new HashSet<>(candidates).containsAll(hint.projects())) hints.put(group.getKey(),hint.projects());
+                } catch (RuntimeException unavailable) { LOG.debug("Personal project hints unavailable; using per-project queries"); }
+            }
+        }
         for (var project : discovery.projects()) {
             var projectRows = new ArrayList<PersonalWorkPage.Entry>();
             try {
                 var context = contexts.forProject(auth, project);
                 var summary = projects.get(context, project);
+                var tenantHints = hints.get(project.tenantId());
+                if (tenantHints != null && !tenantHints.contains(project)) continue;
                 UUID cursor = before, projectNextCursor = null;
                 var seenItems = new HashSet<UUID>(); var seenCursors = new HashSet<UUID>();
                 if (before != null) seenCursors.add(before);

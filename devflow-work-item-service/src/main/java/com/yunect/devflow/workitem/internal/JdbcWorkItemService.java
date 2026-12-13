@@ -868,6 +868,28 @@ public final class JdbcWorkItemService
     }
 
     @Override
+    public PersonalProjectHints personalProjectHints(TrustedRequestContext context, List<ProjectRef> candidates) {
+        Objects.requireNonNull(context); Objects.requireNonNull(candidates);
+        if (!context.subject().active()) throw new SecurityException("inactive subject");
+        if (candidates.size() > 200 || candidates.stream().anyMatch(p -> p == null || !p.tenantId().equals(context.tenantId()))
+                || new java.util.HashSet<>(candidates).size() != candidates.size()) throw new IllegalArgumentException("invalid project candidates");
+        var subject=context.subject();
+        if (!subject.issuer().equals(subject.issuer().strip()) || !subject.subject().equals(subject.subject().strip())) throw new SecurityException("identity cannot be normalized for filtering");
+        if (candidates.isEmpty()) return new PersonalProjectHints(java.util.Set.of());
+        // Check every candidate before querying so an empty result cannot reveal whether
+        // an unauthorized project has an assignment for this subject.
+        for (var project : candidates) access.requireAccess(context,project,ProjectAction.VIEW);
+        var byId=new java.util.HashMap<String,ProjectRef>();for(var project:candidates)byId.put(project.localId(),project);
+        var args=new java.util.ArrayList<Object>();args.add(context.tenantId().value());args.add(subject.issuer());args.add(subject.subject());
+        candidates.forEach(project -> args.add(project.localId()));
+        var placeholders=String.join(",",java.util.Collections.nCopies(candidates.size(),"?"));
+        var ids=jdbc.queryForList("SELECT DISTINCT project_id FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY assignee_issuer=BINARY ? AND BINARY assignee_subject=BINARY ? AND BINARY project_id IN ("+placeholders+")",String.class,args.toArray());
+        var found=new java.util.HashSet<ProjectRef>();
+        for(var id:ids) {var project=byId.get(id);if(project==null)throw new IllegalStateException("unexpected project hint");access.requireAccess(context,project,ProjectAction.VIEW);found.add(project);}
+        return new PersonalProjectHints(found);
+    }
+
+    @Override
     public PersonalWorkPage personalWorkPage(
             TrustedRequestContext context, ProjectRef project, UUID before, int limit) {
         access.requireAccess(context, project, ProjectAction.VIEW);
