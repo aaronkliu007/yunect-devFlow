@@ -696,6 +696,7 @@ async function retryQuickStatus(): Promise<void> {
 }
 async function submitQuickStatus(item: {id:{value:string}}, request: {expectedVersion:number;status:Status;requestId?:string;reason?:string}, retried:boolean): Promise<void> {
   const token=props.accessToken, base=path.value, scope=queryScopeGeneration
+  const previous = items.value?.find(value => value.id.value === item.id.value)
   if(request.requestId)storeQuickStatus(token,{itemId:item.id.value,request:{...request,requestId:request.requestId}})
   busy.value = true; error.value = ''; notice.value = ''
   try {
@@ -706,7 +707,7 @@ async function submitQuickStatus(item: {id:{value:string}}, request: {expectedVe
     items.value = items.value?.map(value => value.id.value === updated.id.value ? updated : value) ?? []
     if (detailsId.value === updated.id.value && !detailsDirty.value) detailVersion.value = updated.version
     if (planId.value === updated.id.value && !planDirty.value) planVersion.value = updated.version
-    historyId.value = null; notice.value = appliedCriteria.value.status !== 'ALL' ? '状态已更新；筛选结果可能变化，请重新应用筛选。' : '状态已更新'
+    historyId.value = null; notice.value = previous?.type === 'DEFECT' && previous.status === 'DONE' && updated.status === 'IN_PROGRESS' && updated.assigneeIssuer === null && updated.assigneeSubject === null ? '缺陷已重新打开，未找到可用的负责人，请重新分派。' : appliedCriteria.value.status !== 'ALL' ? '状态已更新；筛选结果可能变化，请重新应用筛选。' : '状态已更新'
     if(retried){try{const latest=await refreshItem(item);if(detailsId.value===latest.id.value && !detailsDirty.value)detailVersion.value=latest.version;if(planId.value===latest.id.value && !planDirty.value)planVersion.value=latest.version}catch(refreshError){if(scope!==queryScopeGeneration || token!==props.accessToken || base!==path.value)return;if(refreshError instanceof WorkflowError && [401,403].includes(refreshError.status))failed(refreshError);else error.value='状态操作已确认，但最新工作项暂不可用，请刷新列表。'}}
   } catch (cause) {
     if(scope!==queryScopeGeneration || token!==props.accessToken || base!==path.value)return

@@ -1115,11 +1115,12 @@ public final class JdbcWorkItemService
                 String recordedReason = normalizedReason;
                 access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
                 long version = Math.addExact(expectedVersion, 1);
-                var developer =
-                        previous.status() == WorkItemStatus.READY_FOR_TEST ? originalDeveloper(project, id) : null;
                 boolean returningFromVerification = previous.status() == WorkItemStatus.READY_FOR_TEST;
-                String nextIssuer = returningFromVerification ? (developer == null ? null : developer.issuer()) : previous.assigneeIssuer();
-                String nextSubject = returningFromVerification ? (developer == null ? null : developer.subject()) : previous.assigneeSubject();
+                boolean reopeningDefect = previous.type() == WorkItemType.DEFECT && previous.status() == WorkItemStatus.DONE && next == WorkItemStatus.IN_PROGRESS;
+                var developer = returningFromVerification ? originalDeveloper(project,id) : reopeningDefect ? reopenedDefectHandler(project,id,previous) : null;
+                boolean changesHandler = returningFromVerification || reopeningDefect;
+                String nextIssuer = changesHandler ? (developer == null ? null : developer.issuer()) : previous.assigneeIssuer();
+                String nextSubject = changesHandler ? (developer == null ? null : developer.subject()) : previous.assigneeSubject();
                 int changed = jdbc.update(
                         "UPDATE work_items SET status=?,assignee_issuer=?,assignee_subject=?,version=? WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=? AND version=?",
                         next.name(),
@@ -1298,6 +1299,19 @@ public final class JdbcWorkItemService
                 || rows.getFirst().subject() == null) return null;
         var value = new SubjectRef(rows.getFirst().issuer(), rows.getFirst().subject(), true);
         return eligibility.canPerform(value, project, ProjectAction.UPDATE_WORK_ITEM) ? value : null;
+    }
+
+    private SubjectRef reopenedDefectHandler(ProjectRef project, WorkItemId id, WorkItemView current) {
+        var tenant=project.tenantId().value();var projectId=project.localId();var itemId=id.value().toString();
+        Long completed=jdbc.queryForObject("SELECT MAX(version) FROM work_item_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? AND BINARY new_status=BINARY 'DONE'",Long.class,tenant,projectId,itemId);
+        Long assigned=jdbc.queryForObject("SELECT MAX(version) FROM work_item_assignment_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=?",Long.class,tenant,projectId,itemId);
+        // A later explicit assignment, including clearing the assignee, takes precedence over the historical developer.
+        if(completed==null || assigned!=null && assigned>completed){
+            if(current.assigneeIssuer()==null || current.assigneeSubject()==null)return null;
+            var chosen=new SubjectRef(current.assigneeIssuer(),current.assigneeSubject(),true);
+            return eligibility.canView(chosen,project)?chosen:null;
+        }
+        return originalDeveloper(project,id);
     }
 
     @Override
