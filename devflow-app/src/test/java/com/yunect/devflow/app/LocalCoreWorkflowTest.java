@@ -92,6 +92,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(get(localChoices).param("query","discover").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
     jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast(),"UPDATE_WORK_ITEM");
     mvc.perform(get(localChoices).param("query","discover").param("after",choicesCursor).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0));
+    String localAssignment="/api/v1/tenants/local-team/projects/project/members/local-choices";
+    var assignmentFirst=mvc.perform(get(localAssignment).param("query","discover").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0)).andReturn().getResponse().getContentAsString();
+    String assignmentCursor=com.jayway.jsonpath.JsonPath.read(assignmentFirst,"$.result.nextCursor");assertThat(assignmentCursor).isNotNull();
+    mvc.perform(get(localAssignment).param("query","discover").param("after",assignmentCursor).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members[0].subject").value(sparseIds.getLast()));
+    var batch=mvc.perform(get(localAssignment).param("query","sparse-").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(20)).andReturn().getResponse().getContentAsString();
+    java.util.List<String> batchIds=com.jayway.jsonpath.JsonPath.read(batch,"$.result.members[*].subject");String batchCursor=com.jayway.jsonpath.JsonPath.read(batch,"$.result.nextCursor");
+    var batch2=mvc.perform(get(localAssignment).param("query","sparse-").param("after",batchCursor).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(20)).andReturn().getResponse().getContentAsString();
+    java.util.List<String> batch2Ids=com.jayway.jsonpath.JsonPath.read(batch2,"$.result.members[*].subject");assertThat(batchIds).containsExactlyElementsOf(sparseIds.subList(0,20));assertThat(batch2Ids).containsExactlyElementsOf(sparseIds.subList(20,40));
+    mvc.perform(get(localAssignment).param("query","discover").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
     for(String uid:sparseIds)jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=?","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,uid);
     for(String uid:sparseIds){jdbc.update("DELETE FROM tenant_memberships WHERE tenant_id=? AND issuer=? AND subject_id=?","local-team",LocalSecurityConfiguration.LOCAL_ISSUER,uid);jdbc.update("DELETE FROM local_accounts WHERE id=?",uid);}
     mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)

@@ -70,6 +70,12 @@ public final class ProjectController {
         return ApiResponse.success(new ProjectMemberChoices(rows.subList(0,Math.min(20,rows.size())),found.incomplete() || localIncomplete || rows.size()>20));
     }
     @GetMapping("/{projectId}/members/local-return-choices") public ApiResponse<LocalChoicePage> localReturnChoices(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam(defaultValue="") String query,@RequestParam(required=false) String after) {
+        return localChoices(auth,tenantId,projectId,query,after,true);
+    }
+    @GetMapping("/{projectId}/members/local-choices") public ApiResponse<LocalChoicePage> localChoices(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam(defaultValue="") String query,@RequestParam(required=false) String after) {
+        return localChoices(auth,tenantId,projectId,query,after,false);
+    }
+    private ApiResponse<LocalChoicePage> localChoices(JwtAuthenticationToken auth,String tenantId,String projectId,String query,String after,boolean forReturn) {
         String text=query.strip().toLowerCase(Locale.ROOT);
         if(text.length()>120 || text.codePoints().anyMatch(Character::isISOControl) || after!=null && (after.isBlank() || after.length()>255 || after.codePoints().anyMatch(Character::isISOControl)))throw new IllegalArgumentException("invalid member search");
         var project=new ProjectRef(new TenantId(tenantId),projectId);var context=projectContexts.forProject(auth,project);
@@ -85,7 +91,7 @@ public final class ProjectController {
                 String raw=page.subjects().get(i);UUID id;try{id=UUID.fromString(raw);}catch(IllegalArgumentException invalid){continue;}
                 var login=logins.get(id);var name=names.get(id);var subject=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,raw,true);
                 boolean self=context.subject().issuer().equals(subject.issuer()) && context.subject().subject().equals(subject.subject());
-                if(!self && login!=null && name!=null && (login.toLowerCase(Locale.ROOT).contains(text) || name.toLowerCase(Locale.ROOT).contains(text)) && eligibility.canPerform(subject,project,ProjectAction.UPDATE_WORK_ITEM))found.add(new ProjectMemberChoice(subject.issuer(),subject.subject(),name));
+                if((!forReturn || !self) && login!=null && name!=null && (login.toLowerCase(Locale.ROOT).contains(text) || name.toLowerCase(Locale.ROOT).contains(text)) && (forReturn?eligibility.canPerform(subject,project,ProjectAction.UPDATE_WORK_ITEM):eligibility.canView(subject,project)))found.add(new ProjectMemberChoice(subject.issuer(),subject.subject(),name));
                 if(found.size()==20){next=i+1<page.subjects().size() || page.nextSubject()!=null?raw:null;break;}
             }
             if(found.size()==20)break;
