@@ -2,6 +2,12 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue
 import { afterEach, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import WorkItemWorkspace from '../src/components/WorkItemWorkspace.vue'
+it('lets a verifier reopen only their own defect and recover an uncertain request',async()=>{
+ sessionStorage.clear();const token=`a.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.c`;const own={id:{value:'i1'},title:'我的缺陷',status:'DONE',type:'DEFECT',version:5,assigneeIssuer:'issuer',assigneeSubject:'alice'},other={...own,id:{value:'i2'},title:'他人缺陷',assigneeSubject:'bob'},task={...own,id:{value:'i3'},title:'普通任务',type:'TASK'};const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const requests:string[]=[];const updated={...own,status:'IN_PROGRESS',version:6,assigneeIssuer:null,assigneeSubject:null}
+ const fetcher=vi.fn(async(url:string,options?:RequestInit)=>{if(options?.method==='PATCH'){requests.push(String(options.body));if(requests.length===1)throw Error('offline');return ok(updated)}return url.endsWith('/i1')?ok(updated):ok([requests.length?updated:own,other,task])});vi.stubGlobal('fetch',fetcher);const props={accessToken:token,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','VERIFY_DEFECT']},statusRetryEnabled:true}
+ const first=render(WorkItemWorkspace,{props});await fireEvent.click(screen.getByRole('button',{name:'查看工作项'}));await fireEvent.click(await screen.findByRole('button',{name:'重新打开 我的缺陷'}));await screen.findByRole('button',{name:'重试状态变更'});expect(screen.queryByRole('button',{name:'重新打开 他人缺陷'})).toBeNull();expect(screen.queryByRole('button',{name:'重新打开 普通任务'})).toBeNull();first.unmount()
+ render(WorkItemWorkspace,{props});await fireEvent.click(screen.getByRole('button',{name:'查看工作项'}));await fireEvent.click(await screen.findByRole('button',{name:'重试状态变更'}));await waitFor(()=>expect(requests).toHaveLength(2));expect(requests[1]).toBe(requests[0]);await waitFor(()=>expect(screen.queryByRole('button',{name:'重试状态变更'})).toBeNull());expect(screen.getByText('缺陷已重新打开，未找到可用的负责人，请重新分派。')).toBeVisible();sessionStorage.clear()
+})
 
 afterEach(() => vi.unstubAllGlobals())
 it('loads later local candidates when assigning a work item',async()=>{
