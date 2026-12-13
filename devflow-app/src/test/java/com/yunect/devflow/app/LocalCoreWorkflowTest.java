@@ -56,6 +56,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
       .content("{\"projectId\":\"project\",\"name\":\"First project\"}")).andExpect(status().isOk());
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates").param("query","devel").header("Authorization","Bearer "+token))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].subject").value(memberId)).andExpect(jsonPath("$.result.items[0].displayName").value("developer"));
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates/local").param("query","devel").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].subject").value(memberId));
     var outsider=UUID.randomUUID();new LocalAccountStore(source,new Pbkdf2PasswordHasher()).create(outsider,"outsider","DevFlow-test-2026".toCharArray());
     new LocalAccountStore(source,new Pbkdf2PasswordHasher()).setDisplayName(outsider,"张三");
     mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
@@ -111,6 +113,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates").param("query","outsider").header("Authorization","Bearer "+token))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates").param("query","devel").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates/local").param("query","devel").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/summary").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
     mvc.perform(put("/api/v1/tenants/local-team/projects/project/members/permissions").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+memberId+"\",\"permissions\":[\"VIEW\"],\"expectedRevision\":0}")).andExpect(status().isOk());

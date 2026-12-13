@@ -25,6 +25,28 @@ public final class ProjectMemberCandidateController {
     private TenantMembershipPort memberships;
     @Autowired(required=false) void localDirectory(LocalAccountStore accounts,TenantMembershipPort memberships){this.localAccounts=accounts;this.memberships=memberships;}
     public ProjectMemberCandidateController(ProjectContextFactory contexts,ProjectAccessPort access,TenantMembershipDirectoryPort directory) { this.contexts=contexts;this.access=access;this.directory=directory; }
+    public record LocalPage(java.util.List<TenantMemberCandidate> items,String nextCursor) {}
+    @GetMapping("/local") public ApiResponse<LocalPage> local(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam String query,@RequestParam(required=false) String after) {
+        String text=query.strip().toLowerCase(java.util.Locale.ROOT);
+        if(text.isEmpty() || text.length()>80 || text.codePoints().anyMatch(Character::isISOControl) || after!=null && (after.isBlank() || after.length()>255 || after.codePoints().anyMatch(Character::isISOControl)))throw new IllegalArgumentException("invalid member search");
+        var tenant=new TenantId(tenantId);var project=new ProjectRef(tenant,projectId);var context=contexts.forProject(auth,project);authorize(context,project);
+        if(localAccounts==null || memberships==null)throw new IllegalStateException("local directory unavailable");
+        var found=new java.util.ArrayList<TenantMemberCandidate>();String cursor=after,next=null;var seen=new java.util.HashSet<String>();
+        for(int n=0;n<5;n++){
+            var page=directory.activeSubjects(context,tenant,LocalSecurityConfiguration.LOCAL_ISSUER,cursor,100);if(page==null)throw new IllegalStateException("member directory unavailable");
+            var ids=page.subjects().stream().map(subject->{try{return java.util.UUID.fromString(subject);}catch(IllegalArgumentException invalid){return null;}}).filter(java.util.Objects::nonNull).toList();
+            var logins=localAccounts.names(ids);var names=localAccounts.displayNames(ids);
+            for(int i=0;i<page.subjects().size();i++){
+                String raw=page.subjects().get(i);java.util.UUID id;try{id=java.util.UUID.fromString(raw);}catch(IllegalArgumentException invalid){continue;}
+                var login=logins.get(id);var label=names.get(id);var subject=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,raw,true);
+                if(login!=null && label!=null && (login.toLowerCase(java.util.Locale.ROOT).contains(text)||label.toLowerCase(java.util.Locale.ROOT).contains(text)) && memberships.isAllowed(subject,tenant))found.add(new TenantMemberCandidate(subject.issuer(),subject.subject(),label));
+                if(found.size()==20){next=i+1<page.subjects().size()||page.nextSubject()!=null?raw:null;break;}
+            }
+            if(found.size()==20)break;next=page.nextSubject();if(next==null)break;
+            if(!seen.add(next)||java.util.Objects.equals(cursor,next))throw new IllegalStateException("invalid member cursor");cursor=next;
+        }
+        authorize(context,project);return ApiResponse.success(new LocalPage(java.util.List.copyOf(found),next));
+    }
     @GetMapping public ApiResponse<TenantMemberCandidates> search(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam String query) {
         var tenant=new TenantId(tenantId);var project=new ProjectRef(tenant,projectId);var context=contexts.forProject(auth,project);
         authorize(context,project);var found=directory.searchMembers(context,tenant,query);

@@ -397,3 +397,10 @@ it('protects unsaved member permission edits from an accidental context change',
   await fireEvent.click(screen.getByRole('button', { name: '撤销未保存的更改' }))
   expect(screen.getByLabelText('成员账号标识')).not.toBeDisabled()
 })
+
+it('continues searching local tenant members for project access',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const first={issuer:'local',subject:'a',displayName:'小王'},later={issuer:'local',subject:'b',displayName:'小李'}
+ const mock=vi.fn().mockResolvedValueOnce(ok({items:[{project:{localId:'p'},name:'项目'}],nextCursor:null})).mockResolvedValueOnce(ok(['VIEW','MANAGE_PROJECT'])).mockResolvedValueOnce(ok({items:[first],incomplete:true})).mockResolvedValueOnce(ok({items:[first,later],nextCursor:null}));vi.stubGlobal('fetch',mock)
+ render(ProjectWorkspace,{props:{accessToken:'token'}});await fireEvent.update(screen.getByLabelText('项目目录租户标识'),'t');await fireEvent.click(screen.getByRole('button',{name:'查看我的项目'}));await fireEvent.click(await screen.findByRole('button',{name:'选择 项目'}));await fireEvent.update(await screen.findByLabelText('搜索组织成员'),'小');await fireEvent.click(screen.getByRole('button',{name:'搜索成员'}));await fireEvent.click(await screen.findByRole('button',{name:'查找更多本地成员'}));await fireEvent.click(await screen.findByRole('button',{name:'选择成员 小李'}));expect(screen.getByLabelText('成员账号标识')).toHaveValue('b');expect(String(mock.mock.calls[3]?.[0])).toContain('/member-candidates/local?')
+})
