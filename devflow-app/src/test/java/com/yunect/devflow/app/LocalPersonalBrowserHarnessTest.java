@@ -29,6 +29,9 @@ class LocalPersonalBrowserHarnessTest {
     var source=app.getBean(DataSource.class);var id=UUID.randomUUID();new LocalAccountBootstrap(source,new LocalAccountStore(source,new Pbkdf2PasswordHasher())).createFirst(id,"browser-user","temporary-password-123".toCharArray());
     var tenant=new TenantId("browser-team");var user=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,id.toString(),true);new JdbcTenantBootstrap(source).createFirst(tenant,"本地测试团队",user);
     var actor=new TrustedRequestContext(user,tenant,"browser-fixture");var project=new ProjectRef(tenant,"personal-project");app.getBean(ProjectDirectoryPort.class).create(actor,project,"工作台测试项目");
+    if("true".equalsIgnoreCase(System.getenv("DEVFLOW_PERSONAL_MANY_PROJECTS_FIXTURE"))) {
+     for(int index=0;index<200;index++) app.getBean(ProjectDirectoryPort.class).create(actor,new ProjectRef(tenant,String.format(Locale.ROOT,"zz-sample-%03d",index)),"测试项目 "+index);
+    }
     var reviewerId=UUID.randomUUID();new LocalAccountStore(source,new Pbkdf2PasswordHasher()).create(reviewerId,"browser-tester","temporary-password-123".toCharArray());
     var reviewer=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,reviewerId.toString(),true);
     app.getBean(com.yunect.devflow.tenant.api.TenantMemberAdministrationPort.class).addMember(actor,tenant,reviewer);
