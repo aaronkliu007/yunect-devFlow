@@ -96,6 +96,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(get(localCandidates).param("query","discover").param("after",candidateCursor).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
     jdbc.update("UPDATE tenant_memberships SET status='ACTIVE' WHERE tenant_id=? AND issuer=? AND subject_id=?","local-team",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast());
     for(String uid:sparseIds)jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,uid,"VIEW");
+    String purposeChoices="/api/v1/tenants/local-team/projects/project/members/local-purpose-choices";
+    for(String purpose:java.util.List.of("testing","requirement-acceptance")){
+      String action=purpose.equals("testing")?"EXECUTE_TESTS":"EDIT_REQUIREMENT";
+      var initial=mvc.perform(get(purposeChoices).param("purpose",purpose).param("query","discover").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+      String next=com.jayway.jsonpath.JsonPath.read(initial,"$.result.nextCursor");assertThat(next).isNotNull();
+      mvc.perform(get(purposeChoices).param("purpose",purpose).param("query","discover").param("after",next).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0));
+      jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast(),action);
+      mvc.perform(get(purposeChoices).param("purpose",purpose).param("query","discover").param("after",next).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members[0].subject").value(sparseIds.getLast()));
+      jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast(),action);
+    }
+    mvc.perform(get(purposeChoices).param("purpose","testing").param("query","discover").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
+    mvc.perform(get(purposeChoices).param("purpose","invalid").param("query","discover").header("Authorization","Bearer "+token)).andExpect(status().isBadRequest());
     String verificationChoices="/api/v1/tenants/local-team/projects/project/members/local-verification-choices";
     var verificationFirst=mvc.perform(get(verificationChoices).param("query","discover").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0)).andReturn().getResponse().getContentAsString();
     String verificationCursor=com.jayway.jsonpath.JsonPath.read(verificationFirst,"$.result.nextCursor");assertThat(verificationCursor).isNotNull();

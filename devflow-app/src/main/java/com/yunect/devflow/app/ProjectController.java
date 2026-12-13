@@ -78,6 +78,10 @@ public final class ProjectController {
     @GetMapping("/{projectId}/members/local-verification-choices") public ApiResponse<LocalChoicePage> localVerificationChoices(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam(defaultValue="") String query,@RequestParam(required=false) String after) {
         return localChoices(auth,tenantId,projectId,query,after,ProjectAction.VERIFY_DEFECT,false);
     }
+    @GetMapping("/{projectId}/members/local-purpose-choices") public ApiResponse<LocalChoicePage> localPurposeChoices(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam String purpose,@RequestParam(defaultValue="") String query,@RequestParam(required=false) String after) {
+        ProjectAction action=switch(purpose){case "testing" -> ProjectAction.EXECUTE_TESTS;case "requirement-acceptance" -> ProjectAction.EDIT_REQUIREMENT;default -> throw new IllegalArgumentException("invalid member choice purpose");};
+        return localChoices(auth,tenantId,projectId,query,after,action,false);
+    }
     private ApiResponse<LocalChoicePage> localChoices(JwtAuthenticationToken auth,String tenantId,String projectId,String query,String after,ProjectAction requiredAction,boolean excludeSelf) {
         String text=query.strip().toLowerCase(Locale.ROOT);
         if(text.length()>120 || text.codePoints().anyMatch(Character::isISOControl) || after!=null && (after.isBlank() || after.length()>255 || after.codePoints().anyMatch(Character::isISOControl)))throw new IllegalArgumentException("invalid member search");

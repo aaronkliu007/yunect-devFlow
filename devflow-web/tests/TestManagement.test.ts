@@ -745,3 +745,8 @@ it('retries an uncertain automatic retest link with the same request id',async()
  await fireEvent.click(await screen.findByRole('button',{name:'关联本次复测到原缺陷'}));await fireEvent.click(await screen.findByRole('button',{name:'关联原缺陷 登录失败'}));await waitFor(()=>expect(calls).toBe(2))
  const attempts=mock.mock.calls.filter(([url,init])=>url.endsWith('/defects')&&init?.method==='POST').map(([,init])=>JSON.parse(String(init!.body)).requestId);expect(attempts).toEqual([runId,runId]);await waitFor(()=>expect(screen.queryByRole('button',{name:'关联本次复测到原缺陷'})).toBeNull())
 })
+
+it('finds later eligible local testers for assignment',async()=>{
+ const first={issuer:'iss',subject:'one',displayName:'小王'},later={issuer:'iss',subject:'two',displayName:'小李'};const mock=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({members:[first],incomplete:true})).mockResolvedValueOnce(ok({members:[first,later],nextCursor:null}));vi.stubGlobal('fetch',mock)
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}});await fireEvent.click(await screen.findByRole('button',{name:'分派测试 登录校验'}));await fireEvent.click(await screen.findByRole('button',{name:'查找更多本地测试人员'}));await fireEvent.click(await screen.findByRole('button',{name:'选择测试人员 小李（iss）'}));expect(screen.getByRole('button',{name:'移除测试人员 小李（iss）'})).toBeVisible();expect(String(mock.mock.calls[2]![0])).toContain('purpose=testing')
+})
