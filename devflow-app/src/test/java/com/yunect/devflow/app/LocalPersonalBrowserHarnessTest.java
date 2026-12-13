@@ -37,6 +37,7 @@ class LocalPersonalBrowserHarnessTest {
     app.getBean(com.yunect.devflow.tenant.api.TenantMemberAdministrationPort.class).addMember(actor,tenant,reviewer);
     boolean seedReturnedTime="true".equalsIgnoreCase(System.getenv("DEVFLOW_PERSONAL_TIME_RETURN_FIXTURE"));
     var reviewerPermissions=new HashSet<>(Set.of(ProjectAction.VIEW,ProjectAction.VERIFY_DEFECT,ProjectAction.EXECUTE_TESTS,ProjectAction.EDIT_REQUIREMENT));
+    if("true".equalsIgnoreCase(System.getenv("DEVFLOW_PERSONAL_DEFECT_CREATE_FIXTURE")))reviewerPermissions.add(ProjectAction.CREATE_WORK_ITEM);
     if(seedReturnedTime)reviewerPermissions.addAll(Set.of(ProjectAction.VIEW_PROJECT_TIME,ProjectAction.MANAGE_PROJECT_TIME));
     app.getBean(ProjectDirectoryPort.class).replacePermissions(actor,project,reviewer,reviewerPermissions,0);
     var releaseVersion=UUID.randomUUID();app.getBean(ProjectReleaseVersionService.class).create(actor,project,releaseVersion,"发布评审联调 V1",null);
