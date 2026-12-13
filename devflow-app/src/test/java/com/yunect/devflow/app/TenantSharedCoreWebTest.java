@@ -1038,6 +1038,21 @@ class TenantSharedCoreWebTest {
                             var sql = c.createStatement()) {
                         assertThrows(SQLException.class, () -> sql.executeQuery("SELECT * FROM work_items"));
                     }
+                    // A tester can report a useful defect without permission to edit existing work items.
+                    var reporterResponse=mvc.perform(post("/api/v1/tenants/team/local-members").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"username\":\"reporter-d\",\"password\":\"temporary-password-123\"}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+                    String reporter=com.jayway.jsonpath.JsonPath.read(reporterResponse,"$.id");
+                    mvc.perform(put(membershipPermissions).header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"issuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"subject\":\""+reporter+"\",\"permissions\":[\"VIEW\",\"CREATE_WORK_ITEM\",\"EXECUTE_TESTS\"],\"expectedRevision\":0}")).andExpect(status().isOk());
+                    var reporterLogin=mvc.perform(post("/api/local-auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"reporter-d\",\"password\":\"temporary-password-123\"}")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                    String reporterToken=com.jayway.jsonpath.JsonPath.read(reporterLogin,"$.token");var reported=UUID.randomUUID();
+                    String reportBody="{\"id\":\""+reported+"\",\"title\":\"登录失败\",\"reproduction\":\"打开登录页\",\"expected\":\"进入系统\",\"actual\":\"无响应\"}";
+                    mvc.perform(post(path+"/with-details").header("Authorization","Bearer "+reporterToken).contentType(MediaType.APPLICATION_JSON).content(reportBody)).andExpect(status().isOk());
+                    mvc.perform(post(path+"/with-details").header("Authorization","Bearer "+reporterToken).contentType(MediaType.APPLICATION_JSON).content(reportBody)).andExpect(status().isOk());
+                    mvc.perform(get(path+"/"+reported+"/details").header("Authorization","Bearer "+reporterToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.details.reproduction").value("打开登录页"));
+                    mvc.perform(put(path+"/"+reported+"/details").header("Authorization","Bearer "+reporterToken).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"actual\":\"覆盖\"}")).andExpect(status().isForbidden());
+                    mvc.perform(post(cases+"/"+caseId+"/executions/"+failure+"/defects").header("Authorization","Bearer "+reporterToken).contentType(MediaType.APPLICATION_JSON).content("{\"requestId\":\""+UUID.randomUUID()+"\",\"defectId\":\""+reported+"\"}")).andExpect(status().isOk());
+                    mvc.perform(get("/api/v1/tenants/team-b/projects/p/work-items/"+reported+"/details").header("Authorization","Bearer "+tokenB)).andExpect(status().is4xxClientError());
                     new JdbcTemplate(migrationB).update("UPDATE flyway_project_schema_history SET checksum=checksum+1 WHERE version='9'");
                     var missing = assertThrows(IllegalStateException.class,
                             () -> routing.tenantModuleDataSources(pools, control, context.getEnvironment()));

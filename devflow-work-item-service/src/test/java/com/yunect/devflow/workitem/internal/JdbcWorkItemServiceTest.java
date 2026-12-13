@@ -16,6 +16,18 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Testcontainers
 class JdbcWorkItemServiceTest {
+    @Test void defectCanBeCreatedWithInitialDetailsWithoutEditPermission() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());var tenant=new TenantId("initial-defect");var project=new ProjectRef(tenant,"p");var actor=new SubjectRef("issuer","tester",true);var other=new SubjectRef("issuer","other",true);var ctx=new TrustedRequestContext(actor,tenant,"test");var otherCtx=new TrustedRequestContext(other,tenant,"test");
+        access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM));access.grant(other,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM));
+        var service=new JdbcWorkItemService(ds,access);var id=new WorkItemId(UUID.randomUUID());var command=new CreateWorkItemCommand(project,"登录失败",WorkItemType.DEFECT);var initial=new WorkItemDetails("","打开登录页","成功","失败");
+        var created=service.createWithDetails(ctx,id,command,initial);assertEquals(1,created.version());assertEquals(initial,service.details(ctx,project,id).details());assertEquals(1,service.detailHistory(ctx,project,id).size());
+        assertThrows(ProjectAccessDeniedException.class,()->service.updateDetails(ctx,project,id,1,new WorkItemDetails("","变化","","")));
+        assertEquals(id,service.createWithDetails(ctx,id,command,initial).id());assertThrows(WorkItemConflictException.class,()->service.createWithDetails(ctx,id,command,new WorkItemDetails("","不同","","")));assertThrows(WorkItemConflictException.class,()->service.createWithDetails(otherCtx,id,command,initial));assertThrows(WorkItemConflictException.class,()->service.create(ctx,id,command));
+        access.grant(actor,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));service.updateDetails(ctx,project,id,1,new WorkItemDetails("","后续编辑","",""));assertEquals(2,service.createWithDetails(ctx,id,command,initial).version());
+        var oldId=new WorkItemId(UUID.randomUUID());service.create(ctx,oldId,command);assertThrows(WorkItemConflictException.class,()->service.createWithDetails(ctx,oldId,command,initial));
+        access.revoke(actor,project);assertThrows(ProjectAccessDeniedException.class,()->service.createWithDetails(ctx,id,command,initial));
+    }
     @Container static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13").withDatabaseName("work_item_test").withUsername("work_item_test").withPassword("test_password");
 
     @Test void personalProjectHintsFilterCandidatesAndRecheckAccess() {

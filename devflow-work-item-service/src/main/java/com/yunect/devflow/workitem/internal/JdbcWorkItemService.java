@@ -247,7 +247,7 @@ public final class JdbcWorkItemService
                     String subject,
                     WorkItemType type) {}
             var same = jdbc.query(
-                    "SELECT tenant_id,project_id,title,creator_issuer,creator_subject,status,version,assignee_issuer,assignee_subject,item_type,original_title FROM work_items WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND NOT EXISTS (SELECT 1 FROM work_item_initial_plans p WHERE p.item_id=work_items.id)",
+                    "SELECT tenant_id,project_id,title,creator_issuer,creator_subject,status,version,assignee_issuer,assignee_subject,item_type,original_title FROM work_items WHERE id=? AND BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND NOT EXISTS (SELECT 1 FROM work_item_initial_plans p WHERE p.item_id=work_items.id) AND NOT EXISTS (SELECT 1 FROM work_item_detail_history h WHERE h.item_id=work_items.id AND h.version=1)",
                     (rs, n) -> new Existing(
                             command.project().tenantId().value().equals(rs.getString(1))
                                     && command.project().localId().equals(rs.getString(2))
@@ -277,6 +277,31 @@ public final class JdbcWorkItemService
         }
         return new WorkItemView(
                 id, command.project(), command.title(), WorkItemStatus.TODO, 1, null, null, command.type());
+    }
+
+    @Override
+    public WorkItemView createWithDetails(TrustedRequestContext context, WorkItemId id, CreateWorkItemCommand command, WorkItemDetails initial) {
+        Objects.requireNonNull(id); Objects.requireNonNull(command); Objects.requireNonNull(initial);
+        if (command.type() != WorkItemType.DEFECT) throw new IllegalArgumentException("initial defect details require defect type");
+        if (command.title().length() > 255 || command.title().getBytes(StandardCharsets.UTF_8).length > 1020) throw new IllegalArgumentException("title too long");
+        var project = command.project();
+        access.requireAccess(context, project, ProjectAction.CREATE_WORK_ITEM);
+        String tenant=project.tenantId().value(), projectId=project.localId(), itemId=id.value().toString();
+        try {
+            transactions.executeWithoutResult(tx -> {
+                access.requireAccess(context, project, ProjectAction.CREATE_WORK_ITEM);
+                jdbc.update("INSERT INTO work_items (id,tenant_id,project_id,title,original_title,creator_issuer,creator_subject,item_type,created_at) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))", itemId,tenant,projectId,command.title(),command.title(),context.subject().issuer(),context.subject().subject(),command.type().name());
+                jdbc.update("INSERT INTO work_item_details VALUES (?,?,?,?,?,?,?)",tenant,projectId,itemId,initial.description(),initial.reproduction(),initial.expected(),initial.actual());
+                jdbc.update("INSERT INTO work_item_detail_history VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",tenant,projectId,itemId,1,"","","","",initial.description(),initial.reproduction(),initial.expected(),initial.actual(),context.subject().issuer(),context.subject().subject());
+            });
+        } catch (DuplicateKeyException duplicate) {
+            var rows=jdbc.query("SELECT w.original_title,w.creator_issuer,w.creator_subject,w.item_type,h.new_description,h.new_reproduction,h.new_expected,h.new_actual,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject FROM work_items w JOIN work_item_detail_history h ON h.tenant_id=w.tenant_id AND h.project_id=w.project_id AND h.item_id=w.id AND h.version=1 WHERE w.id=? AND BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ?",
+                    (rs,n)->new Object[]{rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),new WorkItemDetails(rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8)),new WorkItemView(id,project,rs.getString(9),WorkItemStatus.valueOf(rs.getString(10)),rs.getLong(11),rs.getString(12),rs.getString(13),command.type())},itemId,tenant,projectId);
+            if (rows.size()!=1 || !command.title().equals(rows.getFirst()[0]) || !context.subject().issuer().equals(rows.getFirst()[1]) || !context.subject().subject().equals(rows.getFirst()[2]) || !command.type().name().equals(rows.getFirst()[3]) || !initial.equals(rows.getFirst()[4])) throw new WorkItemConflictException();
+            access.requireAccess(context, project, ProjectAction.CREATE_WORK_ITEM);
+            return (WorkItemView) rows.getFirst()[5];
+        }
+        return new WorkItemView(id,project,command.title(),WorkItemStatus.TODO,1,null,null,command.type());
     }
 
     @Override
