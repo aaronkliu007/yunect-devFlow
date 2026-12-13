@@ -116,3 +116,8 @@ it('opens personal time for the selected work item and applied project',async()=
  const from=(screen.getByLabelText('统计开始日期') as HTMLInputElement).value,to=(screen.getByLabelText('统计结束日期') as HTMLInputElement).value;
  await fireEvent.click(button);expect(view.emitted('open-time')?.[0]).toEqual([{from,to,project:{tenant:'a',project:'p'},workItemId:'i',workItemTitle:'接口开发'}]);
 })
+
+it('uses Beijing calendar dates for the default personal time range',async()=>{
+ const now=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-31T16:30:00Z'))
+ try{const fetcher=vi.fn().mockResolvedValue(ok({items:[],incomplete:false}));vi.stubGlobal('fetch',fetcher);render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:false,timeEnabled:true}});await screen.findByTestId('metric-time-total');expect(screen.getByLabelText('统计开始日期')).toHaveValue('2026-12-26');expect(screen.getByLabelText('统计结束日期')).toHaveValue('2027-01-01');const url=String(fetcher.mock.calls[0]![0]);expect(url).toContain('from=2026-12-26');expect(url).toContain('to=2027-01-01')}finally{now.mockRestore()}
+})

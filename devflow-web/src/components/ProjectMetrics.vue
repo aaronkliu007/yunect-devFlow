@@ -2,7 +2,7 @@
 import {computed,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import type {ProjectSelection} from '../types'
-import {validDueDate} from '../planDates'
+import {beijingDate,validDueDate} from '../planDates'
 import UnknownWorkItemStatuses from './UnknownWorkItemStatuses.vue'
 import UnknownStatusRepair from './UnknownStatusRepair.vue'
 type Status='TODO'|'IN_PROGRESS'|'BLOCKED'|'READY_FOR_TEST'|'DONE'
@@ -22,8 +22,7 @@ watch(()=>[props.accessToken,props.selection.tenant,props.selection.project],()=
 const path=computed(()=>`/api/v1/tenants/${encodeURIComponent(props.selection.tenant)}/projects/${encodeURIComponent(props.selection.project)}/work-items/page`)
 type DateGroup={type:Kind;overdue:number;unscheduled:number;unknownStatus:number}
 type DateSummary={asOf:string;items:DateGroup[]}
-function localToday():string{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
-const dateInput=ref(localToday()),dateData=ref<DateSummary|null>(null),dateBusy=ref(false),dateError=ref('');let dateGeneration=0
+const dateInput=ref(beijingDate(Date.now())),dateData=ref<DateSummary|null>(null),dateBusy=ref(false),dateError=ref('');let dateGeneration=0
 type DateDetailItem={id:{value:string};title:string;type:Kind;status:Status;assigneeSubject?:string|null;assigneeIssuer?:string|null;dueDate?:string|null}
 type DateDetailPage={items:DateDetailItem[];nextCursor:string|null}
 const detailFilter=ref<{type:Kind;category:'overdue'|'unscheduled';asOf:string}|null>(null),detailItems=ref<DateDetailItem[]|null>(null),detailCursor=ref<string|null>(null),detailBusy=ref(false),detailError=ref('');let detailGeneration=0;let resumeDetail:{type:Kind;category:'overdue'|'unscheduled';asOf:string}|null=null

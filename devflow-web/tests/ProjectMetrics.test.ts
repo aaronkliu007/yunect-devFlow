@@ -55,3 +55,8 @@ it('uses the single-query summary when the server advertises it',async()=>{const
 it('rejects malformed summary or duplicate groups without showing totals',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok([{type:'TASK',status:'TODO',count:1},{type:'TASK',status:'TODO',count:2}])));render(ProjectMetrics,{props:{...props,summaryEnabled:true}});expect(await screen.findByRole('alert')).toHaveTextContent('不完整');expect(screen.queryByTestId('project-task-total')).not.toBeInTheDocument()})
 
 it('requests matching type and status when a metric is selected',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue(ok([{type:'DEFECT',status:'BLOCKED',count:2}])));const view=render(ProjectMetrics,{props:{...props,summaryEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看已阻塞缺陷'}));expect(view.emitted()['open-items']?.[0]).toEqual(['DEFECT','BLOCKED']);await fireEvent.click(screen.getByRole('button',{name:'查看全部缺陷'}));expect(view.emitted()['open-items']?.[1]).toEqual(['DEFECT','ALL'])})
+
+it('uses the Beijing date for the initial planned-date summary',async()=>{
+ const now=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-31T16:30:00Z'))
+ try{const fetcher=vi.fn(async(url:string)=>{const u=new URL(url,'http://local');return u.pathname.endsWith('/planned-date')?ok({asOf:u.searchParams.get('asOf'),items:[]}):ok([])});vi.stubGlobal('fetch',fetcher);render(ProjectMetrics,{props:{...props,summaryEnabled:true,plannedDateEnabled:true}});await waitFor(()=>expect(fetcher.mock.calls.some(call=>String(call[0]).includes('asOf=2027-01-01'))).toBe(true));expect(screen.getByLabelText('统计日期')).toHaveValue('2027-01-01')}finally{now.mockRestore()}
+})
