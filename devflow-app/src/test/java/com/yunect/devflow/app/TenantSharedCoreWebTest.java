@@ -1057,7 +1057,8 @@ class TenantSharedCoreWebTest {
                 "--spring.datasource.username=control_runtime", "--spring.datasource.password=" + PASSWORD,
                 "--spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver", "--devflow.local-auth.enabled=true",
                 "--yun.oidc.mode=off", "--devflow.authorization.mode=database", "--devflow.api.enabled=true",
-                "--devflow.modules.ai-runtime.enabled=true", "--devflow.requirement.api.enabled=true"));
+                "--devflow.modules.ai-runtime.enabled=true", "--devflow.requirement.api.enabled=true",
+                "--devflow.backup.inventory-path=" + configDir.resolve("inventory.json").toAbsolutePath()));
         try (var app = new org.springframework.boot.builder.SpringApplicationBuilder(DevFlowApplication.class)
                 .run(launch.toArray(String[]::new))) {
             int port = app.getEnvironment().getRequiredProperty("local.server.port", Integer.class);
@@ -1084,6 +1085,7 @@ class TenantSharedCoreWebTest {
             var denied = client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin + "/api/v1/tenants/team-b/projects"))
                     .header("Authorization", "Bearer " + token).GET().build(), java.net.http.HttpResponse.BodyHandlers.ofString());
             assertEquals(403, denied.statusCode());
+            if (Boolean.getBoolean("devflow.shared-restore-test")) BackupResourceInventory.run(app.getEnvironment());
             if (Boolean.getBoolean("devflow.browser-core-test") || Boolean.getBoolean("devflow.browser-requirement-test") || Boolean.getBoolean("devflow.browser-defect-test") || Boolean.getBoolean("devflow.browser-block-test")) {
                 var directory = java.nio.file.Path.of(Objects.requireNonNull(System.getenv("DEVFLOW_BROWSER_CORE_DIR"))).toRealPath();
                 java.nio.file.Files.writeString(directory.resolve("ready"), Integer.toString(port), java.nio.file.StandardOpenOption.CREATE_NEW);
@@ -1114,7 +1116,66 @@ class TenantSharedCoreWebTest {
                 }
             }
         }
+        if (Boolean.getBoolean("devflow.shared-restore-test")) verifySharedRestore(configDir);
         if (Boolean.getBoolean("devflow.isolated-jar-test")) verifyPackagedApplication(configDir);
+    }
+
+    private void verifySharedRestore(java.nio.file.Path dir) throws Exception {
+        var mapper = tools.jackson.databind.json.JsonMapper.shared();
+        var inventoryPath = dir.resolve("inventory.json");
+        var inventory = mapper.readTree(java.nio.file.Files.readAllBytes(inventoryPath));
+        var databases = inventory.get("databases");
+        assertEquals(3, databases.size(), "one control and one database per tenant");
+        var targets = new ArrayList<Map<String,Object>>();
+        var counts = new HashMap<String, Map<String,Integer>>();
+        var content = new HashMap<String, Map<String,List<Map<String,Object>>>>();
+        var queries = Map.of("work", "SELECT id, tenant_id, project_id, title FROM work_items ORDER BY id",
+                "requirements", "SELECT requirement_id, version, title, description FROM requirement_versions ORDER BY requirement_id, version",
+                "baseline", "SELECT id, tenant_id, project_id, initial_person_days, approval_reference, note FROM project_baselines ORDER BY id");
+        var tables = List.of("work_items", "requirement_heads", "project_baselines", "work_item_attachment_reservations");
+        for (var entry : databases) {
+            String tenant = entry.get("tenant").isNull() ? null : entry.get("tenant").asString();
+            String database = entry.get("database").asString();
+            String target = tenant == null ? "restore_shared_control" : tenant.equals("team") ? "restore_shared_a" : "restore_shared_b";
+            var row = new LinkedHashMap<String,Object>(); row.put("name",entry.get("name").asString()); row.put("database",target); row.put("tenant",tenant); targets.add(row);
+            if (tenant != null) {
+                var jdbc = new JdbcTemplate(source(database,"root")); var values = new HashMap<String,Integer>();
+                for (var table : tables) values.put(table, jdbc.queryForObject("SELECT COUNT(*) FROM `"+table+"`",Integer.class));
+                counts.put(target, values);
+                var snapshots = new HashMap<String,List<Map<String,Object>>>();
+                for (var query : queries.entrySet()) snapshots.put(query.getKey(),jdbc.queryForList(query.getValue()));
+                content.put(target,snapshots);
+            }
+            try (var connection=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD); var sql=connection.createStatement()) {
+                sql.execute("CREATE DATABASE `"+target+"`");
+                sql.execute("GRANT CREATE, CREATE ROUTINE, EVENT ON `"+target+"`.* TO 'root'@'localhost'");
+            }
+        }
+        assertTrue(counts.get("restore_shared_a").get("work_items") > 0);
+        assertTrue(counts.get("restore_shared_a").get("project_baselines") > 0);
+        assertTrue(counts.get("restore_shared_a").get("work_item_attachment_reservations") > 0);
+        var config = DB.execInContainer("sh","-c","umask 077; printf '[client]\\nuser=root\\npassword="+PASSWORD+"\\n' > /tmp/restore-shared.cnf");
+        assertEquals(0,config.getExitCode());
+        var targetMap=dir.resolve("target-map.json"); java.nio.file.Files.write(targetMap,mapper.writeValueAsBytes(targets));
+        var output=dir.resolve("restored-attachments");java.nio.file.Files.createDirectory(output);
+        var backup=dir.resolve("shared-restore-point");var attachments=dir.resolve("attachments");
+        String python=System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")?"python":"python3";
+        var script=java.nio.file.Path.of("..","deploy","isolated_restore_point.py").toAbsolutePath();
+        runRestoreCommand(dir,python,script.toString(),"backup",DB.getContainerId(),"/tmp/restore-shared.cnf",inventoryPath.toString(),attachments.toString(),backup.toString());
+        runRestoreCommand(dir,python,script.toString(),"restore",DB.getContainerId(),"/tmp/restore-shared.cnf",targetMap.toString(),backup.toString(),output.toString());
+        for (var target : counts.entrySet()) {
+            var jdbc=new JdbcTemplate(source(target.getKey(),"root"));
+            for (var table : target.getValue().entrySet()) assertEquals(table.getValue(),jdbc.queryForObject("SELECT COUNT(*) FROM `"+table.getKey()+"`",Integer.class));
+            for (var query : queries.entrySet()) assertEquals(content.get(target.getKey()).get(query.getKey()),jdbc.queryForList(query.getValue()),target.getKey()+" "+query.getKey());
+        }
+        try (var files=java.nio.file.Files.walk(output)) {
+            assertTrue(files.filter(java.nio.file.Files::isRegularFile).anyMatch(file -> {try{return java.util.Arrays.equals(java.nio.file.Files.readAllBytes(file),"attachment from tenant A".getBytes(java.nio.charset.StandardCharsets.UTF_8));}catch(java.io.IOException e){throw new java.io.UncheckedIOException(e);}}));
+        }
+    }
+
+    private static void runRestoreCommand(java.nio.file.Path dir,String... args) throws Exception {
+        var log=dir.resolve("shared-restore.log");var builder=new ProcessBuilder(args).redirectErrorStream(true).redirectOutput(log.toFile());builder.environment().put("PYTHONIOENCODING","utf-8");
+        var process=builder.start();try { assertTrue(process.waitFor(180,java.util.concurrent.TimeUnit.SECONDS),"restore timed out");assertEquals(0,process.exitValue(),java.nio.file.Files.readString(log)); } finally { if(process.isAlive()){process.destroyForcibly();process.waitFor();} }
     }
 
     private void verifyPackagedApplication(java.nio.file.Path configDir) throws Exception {

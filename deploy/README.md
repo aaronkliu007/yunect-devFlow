@@ -24,7 +24,7 @@ Windows 可将 `python3` 换为 `python`，并使用 Windows 输出路径。跨�
 
 ## 自动验证入口
 
-前端的 `.github/workflows/frontend.yml` 已配置 push、pull request 和手动触发，使用 Node 24、pnpm 10.11、锁文件安装、构建及组件测试。本地运行可在 `devflow-web` 目录执行 `corepack pnpm install --frozen-lockfile`、`corepack pnpm build` 和 `corepack pnpm test:run`。当前工作区的前端全量测试尚未通过，具体结果见状态总表；尚不能据此声称 GitHub 工作流已通过。
+前端的 `.github/workflows/frontend.yml` 已配置 push、pull request 和手动触发，使用 Node 24、pnpm 10.11、锁文件安装、构建及组件测试。本地运行可在 `devflow-web` 目录执行 `corepack pnpm install --frozen-lockfile`、`corepack pnpm build` 和 `corepack pnpm test:run`。本地全量测试结果见状态总表；本地通过不代表 GitHub 工作流已通过。
 
 `.github/workflows/backend.yml` 提供手动触发的后端 `mvn clean verify`，包括需要 Docker 的 Testcontainers 测试。该工作流只接受 `self-hosted`、`linux`、`x64`、`devflow-ci` 标签的专用运行器，**尚未配置或在 GitHub 上运行验证**。
 
