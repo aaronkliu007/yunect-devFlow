@@ -16,6 +16,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Testcontainers
 class TestManagementServiceTest {
+    @Test void searchRejectsAccessRevokedDuringRead() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);
+        var tenant=new TenantId("search-revocation");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("issuer","user",true);var actor=new TrustedRequestContext(user,tenant,"r");
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES));
+        new TestManagementService(ds,access,(a,p,id,v)->{}).create(actor,project,UUID.randomUUID(),"隐私用例","步骤","预期",null,null);
+        var checks=new java.util.concurrent.atomic.AtomicInteger();ProjectAccessPort revoked=(a,p,action)->{access.requireAccess(a,p,action);if(checks.incrementAndGet()==2)throw new SecurityException("revoked during read");};
+        assertThrows(SecurityException.class,()->new TestManagementService(ds,revoked,(a,p,id,v)->{}).searchCases(actor,project,null,10,"隐私"));assertEquals(2,checks.get());
+    }
     @Test void requestedReviewResultsAreScopedAndKeepHistoricalVersions() {
         var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);
         var tenant=new TenantId("review-results");var project=new ProjectRef(tenant,"p");var otherProject=new ProjectRef(tenant,"other");

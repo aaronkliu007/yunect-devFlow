@@ -6,6 +6,27 @@ afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear() })
 const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ success: true, result }) })
 const executionReceipt = (_url: string, init: RequestInit) => ok({ ...JSON.parse(init.body as string), caseId:'r1', actorIssuer:'issuer', actorSubject:'alice', executedAt:'2026-11-20T00:00:00' })
 const item = { id: 'r1', version: 2, title: '登录校验', steps: '输入错误密码', expected: '提示错误', requirementId: null, requirementVersion: null }
+it('opens a newly created bulk case through its authorized version endpoint',async()=>{
+ let created:{id:string;title:string;steps:string;expected:string;requirementId:null;requirementVersion:null}|null=null
+ const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==='POST' && url.endsWith('/test-cases')){created=JSON.parse(init.body as string);return ok(created)}
+  if(url.includes('/versions/1'))return ok({...created,version:1})
+  return ok([])
+ });vi.stubGlobal('fetch',fetcher)
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'批量新建'}));await fireEvent.update(screen.getByLabelText('批量用例内容'),'新用例\t实际步骤\t预期结果');await fireEvent.click(screen.getByRole('button',{name:'预览用例'}));await fireEvent.click(screen.getByRole('button',{name:'创建 1 个用例'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'查看新建用例 新用例'}));expect(await screen.findByText('实际步骤')).toBeVisible();expect(fetcher.mock.calls.some(([url])=>url.includes('/versions/1'))).toBe(true)
+})
+it.each([401,403])('clears the newly created batch when opening a case returns %s',async status=>{
+ const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==='POST' && url.endsWith('/test-cases'))return ok(JSON.parse(init.body as string))
+  if(url.includes('/versions/1'))return {ok:false,status}
+  return ok([])
+ });vi.stubGlobal('fetch',fetcher)
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'批量新建'}));await fireEvent.update(screen.getByLabelText('批量用例内容'),'保密用例\t实际步骤\t预期结果');await fireEvent.click(screen.getByRole('button',{name:'预览用例'}));await fireEvent.click(screen.getByRole('button',{name:'创建 1 个用例'}))
+ await fireEvent.click(await screen.findByRole('button',{name:'查看新建用例 保密用例'}));await waitFor(()=>expect(screen.queryByRole('button',{name:'查看新建用例 保密用例'})).toBeNull());expect(screen.queryByText('实际步骤')).toBeNull()
+})
 it('automatically reports a newer case without changing the version being executed',async()=>{
  const fetcher=vi.fn(async(url:string)=>url.endsWith('/test-cases/r1')?ok({...item,version:3,steps:'新版步骤'}):ok([item]));vi.stubGlobal('fetch',fetcher)
  render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EXECUTE_TESTS']},active:true,autoVersionCheckEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'执行 登录校验'}));expect(await screen.findByText('已有用例第 3 版；当前处理仍使用第 2 版。')).toBeVisible();expect(screen.getByText('步骤：输入错误密码')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'查看用例第 3 版'}));expect(screen.getByText('输入错误密码')).toBeVisible();expect(screen.getByText('新版步骤')).toBeVisible();expect(screen.getByRole('button',{name:'记录执行'})).toBeDisabled()

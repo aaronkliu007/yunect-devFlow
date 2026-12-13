@@ -25,7 +25,7 @@ final class LegacyGlobalDataMigration {
         final String sourceLocation,sourceHistory,targetLocation,targetHistory;final List<String> tables;
         Kind(String sourceLocation,String sourceHistory,String targetLocation,String targetHistory,List<String> tables){this.sourceLocation=sourceLocation;this.sourceHistory=sourceHistory;this.targetLocation=targetLocation;this.targetHistory=targetHistory;this.tables=tables;}
     }
-    private record Column(String name,String type,String nullable,String charset,String collation,String extra) {}
+    record Column(String name,String type,String nullable,String charset,String collation,String extra) {}
     record Result(LegacyDeferredMigration.Identity source,LegacyDeferredMigration.Identity target,Map<String,Long> rows) {}
     private LegacyGlobalDataMigration() {}
 
@@ -61,12 +61,12 @@ final class LegacyGlobalDataMigration {
             }
         }
     }
-    private static void validateIdentity(Connection from,Connection to,LegacyDeferredMigration.Identity expectedSource,LegacyDeferredMigration.Identity expectedTarget)throws SQLException {
+    static void validateIdentity(Connection from,Connection to,LegacyDeferredMigration.Identity expectedSource,LegacyDeferredMigration.Identity expectedTarget)throws SQLException {
         var source=LegacyDeferredMigration.identity(from);var target=LegacyDeferredMigration.identity(to);
         if(!source.equals(expectedSource)||!target.equals(expectedTarget))throw new IllegalArgumentException("source or destination does not match expected identity");
         if(source.server().equalsIgnoreCase(target.server())&&source.database().equalsIgnoreCase(target.database()))throw new IllegalArgumentException("source and destination must be distinct databases");
     }
-    private static List<Column> columns(Connection connection,String table)throws SQLException {
+    static List<Column> columns(Connection connection,String table)throws SQLException {
         var result=new ArrayList<Column>();
         try(var stmt=connection.prepareStatement("SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,CHARACTER_SET_NAME,COLLATION_NAME,EXTRA FROM information_schema.columns WHERE table_schema=DATABASE() AND BINARY table_name=BINARY ? ORDER BY ORDINAL_POSITION")){
             stmt.setString(1,table);try(var rows=stmt.executeQuery()){while(rows.next()){
@@ -75,13 +75,18 @@ final class LegacyGlobalDataMigration {
             }}
         }return List.copyOf(result);
     }
-    private static long count(Connection connection,String table)throws SQLException {
+    static long count(Connection connection,String table)throws SQLException {
         try(var stmt=connection.createStatement();var rows=stmt.executeQuery("SELECT COUNT(*) FROM `"+table+"`")){if(!rows.next())throw new SQLException("count unavailable");return rows.getLong(1);}
     }
     private static long copyTable(Connection from,Connection to,String table,List<Column> columns)throws SQLException {
+        return copyTable(from,to,table,columns,"FROM `"+table+"` c",null);
+    }
+    static long copyTable(Connection from,Connection to,String table,List<Column> columns,String fromClause,String tenant)throws SQLException {
         String names=String.join(",",columns.stream().map(c->"`"+c.name()+"`").toList());
+        String selected=String.join(",",columns.stream().map(c->"c.`"+c.name()+"`").toList());
         String values=String.join(",",java.util.Collections.nCopies(columns.size(),"?"));
-        try(var query=from.prepareStatement("SELECT "+names+" FROM `"+table+"`");var insert=to.prepareStatement("INSERT INTO `"+table+"` ("+names+") VALUES ("+values+")")){
+        try(var query=from.prepareStatement("SELECT "+selected+" "+fromClause);var insert=to.prepareStatement("INSERT INTO `"+table+"` ("+names+") VALUES ("+values+")")){
+            if(tenant!=null)query.setString(1,tenant);
             query.setFetchSize(Integer.MIN_VALUE);long count=0;
             try(var rows=query.executeQuery()){
                 var metadata=rows.getMetaData();

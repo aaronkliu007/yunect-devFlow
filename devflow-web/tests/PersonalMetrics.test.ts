@@ -6,6 +6,17 @@ const project={project:{tenantId:{value:'a'},localId:'p'},name:'项目甲'}
 const work=(id:string,status:string)=>({project,item:{id:{value:id},title:id,status,type:'TASK'}})
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
 afterEach(()=>vi.unstubAllGlobals())
+it('accepts calendar dates independently of the browser time zone',async()=>{
+ const fetcher=vi.fn(async(path:string)=>ok({items:path.includes('from=2011-12-30')?[{project,entry:{id:'historic',workDate:'2011-12-30',hours:1,voided:false}}]:[],incomplete:false}))
+ vi.stubGlobal('fetch',fetcher)
+ render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:false,timeEnabled:true}})
+ await screen.findByTestId('metric-time-total')
+ await fireEvent.update(screen.getByLabelText('统计开始日期'),'2011-12-30')
+ await fireEvent.update(screen.getByLabelText('统计结束日期'),'2011-12-30')
+ await fireEvent.click(screen.getByRole('button',{name:'查询工时统计'}))
+ await waitFor(()=>expect(screen.getByTestId('metric-time-total')).toHaveTextContent('1 小时'))
+ expect(fetcher.mock.calls.some(([url])=>url.includes('from=2011-12-30'))).toBe(true)
+})
 it('offers a compact personal summary with navigation to details',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(path:string)=>path.startsWith('/api/v1/my/work-items')?ok({items:[work('one','TODO')],incomplete:false}):ok({items:[{project,entry:{id:'a',workDate:today(),hours:2,voided:false}}],incomplete:false})));const view=render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:true,timeEnabled:true,serverAggregation:true,compact:true}});expect(await screen.findByText('2 小时')).toBeVisible();expect(screen.getByText('待处理')).toBeVisible();expect(screen.queryByLabelText('统计开始日期')).not.toBeInTheDocument();await fireEvent.click(screen.getByRole('button',{name:'查看个人统计'}));expect(view.emitted('open-metrics')).toHaveLength(1)
 })

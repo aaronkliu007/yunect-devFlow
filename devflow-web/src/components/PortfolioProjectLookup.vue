@@ -23,7 +23,7 @@ async function search(more=false):Promise<void>{
  }catch(cause){if(seq!==generation)return;if(cause instanceof WorkflowError && (cause.status===401 || cause.status===403)){projects.value=[];cursor.value=null;if(cause.status===401)emit('session-expired')}error.value='项目查询失败，请重试。'}finally{if(seq===generation)busy.value=false}
 }
 function choose(project:ProjectSelection):void{if(props.disabled)return;generation++;open.value=false;busy.value=false;emit('choose',project)}
-function toggle():void{if(open.value){generation++;busy.value=false;open.value=false;return}open.value=true;if(!projects.value.length)void search()}
+function toggle():void{if(open.value){generation++;busy.value=false;open.value=false;return}open.value=true;void search()}
 watch(()=>[props.active,props.accessToken],()=>{generation++;open.value=false;busy.value=false;projects.value=[];cursor.value=null;error.value='';query.value='';applied.value=''})
 </script>
 
@@ -34,7 +34,8 @@ watch(()=>[props.active,props.accessToken],()=>{generation++;open.value=false;bu
    <form class="portfolio-criteria portfolio-project-lookup__search" @submit.prevent="search()"><label>项目名称或编号 <input v-model="query" aria-label="查询项目名称或编号" maxlength="120" /></label><button class="button button-primary" type="submit" :disabled="busy || disabled">查询</button></form>
    <p v-if="busy" role="status">正在查询项目…</p><p v-if="error" role="alert">{{error}}</p><p v-if="incomplete" role="status">部分项目暂不可用，请重试。</p>
    <ul v-if="projects.length" class="portfolio-project-lookup__results"><li v-for="project in projects" :key="JSON.stringify([project.tenant,project.project])"><button class="button button-secondary" type="button" :disabled="disabled || busy || query.trim()!==applied" :title="`${project.name} · ${project.tenant}/${project.project}`" @click="choose(project)">{{project.name}} <span>{{project.tenant}} / {{project.project}}</span></button></li></ul>
-   <p v-else-if="!busy && !error">没有匹配的项目。</p>
+   <p v-else-if="!busy && !error && !cursor && !incomplete">没有匹配的项目。</p>
+   <p v-else-if="!busy && !error && cursor">当前批次没有匹配项目，可继续加载。</p>
    <button v-if="cursor" class="button button-secondary" type="button" :disabled="busy || disabled || query.trim()!==applied" @click="search(true)">加载更多项目</button>
   </div>
  </div>

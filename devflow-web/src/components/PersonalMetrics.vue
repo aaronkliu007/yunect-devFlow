@@ -2,7 +2,7 @@
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {loadPersonalPortfolio,loadPersonalPortfolioBatch,validatePortfolioProjects,type PortfolioItem} from '../api/personalPortfolio'
 import {WorkflowError,workflowRequest} from '../api/workflow'
-import {addCalendarDays,beijingDate} from '../planDates'
+import {addCalendarDays,beijingDate,validDueDate} from '../planDates'
 type TimeRow={project:{project:{tenantId:{value:string};localId:string};name:string};workItemTitle?:string|null;workItemCode?:string|null;entry:{id:string;workItemId?:{value:string}|null;workDate:string;hours:number;voided:boolean;activity?:string|null}}
 type ProjectHours={key:string;name:string;tenant:string;project:string;hundredths:number}
 class MetricsIncompleteError extends Error {}
@@ -12,7 +12,7 @@ const work=ref<PortfolioItem[]|null>(null),workBusy=ref(false),workError=ref('')
 const workBatchPages=ref(0)
 function openWork(status:'all'|'TODO'|'IN_PROGRESS'|'BLOCKED'|'READY_FOR_TEST'|'DONE'):void {if(workBatchPages.value)emit('open-work',status,workBatchPages.value);else emit('open-work',status)}
 function openWorkType(type:'TASK'|'DEFECT'):void {if(workBatchPages.value)emit('open-work-type',type,workBatchPages.value);else emit('open-work-type',type)}
-function validDate(value:string):boolean{const m=/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(value);if(!m)return false;const y=Number(m[1]),month=Number(m[2]),day=Number(m[3]);if(y<1000)return false;const d=new Date(y,month-1,day);return d.getFullYear()===y && d.getMonth()===month-1 && d.getDate()===day}
+const validDate=validDueDate
 function initialDates():[string,string]{const end=beijingDate(Date.now());return [addCalendarDays(end,-6),end]}
 const initial=initialDates(),from=ref(initial[0]),to=ref(initial[1])
 const statuses=['TODO','IN_PROGRESS','BLOCKED','READY_FOR_TEST','DONE'] as const

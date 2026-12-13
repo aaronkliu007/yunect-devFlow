@@ -7,6 +7,12 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class DevFlowApplication {
 
     public static void main(String[] args) {
+        if (java.util.Arrays.asList(args).contains("--devflow-copy-legacy-capacity-tenant")) {
+            if (args.length != 1) throw new IllegalArgumentException("legacy capacity tenant copy accepts no additional arguments");
+            try { LegacyCapacityTenantMigration.run(System.getenv(),System.out); }
+            catch (java.sql.SQLException exception) { throw new IllegalStateException("legacy capacity tenant copy failed", exception); }
+            return;
+        }
         if (java.util.Arrays.asList(args).contains("--devflow-copy-legacy-capacity-global")) {
             if (args.length != 1) throw new IllegalArgumentException("legacy capacity global copy accepts no additional arguments");
             try { LegacyGlobalDataMigration.run(System.getenv(),System.out,LegacyGlobalDataMigration.Kind.CAPACITY); }

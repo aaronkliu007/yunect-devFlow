@@ -15,7 +15,13 @@ it('removes only the project whose member lookup is forbidden',async()=>{
 it('warns that a name search can be incomplete when name resolution fails',async()=>{
  const id='123e4567-e89b-42d3-a456-426614174000',project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item={id:{value:'a'},title:'联调任务',status:'TODO',type:'TASK',assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:id}
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/members/local-names')?{ok:false,status:503}:({ok:true,json:async()=>({success:true,result:url.endsWith('/weekly-period')?{week:'2026-12-07',timezone:'Asia/Shanghai'}:{items:[{project,action:{itemId:'a',version:1,item}}],incomplete:false}})})))
- render(DeliveryWeeklyActions,{props:{accessToken:'token',active:true}});expect(await screen.findByText('名称暂不可用')).toBeVisible();await fireEvent.update(screen.getByLabelText('搜索行动项'),'张明');expect(screen.getByText('部分负责人名称暂不可用，按姓名搜索的结果可能不完整。')).toBeVisible();expect(screen.queryByText(id)).not.toBeInTheDocument()
+ render(DeliveryWeeklyActions,{props:{accessToken:'token',active:true}});expect(await screen.findByText('名称暂不可用')).toBeVisible();await fireEvent.update(screen.getByLabelText('搜索行动项'),'张明');expect(screen.getByText('部分负责人名称暂不可用，按姓名搜索的结果可能不完整。')).toBeVisible();expect(screen.queryByText('当前没有符合条件的行动项。')).toBeNull();expect(screen.queryByText(id)).not.toBeInTheDocument()
+})
+it('does not claim no actions when the project aggregation is incomplete',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/weekly-period')?{week:'2026-12-07',timezone:'Asia/Shanghai'}:{items:[],incomplete:true}})})))
+ render(DeliveryWeeklyActions,{props:{accessToken:'token',active:true}})
+ expect(await screen.findByText('部分项目、工作项或编号不可用，列表和编号查询可能不完整。')).toBeVisible()
+ expect(screen.queryByText('当前没有符合条件的行动项。')).toBeNull()
 })
 it('uses the Beijing day boundary for action deadlines',async()=>{
  const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-12T15:59:00Z'))
@@ -27,6 +33,15 @@ it('uses the Beijing day boundary for action deadlines',async()=>{
 it('finds an action by its business number without confusing similarly named items',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},make=(id:string,type:string,number:number)=>({project,publicNumber:number,action:{itemId:id,version:1,item:{id:{value:id},title:'接口问题',status:'TODO',type,assigneeSubject:null}}});vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/weekly-period')?{week:'2026-11-16',timezone:'Asia/Shanghai'}:{items:[make('task','TASK',123),make('bug','DEFECT',456)],incomplete:false}})})))
  render(DeliveryWeeklyActions,{props:{accessToken:'token',active:true}});expect(await screen.findByText('TASK-00123')).toBeVisible();expect(screen.getByText('BUG-00456')).toBeVisible();await fireEvent.update(screen.getByLabelText('搜索行动项'),'123');expect(screen.getByText('TASK-00123')).toBeVisible();expect(screen.queryByText('BUG-00456')).not.toBeInTheDocument()
+})
+it('matches typed and unpadded number fragments consistently with the personal workbench',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},make=(id:string,type:string,number:number)=>({project,publicNumber:number,action:{itemId:id,version:1,item:{id:{value:id},title:'接口问题',status:'TODO',type,assigneeSubject:null}}})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.endsWith('/weekly-period')?{week:'2026-11-16',timezone:'Asia/Shanghai'}:{items:[make('a','TASK',123),make('b','DEFECT',123),make('c','TASK',456)],incomplete:false}})})))
+ render(DeliveryWeeklyActions,{props:{accessToken:'token',active:true}});await screen.findByText('TASK-00123')
+ const input=screen.getByLabelText('搜索行动项')
+ await fireEvent.update(input,'TASK-000000123');expect(screen.getByText('TASK-00123')).toBeVisible();expect(screen.queryByText('BUG-00123')).toBeNull()
+ await fireEvent.update(input,'23');expect(screen.getByText('TASK-00123')).toBeVisible();expect(screen.getByText('BUG-00123')).toBeVisible();expect(screen.queryByText('TASK-00456')).toBeNull()
+ await fireEvent.update(input,'0');expect(screen.queryByText('TASK-00123')).toBeNull();expect(screen.queryByText('BUG-00123')).toBeNull()
 })
 it('filters overdue actions without treating missing plans as overdue',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},item=(id:string,title:string,status:string)=>({id:{value:id},title,status,type:'TASK',assigneeSubject:null})
