@@ -165,17 +165,21 @@ class IsolatedRestorePointTest(unittest.TestCase):
                 subprocess.run(['docker', 'exec', '-i', name, 'sh', '-c', 'umask 077; cat > /tmp/test.cnf'],
                                input='[client]\nuser=root\npassword=' + password + '\n', text=True, check=True)
             source, destination = names
-            source_sql = ("CREATE DATABASE control_src; CREATE DATABASE work_src; "
+            source_sql = ("CREATE DATABASE control_src; CREATE DATABASE work_src; CREATE DATABASE other_src; "
                           "CREATE TABLE control_src.tenant_registry(tenant_id VARCHAR(128) PRIMARY KEY); "
-                          "INSERT INTO control_src.tenant_registry VALUES('team'); "
-                          "CREATE TABLE work_src.work_items(id INT PRIMARY KEY); INSERT INTO work_src.work_items VALUES(42);")
-            target_sql = ("CREATE DATABASE control_dst; CREATE DATABASE work_dst; "
+                          "INSERT INTO control_src.tenant_registry VALUES('team'),('other'); "
+                          "CREATE TABLE work_src.work_items(id INT PRIMARY KEY); INSERT INTO work_src.work_items VALUES(42); "
+                          "CREATE TABLE work_src.projects(id INT PRIMARY KEY); INSERT INTO work_src.projects VALUES(17); "
+                          "CREATE TABLE other_src.work_items(id INT PRIMARY KEY); INSERT INTO other_src.work_items VALUES(99); "
+                          "CREATE TABLE other_src.projects(id INT PRIMARY KEY); INSERT INTO other_src.projects VALUES(71);")
+            target_sql = ("CREATE DATABASE control_dst; CREATE DATABASE work_dst; CREATE DATABASE other_dst; "
                           "GRANT CREATE, CREATE ROUTINE, EVENT ON control_dst.* TO 'root'@'localhost'; "
-                          "GRANT CREATE, CREATE ROUTINE, EVENT ON work_dst.* TO 'root'@'localhost';")
+                          "GRANT CREATE, CREATE ROUTINE, EVENT ON work_dst.* TO 'root'@'localhost'; "
+                          "GRANT CREATE, CREATE ROUTINE, EVENT ON other_dst.* TO 'root'@'localhost';")
             for name, sql in ((source, source_sql), (destination, target_sql)):
                 subprocess.run(['docker', 'exec', '-i', name, 'mysql', '--defaults-extra-file=/tmp/test.cnf'], input=sql, text=True, check=True)
-            source_map = [{'name': 'control', 'database': 'control_src', 'tenant': None}, {'name': 'work', 'database': 'work_src', 'tenant': 'team'}]
-            target_map = [{'name': 'control', 'database': 'control_dst', 'tenant': None}, {'name': 'work', 'database': 'work_dst', 'tenant': 'team'}]
+            source_map = [{'name': 'control', 'database': 'control_src', 'tenant': None}, {'name': 'work', 'database': 'work_src', 'tenant': 'team'}, {'name': 'other', 'database': 'other_src', 'tenant': 'other'}]
+            target_map = [{'name': 'control', 'database': 'control_dst', 'tenant': None}, {'name': 'work', 'database': 'work_dst', 'tenant': 'team'}, {'name': 'other', 'database': 'other_dst', 'tenant': 'other'}]
             source_uuid = point.server_uuid(*point.options(source, '/tmp/test.cnf', 'control_src'))
             destination_uuid = point.server_uuid(*point.options(destination, '/tmp/test.cnf', 'control_dst'))
             self.assertNotEqual(source_uuid, destination_uuid)
@@ -186,9 +190,9 @@ class IsolatedRestorePointTest(unittest.TestCase):
                 point.backup(source, '/tmp/test.cnf', {'serverUuid': source_uuid, 'databases': source_map}, attachments, archive)
                 point.restore(destination, '/tmp/test.cnf', target_map, archive, target)
                 result = subprocess.run(['docker', 'exec', destination, 'mysql', '--defaults-extra-file=/tmp/test.cnf', '-N', '-e',
-                                         'SELECT tenant_id FROM control_dst.tenant_registry; SELECT id FROM work_dst.work_items'],
+                                         'SELECT tenant_id FROM control_dst.tenant_registry ORDER BY tenant_id; SELECT id FROM work_dst.work_items; SELECT id FROM work_dst.projects; SELECT id FROM other_dst.work_items; SELECT id FROM other_dst.projects'],
                                         check=True, capture_output=True, text=True)
-                self.assertEqual(['team', '42'], result.stdout.splitlines())
+                self.assertEqual(['other', 'team', '42', '17', '99', '71'], result.stdout.splitlines())
                 self.assertEqual('cross-instance attachment', (target / 'file').read_text(encoding='utf-8'))
         finally:
             for name in started:
