@@ -98,6 +98,13 @@ public final class PersonalPortfolioController {
                     if (pageNo == MAX_PAGES - 1) { incomplete = true; break; }
                     cursor = page.nextCursor();
                 }
+                // No rows can be disclosed for this project. Keep a final access check, but avoid
+                // the additional recheck used to guard enrichment of non-empty results.
+                if (projectRows.isEmpty()) {
+                    projects.get(contexts.forProject(auth, project), project);
+                    nextCursor = projectNextCursor;
+                    continue;
+                }
                 var publicNumbers=new HashMap<UUID,Long>();
                 try{for(int start=0;start<projectRows.size();start+=100){var ids=projectRows.subList(start,Math.min(start+100,projectRows.size())).stream().map(row->row.item().id().value()).toList();var values=workItems.publicNumbers(context,project,ids);if(values!=null)publicNumbers.putAll(values);}}catch(ProjectAccessDeniedException | TenantAccessDeniedException | SecurityException denied){throw denied;}catch(RuntimeException failure){publicNumbers.clear();LOG.warn("Personal work numbers unavailable: {}",failure.getClass().getSimpleName());}
                 var iterationIds=projectRows.stream().map(PersonalWorkPage.Entry::iterationId).filter(Objects::nonNull).distinct().toList();var iterationValues=new HashMap<UUID,ProjectIteration>();
