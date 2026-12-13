@@ -3,6 +3,10 @@ import {afterEach,expect,it,vi} from 'vitest'
 import ProjectCapacityPlans from '../src/components/ProjectCapacityPlans.vue'
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 afterEach(()=>vi.unstubAllGlobals())
+it('finds further local project members by name without losing earlier results',async()=>{
+ const fetcher=vi.fn(async(url:string)=>url.includes('/capacity-plans?')?ok({items:[],incomplete:false}):url.includes('/members/local-choices')?ok({members:[{issuer:'local',subject:'u2',displayName:'李明'}],nextCursor:null}):ok({members:[{issuer:'local',subject:'u1',displayName:'张三'}],incomplete:true}));vi.stubGlobal('fetch',fetcher)
+ render(ProjectCapacityPlans,{props:{accessToken:'token',active:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','MANAGE_PROJECT']}}});await fireEvent.click(screen.getByRole('button',{name:'查看'}));await fireEvent.click(screen.getByRole('button',{name:'查询'}));await fireEvent.click(await screen.findByRole('button',{name:'添加成员计划'}));await fireEvent.click(screen.getByRole('button',{name:'查询成员'}));expect(await screen.findByRole('button',{name:'张三'})).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'查找更多本地成员'}));await fireEvent.click(await screen.findByRole('button',{name:'李明'}));expect(screen.getByText('成员：李明')).toBeVisible();expect(fetcher.mock.calls.some(([url])=>url.includes('/members/local-choices'))).toBe(true)
+})
 it('opens batch planning and protects the project context',async()=>{
  const view=render(ProjectCapacityPlans,{props:{accessToken:'token',active:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','MANAGE_PROJECT']}}});await fireEvent.click(screen.getByRole('button',{name:'查看'}));await fireEvent.click(screen.getByRole('button',{name:'批量制定计划'}));expect(screen.getByRole('region',{name:'批量制定容量计划'})).toBeVisible();expect(view.emitted('scope-denied')).toBeUndefined()
 })
