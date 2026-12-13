@@ -67,6 +67,17 @@ public final class PersonalPortfolioController {
     Result collect(JwtAuthenticationToken auth,ProjectRef scope) { return collect(auth,scope,null); }
     Result collect(JwtAuthenticationToken auth,ProjectRef scope,UUID before) { return collect(auth,scope,before,null); }
     Result collect(JwtAuthenticationToken auth,ProjectRef scope,UUID before,String keyword) { return collect(auth,scope,before,keyword,true); }
+    Map<TenantId,Set<ProjectRef>> projectHints(JwtAuthenticationToken auth,List<ProjectRef> candidates) {
+        var hints=new HashMap<TenantId,Set<ProjectRef>>();var groups=new LinkedHashMap<TenantId,List<ProjectRef>>();
+        for(var project:candidates)groups.computeIfAbsent(project.tenantId(),ignored->new ArrayList<>()).add(project);
+        for(var group:groups.entrySet()){
+            var projects=group.getValue();if(projects.size()<2)continue;
+            try{var hint=workItems.personalProjectHints(contexts.forProject(auth,projects.getFirst()),projects);
+                if(hint!=null && hint.projects()!=null && new HashSet<>(projects).containsAll(hint.projects()))hints.put(group.getKey(),Set.copyOf(hint.projects()));
+            }catch(RuntimeException unavailable){LOG.debug("Personal project hints unavailable; using per-project queries");}
+        }
+        return hints;
+    }
     Result collect(JwtAuthenticationToken auth,ProjectRef scope,UUID before,String keyword,boolean includeOrder) {
         var actor = identities.authenticatedSubject(auth);
         if (!actor.issuer().equals(actor.issuer().strip()) || !actor.subject().equals(actor.subject().strip())) throw new SecurityException("identity cannot be normalized for filtering");
@@ -78,18 +89,7 @@ public final class PersonalPortfolioController {
         boolean handoffIncomplete = false;
         UUID nextCursor = null;
         var result = new ArrayList<Entry>();
-        var hints = new HashMap<TenantId, Set<ProjectRef>>();
-        if (scope == null) {
-            var groups = new LinkedHashMap<TenantId, List<ProjectRef>>();
-            for (var project : discovery.projects()) groups.computeIfAbsent(project.tenantId(), ignored -> new ArrayList<>()).add(project);
-            for (var group : groups.entrySet()) {
-                if (group.getValue().size() < 2) continue;
-                try {
-                    var candidates=group.getValue();var hint=workItems.personalProjectHints(contexts.forProject(auth,candidates.getFirst()),candidates);
-                    if(hint != null && new HashSet<>(candidates).containsAll(hint.projects())) hints.put(group.getKey(),hint.projects());
-                } catch (RuntimeException unavailable) { LOG.debug("Personal project hints unavailable; using per-project queries"); }
-            }
-        }
+        var hints = scope == null ? projectHints(auth,discovery.projects()) : Map.<TenantId,Set<ProjectRef>>of();
         for (var project : discovery.projects()) {
             var projectRows = new ArrayList<PersonalWorkPage.Entry>();
             try {

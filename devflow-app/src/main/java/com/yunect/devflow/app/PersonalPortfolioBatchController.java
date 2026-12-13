@@ -65,15 +65,24 @@ public final class PersonalPortfolioBatchController {
         if(offset>page.projects().size() || !state.tenant().isEmpty() && (anchorIndex<0 || anchorIndex>=page.projects().size() || !state.tenant().equals(page.projects().get(anchorIndex).tenantId().value()) || !state.project().equals(page.projects().get(anchorIndex).localId())))throw new IllegalArgumentException("project list changed; restart portfolio");
         boolean incomplete=page.incomplete(),deferredIncomplete=false,acknowledgementIncomplete=false,handoffIncomplete=false;
         int workPages=0,projectPages=1;var rows=new ArrayList<PersonalPortfolioController.Entry>();var visited=new HashSet<String>();if(projectCursor!=null)visited.add(projectCursor);
+        var hints=portfolio.projectHints(auth,page.projects());if(hints==null)hints=Map.of();
         while(workPages<MAX_WORK_PAGES){
             if(offset>=page.projects().size()){
                 if(page.nextCursor()==null){projectCursor=null;break;}
                 if(!visited.add(page.nextCursor()))throw new IllegalStateException("repeated project cursor");
                 projectCursor=page.nextCursor();offset=0;before=null;
                 if(projectPages>=MAX_PROJECT_PAGES){page=null;break;}
-                page=PersonalProjectPages.page(auth,identities,memberships,projects,invitations,projectCursor);projectPages++;incomplete|=page.incomplete();continue;
+                page=PersonalProjectPages.page(auth,identities,memberships,projects,invitations,projectCursor);projectPages++;incomplete|=page.incomplete();hints=portfolio.projectHints(auth,page.projects());if(hints==null)hints=Map.of();continue;
             }
-            var ref=page.projects().get(offset);workPages++;
+            var ref=page.projects().get(offset);
+            var tenantHints=hints.get(ref.tenantId());
+            if(before==null && tenantHints!=null && !tenantHints.contains(ref)){
+                // The hint checks every candidate before its query. Recheck the skipped project
+                // so a concurrent permission change still marks this batch incomplete.
+                try{projects.get(contexts.forProject(auth,ref),ref);}catch(RuntimeException failure){incomplete=true;}
+                offset++;continue;
+            }
+            workPages++;
             try{
                 var result=portfolio.collect(auth,ref,before,null,false);rows.addAll(result.items());incomplete|=result.incomplete();deferredIncomplete|=result.deferredIncomplete();acknowledgementIncomplete|=result.acknowledgementIncomplete();handoffIncomplete|=result.handoffIncomplete();
                 if(result.nextCursor()!=null && !result.incomplete()){before=result.nextCursor();continue;}

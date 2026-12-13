@@ -996,6 +996,11 @@ class TenantSharedCoreWebTest {
                             .andExpect(jsonPath("$.result.incomplete").value(false))
                             .andExpect(jsonPath("$.result.items[?(@.item.title == 'Task')].deferred").value(org.hamcrest.Matchers.hasItem(true)))
                             .andExpect(jsonPath("$.result.items[?(@.item.title == 'Task B')].deferred").value(org.hamcrest.Matchers.hasItem(false)));
+                    // A second visible project with no assignments exercises the batched
+                    // project hint against real tenant-isolated module accounts.
+                    mvc.perform(post("/api/v1/tenants/team/projects").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"projectId\":\"empty-portfolio\",\"name\":\"Empty portfolio\"}"))
+                            .andExpect(status().isOk());
                     mvc.perform(get("/api/v1/my/work-items/batches").header("Authorization","Bearer "+token))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].item.title").value(org.hamcrest.Matchers.hasItems("Task","Task B")));
                     mvc.perform(get("/api/v1/my/work-items/batches").param("cursor","invalid!").header("Authorization","Bearer "+token))
