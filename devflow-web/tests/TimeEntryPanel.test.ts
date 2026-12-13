@@ -2,6 +2,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import TimeEntryPanel from '../src/components/TimeEntryPanel.vue'
 import { beijingDate } from '../src/planDates'
+it('shows progress before an uncertain registration and keeps the original retry',async()=>{
+ let rejectRequest!:(error:Error)=>void;const first=new Promise((_resolve,reject)=>{rejectRequest=reject});let body='';const fetcher=vi.fn(async(_url:string,init?:RequestInit)=>{body=String(init?.body);return first});vi.stubGlobal('fetch',fetcher)
+ render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:true,registrationOnly:true}});await fireEvent.update(screen.getByLabelText('登记小时'),'1.5');await fireEvent.click(screen.getByRole('button',{name:'登记工时'}));expect(screen.getByText('正在登记工时…')).toBeVisible();expect(screen.getByRole('button',{name:'登记中…'})).toBeDisabled();expect(screen.queryByText(/登记结果尚未确认，重试/)).not.toBeInTheDocument();rejectRequest(new Error('network'));await waitFor(()=>expect(screen.getByRole('button',{name:'重试登记'})).toBeEnabled());expect(screen.getByText(/登记结果尚未确认，重试/)).toBeVisible();expect(JSON.parse(body).hours).toBe(1.5)
+})
 it('uses local member names in project time while retaining the identity filter',async()=>{
  const issuer='https://devflow.local.invalid',id='11111111-1111-1111-1111-111111111111',person={actorIssuer:issuer,actorSubject:id,hours:2,entryCount:1}
  const row={actorIssuer:issuer,actorSubject:id,entry:{id:'entry',workItemId:{value:'item-1'},workDate:'2026-11-19',hours:2,activity:'研发',description:'',version:1,voided:false}}
