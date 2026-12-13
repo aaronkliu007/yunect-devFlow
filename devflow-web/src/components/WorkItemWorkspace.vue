@@ -97,6 +97,9 @@ const newAssigneeLabel=ref('')
 function chooseNewAssignee(member:ProjectMember):void{newAssigneeLabel.value=memberLabel(member,newMembers.value);newAssignee.value=member;choosingNewMember.value=false}
 watch(()=>[props.accessToken,tenant.value,project.value],()=>{selectedFilterMember.value=null})
 const assignmentMemberQuery = ref(''); const assignmentMemberChoices = ref<ProjectMember[] | null>(null); const assignmentMembersIncomplete = ref(false)
+watch(memberQuery,()=>{memberChoices.value=null;membersIncomplete.value=false},{flush:'sync'})
+watch(assignmentMemberQuery,()=>{assignmentMemberChoices.value=null;assignmentMembersIncomplete.value=false},{flush:'sync'})
+watch(newMemberQuery,()=>{newMembers.value=null;newMembersIncomplete.value=false},{flush:'sync'})
 const selectedAssignment = ref<{member:ProjectMember;label:string}|null>(null)
 const selectedAssignmentLabel = computed(() => {
  const selected=selectedAssignment.value
@@ -424,25 +427,25 @@ async function loadIterationChoices(more=false):Promise<void>{
 }
 async function searchMembers(): Promise<void> {
   if (busy.value || !canQuery.value || blockingId.value) return
-  const isCurrent=captureRequestScope()
+  const scopeCurrent=captureRequestScope(), text=memberQuery.value.trim(), isCurrent=()=>scopeCurrent() && memberQuery.value.trim()===text
   busy.value = true; error.value = ''; resetMemberPage('filter',memberQuery.value);memberChoices.value=null;membersIncomplete.value=false
   try {
     const base = `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}`
     const result = await workflowRequest<{ members: ProjectMember[]; incomplete: boolean }>(props.accessToken, `${base}/members/choices?query=${encodeURIComponent(memberQuery.value.trim())}`)
     if(!isCurrent())return
     memberChoices.value = result.members; membersIncomplete.value = result.incomplete
-  } catch (cause) { if(!isCurrent())return; memberChoices.value = null; failed(cause) } finally { if(isCurrent())busy.value = false }
+  } catch (cause) { if(!isCurrent())return; memberChoices.value = null; failed(cause) } finally { if(scopeCurrent())busy.value = false }
 }
 async function searchAssignmentMembers(): Promise<void> {
   if (busy.value || !canQuery.value || !canUpdate.value || !assigningId.value) return
-  const isCurrent=captureRequestScope()
+  const scopeCurrent=captureRequestScope(), text=assignmentMemberQuery.value.trim(), item=assigningId.value, isCurrent=()=>scopeCurrent() && assignmentMemberQuery.value.trim()===text && assigningId.value===item
   busy.value = true; error.value = ''; resetMemberPage('assignment',assignmentMemberQuery.value);assignmentMemberChoices.value=null;assignmentMembersIncomplete.value=false
   try {
     const base = `/api/v1/tenants/${encodeURIComponent(tenant.value.trim())}/projects/${encodeURIComponent(project.value.trim())}`
     const result = await workflowRequest<{ members: ProjectMember[]; incomplete: boolean }>(props.accessToken, `${base}/members/choices?query=${encodeURIComponent(assignmentMemberQuery.value.trim())}`)
     if(!isCurrent())return
     assignmentMemberChoices.value = result.members; assignmentMembersIncomplete.value = result.incomplete
-  } catch (cause) { if(!isCurrent())return; assignmentMemberChoices.value = null; failed(cause) } finally { if(isCurrent())busy.value = false }
+  } catch (cause) { if(!isCurrent())return; assignmentMemberChoices.value = null; failed(cause) } finally { if(scopeCurrent())busy.value = false }
 }
 async function moreLocalMembers(kind:MemberSearchKind):Promise<void>{
   if(busy.value || !canQuery.value || kind==='assignment' && (!canUpdate.value || !assigningId.value) || kind==='new' && (!choosingNewMember.value || !props.standaloneInitialPlanEnabled || !!requestId.value))return
@@ -625,9 +628,9 @@ async function addComment(item: Item): Promise<void> {
 }
 async function searchNewMembers():Promise<void> {
   if(busy.value || !canQuery.value || !props.standaloneInitialPlanEnabled || requestId.value)return
-  choosingNewMember.value=true;const isCurrent=captureRequestScope();busy.value=true;error.value='';resetMemberPage('new',newMemberQuery.value);newMembers.value=null;newMembersIncomplete.value=false
+  choosingNewMember.value=true;const scopeCurrent=captureRequestScope(),text=newMemberQuery.value.trim(),isCurrent=()=>scopeCurrent() && choosingNewMember.value && newMemberQuery.value.trim()===text;busy.value=true;error.value='';resetMemberPage('new',newMemberQuery.value);newMembers.value=null;newMembersIncomplete.value=false
   try { const base=path.value.slice(0,-'/work-items'.length);const result=await workflowRequest<{members:ProjectMember[];incomplete:boolean}>(props.accessToken,`${base}/members/choices?query=${encodeURIComponent(newMemberQuery.value.trim())}`);if(!isCurrent())return;newMembers.value=result.members;newMembersIncomplete.value=result.incomplete }
-  catch(cause){if(isCurrent())failed(cause)}finally{if(isCurrent())busy.value=false}
+  catch(cause){if(isCurrent())failed(cause)}finally{if(scopeCurrent())busy.value=false}
 }
 async function create(): Promise<void> {
   if (!canQuery.value || !canCreate.value || !title.value.trim() || createBlocked.value) return

@@ -14,6 +14,7 @@ const path=computed(()=>`${base.value}/work-items/${encodeURIComponent(props.wor
 const available=ref<{version:number;canReturn:boolean;currentReturn?:Event|null}|null>(null),open=ref(false),query=ref(''),members=ref<Member[]|null>(null),incomplete=ref(false),selected=ref<Member|null>(null),reason=ref(''),pending=ref<Pending|null>(null),busy=ref(false),error=ref(''),notice=ref(''),conflict=ref(false)
 const selectedLabel=ref('')
 const searchedQuery=ref(''),localCursor=ref<string|null>(null),localDone=ref(false)
+watch(query,()=>{members.value=null;incomplete.value=false;localCursor.value=null;localDone.value=false},{flush:'sync'})
 function chooseRecipient(member:Member):void{selectedLabel.value=memberLabel(member,members.value);selected.value=member;members.value=null;incomplete.value=false;query.value=''}
 const historyOpen=ref(false),history=ref<Event[]|null>(null),historyNext=ref<number|null>(null),historyBusy=ref(false),historyError=ref('');let generation=0,historyGeneration=0
 const showCurrentSummary=computed(()=>!!available.value?.currentReturn && !(historyOpen.value && history.value?.some(event=>event.version===available.value?.currentReturn?.version)))

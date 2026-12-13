@@ -10,6 +10,18 @@ it('lets a verifier reopen only their own defect and recover an uncertain reques
 })
 
 afterEach(() => vi.unstubAllGlobals())
+it('hides stale assignee choices when the search text changes',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const item={id:{value:'i1'},title:'任务',status:'TODO',version:1,type:'TASK'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/members/choices')?ok({members:[{issuer:'local',subject:'li',displayName:'李四'}],incomplete:false}):ok([item])))
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},compact:true,active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'分派负责人 任务'}));await fireEvent.update(screen.getByLabelText('搜索可分派成员'),'李');await fireEvent.click(screen.getByRole('button',{name:'搜索可分派成员'}));await screen.findByRole('button',{name:'分派给 李四（local）'});await fireEvent.update(screen.getByLabelText('搜索可分派成员'),'王');expect(screen.queryByRole('button',{name:'分派给 李四（local）'})).not.toBeInTheDocument()
+})
+it('hides previous new-item and filter members when their search text changes',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/members/choices')?ok({members:[{issuer:'local',subject:'li',displayName:'李四'}],incomplete:false}):ok([])))
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','CREATE_WORK_ITEM','UPDATE_WORK_ITEM']},compact:true,active:true,standaloneInitialPlanEnabled:true}})
+ await screen.findByLabelText('搜索负责人');await fireEvent.update(screen.getByLabelText('搜索负责人'),'李');await fireEvent.click(screen.getByRole('button',{name:'搜索项目成员'}));await screen.findByRole('button',{name:'选择成员 李四（local）'});await fireEvent.update(screen.getByLabelText('搜索负责人'),'王');expect(screen.queryByRole('button',{name:'选择成员 李四（local）'})).not.toBeInTheDocument()
+ await fireEvent.click(screen.getByRole('button',{name:'新建工作项'}));await fireEvent.click(screen.getByRole('button',{name:'选择新工作项负责人'}));await screen.findByRole('button',{name:'新建负责人 李四'});await fireEvent.update(screen.getByLabelText('搜索新工作项负责人'),'王');expect(screen.queryByRole('button',{name:'新建负责人 李四'})).not.toBeInTheDocument()
+})
 it('opens the reopen explanation inside the compact work item detail',async()=>{
  const token=`a.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.c`,item={id:{value:'i1'},title:'已完成缺陷',status:'DONE',version:3,type:'DEFECT',assigneeIssuer:'issuer',assigneeSubject:'alice'},ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});const fetcher=vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({version:3,details:{description:'',reproduction:'',expected:'',actual:''}})).mockResolvedValueOnce(ok({...item,status:'IN_PROGRESS',version:4,assigneeSubject:'developer'}));vi.stubGlobal('fetch',fetcher)
  render(WorkItemWorkspace,{props:{accessToken:token,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','VERIFY_DEFECT']},compact:true,active:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看详情 已完成缺陷'}));const panel=await screen.findByRole('dialog',{name:'已完成缺陷'});await fireEvent.click(within(panel).getByRole('button',{name:'重新打开'}));await fireEvent.update(within(panel).getByLabelText('重开说明'),'新问题');await fireEvent.click(within(panel).getByRole('button',{name:'确认重开'}));await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(3));expect(JSON.parse(fetcher.mock.calls[2]![1].body)).toMatchObject({status:'IN_PROGRESS',reason:'新问题'})
