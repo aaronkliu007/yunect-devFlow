@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
 import ProductShell from '../src/components/ProductShell.vue'
 async function clickReady(name:string):Promise<void>{await new Promise(resolve=>setTimeout(resolve,0));if(name==='查看关联需求' && screen.queryByRole('button',{name:'刷新关联需求'}))return;const button=await screen.findByRole('button',{name});await waitFor(()=>expect(button).toBeEnabled());await fireEvent.click(button)}
 const orgs = {items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}
@@ -19,6 +20,16 @@ function stubFetch(mock: (...args: any[]) => any): void {
   }))
 }
 describe('personal-first navigation', () => {
+ it('does not change time filters when a workbench draft blocks a metrics jump',async()=>{
+  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(url:string)=>url==='/api/v1/my/workbench/preferences'?ok({revision:1,preset:'default',order:['work-items','personal-metrics'],hidden:[]}):ok({items:[],incomplete:false})))
+  let blocked=true;const setRange=vi.fn()
+  const portfolio=defineComponent({setup(_,context){context.expose({canSwitchProject:()=>!blocked});return()=>h('div','工作项草稿')}})
+  const time=defineComponent({setup(_,context){context.expose({canSwitchProject:()=>true,setRange});return()=>h('div','工时')}})
+  const metrics=defineComponent({props:{compact:Boolean},emits:['open-time'],setup(props,{emit}){return()=>props.compact?h('button',{onClick:()=>emit('open-time',{from:'2026-12-01',to:'2026-12-07'})},'统计工时入口'):null}})
+  render(ProductShell,{props:{...base,capabilities:[...base.capabilities,'personal-portfolio','personal-time-portfolio','personal-workbench-settings','personal-workbench-metrics-widget']},global:{stubs:{PersonalPortfolio:portfolio,PersonalTime:time,PersonalMetrics:metrics}}})
+  const link=await screen.findByRole('button',{name:'统计工时入口'});await fireEvent.click(link);expect(screen.getByRole('alert')).toHaveTextContent('当前内容尚未保存');expect(location.hash).not.toBe('#/my-time');expect(setRange).not.toHaveBeenCalled()
+  blocked=false;await fireEvent.click(link);expect(location.hash).toBe('#/my-time');expect(setRange).toHaveBeenCalledWith('2026-12-01','2026-12-07',undefined,undefined,undefined)
+ })
  it('opens the matching project defect list from the severity summary',async()=>{
   const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const calls:string[]=[]
   vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{calls.push(url);if(url==='/api/v1/my/recent-projects'&&options?.method==='POST')return ok(true);if(url==='/api/v1/my/recent-projects')return ok({items:[{project:{tenantId:{value:'t'},localId:'p'},name:'项目'}],incomplete:false});if(url.endsWith('/my-permissions'))return ok(['VIEW']);if(url.endsWith('/summary/defect-severity'))return ok([{severity:'CRITICAL',open:2,done:0,unknownStatus:0}]);if(url.endsWith('/summary/status'))return ok([]);if(url.includes('/work-items/planned-page'))return ok({items:[],nextCursor:null});if(url.endsWith('/summary'))return ok({name:'项目'});if(url.endsWith('/work-items/mine'))return ok({items:[],nextCursor:null});if(url.endsWith('/work-items'))return ok([]);return ok([])}))

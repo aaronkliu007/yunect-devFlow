@@ -57,6 +57,46 @@ public final class PersonalTimeController {
     }
     public record Row(ProjectSummary project, TimeEntryView entry, String workItemTitle, String workItemCode) { public Row(ProjectSummary project,TimeEntryView entry,String workItemTitle){this(project,entry,workItemTitle,null);} }
     public record Result(List<Row> items, boolean incomplete) { public Result { items = List.copyOf(items); } }
+    public record TimeBatch(List<Row> items,String nextCursor,boolean incomplete) { public TimeBatch { items=List.copyOf(items); } }
+    public record TimeProjectKey(String tenant,String project) {}
+    public record ValidateTimeProjects(List<TimeProjectKey> projects) {}
+    public record TimeProjectValidation(List<TimeProjectKey> denied) { public TimeProjectValidation { denied=List.copyOf(denied); } }
+    @PostMapping("/batches/validate") public ApiResponse<TimeProjectValidation> validateBatchProjects(JwtAuthenticationToken auth,@RequestBody ValidateTimeProjects input) {
+        if(input==null || input.projects()==null || input.projects().size()>100)throw new IllegalArgumentException("invalid projects");
+        var unique=new LinkedHashSet<ProjectRef>();
+        for(var key:input.projects()){
+            if(key==null || key.tenant()==null || key.project()==null || key.tenant().isBlank() || key.tenant().length()>128 || !key.tenant().equals(key.tenant().strip()) || key.project().isBlank() || key.project().length()>128 || !key.project().equals(key.project().strip()))throw new IllegalArgumentException("invalid project");
+            if(!unique.add(new ProjectRef(new com.yunect.devflow.security.api.TenantId(key.tenant()),key.project())))throw new IllegalArgumentException("duplicate project");
+        }
+        var denied=new ArrayList<TimeProjectKey>();for(var ref:unique)try{projects.get(contexts.forProject(auth,ref),ref);}catch(RuntimeException failure){denied.add(new TimeProjectKey(ref.tenantId().value(),ref.localId()));}
+        return ApiResponse.success(new TimeProjectValidation(denied));
+    }
+    private static String batchFingerprint(com.yunect.devflow.security.api.SubjectRef actor,LocalDate from,LocalDate to,String status,String activity) {
+        try {
+            var bytes=new java.io.ByteArrayOutputStream();var out=new java.io.DataOutputStream(bytes);
+            for(var value:List.of(actor.issuer(),actor.subject(),from==null?"":from.toString(),to==null?"":to.toString(),status,activity==null?"":activity))out.writeUTF(value);
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()));
+        }catch(java.io.IOException | java.security.NoSuchAlgorithmException failure){throw new IllegalStateException(failure);}
+    }
+    @GetMapping("/batches") public ApiResponse<TimeBatch> batches(JwtAuthenticationToken auth,@RequestParam(required=false) LocalDate from,@RequestParam(required=false) LocalDate to,@RequestParam(defaultValue="all") String status,@RequestParam(required=false) String activity,@RequestParam(required=false) String cursor) {
+        return ApiResponse.success(collectBatch(auth,from,to,status,activity,cursor));
+    }
+    TimeBatch collectBatch(JwtAuthenticationToken auth,LocalDate from,LocalDate to,String status,String activity,String cursor) {
+        if(!Set.of("all","active","voided").contains(status))throw new IllegalArgumentException("invalid status");
+        new TimeEntryFilter(from,to,null,null,null,activity,"active".equals(status),"voided".equals(status));
+        var fingerprint=batchFingerprint(identities.authenticatedSubject(auth),from,to,status,activity);String projectCursor=null;
+        if(cursor!=null){if(cursor.length()>4096 || !cursor.startsWith(fingerprint+".") || cursor.length()==65)throw new IllegalArgumentException("invalid time batch cursor");projectCursor=cursor.substring(65);}
+        var page=PersonalProjectPages.page(auth,identities,memberships,projects,invitations,projectCursor);var hints=personalTimeHints(auth,page.projects());var rows=new ArrayList<Row>();boolean incomplete=page.incomplete();
+        for(var ref:page.projects()){
+            var tenantHints=hints.get(ref.tenantId());if(tenantHints!=null && !tenantHints.contains(ref))continue;
+            var result=collect(auth,from,to,status,ref.tenantId().value(),ref.localId(),activity,true,false);
+            incomplete|=result.incomplete();
+            for(var row:result.items()){if(rows.size()>=MAX_ENTRIES){incomplete=true;break;}rows.add(row);}
+        }
+        var denied=new HashSet<ProjectRef>();for(var ref:rows.stream().map(row->row.project().project()).distinct().toList())try{projects.get(contexts.forProject(auth,ref),ref);}catch(RuntimeException failure){denied.add(ref);}
+        if(!denied.isEmpty()){rows.removeIf(row->denied.contains(row.project().project()));incomplete=true;}
+        return new TimeBatch(rows,page.nextCursor()==null?null:fingerprint+"."+page.nextCursor(),incomplete);
+    }
     public ApiResponse<Result> list(JwtAuthenticationToken auth, LocalDate from, LocalDate to) { return list(auth,from,to,"all"); }
     public ApiResponse<Result> list(JwtAuthenticationToken auth, LocalDate from, LocalDate to, String status) { return list(auth,from,to,status,null,null); }
     public ApiResponse<Result> list(JwtAuthenticationToken auth, LocalDate from, LocalDate to, String status, String projectTenant, String projectId) { return list(auth,from,to,status,projectTenant,projectId,null); }
@@ -71,9 +111,27 @@ public final class PersonalTimeController {
     public ResponseEntity<String> export(JwtAuthenticationToken auth, LocalDate from, LocalDate to, String status, String projectTenant, String projectId, String activity) { return export(auth,from,to,status,projectTenant,projectId,activity,false); }
     public ResponseEntity<String> export(JwtAuthenticationToken auth, LocalDate from, LocalDate to, String status, String projectTenant, String projectId, String activity, boolean descendants) {return export(auth,from,to,status,projectTenant,projectId,activity,descendants,null);}
     public ResponseEntity<String> export(JwtAuthenticationToken auth, LocalDate from, LocalDate to, String status, String projectTenant, String projectId, String activity, boolean descendants, UUID workItemId) {return exportFiltered(auth,from,to,status,projectTenant,projectId,activity,descendants,workItemId,null);}
-    @GetMapping("/export") public ResponseEntity<String> exportFiltered(JwtAuthenticationToken auth, @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to, @RequestParam(defaultValue = "all") String status, @RequestParam(required = false) String projectTenant, @RequestParam(required = false) String projectId, @RequestParam(required = false) String activity, @RequestParam(defaultValue = "false") boolean descendants, @RequestParam(required = false) UUID workItemId, @RequestParam(required = false) String approvalStatus) {
+    public ResponseEntity<String> exportFiltered(JwtAuthenticationToken auth,LocalDate from,LocalDate to,String status,String projectTenant,String projectId,String activity,boolean descendants,UUID workItemId,String approvalStatus) {
+        return exportFilteredInternal(auth,from,to,status,projectTenant,projectId,activity,descendants,workItemId,approvalStatus,false);
+    }
+    @GetMapping("/export") public ResponseEntity<String> exportRequest(JwtAuthenticationToken auth, @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to, @RequestParam(defaultValue = "all") String status, @RequestParam(required = false) String projectTenant, @RequestParam(required = false) String projectId, @RequestParam(required = false) String activity, @RequestParam(defaultValue = "false") boolean descendants, @RequestParam(required = false) UUID workItemId, @RequestParam(required = false) String approvalStatus,@RequestParam(defaultValue="false") boolean batchProjects) {
+        return exportFilteredInternal(auth,from,to,status,projectTenant,projectId,activity,descendants,workItemId,approvalStatus,batchProjects);
+    }
+    private Result collectAllBatches(JwtAuthenticationToken auth,LocalDate from,LocalDate to,String status,String activity) {
+        var rows=new ArrayList<Row>();var seen=new HashSet<Map.Entry<ProjectRef,UUID>>();var cursors=new HashSet<String>();String cursor=null;boolean incomplete=false;
+        for(int count=0;count<1000;count++){
+            var page=collectBatch(auth,from,to,status,activity,cursor);if(page.incomplete()){incomplete=true;break;}
+            for(var row:page.items()){if(!seen.add(Map.entry(row.project().project(),row.entry().id())) || rows.size()>=MAX_ENTRIES){incomplete=true;break;}rows.add(row);}
+            if(incomplete)break;cursor=page.nextCursor();if(cursor==null)break;if(!cursors.add(cursor) || count==999){incomplete=true;break;}
+        }
+        var denied=new HashSet<ProjectRef>();for(var ref:rows.stream().map(row->row.project().project()).distinct().toList())try{projects.get(contexts.forProject(auth,ref),ref);}catch(RuntimeException failure){denied.add(ref);}
+        if(!denied.isEmpty()){rows.removeIf(row->denied.contains(row.project().project()));incomplete=true;}
+        rows.sort(Comparator.comparing((Row row)->row.entry().workDate()).reversed().thenComparing(row->row.entry().id()));return new Result(rows,incomplete);
+    }
+    private ResponseEntity<String> exportFilteredInternal(JwtAuthenticationToken auth,LocalDate from,LocalDate to,String status,String projectTenant,String projectId,String activity,boolean descendants,UUID workItemId,String approvalStatus,boolean batchProjects) {
         if(approvalStatus!=null && !Set.of("ALL","DRAFT","SUBMITTED","RETURNED","APPROVED").contains(approvalStatus))throw new IllegalArgumentException("invalid approval status");
-        var result = collect(auth, from, to, status, projectTenant, projectId, activity, true, descendants,workItemId);
+        if(batchProjects && (projectTenant!=null || projectId!=null || descendants || workItemId!=null))throw new IllegalArgumentException("batch export requires all projects");
+        var result = batchProjects ? collectAllBatches(auth,from,to,status,activity) : collect(auth, from, to, status, projectTenant, projectId, activity, true, descendants,workItemId);
         if (result.incomplete()) throw new IllegalArgumentException("incomplete export; narrow date range or retry");
         var selected=result.items();
         var approvalByEntry=new HashMap<Map.Entry<ProjectRef,UUID>,String>();
@@ -89,6 +147,10 @@ public final class PersonalTimeController {
             }
             var matchedIds=new HashSet<Map.Entry<ProjectRef,UUID>>();for(var row:matches)matchedIds.add(Map.entry(row.project().project(),row.entry().id()));
             if(!"ALL".equals(approvalStatus))selected=selected.stream().filter(row->matchedIds.contains(Map.entry(row.project().project(),row.entry().id()))).toList();
+            for(var ref:selected.stream().map(row->row.project().project()).distinct().toList()) {
+                var context=contexts.forProject(auth,ref);projects.get(context,ref);
+                if(descendants && !hierarchy.within(context,new ProjectRef(new com.yunect.devflow.security.api.TenantId(projectTenant),projectId),ref))throw new ProjectHierarchyConflictException();
+            }
         }
         var csv = new StringBuilder("\uFEFF组织标识,项目标识,项目,登记内部标识,工作项编号,工作项内部标识,工作日期,小时,工作类型,工作内容,状态,版本,工作项名称");
         if(approvalStatus!=null)csv.append(",审批状态");csv.append("\r\n");
@@ -104,6 +166,27 @@ public final class PersonalTimeController {
         return TimeEntryController.csv(csv.toString());
     }
     Result collect(JwtAuthenticationToken auth, LocalDate from, LocalDate to, String status, String projectTenant, String projectId, String activity, boolean includeTitles, boolean descendants) {return collect(auth,from,to,status,projectTenant,projectId,activity,includeTitles,descendants,null);}
+    private Map<com.yunect.devflow.security.api.TenantId,Set<ProjectRef>> personalTimeHints(JwtAuthenticationToken auth, Collection<ProjectRef> candidates) {
+        var groups=new LinkedHashMap<com.yunect.devflow.security.api.TenantId,List<ProjectRef>>();
+        for(var project:candidates)groups.computeIfAbsent(project.tenantId(),ignored->new ArrayList<>()).add(project);
+        var hints=new HashMap<com.yunect.devflow.security.api.TenantId,Set<ProjectRef>>();
+        for(var group:groups.entrySet()){
+            var refs=group.getValue();if(refs.size()<2)continue;
+            try {
+                var found=new HashSet<ProjectRef>();
+                for(int start=0;start<refs.size();start+=200){
+                    var batch=refs.subList(start,Math.min(start+200,refs.size()));var context=contexts.forProject(auth,batch.getFirst());
+                    var hint=entries.personalProjectHints(context,batch);
+                    if(hint==null || !new HashSet<>(batch).containsAll(hint.projects()))throw new IllegalStateException("invalid personal time hints");
+                    found.addAll(hint.projects());
+                    var empty=batch.stream().filter(ref->!hint.projects().contains(ref)).toList();
+                    if(!empty.isEmpty())projects.requireVisibleAll(context,empty);
+                }
+                hints.put(group.getKey(),Set.copyOf(found));
+            } catch(RuntimeException unavailable) { LOG.debug("Personal time hints unavailable; using per-project queries"); }
+        }
+        return hints;
+    }
     Result collect(JwtAuthenticationToken auth, LocalDate from, LocalDate to, String status, String projectTenant, String projectId, String activity, boolean includeTitles, boolean descendants,UUID workItemId) {
         if(workItemId!=null && (projectTenant==null || projectId==null || descendants))throw new IllegalArgumentException("work item requires exact project scope");
         if ((projectTenant == null) != (projectId == null)) throw new IllegalArgumentException("complete project scope required");
@@ -116,8 +199,10 @@ public final class PersonalTimeController {
         var discovery = root != null && !descendants ? new PersonalProjectDiscovery.Result(List.of(root), false) : PersonalProjectDiscovery.discover(auth,identities,memberships,projects,invitations,descendants ? root.tenantId() : null,1000);
         var candidates=new LinkedHashSet<>(discovery.projects());if(descendants)candidates.add(root);
         boolean incomplete = discovery.incomplete() || (projectTenant != null && !candidates.contains(root)); var result = new ArrayList<Row>();
+        var hints=root==null ? personalTimeHints(auth,candidates) : Map.<com.yunect.devflow.security.api.TenantId,Set<ProjectRef>>of();
         for (var project : candidates) {
             if (root != null && (!root.tenantId().equals(project.tenantId()) || !descendants && !root.equals(project))) continue;
+            if(hints.containsKey(project.tenantId()) && !hints.get(project.tenantId()).contains(project))continue;
             var projectRows = new ArrayList<TimeEntryView>();
             try {
                 var context = contexts.forProject(auth, project); if(descendants && !hierarchy.within(context,root,project))continue; var summary = projects.get(context, project); String cursor = null;
@@ -159,6 +244,14 @@ public final class PersonalTimeController {
                 if (result.size() >= MAX_ENTRIES) { incomplete = true; break; }
             } catch (RuntimeException failure) { LOG.warn("Personal time project read failed: {}", failure.getClass().getSimpleName()); incomplete = true; }
         }
+        // A project read early in a long aggregation may have been revoked while later
+        // projects were being processed. Recheck before returning or exporting its rows.
+        var unavailable=new HashSet<ProjectRef>();
+        for(var ref:result.stream().map(row->row.project().project()).distinct().toList()) {
+            try { projects.get(contexts.forProject(auth,ref),ref); }
+            catch(RuntimeException failure) { unavailable.add(ref); }
+        }
+        if(!unavailable.isEmpty()){result.removeIf(row->unavailable.contains(row.project().project()));incomplete=true;}
         if(descendants){try{if(!hierarchy.within(contexts.forProject(auth,root),root,root))throw new ProjectHierarchyConflictException();}catch(RuntimeException failure){result.clear();incomplete=true;}var invalid=new HashSet<ProjectRef>();for(var ref:result.stream().map(row->row.project().project()).distinct().toList()){try{if(!hierarchy.within(contexts.forProject(auth,ref),root,ref))invalid.add(ref);}catch(RuntimeException failure){invalid.add(ref);}}if(!invalid.isEmpty()){result.removeIf(row->invalid.contains(row.project().project()));incomplete=true;}}
         result.sort(Comparator.comparing((Row row) -> row.entry().workDate()).reversed().thenComparing(row -> row.entry().id()));
         return new Result(result, incomplete);

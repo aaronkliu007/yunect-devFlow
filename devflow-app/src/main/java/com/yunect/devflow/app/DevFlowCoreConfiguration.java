@@ -366,6 +366,7 @@ public class DevFlowCoreConfiguration {
                 && environment.getProperty("devflow.modules.time.enabled", Boolean.class, false)) {
             capabilities.add("delivery-time-overview");
             capabilities.add("personal-time-portfolio");
+            capabilities.add("personal-time-batches");
             capabilities.add("personal-time-status-filter");
             capabilities.add("personal-time-project-filter");
             capabilities.add("personal-time-work-item-filter");

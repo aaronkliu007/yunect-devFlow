@@ -15,6 +15,37 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class PersonalPortfolioControllerTest {
+    @Test void rechecksSkippedProjectsAndFallsBackIfBatchCheckFails() {
+        var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var workItems=mock(WorkItemQueryService.class);var auth=mock(JwtAuthenticationToken.class);
+        var actor=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var empty=new ProjectRef(tenant,"empty");var filled=new ProjectRef(tenant,"filled");var context=new TrustedRequestContext(actor,tenant,"r");
+        when(identities.authenticatedSubject(auth)).thenReturn(actor);when(memberships.choices(actor)).thenReturn(new TenantChoices(List.of(new TenantChoice(tenant,"团队")),false));when(identities.create(eq(auth),eq(tenant),anyString())).thenReturn(context);when(contexts.forProject(eq(auth),any())).thenReturn(context);
+        when(projects.listPage(context,tenant,null,100)).thenReturn(new ProjectPage(List.of(new ProjectSummary(empty,"空"),new ProjectSummary(filled,"有任务")),null));when(invitations.incomingPage(context,tenant,null,100)).thenReturn(new ProjectInvitationPage(List.of(),null));
+        when(workItems.personalProjectHints(context,List.of(empty,filled))).thenReturn(new WorkItemQueryService.PersonalProjectHints(Set.of(filled)));doThrow(new IllegalStateException("batch unavailable")).when(projects).requireVisibleAll(context,List.of(empty));
+        when(projects.get(context,empty)).thenThrow(new ProjectAccessDeniedException("revoked")).thenReturn(new ProjectSummary(empty,"空"));when(projects.get(context,filled)).thenReturn(new ProjectSummary(filled,"有任务"));
+        when(workItems.personalWorkPage(context,empty,null,100)).thenReturn(new PersonalWorkPage(List.of(),null));when(workItems.personalWorkPage(context,filled,null,100)).thenReturn(new PersonalWorkPage(List.of(new PersonalWorkPage.Entry(new WorkItemView(new WorkItemId(UUID.randomUUID()),filled,"任务"),WorkItemPriority.NORMAL,null)),null));
+        var controller=new PersonalPortfolioController(identities,contexts,memberships,projects,invitations,workItems,Optional.empty(),Optional.empty(),mock(ProjectIterationService.class));
+        var denied=controller.collect(auth);assertTrue(denied.incomplete());assertEquals(List.of(filled),denied.items().stream().map(row->row.project().project()).toList());
+        var fallback=controller.collect(auth);assertFalse(fallback.incomplete());assertEquals(List.of(filled),fallback.items().stream().map(row->row.project().project()).toList());verify(workItems).personalWorkPage(context,empty,null,100);
+    }
+    @Test void removesEarlierProjectIfAccessIsRevokedWhileLoadingLaterProject() {
+        var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var workItems=mock(WorkItemQueryService.class);var auth=mock(JwtAuthenticationToken.class);
+        var subject=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var first=new ProjectRef(tenant,"first");var second=new ProjectRef(tenant,"second");var context=new TrustedRequestContext(subject,tenant,"r");var revoked=new java.util.concurrent.atomic.AtomicBoolean();
+        when(identities.authenticatedSubject(auth)).thenReturn(subject);when(memberships.choices(subject)).thenReturn(new TenantChoices(List.of(new TenantChoice(tenant,"团队")),false));when(identities.create(eq(auth),eq(tenant),anyString())).thenReturn(context);when(contexts.forProject(eq(auth),any())).thenReturn(context);
+        when(projects.listPage(context,tenant,null,100)).thenReturn(new ProjectPage(List.of(new ProjectSummary(first,"甲"),new ProjectSummary(second,"乙")),null));when(invitations.incomingPage(context,tenant,null,100)).thenReturn(new ProjectInvitationPage(List.of(),null));
+        when(projects.get(eq(context),any())).thenAnswer(call->{ProjectRef ref=call.getArgument(1);if(ref.equals(first)&&revoked.get())throw new ProjectAccessDeniedException("revoked");return new ProjectSummary(ref,ref.localId());});
+        when(workItems.personalWorkPage(eq(context),any(),isNull(),eq(100))).thenAnswer(call->{ProjectRef ref=call.getArgument(1);if(ref.equals(second))revoked.set(true);return new PersonalWorkPage(List.of(new PersonalWorkPage.Entry(new WorkItemView(new WorkItemId(UUID.randomUUID()),ref,ref.localId()),WorkItemPriority.NORMAL,null)),null);});
+        var controller=new PersonalPortfolioController(identities,contexts,memberships,projects,invitations,workItems,Optional.empty(),Optional.empty(),mock(ProjectIterationService.class));var result=controller.collect(auth);
+        assertTrue(result.incomplete());assertEquals(List.of(second),result.items().stream().map(row->row.project().project()).toList());
+    }
+    @Test void scopedPortfolioRejectsAccessRevokedDuringPersonalOrderLookup() {
+        var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var projects=mock(ProjectDirectoryPort.class);var workItems=mock(WorkItemQueryService.class);var orders=mock(PersonalWorkOrderPort.class);var auth=mock(JwtAuthenticationToken.class);
+        var subject=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var project=new ProjectRef(tenant,"p");var context=new TrustedRequestContext(subject,tenant,"r");var revoked=new java.util.concurrent.atomic.AtomicBoolean();
+        when(identities.authenticatedSubject(auth)).thenReturn(subject);when(contexts.forProject(auth,project)).thenReturn(context);when(projects.get(context,project)).thenAnswer(call->{if(revoked.get())throw new ProjectAccessDeniedException("revoked");return new ProjectSummary(project,"项目");});
+        when(workItems.personalWorkPage(context,project,null,100)).thenReturn(new PersonalWorkPage(List.of(new PersonalWorkPage.Entry(new WorkItemView(new WorkItemId(UUID.randomUUID()),project,"任务"),WorkItemPriority.NORMAL,null)),null));
+        when(orders.get(subject)).thenAnswer(call->{revoked.set(true);return new PersonalWorkOrderPort.Order(1,List.of());});
+        var controller=new PersonalPortfolioController(identities,contexts,mock(TenantMembershipDirectoryPort.class),projects,mock(ProjectInvitationPort.class),workItems,Optional.empty(),Optional.of(orders),mock(ProjectIterationService.class));
+        assertThrows(ProjectAccessDeniedException.class,()->controller.collect(auth,project));
+    }
     @Test void projectHintsSkipEmptyQueriesAndFallBackWhenUnavailable() {
         var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var workItems=mock(WorkItemQueryService.class);var auth=mock(JwtAuthenticationToken.class);
         var subject=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var empty=new ProjectRef(tenant,"empty");var filled=new ProjectRef(tenant,"filled");var context=new TrustedRequestContext(subject,tenant,"test");var id=UUID.randomUUID();

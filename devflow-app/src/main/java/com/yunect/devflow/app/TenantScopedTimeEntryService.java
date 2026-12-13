@@ -24,6 +24,10 @@ final class TenantScopedTimeEntryService implements TimeEntryService {
     }
     @Override public TimeEntryView record(TrustedRequestContext c,ProjectRef p,TimeEntryCommand x){return delegate(c,p).record(c,p,x);}
     @Override public List<TimeEntryView> mine(TrustedRequestContext c,ProjectRef p){return delegate(c,p).mine(c,p);}
+    @Override public PersonalProjectHints personalProjectHints(TrustedRequestContext c,List<ProjectRef> projects){
+        if(projects==null || projects.isEmpty())throw new IllegalArgumentException("project candidates required");
+        return delegate(c,projects.getFirst()).personalProjectHints(c,projects);
+    }
     @Override public TimeEntryView correct(TrustedRequestContext c,ProjectRef p,UUID i,long v,TimeEntryCorrection x){return delegate(c,p).correct(c,p,i,v,x);}
     @Override public TimeEntryView voidEntry(TrustedRequestContext c,ProjectRef p,UUID i,long v,String reason){return delegate(c,p).voidEntry(c,p,i,v,reason);}
     @Override public TimeEntryView correctProject(TrustedRequestContext c,ProjectRef p,UUID i,String issuer,String subject,long v,TimeEntryCorrection x){return delegate(c,p).correctProject(c,p,i,issuer,subject,v,x);}

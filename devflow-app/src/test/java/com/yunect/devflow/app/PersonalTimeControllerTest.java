@@ -23,6 +23,70 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class PersonalTimeControllerTest {
+    @Test void batchProjectValidationReportsRevocationAndRejectsDuplicates() {
+        var contexts=mock(ProjectContextFactory.class);var projects=mock(ProjectDirectoryPort.class);var auth=mock(JwtAuthenticationToken.class);var tenant=new TenantId("t");var active=new ProjectRef(tenant,"active");var revoked=new ProjectRef(tenant,"revoked");var context=new TrustedRequestContext(new SubjectRef("issuer","alice",true),tenant,"r");
+        when(contexts.forProject(eq(auth),any())).thenReturn(context);when(projects.get(context,active)).thenReturn(new ProjectSummary(active,"正常"));when(projects.get(context,revoked)).thenThrow(new ProjectAccessDeniedException("revoked"));
+        var controller=new PersonalTimeController(mock(OidcContextFactory.class),contexts,mock(TenantMembershipDirectoryPort.class),projects,mock(ProjectInvitationPort.class),mock(TimeEntryService.class));var one=new PersonalTimeController.TimeProjectKey("t","active");var two=new PersonalTimeController.TimeProjectKey("t","revoked");
+        var value=new ObjectMapper().findAndRegisterModules().valueToTree(controller.validateBatchProjects(auth,new PersonalTimeController.ValidateTimeProjects(List.of(one,two))));assertEquals("revoked",value.path("result").path("denied").get(0).path("project").asText());assertEquals(1,value.path("result").path("denied").size());
+        assertThrows(IllegalArgumentException.class,()->controller.validateBatchProjects(auth,new PersonalTimeController.ValidateTimeProjects(List.of(one,one))));
+    }
+    @Test void timeBatchesContinueBeyondOneThousandProjectsAndBindCursorToQueryAndIdentity() {
+        var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var entries=mock(TimeEntryService.class);var auth=mock(JwtAuthenticationToken.class);
+        var actor=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var context=new TrustedRequestContext(actor,tenant,"test");var refs=new ArrayList<ProjectRef>();for(int i=0;i<1001;i++)refs.add(new ProjectRef(tenant,String.format("p%04d",i)));
+        when(identities.authenticatedSubject(auth)).thenReturn(actor);when(memberships.choicesPage(actor,null,1)).thenReturn(new TenantChoicePage(List.of(new TenantChoice(tenant,"团队")),null,false));when(memberships.choicesPage(actor,"t",1)).thenReturn(new TenantChoicePage(List.of(),null,false));when(identities.create(eq(auth),eq(tenant),anyString())).thenReturn(context);when(contexts.forProject(eq(auth),any())).thenReturn(context);
+        when(projects.listPage(eq(context),eq(tenant),nullable(String.class),eq(30))).thenAnswer(call->{String after=call.getArgument(2);int start=after==null?0:Integer.parseInt(after.substring(1))+1,end=Math.min(start+30,refs.size());return new ProjectPage(refs.subList(start,end).stream().map(ref->new ProjectSummary(ref,ref.localId())).toList(),end<refs.size()?refs.get(end-1).localId():null);});
+        when(invitations.incomingPage(context,tenant,null,30)).thenReturn(new ProjectInvitationPage(List.of(),null));when(projects.get(eq(context),any())).thenAnswer(call->new ProjectSummary(call.getArgument(1),"项目"));
+        when(entries.personalProjectHints(eq(context),anyList())).thenAnswer(call->{List<ProjectRef> batch=call.getArgument(1);return new TimeEntryService.PersonalProjectHints(batch.contains(refs.getLast())?Set.of(refs.getLast()):Set.of());});
+        var entry=new TimeEntryView(UUID.randomUUID(),new WorkItemId(UUID.randomUUID()),LocalDate.of(2026,12,13),BigDecimal.ONE,"研发","后续项目工时",1,false);
+        when(entries.myPage(eq(context),eq(refs.getLast()),any(),isNull(),eq(100))).thenReturn(new TimeEntryPage(List.of(new ProjectTimeEntry(entry,actor.issuer(),actor.subject())),null));
+        var controller=new PersonalTimeController(identities,contexts,memberships,projects,invitations,entries);String cursor=null,first=null;var rows=new ArrayList<PersonalTimeController.Row>();int pages=0;
+        do{var page=controller.collectBatch(auth,null,null,"active",null,cursor);assertFalse(page.incomplete());rows.addAll(page.items());cursor=page.nextCursor();if(first==null)first=cursor;assertTrue(++pages<50);}while(cursor!=null);
+        assertTrue(pages>33);assertEquals(List.of(refs.getLast()),rows.stream().map(row->row.project().project()).toList());assertEquals(entry.id(),rows.getFirst().entry().id());
+        assertTrue(controller.exportRequest(auth,null,null,"active",null,null,null,false,null,null,true).getBody().contains("后续项目工时"));
+        assertThrows(IllegalArgumentException.class,()->controller.exportRequest(auth,null,null,"active","t","p0000",null,false,null,null,true));
+        final String saved=first;assertThrows(IllegalArgumentException.class,()->controller.collectBatch(auth,null,null,"voided",null,saved));
+        when(identities.authenticatedSubject(auth)).thenReturn(new SubjectRef("issuer","bob",true));assertThrows(IllegalArgumentException.class,()->controller.collectBatch(auth,null,null,"active",null,saved));
+    }
+    @Test void personalTimeContinuesInvitationsAfterTwoHundredMemberProjects() {
+        var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var entries=mock(TimeEntryService.class);var auth=mock(JwtAuthenticationToken.class);
+        var actor=new SubjectRef("issuer","alice",true);var tenant=new TenantId("home");var external=new TenantId("external");var context=new TrustedRequestContext(actor,tenant,"r");var externalContext=new TrustedRequestContext(actor,external,"r");var invited=new ProjectRef(external,"invited");var cursor=new ProjectInvitationCursor("external","first",UUID.randomUUID());
+        when(identities.authenticatedSubject(auth)).thenReturn(actor);when(memberships.choices(actor)).thenReturn(new TenantChoices(List.of(new TenantChoice(tenant,"团队")),false));when(identities.create(eq(auth),eq(tenant),anyString())).thenReturn(context);
+        when(contexts.forProject(eq(auth),any())).thenAnswer(call->((ProjectRef)call.getArgument(1)).tenantId().equals(external)?externalContext:context);
+        var refs=new ArrayList<ProjectRef>();for(int i=0;i<200;i++)refs.add(new ProjectRef(tenant,String.format("p%03d",i)));
+        when(projects.listPage(context,tenant,null,100)).thenReturn(new ProjectPage(refs.subList(0,100).stream().map(p->new ProjectSummary(p,p.localId())).toList(),"p099"));when(projects.listPage(context,tenant,"p099",100)).thenReturn(new ProjectPage(refs.subList(100,200).stream().map(p->new ProjectSummary(p,p.localId())).toList(),null));
+        when(invitations.incomingPage(context,tenant,null,100)).thenReturn(new ProjectInvitationPage(List.of(),cursor));
+        var invitation=new ProjectInvitation(invited,UUID.randomUUID(),actor.issuer(),actor.subject(),tenant,Set.of(ProjectAction.VIEW),java.time.Instant.now().plusSeconds(3600),InvitationStatus.ACCEPTED);
+        when(invitations.incomingPage(context,tenant,cursor,100)).thenReturn(new ProjectInvitationPage(List.of(invitation),null));
+        when(projects.get(any(),any())).thenAnswer(call->new ProjectSummary(call.getArgument(1),"项目"));var entry=new TimeEntryView(UUID.randomUUID(),new WorkItemId(UUID.randomUUID()),LocalDate.of(2026,12,13),BigDecimal.ONE,"研发","受邀项目工时",1,false);
+        when(entries.myPage(any(),any(),any(),isNull(),eq(100))).thenAnswer(call->new TimeEntryPage(call.getArgument(1).equals(invited)?List.of(new ProjectTimeEntry(entry,actor.issuer(),actor.subject())):List.of(),null));
+        var controller=new PersonalTimeController(identities,contexts,memberships,projects,invitations,entries);var result=controller.collect(auth,null,null,"active",null,null,null,false,false);
+        assertFalse(result.incomplete());assertEquals(List.of(invited),result.items().stream().map(row->row.project().project()).toList());assertTrue(controller.export(auth,null,null,"active",null,null).getBody().contains("受邀项目工时"));
+        verify(invitations,times(2)).incomingPage(context,tenant,cursor,100);
+        assertTrue(PersonalProjectDiscovery.discover(auth,identities,memberships,projects,invitations).incomplete());
+    }
+    @Test void approvalExportRejectsRevocationDuringLaterProjectApprovalLookup() {
+        var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var entries=mock(TimeEntryService.class);var approvals=mock(TimeApprovalPort.class);var auth=mock(JwtAuthenticationToken.class);
+        var actor=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var context=new TrustedRequestContext(actor,tenant,"r");var a=new ProjectRef(tenant,"a");var b=new ProjectRef(tenant,"b");var revoked=new java.util.concurrent.atomic.AtomicBoolean();
+        when(identities.authenticatedSubject(auth)).thenReturn(actor);when(memberships.choices(actor)).thenReturn(new TenantChoices(List.of(new TenantChoice(tenant,"团队")),false));when(identities.create(eq(auth),eq(tenant),anyString())).thenReturn(context);when(contexts.forProject(eq(auth),any())).thenReturn(context);
+        when(projects.listPage(context,tenant,null,100)).thenReturn(new ProjectPage(List.of(new ProjectSummary(a,"甲"),new ProjectSummary(b,"乙")),null));when(invitations.incomingPage(context,tenant,null,100)).thenReturn(new ProjectInvitationPage(List.of(),null));
+        when(projects.get(eq(context),any())).thenAnswer(call->{ProjectRef ref=call.getArgument(1);if(ref.equals(a)&&revoked.get())throw new ProjectAccessDeniedException("revoked");return new ProjectSummary(ref,ref.localId());});
+        var aEntry=new TimeEntryView(UUID.randomUUID(),new WorkItemId(UUID.randomUUID()),LocalDate.of(2026,12,14),BigDecimal.ONE,"研发","甲",1,false);var bEntry=new TimeEntryView(UUID.randomUUID(),new WorkItemId(UUID.randomUUID()),LocalDate.of(2026,12,13),BigDecimal.ONE,"研发","乙",1,false);
+        when(entries.myPage(eq(context),any(),any(),isNull(),eq(100))).thenAnswer(call->{TimeEntryView row=call.getArgument(1).equals(a)?aEntry:bEntry;return new TimeEntryPage(List.of(new ProjectTimeEntry(row,"issuer","alice")),null);});
+        when(approvals.ownStates(eq(context),any(),anyList())).thenAnswer(call->{ProjectRef ref=call.getArgument(1);if(ref.equals(b))revoked.set(true);var row=ref.equals(a)?aEntry:bEntry;return Map.of(row.id(),new TimeApprovalPort.OwnState("DRAFT",0,1,null));});
+        var controller=new PersonalTimeController(identities,contexts,memberships,projects,invitations,entries);controller.setApprovals(approvals);
+        assertThrows(ProjectAccessDeniedException.class,()->controller.exportFiltered(auth,null,null,"all",null,null,null,false,null,"ALL"));
+    }
+    @Test void discardsEarlierProjectRowsIfAccessIsRevokedDuringAggregation() {
+        var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var entries=mock(TimeEntryService.class);var auth=mock(JwtAuthenticationToken.class);
+        var actor=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var context=new TrustedRequestContext(actor,tenant,"test");var a=new ProjectRef(tenant,"a");var b=new ProjectRef(tenant,"b");var revoked=new java.util.concurrent.atomic.AtomicBoolean();
+        when(identities.authenticatedSubject(auth)).thenReturn(actor);when(memberships.choices(actor)).thenReturn(new TenantChoices(List.of(new TenantChoice(tenant,"团队")),false));when(identities.create(eq(auth),eq(tenant),anyString())).thenReturn(context);when(contexts.forProject(eq(auth),any())).thenReturn(context);
+        when(projects.listPage(context,tenant,null,100)).thenReturn(new ProjectPage(List.of(new ProjectSummary(a,"甲"),new ProjectSummary(b,"乙")),null));when(invitations.incomingPage(context,tenant,null,100)).thenReturn(new ProjectInvitationPage(List.of(),null));
+        when(projects.get(eq(context),any())).thenAnswer(call->{ProjectRef ref=call.getArgument(1);if(ref.equals(a)&&revoked.get())throw new ProjectAccessDeniedException("revoked");return new ProjectSummary(ref,ref.localId());});
+        when(entries.myPage(eq(context),any(),any(),isNull(),eq(100))).thenAnswer(call->{ProjectRef ref=call.getArgument(1);if(ref.equals(b))revoked.set(true);var entry=new TimeEntryView(UUID.randomUUID(),new WorkItemId(UUID.randomUUID()),LocalDate.of(2026,12,13),BigDecimal.ONE,"研发",ref.localId(),1,false);return new TimeEntryPage(List.of(new ProjectTimeEntry(entry,"issuer","alice")),null);});
+        var controller=new PersonalTimeController(identities,contexts,memberships,projects,invitations,entries);var result=controller.collect(auth,null,null,"active",null,null,null,false,false);
+        assertTrue(result.incomplete());assertEquals(List.of(b),result.items().stream().map(row->row.project().project()).toList());
+        revoked.set(false);assertThrows(IllegalArgumentException.class,()->controller.export(auth,null,null,"active",null,null));
+    }
     @Test void expandedDiscoveryReportsIncompleteWhenProjectLimitIsExceeded() {
         var identities=mock(OidcContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var auth=mock(JwtAuthenticationToken.class);
         var actor=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var context=new TrustedRequestContext(actor,tenant,"test");
@@ -36,11 +100,28 @@ class PersonalTimeControllerTest {
         when(identities.authenticatedSubject(auth)).thenReturn(actor);when(memberships.choices(actor)).thenReturn(new TenantChoices(List.of(new TenantChoice(tenant,"组织")),false));when(identities.create(eq(auth),eq(tenant),anyString())).thenReturn(context);when(contexts.forProject(eq(auth),any())).thenReturn(context);
         when(projects.listPage(eq(context),eq(tenant),nullable(String.class),eq(100))).thenAnswer(call->{String after=call.getArgument(2);int start=after==null?0:Integer.parseInt(after.substring(1))+1,end=Math.min(start+100,refs.size());return new ProjectPage(refs.subList(start,end).stream().map(ref->new ProjectSummary(ref,ref.localId())).toList(),end<refs.size()?refs.get(end-1).localId():null);});
         when(invitations.incomingPage(context,tenant,null,100)).thenReturn(new ProjectInvitationPage(List.of(),null));when(projects.get(eq(context),any())).thenAnswer(call->new ProjectSummary(call.getArgument(1),"项目"));
+        when(entries.personalProjectHints(eq(context),anyList())).thenAnswer(call->{List<ProjectRef> batch=call.getArgument(1);return new TimeEntryService.PersonalProjectHints(batch.contains(refs.getLast())?Set.of(refs.getLast()):Set.of());});
         var entry=new TimeEntryView(UUID.randomUUID(),new WorkItemId(UUID.randomUUID()),LocalDate.of(2026,12,13),BigDecimal.ONE,"研发","后续项目工时",1,false);
         when(entries.myPage(eq(context),any(),any(),isNull(),eq(100))).thenAnswer(call->new TimeEntryPage(call.getArgument(1).equals(refs.getLast())?List.of(new ProjectTimeEntry(entry,"issuer","alice")):List.of(),null));
         var controller=new PersonalTimeController(identities,contexts,memberships,projects,invitations,entries);var result=controller.collect(auth,null,null,"active",null,null,null,false,false);
         assertFalse(result.incomplete());assertEquals(1,result.items().size());assertEquals(refs.getLast(),result.items().getFirst().project().project());assertEquals(entry.id(),result.items().getFirst().entry().id());
         assertTrue(controller.export(auth,null,null,"active",null,null).getBody().contains("后续项目工时"));
+        verify(entries,times(2)).myPage(eq(context),eq(refs.getLast()),any(),isNull(),eq(100));
+        verify(entries,never()).myPage(eq(context),eq(refs.getFirst()),any(),any(),anyInt());
+        verify(projects,times(4)).requireVisibleAll(eq(context),anyList());
+    }
+    @Test void personalTimeFallsBackWhenHintOrVisibilityCheckFails() {
+        var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var entries=mock(TimeEntryService.class);var auth=mock(JwtAuthenticationToken.class);
+        var actor=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var context=new TrustedRequestContext(actor,tenant,"r");var a=new ProjectRef(tenant,"a");var b=new ProjectRef(tenant,"b");
+        when(identities.authenticatedSubject(auth)).thenReturn(actor);when(memberships.choices(actor)).thenReturn(new TenantChoices(List.of(new TenantChoice(tenant,"组织")),false));when(identities.create(eq(auth),eq(tenant),anyString())).thenReturn(context);when(contexts.forProject(eq(auth),any())).thenReturn(context);
+        when(projects.listPage(context,tenant,null,100)).thenReturn(new ProjectPage(List.of(new ProjectSummary(a,"A"),new ProjectSummary(b,"B")),null));when(invitations.incomingPage(context,tenant,null,100)).thenReturn(new ProjectInvitationPage(List.of(),null));when(projects.get(eq(context),any())).thenAnswer(call->new ProjectSummary(call.getArgument(1),"项目"));
+        when(entries.personalProjectHints(eq(context),anyList())).thenReturn(new TimeEntryService.PersonalProjectHints(Set.of())).thenThrow(new IllegalStateException("unavailable"));
+        doThrow(new ProjectAccessDeniedException("revoked" )).when(projects).requireVisibleAll(eq(context),anyList());
+        when(entries.myPage(eq(context),any(),any(),isNull(),eq(100))).thenReturn(new TimeEntryPage(List.of(),null));
+        var controller=new PersonalTimeController(identities,contexts,memberships,projects,invitations,entries);
+        assertFalse(controller.collect(auth,null,null,"active",null,null,null,false,false).incomplete());
+        assertFalse(controller.collect(auth,null,null,"active",null,null,null,false,false).incomplete());
+        verify(entries,times(2)).myPage(eq(context),eq(a),any(),isNull(),eq(100));verify(entries,times(2)).myPage(eq(context),eq(b),any(),isNull(),eq(100));
     }
     @Test void projectChoicePagesIncludeLaterAuthorizedProjectsAndRecheckAccess() {
         var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var entries=mock(TimeEntryService.class);var auth=mock(JwtAuthenticationToken.class);var actor=new SubjectRef("issuer","alice",true);var tenant=new TenantId("t");var a=new ProjectRef(tenant,"a");var b=new ProjectRef(tenant,"b");var ctx=new TrustedRequestContext(actor,tenant,"r");

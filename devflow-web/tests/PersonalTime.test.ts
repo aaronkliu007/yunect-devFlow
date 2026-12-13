@@ -300,6 +300,30 @@ it('does not present missing daily hours as zero when results are incomplete',as
  await fireEvent.update(screen.getByLabelText('开始日期'),'2026-11-19');await fireEvent.update(screen.getByLabelText('结束日期'),'2026-11-20');await fireEvent.click(screen.getByRole('button',{name:'查询'}))
  await fireEvent.click(await screen.findByText('按日汇总'));expect(await screen.findByText('结果不完整，无法计算每日汇总。')).toBeVisible();expect(screen.queryByRole('table',{name:'每日有效工时'})).not.toBeInTheDocument()
 })
+it('narrows an incomplete result to an exact project and allows export',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目甲'};const entry={id:'e',workItemId:{value:'i'},workDate:'2026-11-19',hours:1,activity:'研发',description:'记录',voided:false}
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const fetcher=vi.fn(async(url:string)=>url.endsWith('/projects')?ok({items:[],incomplete:false}):url.includes('/export')?{ok:true,blob:async()=>new Blob(['csv'])}:ok({items:[{project,entry}],incomplete:!url.includes('projectId=p')}))
+ vi.stubGlobal('fetch',fetcher);vi.stubGlobal('URL',Object.assign(URL,{createObjectURL:vi.fn(()=>'blob:test'),revokeObjectURL:vi.fn()}));const click=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
+ render(PersonalTime,{props:{accessToken:'token',active:true,projectFilterEnabled:true,projectChoicesEnabled:true,hierarchyFilterEnabled:true}})
+ const narrow=await screen.findByRole('button',{name:'仅查看 项目甲 的工时'});expect(screen.getByRole('button',{name:'导出工时'})).toBeDisabled()
+ await fireEvent.update(screen.getByLabelText('开始日期'),'2026-11-01');expect(narrow).toBeDisabled();await fireEvent.update(screen.getByLabelText('开始日期'),'');expect(narrow).toBeEnabled()
+ await fireEvent.click(narrow);await waitFor(()=>expect(screen.getByRole('button',{name:'导出工时'})).toBeEnabled());expect(screen.getByLabelText('工时项目筛选')).toHaveValue('["t","p"]');expect(screen.getByLabelText('工时包含子项目')).not.toBeChecked()
+ const query=fetcher.mock.calls.find(([url])=>String(url).includes('projectId=p'))?.[0];expect(String(query)).toContain('projectTenant=t&projectId=p');expect(String(query)).not.toContain('descendants=true')
+ await fireEvent.click(screen.getByRole('button',{name:'导出工时'}));await waitFor(()=>expect(click).toHaveBeenCalled());click.mockRestore()
+})
+it('loads subsequent project batches and exports only after all are checked',async()=>{
+ const project=(id:string)=>({project:{tenantId:{value:'t'},localId:id},name:id});const entry=(id:string)=>({id,workItemId:{value:id},workDate:'2026-11-19',hours:1,activity:'研发',description:id,voided:false})
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const fetcher=vi.fn(async(url:string)=>url.includes('/batches/validate')?ok({denied:[]}):url.includes('/export')?{ok:true,blob:async()=>new Blob(['csv'])}:url.includes('cursor=next')?ok({items:[{project:project('later'),entry:entry('第二条')}],nextCursor:null,incomplete:false}):ok({items:[{project:project('first'),entry:entry('第一条')}],nextCursor:'next',incomplete:false}))
+ vi.stubGlobal('fetch',fetcher);vi.stubGlobal('URL',Object.assign(URL,{createObjectURL:vi.fn(()=>'blob:test'),revokeObjectURL:vi.fn()}));const click=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
+ render(PersonalTime,{props:{accessToken:'token',active:true,timeBatchesEnabled:true}});await screen.findByText('第一条');expect(screen.getByText('还有项目未加载，当前结果不完整。')).toBeVisible();expect(screen.getByRole('button',{name:'导出工时'})).toBeDisabled()
+ await fireEvent.click(screen.getByRole('button',{name:'继续加载工时'}));await screen.findByText('第二条');expect(screen.queryByRole('button',{name:'继续加载工时'})).not.toBeInTheDocument();expect(screen.getByRole('button',{name:'导出工时'})).toBeEnabled();expect(fetcher.mock.calls.some(([url])=>url.includes('/batches/validate'))).toBe(true)
+ await fireEvent.click(screen.getByRole('button',{name:'导出工时'}));await waitFor(()=>expect(click).toHaveBeenCalled());expect(String(fetcher.mock.calls.find(([url])=>url.includes('/export'))?.[0])).toContain('batchProjects=true');click.mockRestore()
+})
+it('removes a previously loaded project when validation after a batch denies it',async()=>{
+ const project=(id:string)=>({project:{tenantId:{value:'t'},localId:id},name:id});const entry=(id:string)=>({id,workItemId:{value:id},workDate:'2026-11-19',hours:1,activity:'研发',description:id,voided:false});const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/batches/validate')?ok({denied:[{tenant:'t',project:'first'}]}):url.includes('cursor=next')?ok({items:[{project:project('later'),entry:entry('第二条')}],nextCursor:null,incomplete:false}):ok({items:[{project:project('first'),entry:entry('第一条')}],nextCursor:'next',incomplete:false})))
+ render(PersonalTime,{props:{accessToken:'token',active:true,timeBatchesEnabled:true}});await screen.findByText('第一条');await fireEvent.click(screen.getByRole('button',{name:'继续加载工时'}));await screen.findByText('第二条');expect(screen.queryByText('第一条')).not.toBeInTheDocument();expect(screen.getByText('部分项目未能查询或记录数量达到上限，当前结果可能不完整。')).toBeVisible();expect(screen.getByRole('button',{name:'导出工时'})).toBeDisabled()
+})
 it('starts registration for a selected daily summary date',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/my/search?')?ok({groups:[{project,kind:'WORK_ITEM',items:[{id:'i',title:'接口联调',type:'TASK',status:'TODO',version:1}],nextCursor:null}],incomplete:false}):ok({items:[],incomplete:false})))

@@ -90,9 +90,15 @@ public final class PersonalPortfolioController {
         UUID nextCursor = null;
         var result = new ArrayList<Entry>();
         var hints = scope == null ? projectHints(auth,discovery.projects()) : Map.<TenantId,Set<ProjectRef>>of();
+        if(scope==null){
+            var skipped=new LinkedHashMap<TenantId,List<ProjectRef>>();
+            for(var ref:discovery.projects()){var tenantHints=hints.get(ref.tenantId());if(tenantHints!=null && !tenantHints.contains(ref))skipped.computeIfAbsent(ref.tenantId(),ignored->new ArrayList<>()).add(ref);}
+            for(var group:skipped.entrySet())try{
+                var refs=group.getValue();for(int start=0;start<refs.size();start+=200){var batch=refs.subList(start,Math.min(start+200,refs.size()));projects.requireVisibleAll(contexts.forProject(auth,batch.getFirst()),batch);}
+            }catch(RuntimeException unavailable){hints.remove(group.getKey());LOG.debug("Skipped project check unavailable; using per-project queries");}
+        }
         for (var project : discovery.projects()) {
-            // A negative hint produces no project data to disclose. The hint port already
-            // authorized its candidates; positive hints still take the full access path below.
+            // Negative hints skip the detailed query only after the visibility check above.
             var tenantHints = hints.get(project.tenantId());
             if (tenantHints != null && !tenantHints.contains(project)) continue;
             var projectRows = new ArrayList<PersonalWorkPage.Entry>();
@@ -152,6 +158,14 @@ public final class PersonalPortfolioController {
         }
         Long orderRevision=null;boolean orderIncomplete=false;
         if(includeOrder && orders.isPresent()){try{var order=orders.orElseThrow().get(actor);orderRevision=order.revision();var visible=new HashSet<PersonalWorkOrderPort.WorkKey>();for(var row:result)visible.add(new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value()));var ranks=new HashMap<PersonalWorkOrderPort.WorkKey,Integer>();for(var key:order.items())if(visible.contains(key))ranks.put(key,ranks.size());for(int i=0;i<result.size();i++){var row=result.get(i);var key=new PersonalWorkOrderPort.WorkKey(row.project().project().tenantId().value(),row.project().project().localId(),row.item().id().value());result.set(i,new Entry(row.project(),row.item(),row.priority(),row.dueDate(),row.deferred(),ranks.get(key),row.blockReason(),row.iterationId(),row.iterationName(),row.iterationAvailable(),row.acknowledged(),row.handoffExpectedBy(),row.handoffKind(),row.handoffAvailable(),row.dependency(),row.publicNumber(),row.deferredResumeOn(),row.severity(),row.severityAvailable()));}}catch(RuntimeException failure){orderIncomplete=true;LOG.warn("Personal work order unavailable: {}",failure.getClass().getSimpleName());}}
+        // Revalidate after all projects and optional personal-order data have been read:
+        // access may have changed while a later project was being processed.
+        var denied=new HashSet<ProjectRef>();
+        for(var ref:result.stream().map(row->row.project().project()).distinct().toList()) {
+            try { projects.get(contexts.forProject(auth,ref),ref); }
+            catch(RuntimeException failure) { if(scope!=null)throw failure;denied.add(ref); }
+        }
+        if(!denied.isEmpty()){result.removeIf(row->denied.contains(row.project().project()));incomplete=true;}
         return new Result(result, incomplete, deferredIncomplete,orderRevision,orderIncomplete,acknowledgementIncomplete,handoffIncomplete,nextCursor);
     }
 }

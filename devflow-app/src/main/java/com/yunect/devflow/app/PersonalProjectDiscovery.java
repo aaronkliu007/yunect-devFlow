@@ -53,7 +53,7 @@ final class PersonalProjectDiscovery {
                         discovered.putIfAbsent(invitation.project(), new ProjectSummary(invitation.project(), ""));
                     }
                     if (page.nextCursor() == null) break;
-                    if (Objects.equals(cursor, page.nextCursor()) || pageNo == MAX_PAGES - 1 || discovered.size() >= MAX_PROJECTS) { incomplete = true; break; }
+                    if (Objects.equals(cursor, page.nextCursor()) || pageNo == MAX_PAGES - 1 || discovered.size() >= projectLimit) { incomplete = true; break; }
                     cursor = page.nextCursor();
                 }
             } catch (RuntimeException failure) { LOG.warn("Personal portfolio invitation discovery failed: {}", failure.getClass().getSimpleName()); incomplete = true; }

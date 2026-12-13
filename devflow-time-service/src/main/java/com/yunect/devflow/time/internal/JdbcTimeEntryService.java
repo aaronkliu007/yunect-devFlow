@@ -32,6 +32,27 @@ public final class JdbcTimeEntryService implements TimeEntryService {
         this.readTransactions.setReadOnly(true);
         this.readTransactions.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ);
     }
+    @Override public PersonalProjectHints personalProjectHints(TrustedRequestContext context, List<ProjectRef> candidates) {
+        Objects.requireNonNull(context); Objects.requireNonNull(candidates);
+        if (!context.subject().active()) throw new SecurityException("inactive subject");
+        if (candidates.size()>200 || candidates.stream().anyMatch(p->p==null || !p.tenantId().equals(context.tenantId()))
+                || new java.util.HashSet<>(candidates).size()!=candidates.size()) throw new IllegalArgumentException("invalid project candidates");
+        var actor=context.subject();
+        if (!actor.issuer().equals(actor.issuer().strip()) || !actor.subject().equals(actor.subject().strip())) throw new SecurityException("identity cannot be normalized for filtering");
+        if (candidates.isEmpty()) return new PersonalProjectHints(java.util.Set.of());
+        access.requireAccessAll(context,candidates,ProjectAction.VIEW);
+        var byId=new java.util.HashMap<String,ProjectRef>();var args=new java.util.ArrayList<Object>();
+        args.add(context.tenantId().value());args.add(actor.issuer());args.add(actor.subject());
+        for(var project:candidates){byId.put(project.localId(),project);args.add(project.localId());}
+        // These additional predicates allow the prefix index to narrow candidates; the
+        // binary comparisons above remain authoritative for identity and tenant isolation.
+        args.add(context.tenantId().value());args.add(actor.issuer());args.add(actor.subject());
+        var placeholders=String.join(",",java.util.Collections.nCopies(candidates.size(),"?"));
+        var ids=jdbc.queryForList("SELECT DISTINCT project_id FROM time_entries WHERE BINARY tenant_id=BINARY ? AND BINARY actor_issuer=BINARY ? AND BINARY actor_subject=BINARY ? AND BINARY project_id IN ("+placeholders+") AND tenant_id=? AND actor_issuer=? AND actor_subject=?",String.class,args.toArray());
+        var found=new java.util.HashSet<ProjectRef>();
+        for(var id:ids){var project=byId.get(id);if(project==null)throw new IllegalStateException("unexpected project hint");access.requireAccess(context,project,ProjectAction.VIEW);found.add(project);}
+        return new PersonalProjectHints(found);
+    }
     @Override public TimeEntryView record(TrustedRequestContext context, ProjectRef project, TimeEntryCommand command) {
         Objects.requireNonNull(command);
         access.requireAccess(context, project, ProjectAction.LOG_TIME);

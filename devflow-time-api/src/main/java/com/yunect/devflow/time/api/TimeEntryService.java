@@ -7,6 +7,14 @@ import java.util.UUID;
 import java.math.BigDecimal;
 
 public interface TimeEntryService {
+    /** Complete set of candidates containing any entry by the caller, including voided entries. */
+    record PersonalProjectHints(java.util.Set<ProjectRef> projects) {
+        public PersonalProjectHints { projects = java.util.Set.copyOf(projects); }
+    }
+    /** Authorizes every candidate; implementations unable to provide complete hints must fail. */
+    default PersonalProjectHints personalProjectHints(TrustedRequestContext context, List<ProjectRef> candidates) {
+        throw new UnsupportedOperationException("personal time project hints unavailable");
+    }
     TimeEntryView record(TrustedRequestContext context, ProjectRef project, TimeEntryCommand command);
     List<TimeEntryView> mine(TrustedRequestContext context, ProjectRef project);
     TimeEntryView correct(TrustedRequestContext context, ProjectRef project, UUID id, long expectedVersion, TimeEntryCorrection correction);
