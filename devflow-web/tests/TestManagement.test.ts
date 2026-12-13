@@ -483,6 +483,26 @@ it('lets the manager inspect pending and completed assignments', async () => {
   expect(screen.getByText(/已完成 · 失败/)).toBeVisible()
   expect(screen.getByText(/待执行 · 阻塞/)).toBeVisible()
 })
+it('shows local member names in assignment and adjustment records',async()=>{
+ const issuer='https://devflow.local.invalid',assignee='11111111-1111-4111-8111-111111111111',operator='22222222-2222-4222-8222-222222222222';const rows=[{id:'a1',caseId:'r1',caseVersion:2,title:'登录校验',assigneeSubject:assignee,assigneeIssuer:issuer,dueDate:null,status:'CANCELLED'}]
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{if(url.endsWith('/test-cases'))return ok([item]);if(url.endsWith('/r1/assignments/page'))return ok({items:rows,nextCursor:null});if(url.endsWith('/r1/assignments/a1/transitions'))return ok([{action:'CANCEL',actorIssuer:issuer,actorSubject:operator,reason:'计划变更',createdAt:'2026-12-13'}]);if(url.endsWith('/members/local-names')){const ids=JSON.parse(String(options?.body)).ids as string[];return ok(Object.fromEntries(ids.map(id=>[id,id===assignee?'张测试':'李经理'])))}throw Error(url)}))
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}});await fireEvent.click(await screen.findByRole('button',{name:'分派记录 登录校验'}));await fireEvent.click(await screen.findByRole('button',{name:'查看 张测试 的调整记录'}));expect(await screen.findByText(/李经理.*计划变更/)).toBeVisible();expect(screen.queryByText(new RegExp(assignee))).toBeNull();expect(screen.queryByText(new RegExp(operator))).toBeNull()
+})
+it('retries unavailable member names without closing assignment records',async()=>{
+ const id='11111111-1111-4111-8111-111111111111',row={id:'a1',caseId:'r1',caseVersion:2,title:'登录校验',assigneeSubject:id,assigneeIssuer:'https://devflow.local.invalid',dueDate:null,status:'PENDING'};let calls=0
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.endsWith('/test-cases'))return ok([item]);if(url.endsWith('/assignments/page'))return ok({items:[row],nextCursor:null});if(url.endsWith('/members/local-names')){if(++calls===1)throw Error('offline');return ok({[id]:'张测试'})}throw Error(url)}))
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}});await fireEvent.click(await screen.findByRole('button',{name:'分派记录 登录校验'}));await fireEvent.click(await screen.findByRole('button',{name:'重试成员名称'}));expect(await screen.findByRole('button',{name:'取消 张测试 的测试待办'})).toBeVisible()
+})
+it('does not expose an internal identifier if an old assignment lacks its issuer',async()=>{
+ const id='11111111-1111-4111-8111-111111111111',row={id:'a1',caseId:'r1',caseVersion:2,title:'登录校验',assigneeSubject:id,dueDate:null,status:'PENDING'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/test-cases')?ok([item]):ok({items:[row],nextCursor:null})))
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}});await fireEvent.click(await screen.findByRole('button',{name:'分派记录 登录校验'}));expect(await screen.findByRole('button',{name:'取消 成员不可用 的测试待办'})).toBeVisible();expect(screen.queryByText(new RegExp(id))).toBeNull()
+})
+it('removes assignment records when member-name lookup loses project access',async()=>{
+ const id='11111111-1111-4111-8111-111111111111',row={id:'a1',caseId:'r1',caseVersion:2,title:'登录校验',assigneeSubject:id,assigneeIssuer:'https://devflow.local.invalid',dueDate:null,status:'PENDING'}
+ const fetcher=vi.fn(async(url:string)=>url.endsWith('/test-cases')?ok([item]):url.endsWith('/assignments/page')?ok({items:[row],nextCursor:null}):{ok:false,status:403});vi.stubGlobal('fetch',fetcher)
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}});await fireEvent.click(await screen.findByRole('button',{name:'分派记录 登录校验'}));await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.endsWith('/members/local-names'))).toBe(true));await waitFor(()=>expect(screen.queryByLabelText('测试分派记录')).not.toBeInTheDocument());expect(screen.queryByText(new RegExp(id))).toBeNull()
+})
 it('clears manager assignment records if project permission is revoked', async () => {
   const rows=[{id:'a1',caseId:'r1',caseVersion:2,title:'登录校验',assigneeSubject:'秘密人员',assigneeIssuer:'issuer',dueDate:null,status:'PENDING'}]
   vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok([item])).mockResolvedValueOnce(ok({items:rows,nextCursor:null})).mockResolvedValueOnce({ok:false,status:403}))
