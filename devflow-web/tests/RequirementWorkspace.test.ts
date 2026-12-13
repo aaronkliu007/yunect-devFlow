@@ -925,3 +925,16 @@ it('does not overwrite a linked work item that moved to another requirement',asy
  const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});const req={id:'r1',version:3,title:'身份核验',description:''};const entry={item:{id:{value:'w1'},title:'接口开发',status:'TODO',type:'TASK'},requirementVersion:2};const fetcher=vi.fn().mockResolvedValueOnce(ok([req])).mockResolvedValueOnce(ok(req)).mockResolvedValueOnce(ok({items:[entry],nextCursor:null})).mockResolvedValueOnce(ok({id:{value:'w1'},version:9})).mockResolvedValueOnce(ok({link:{requirementId:'r2',requirementVersion:1}}));vi.stubGlobal('fetch',fetcher)
  render(RequirementWorkspace,{props:{accessToken:'token',manualDecompositionEnabled:true,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},compact:true,active:true}});await fireEvent.click(await screen.findByRole('button',{name:'查看详情 身份核验'}));await fireEvent.click(await screen.findByRole('button',{name:'查看关联工作项'}));await fireEvent.click(await screen.findByRole('button',{name:'更新工作项关联版本 接口开发'}));await fireEvent.click(screen.getByRole('button',{name:'确认更新关联'}));expect(await screen.findByText('工作项关联已变化或暂不可用，请刷新后核对。')).toBeVisible();expect(fetcher).toHaveBeenCalledTimes(5)
 })
+it('filters requirement work progress on the server and preserves the filter across pages',async()=>{
+ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})}),requirement={id:'r1',version:2,title:'登录需求',description:''}
+ const fetcher=vi.fn(async(url:string)=>{
+  if(url.includes('/work-items/summary'))return ok({total:3,todo:1,inProgress:0,blocked:2,readyForTest:0,done:0,unknown:0,older:0,current:3,newer:0,unknownVersion:0})
+  if(url.includes('/work-items?')){const query=new URL(url,'http://localhost').searchParams;if(query.get('status')!=='BLOCKED')throw Error('missing status');const id=query.has('after')?'second':'first';return ok({items:[{item:{id:{value:id},title:`阻塞 ${id}`,status:'BLOCKED',type:'TASK',assigneeIssuer:'issuer',assigneeSubject:'alice'},requirementVersion:2,dueDate:'2026-12-25',priority:'HIGH',blockReason:'等待接口'}],nextCursor:id==='first'?'next':null})}
+  if(url.includes('/versions/2'))return ok(requirement)
+  return ok([requirement])
+ });vi.stubGlobal('fetch',fetcher)
+ render(RequirementWorkspace,{props:{accessToken:'token',manualDecompositionEnabled:true,workSummaryEnabled:true,workStatusFilterEnabled:true,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'查看详情 登录需求'}));await fireEvent.click(await screen.findByRole('button',{name:'阻塞 2'}));expect(await screen.findByRole('button',{name:'打开工作项 阻塞 first'})).toBeVisible();expect(screen.getByText('负责人：alice')).toBeVisible();expect(screen.getByText('计划完成：2026-12-25')).toBeVisible();expect(screen.getByText('阻塞原因：等待接口')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'加载更多关联工作项'}));expect(await screen.findByRole('button',{name:'打开工作项 阻塞 second'})).toBeVisible()
+ expect(fetcher.mock.calls.filter(([url])=>url.includes('/work-items?')).every(([url])=>new URL(url,'http://localhost').searchParams.get('status')==='BLOCKED')).toBe(true)
+})

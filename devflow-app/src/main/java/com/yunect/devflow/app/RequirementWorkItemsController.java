@@ -23,10 +23,18 @@ public final class RequirementWorkItemsController {
     }
     @GetMapping public ApiResponse<RequirementWorkItemPage> list(JwtAuthenticationToken auth, @PathVariable String tenantId,
             @PathVariable String projectId, @PathVariable UUID requirementId, @RequestParam(required = false) UUID after,
-            @RequestParam(defaultValue = "50") int limit) {
+            @RequestParam(defaultValue = "50") int limit,@RequestParam(required=false) String status) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         var context = contexts.forProject(auth, project);
         requirements.getCurrent(context, project, requirementId);
-        return ApiResponse.success(links.linkedWorkItems(context, project, requirementId, after, limit));
+        var selected=status==null?null:com.yunect.devflow.workitem.api.WorkItemStatus.valueOf(status);
+        var result=links.linkedWorkItems(context, project, requirementId, after, limit, selected);
+        requirements.getCurrent(context,project,requirementId);
+        return ApiResponse.success(result);
+    }
+    @GetMapping("/summary") public ApiResponse<WorkItemRequirementLinkService.Summary> summary(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@PathVariable UUID requirementId,@RequestParam long version) {
+        var project=new ProjectRef(new TenantId(tenantId),projectId);var context=contexts.forProject(auth,project);
+        requirements.getVersion(context,project,requirementId,version);var result=links.linkedWorkSummary(context,project,requirementId,version);requirements.getVersion(context,project,requirementId,version);
+        return ApiResponse.success(result);
     }
 }

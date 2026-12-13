@@ -16,6 +16,22 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Testcontainers
 class TestManagementServiceTest {
+    @Test void releaseEvidenceUsesPlanSnapshotsAndProjectBoundaries() {
+        var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);
+        var user=new SubjectRef("issuer","evidence",true);var tenant=new TenantId("evidence");var project=new ProjectRef(tenant,"p");var other=new ProjectRef(tenant,"other");var actor=new TrustedRequestContext(user,tenant,"r");
+        var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.MANAGE_TEST_CASES,ProjectAction.EXECUTE_TESTS));access.grant(user,other,Set.of(ProjectAction.VIEW));
+        var service=new TestManagementService(ds,access,(a,p,id,v)->{},new ProjectSubjectEligibilityPort(){public boolean canView(SubjectRef s,ProjectRef p){return true;}public boolean canPerform(SubjectRef s,ProjectRef p,ProjectAction a){return true;}});var req=UUID.randomUUID();var caseId=UUID.randomUUID();var plan=UUID.randomUUID();var release=UUID.randomUUID();
+        service.create(actor,project,caseId,"验收用例","步骤","结果",req,1L);service.createPlan(actor,project,plan,"回归");service.addPlanCase(actor,project,plan,caseId,1,1);service.linkReleasePlan(actor,project,release,plan);
+        assertEquals(1,service.releaseEvidence(actor,project,release,req,1).plannedCases());assertEquals(0,service.releaseEvidence(actor,project,release,req,2).plannedCases());
+        service.dispatchPlan(actor,project,plan,UUID.randomUUID(),2,user,null);var assignment=service.myAssignments(actor,project).getFirst();assertEquals(1,service.releaseEvidence(actor,project,release,req,1).pending());
+        service.executeAssignment(actor,project,assignment.id(),UUID.randomUUID(),"BLOCKED","测试环境不可用");var blocked=service.releaseEvidence(actor,project,release,req,1);assertEquals(1,blocked.pending());assertEquals(1,blocked.blocked());assertEquals(0,blocked.unknown());
+        var failedRun=UUID.randomUUID();service.executeAssignment(actor,project,assignment.id(),failedRun,"FAIL","失败");var result=service.releaseEvidence(actor,project,release,req,1);assertEquals(1,result.failed());assertEquals(0,result.passed());assertEquals(0,result.pending());
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);jdbc.update("UPDATE test_executions SET result='pass' WHERE id=?",failedRun.toString());var invalid=service.releaseEvidence(actor,project,release,req,1);assertEquals(1,invalid.unknown());assertEquals(0,invalid.passed());jdbc.update("UPDATE test_executions SET result='FAIL' WHERE id=?",failedRun.toString());
+        var detail=service.releaseEvidenceAssignments(actor,project,release,req,1,null,1);assertEquals(1,detail.items().size());assertEquals("FAIL",detail.items().getFirst().result());assertEquals(plan,detail.items().getFirst().planId());assertNull(detail.nextCursor());assertTrue(service.releaseEvidenceAssignments(actor,project,release,req,2,null,10).items().isEmpty());
+        assertEquals(0,service.releaseEvidence(actor,other,release,req,1).plannedCases());assertEquals(0,service.releaseEvidence(actor,other,release,req,1).failed());assertTrue(service.releaseEvidenceAssignments(actor,other,release,req,1,null,10).items().isEmpty());
+        service.cancelPlan(actor,project,plan,UUID.randomUUID(),3,"取消发布计划");var afterCancel=service.releaseEvidence(actor,project,release,req,1);assertEquals(0,afterCancel.plannedCases());assertEquals(0,afterCancel.failed());assertTrue(service.releaseEvidenceAssignments(actor,project,release,req,1,null,10).items().isEmpty());
+        access.revoke(user,project);assertThrows(ProjectAccessDeniedException.class,()->service.releaseEvidence(actor,project,release,req,1));
+    }
     @Test void searchRejectsAccessRevokedDuringRead() {
         var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());TestManagementSchemaMigrator.migrate(ds);
         var tenant=new TenantId("search-revocation");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("issuer","user",true);var actor=new TrustedRequestContext(user,tenant,"r");

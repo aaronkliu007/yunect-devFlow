@@ -338,6 +338,7 @@ public class DevFlowCoreConfiguration {
             capabilities.add("test-case-requirement-version-filter");
             capabilities.add("test-plan-execution-summary");
             if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) capabilities.add("release-test-plans");
+            if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false) && environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)) capabilities.add("release-requirement-test-evidence");
             capabilities.add("test-plan-case-search");
             capabilities.add("test-plan-search");
             capabilities.add("test-plan-cancel");
@@ -355,6 +356,7 @@ public class DevFlowCoreConfiguration {
             if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {
                 capabilities.add("delivery-quality-overview");
                 capabilities.add("personal-test-assignments");
+                capabilities.add("personal-test-assignments-batches");
                 capabilities.add("personal-test-executions");
                 capabilities.add("personal-test-executions-project-page");
                 capabilities.add("personal-test-executions-result-filter");
@@ -380,7 +382,11 @@ public class DevFlowCoreConfiguration {
         }
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)
                 && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false))
+        {
             capabilities.add("requirement-work-item-link");
+            capabilities.add("requirement-work-item-summary");
+            capabilities.add("requirement-work-item-status-filter");
+        }
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)
                 && environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)
                 && initialCreation.getIfAvailable() != null) {

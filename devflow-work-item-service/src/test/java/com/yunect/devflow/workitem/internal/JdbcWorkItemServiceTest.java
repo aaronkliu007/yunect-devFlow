@@ -414,16 +414,25 @@ class JdbcWorkItemServiceTest {
         }
         var foreign = service.create(context, new CreateWorkItemCommand(other, "其他项目"));
         service.linkRequirement(context, other, foreign.id(), 1, requirement, 1);
+        var summary=service.linkedWorkSummary(context,project,requirement,2);
+        assertEquals(3,summary.total());assertEquals(3,summary.todo());assertEquals(1,summary.older());assertEquals(1,summary.current());assertEquals(1,summary.newer());
+        assertEquals(1,service.linkedWorkSummary(context,other,requirement,2).total());
+        service.transition(context,project,new WorkItemId(new UUID(2,1)),2,WorkItemStatus.BLOCKED,"等待接口");
+        new org.springframework.jdbc.core.JdbcTemplate(ds).update("INSERT INTO work_item_plans (tenant_id,project_id,item_id,priority,due_date) VALUES (?,?,?,?,?)",tenant.value(),project.localId(),new UUID(2,1).toString(),"HIGH",java.time.LocalDate.of(2026,12,25));
+        var blockedSummary=service.linkedWorkSummary(context,project,requirement,2);assertEquals(1,blockedSummary.blocked());assertEquals(2,blockedSummary.todo());
+        var blockedPage=service.linkedWorkItems(context,project,requirement,null,1,WorkItemStatus.BLOCKED);assertEquals(1,blockedPage.items().size());assertEquals(new UUID(2,1),blockedPage.items().getFirst().item().id().value());assertEquals("等待接口",blockedPage.items().getFirst().blockReason());assertEquals("HIGH",blockedPage.items().getFirst().priority());assertEquals(java.time.LocalDate.of(2026,12,25),blockedPage.items().getFirst().dueDate());assertNull(blockedPage.nextCursor());
+        var todoPage=service.linkedWorkItems(context,project,requirement,null,1,WorkItemStatus.TODO);assertNotNull(todoPage.nextCursor());assertEquals(1,service.linkedWorkItems(context,project,requirement,todoPage.nextCursor(),1,WorkItemStatus.TODO).items().size());
         var first = service.linkedWorkItems(context, project, requirement, null, 2);
         assertEquals(2, first.items().size());
         assertEquals(1, first.items().getFirst().requirementVersion());
         var last = service.linkedWorkItems(context, project, requirement, first.nextCursor(), 2);
         assertEquals(1, last.items().size()); assertEquals(3, last.items().getFirst().requirementVersion());
         assertNull(last.nextCursor());
-        service.unlinkRequirement(context, project, new WorkItemId(new UUID(2, 1)), 2);
+        service.unlinkRequirement(context, project, new WorkItemId(new UUID(2, 1)), 3);
         assertEquals(2, service.linkedWorkItems(context, project, requirement, null, 10).items().size());
         assertThrows(IllegalArgumentException.class, () -> service.linkedWorkItems(context, project, requirement, null, 101));
         access.revoke(actor, project);
+        assertThrows(ProjectAccessDeniedException.class, () -> service.linkedWorkSummary(context,project,requirement,2));
         assertThrows(ProjectAccessDeniedException.class, () -> service.linkedWorkItems(context, project, requirement, first.nextCursor(), 2));
     }
 

@@ -2,6 +2,18 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalTestAssignments from '../src/components/PersonalTestAssignments.vue'
 afterEach(() => {vi.restoreAllMocks();vi.unstubAllGlobals()})
+it('continues across project batches and removes projects whose permission was revoked',async()=>{
+ const row=(project:string,title:string)=>({project:{project:{tenantId:{value:'t'},localId:project},name:project},assignment:{id:title,caseId:title,caseVersion:1,title,status:'PENDING',dueDate:null}})
+ let validation=0;const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/batches/validate')?ok({denied:++validation===1?[]:[{tenant:'t',project:'p1'}]}):url.includes('cursor=next')?ok({items:[row('p2','后续测试')],nextCursor:null,incomplete:false}):ok({items:[row('p1','原测试')],nextCursor:'next',incomplete:false})))
+ render(PersonalTestAssignments,{props:{accessToken:'token',active:true,batchesEnabled:true}})
+ expect(await screen.findByText('原测试')).toBeVisible();expect(screen.getByText('还有项目未加载。')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'加载更多项目测试待办'}));expect(await screen.findByText('后续测试')).toBeVisible();expect(screen.queryByText('原测试')).toBeNull();expect(screen.getByText('部分项目或测试待办未能汇总，当前结果可能不完整。')).toBeVisible()
+})
+it('does not claim there are no assignments while later projects remain',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({success:true,result:{items:[],nextCursor:'next',incomplete:false}})})))
+ render(PersonalTestAssignments,{props:{accessToken:'token',active:true,batchesEnabled:true}});expect(await screen.findByText('还有项目未加载。')).toBeVisible();expect(screen.queryByText('暂无待执行的测试。')).toBeNull()
+})
 it('classifies testing deadlines using the Beijing business date',async()=>{
  const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-12T15:59:00Z'))
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'},assignment={id:'a',caseId:'c',caseVersion:1,title:'跨日测试',status:'PENDING',dueDate:'2026-12-12'}

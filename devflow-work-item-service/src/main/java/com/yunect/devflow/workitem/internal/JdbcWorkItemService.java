@@ -1730,12 +1730,17 @@ public final class JdbcWorkItemService
     @Override
     public RequirementWorkItemPage linkedWorkItems(
             TrustedRequestContext context, ProjectRef project, UUID requirementId, UUID after, int limit) {
+        return linkedWorkItems(context,project,requirementId,after,limit,null);
+    }
+    @Override
+    public RequirementWorkItemPage linkedWorkItems(
+            TrustedRequestContext context, ProjectRef project, UUID requirementId, UUID after, int limit, WorkItemStatus status) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         Objects.requireNonNull(requirementId);
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("invalid page size");
         var cursor = after == null ? null : after.toString();
         var rows = jdbc.query(
-                "SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,l.requirement_version FROM work_item_requirement_links l JOIN work_items w ON w.tenant_id=l.tenant_id AND w.project_id=l.project_id AND w.id=l.item_id WHERE BINARY l.tenant_id=BINARY ? AND BINARY l.project_id=BINARY ? AND l.requirement_id=? AND (? IS NULL OR l.item_id > ?) ORDER BY l.item_id LIMIT ?",
+                "SELECT w.id,w.title,w.status,w.version,w.assignee_issuer,w.assignee_subject,w.item_type,l.requirement_version,p.due_date,p.priority,CASE WHEN BINARY w.status=BINARY 'BLOCKED' THEN (SELECT h.reason FROM work_item_history h WHERE h.tenant_id=w.tenant_id AND h.project_id=w.project_id AND h.item_id=w.id AND BINARY h.new_status=BINARY 'BLOCKED' ORDER BY h.version DESC LIMIT 1) ELSE NULL END FROM work_item_requirement_links l JOIN work_items w ON w.tenant_id=l.tenant_id AND w.project_id=l.project_id AND w.id=l.item_id LEFT JOIN work_item_plans p ON p.tenant_id=w.tenant_id AND p.project_id=w.project_id AND p.item_id=w.id WHERE BINARY l.tenant_id=BINARY ? AND BINARY l.project_id=BINARY ? AND l.requirement_id=? AND (? IS NULL OR BINARY w.status=BINARY ?) AND (? IS NULL OR l.item_id > ?) ORDER BY l.item_id LIMIT ?",
                 (rs, n) -> new RequirementWorkItemPage.Entry(
                         new WorkItemView(
                                 new WorkItemId(UUID.fromString(rs.getString(1))),
@@ -1746,10 +1751,12 @@ public final class JdbcWorkItemService
                                 rs.getString(5),
                                 rs.getString(6),
                                 WorkItemType.valueOf(rs.getString(7))),
-                        rs.getLong(8)),
+                        rs.getLong(8),rs.getObject(9,java.time.LocalDate.class),rs.getString(10),rs.getString(11)),
                 project.tenantId().value(),
                 project.localId(),
                 requirementId.toString(),
+                status==null?null:status.name(),
+                status==null?null:status.name(),
                 cursor,
                 cursor,
                 limit + 1);
@@ -1757,6 +1764,13 @@ public final class JdbcWorkItemService
         access.requireAccess(context, project, ProjectAction.VIEW);
         return new RequirementWorkItemPage(
                 selected, rows.size() > limit ? selected.getLast().item().id().value() : null);
+    }
+
+    @Override public WorkItemRequirementLinkService.Summary linkedWorkSummary(TrustedRequestContext context,ProjectRef project,UUID requirementId,long requirementVersion) {
+        access.requireAccess(context,project,ProjectAction.VIEW);
+        if(requirementId==null||requirementVersion<1)throw new IllegalArgumentException("invalid requirement version");
+        var result=jdbc.queryForObject("SELECT COUNT(*),COALESCE(SUM(BINARY w.status=BINARY 'TODO'),0),COALESCE(SUM(BINARY w.status=BINARY 'IN_PROGRESS'),0),COALESCE(SUM(BINARY w.status=BINARY 'BLOCKED'),0),COALESCE(SUM(BINARY w.status=BINARY 'READY_FOR_TEST'),0),COALESCE(SUM(BINARY w.status=BINARY 'DONE'),0),COALESCE(SUM(CASE WHEN BINARY w.status IN ('TODO','IN_PROGRESS','BLOCKED','READY_FOR_TEST','DONE') THEN 0 ELSE 1 END),0),COALESCE(SUM(l.requirement_version>0 AND l.requirement_version<?),0),COALESCE(SUM(l.requirement_version=?),0),COALESCE(SUM(l.requirement_version>?),0),COALESCE(SUM(l.requirement_version IS NULL OR l.requirement_version<=0),0) FROM work_item_requirement_links l JOIN work_items w ON BINARY w.tenant_id=BINARY l.tenant_id AND BINARY w.project_id=BINARY l.project_id AND w.id=l.item_id WHERE BINARY l.tenant_id=BINARY ? AND BINARY l.project_id=BINARY ? AND BINARY l.requirement_id=BINARY ?",(rs,n)->new WorkItemRequirementLinkService.Summary(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getLong(4),rs.getLong(5),rs.getLong(6),rs.getLong(7),rs.getLong(8),rs.getLong(9),rs.getLong(10),rs.getLong(11)),requirementVersion,requirementVersion,requirementVersion,project.tenantId().value(),project.localId(),requirementId.toString());
+        access.requireAccess(context,project,ProjectAction.VIEW);return Objects.requireNonNull(result);
     }
 
     private WorkItemRequirementLink findRequirementLink(ProjectRef project, WorkItemId id) {

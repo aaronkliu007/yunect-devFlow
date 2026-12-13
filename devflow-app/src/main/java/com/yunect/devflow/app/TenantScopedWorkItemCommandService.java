@@ -88,4 +88,6 @@ final class TenantScopedWorkItemCommandService implements IdempotentWorkItemComm
     @Override public WorkItemRequirementLink requirementLink(TrustedRequestContext c, ProjectRef p, WorkItemId id) { return delegate(c,p).requirementLink(c,p,id); }
     @Override public List<WorkItemRequirementLinkEvent> requirementLinkHistory(TrustedRequestContext c, ProjectRef p, WorkItemId id) { return delegate(c,p).requirementLinkHistory(c,p,id); }
     @Override public RequirementWorkItemPage linkedWorkItems(TrustedRequestContext c, ProjectRef p, UUID requirement, UUID after, int limit) { return delegate(c,p).linkedWorkItems(c,p,requirement,after,limit); }
+    @Override public RequirementWorkItemPage linkedWorkItems(TrustedRequestContext c, ProjectRef p, UUID requirement, UUID after, int limit, WorkItemStatus status) { return delegate(c,p).linkedWorkItems(c,p,requirement,after,limit,status); }
+    @Override public WorkItemRequirementLinkService.Summary linkedWorkSummary(TrustedRequestContext c, ProjectRef p, UUID requirement, long version) { return delegate(c,p).linkedWorkSummary(c,p,requirement,version); }
 }
