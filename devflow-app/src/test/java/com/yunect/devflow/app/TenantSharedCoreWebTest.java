@@ -1225,21 +1225,45 @@ class TenantSharedCoreWebTest {
                 "--devflow.requirement.api.enabled=true", "--devflow.attachments.local-root="+output.toAbsolutePath()));
         try (var app=new org.springframework.boot.builder.SpringApplicationBuilder(DevFlowApplication.class).run(launch.toArray(String[]::new))) {
             int port=app.getEnvironment().getRequiredProperty("local.server.port",Integer.class);
-            var client=java.net.http.HttpClient.newHttpClient();String origin="http://127.0.0.1:"+port;
-            var login=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+"/api/local-auth/login"))
-                    .header("Content-Type","application/json").POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"username\":\"local-user\",\"password\":\"temporary-password-123\"}")).build(),java.net.http.HttpResponse.BodyHandlers.ofString());
-            assertEquals(200,login.statusCode(),login.body());String token=com.jayway.jsonpath.JsonPath.read(login.body(),"$.token");
-            String root="/api/v1/tenants/team/projects/p";
-            for (var check:Map.of(root+"/work-items","Task",root+"/requirements","Requirement A",root+"/baseline","approval").entrySet()) {
-                var response=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+check.getKey())).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
-                assertEquals(200,response.statusCode(),response.body());assertTrue(response.body().contains(check.getValue()),response.body());
-            }
-            String attachmentId=new JdbcTemplate(new DriverManagerDataSource(destination.getJdbcUrl().replace("/"+destination.getDatabaseName(),"/restore_shared_a"),"root",PASSWORD)).queryForObject("SELECT id FROM work_item_attachment_reservations LIMIT 1",String.class);
-            var download=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+root+"/work-item-attachments/"+attachmentId+"/download")).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
-            assertEquals(200,download.statusCode());assertEquals("attachment from tenant A",download.body());
-            var denied=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+"/api/v1/tenants/team-b/projects/p/baseline")).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
-            assertEquals(403,denied.statusCode());
+            verifyRestoredHttp(port,destination);
         }
+        if (Boolean.getBoolean("devflow.packaged-restore-test")) verifyRestoredPackage(dir,launch,destination);
+    }
+
+    private void verifyRestoredHttp(int port, MySQLContainer destination) throws Exception {
+        var client=java.net.http.HttpClient.newHttpClient();String origin="http://127.0.0.1:"+port;
+        var login=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+"/api/local-auth/login"))
+                .header("Content-Type","application/json").POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"username\":\"local-user\",\"password\":\"temporary-password-123\"}")).build(),java.net.http.HttpResponse.BodyHandlers.ofString());
+        assertEquals(200,login.statusCode(),login.body());String token=com.jayway.jsonpath.JsonPath.read(login.body(),"$.token");
+        String root="/api/v1/tenants/team/projects/p";
+        for (var check:Map.of(root+"/work-items","Task",root+"/requirements","Requirement A",root+"/baseline","approval").entrySet()) {
+            var response=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+check.getKey())).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200,response.statusCode(),response.body());assertTrue(response.body().contains(check.getValue()),response.body());
+        }
+        String attachmentId=new JdbcTemplate(new DriverManagerDataSource(destination.getJdbcUrl().replace("/"+destination.getDatabaseName(),"/restore_shared_a"),"root",PASSWORD)).queryForObject("SELECT id FROM work_item_attachment_reservations LIMIT 1",String.class);
+        var download=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+root+"/work-item-attachments/"+attachmentId+"/download")).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
+        assertEquals(200,download.statusCode());assertEquals("attachment from tenant A",download.body());
+        var denied=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+"/api/v1/tenants/team-b/projects/p/baseline")).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
+        assertEquals(403,denied.statusCode());
+    }
+
+    private void verifyRestoredPackage(java.nio.file.Path dir,List<String> launch,MySQLContainer destination) throws Exception {
+        var jar=java.nio.file.Path.of("target","devflow-app-1.0.0-SNAPSHOT.jar").toAbsolutePath();
+        assertTrue(java.nio.file.Files.isRegularFile(jar),"build the packaged JAR before this test");
+        int port;try(var socket=new java.net.ServerSocket(0,0,java.net.InetAddress.getByName("127.0.0.1"))){port=socket.getLocalPort();}
+        var properties=dir.resolve("restored-application.properties");
+        var lines=new ArrayList<String>();for(var option:launch) if(!option.startsWith("--server.port="))lines.add(option.substring(2).replace("\\","/"));
+        lines.add("server.port="+port);java.nio.file.Files.write(properties,lines);
+        var executable=java.nio.file.Path.of(System.getProperty("java.home"),"bin","java").toString();
+        var builder=new ProcessBuilder(executable,"-jar",jar.toString());builder.redirectErrorStream(true).redirectOutput(dir.resolve("restored-package.log").toFile());
+        builder.environment().put("SPRING_CONFIG_LOCATION",properties.toUri().toString());var process=builder.start();
+        try {
+            var client=java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(2)).build();
+            var deadline=System.nanoTime()+java.time.Duration.ofSeconds(120).toNanos();boolean ready=false;
+            while(process.isAlive() && System.nanoTime()<deadline){try{client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:"+port+"/api/local-auth/login")).timeout(java.time.Duration.ofSeconds(2)).GET().build(),java.net.http.HttpResponse.BodyHandlers.discarding());ready=true;break;}catch(java.io.IOException ignored){Thread.sleep(250);}}
+            assertTrue(ready,"restored packaged application failed to start: "+java.nio.file.Files.readString(dir.resolve("restored-package.log")));
+            verifyRestoredHttp(port,destination);
+        } finally {process.destroy();if(!process.waitFor(10,java.util.concurrent.TimeUnit.SECONDS)){process.destroyForcibly();process.waitFor();}}
     }
 
     private static void runRestoreCommand(java.nio.file.Path dir,String... args) throws Exception {
