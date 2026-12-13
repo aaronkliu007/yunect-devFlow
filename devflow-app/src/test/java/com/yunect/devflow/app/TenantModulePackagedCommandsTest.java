@@ -53,7 +53,7 @@ class TenantModulePackagedCommandsTest {
             sql.execute("CREATE DATABASE df_sharedteam");
             sql.execute("CREATE TABLE df_sharedteam.project_probe (id INT)");sql.execute("CREATE TABLE df_sharedteam.work_probe (id INT)");
             for(var user:java.util.List.of("shared_project_run","shared_work_run","shared_project_mig","shared_work_mig"))sql.execute("CREATE USER '"+user+"'@'%' IDENTIFIED BY '"+PASSWORD+"'");
-            sql.execute("GRANT SELECT ON df_sharedteam.project_probe TO 'shared_project_run'@'%'");sql.execute("GRANT SELECT ON df_sharedteam.work_probe TO 'shared_work_run'@'%'");
+            sql.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON df_sharedteam.project_probe TO 'shared_project_run'@'%'");sql.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON df_sharedteam.work_probe TO 'shared_work_run'@'%'");
             sql.execute("GRANT ALL ON df_sharedteam.* TO 'shared_project_mig'@'%'");sql.execute("GRANT ALL ON df_sharedteam.* TO 'shared_work_mig'@'%'");
         }
         var python=System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")?"python":"python3";
@@ -74,6 +74,15 @@ class TenantModulePackagedCommandsTest {
             try(var result=p.executeQuery("SELECT COUNT(*) FROM project_catalog")){assertTrue(result.next());}
             try(var result=w.executeQuery("SELECT COUNT(*) FROM work_items")){assertTrue(result.next());}
             assertThrows(java.sql.SQLException.class,()->p.executeQuery("SELECT * FROM work_items"));assertThrows(java.sql.SQLException.class,()->w.executeQuery("SELECT * FROM project_catalog"));
+            // Table-scoped runtime grants must allow own writes while rejecting cross-module writes.
+            assertEquals(1,p.executeUpdate("INSERT INTO project_probe VALUES (1)"));
+            assertEquals(1,w.executeUpdate("INSERT INTO work_probe VALUES (1)"));
+            assertEquals(1,p.executeUpdate("UPDATE project_probe SET id=2 WHERE id=1"));
+            assertEquals(1,w.executeUpdate("UPDATE work_probe SET id=2 WHERE id=1"));
+            for(var statement:java.util.List.of("INSERT INTO work_probe VALUES (3)","UPDATE work_probe SET id=3 WHERE id=2","DELETE FROM work_probe WHERE id=2")) assertThrows(java.sql.SQLException.class,()->p.executeUpdate(statement));
+            for(var statement:java.util.List.of("INSERT INTO project_probe VALUES (3)","UPDATE project_probe SET id=3 WHERE id=2","DELETE FROM project_probe WHERE id=2")) assertThrows(java.sql.SQLException.class,()->w.executeUpdate(statement));
+            assertEquals(1,p.executeUpdate("DELETE FROM project_probe WHERE id=2"));
+            assertEquals(1,w.executeUpdate("DELETE FROM work_probe WHERE id=2"));
         }
     }
 
