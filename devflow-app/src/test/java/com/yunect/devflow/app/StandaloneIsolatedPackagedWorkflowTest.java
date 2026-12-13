@@ -211,10 +211,15 @@ class StandaloneIsolatedPackagedWorkflowTest {
    var pendingDesignReview=UUID.randomUUID();var pendingAssign=request(client,origin,"POST",designPath+"/reviews",ta,"{\"id\":\""+pendingDesignReview+"\",\"artifactVersion\":1,\"reviewerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"reviewerSubject\":\""+reviewer+"\"}");assertEquals(200,pendingAssign.statusCode(),pendingAssign.body());assertTrue(request(client,origin,"GET","/api/v1/my/design-reviews",reviewerToken,null).body().contains(pendingDesignReview.toString()));
    var failedRun=UUID.randomUUID();var defect=UUID.randomUUID();String defectPath=aRoot+"/work-items/"+defect;
    var failedExecution=request(client,origin,"POST",aRoot+"/test-cases/"+linkedCase+"/executions",reviewerToken,"{\"id\":\""+failedRun+"\",\"caseVersion\":1,\"result\":\"FAIL\",\"notes\":\"reproduced\"}");assertEquals(200,failedExecution.statusCode(),failedExecution.body());
-   String detailedDefect="{\"id\":\""+defect+"\",\"title\":\"fix defect\",\"reproduction\":\"open login\",\"expected\":\"login succeeds\",\"actual\":\"login fails\"}";
+   String detailedDefect="{\"id\":\""+defect+"\",\"title\":\"fix defect\",\"reproduction\":\"open login\",\"expected\":\"login succeeds\",\"actual\":\"login fails\",\"severity\":\"CRITICAL\"}";
    var createdDefect=request(client,origin,"POST",aRoot+"/work-items/with-details",reviewerToken,detailedDefect);assertEquals(200,createdDefect.statusCode(),createdDefect.body());
    assertEquals(200,request(client,origin,"POST",aRoot+"/work-items/with-details",reviewerToken,detailedDefect).statusCode());
    assertEquals(409,request(client,origin,"POST",aRoot+"/work-items/with-details",reviewerToken,detailedDefect.replace("login fails","different result")).statusCode());
+   String severitySummary=aRoot+"/work-items/summary/defect-severity";
+   assertEquals(403,request(client,origin,"GET",severitySummary,tb,null).statusCode());
+   var initialSeverity=request(client,origin,"GET",severitySummary,ta,null);assertEquals(200,initialSeverity.statusCode(),initialSeverity.body());
+   assertEquals(1,severityCount(initialSeverity.body(),"CRITICAL","open"));assertEquals(0,severityCount(initialSeverity.body(),"CRITICAL","done"));
+   var severityList=request(client,origin,"GET",aRoot+"/work-items/planned-page?type=DEFECT&severity=CRITICAL&unfinished=true",ta,null);assertEquals(200,severityList.statusCode(),severityList.body());assertTrue(severityList.body().contains(defect.toString()));
    var defectDetails=request(client,origin,"GET",defectPath+"/details",reviewerToken,null);assertEquals(200,defectDetails.statusCode(),defectDetails.body());assertEquals("open login",overviewJson.readTree(defectDetails.body()).get("result").get("details").get("reproduction").asString());
    assertEquals(403,request(client,origin,"PUT",defectPath+"/details",reviewerToken,"{\"expectedVersion\":1,\"actual\":\"changed\"}").statusCode());
    var defectLink=request(client,origin,"POST",aRoot+"/test-cases/"+linkedCase+"/executions/"+failedRun+"/defects",reviewerToken,"{\"requestId\":\""+UUID.randomUUID()+"\",\"defectId\":\""+defect+"\"}");assertEquals(200,defectLink.statusCode(),defectLink.body());
@@ -237,6 +242,7 @@ class StandaloneIsolatedPackagedWorkflowTest {
    var testHistory=request(client,origin,"GET",defectPath+"/test-executions",ta,null);assertEquals(200,testHistory.statusCode());assertTrue(testHistory.body().contains(retest.toString()));assertTrue(testHistory.body().contains(failedRun.toString()));
    var verifyBody="{\"expectedVersion\":"+defectVersion+",\"result\":\"PASS\",\"notes\":\"verified\"}";assertEquals(403,request(client,origin,"POST",defectPath+"/verification",developerToken,verifyBody).statusCode());assertEquals(403,request(client,origin,"POST",defectPath+"/verification",tb,verifyBody).statusCode());
    var verified=request(client,origin,"POST",defectPath+"/verification",reviewerToken,verifyBody);assertEquals(200,verified.statusCode(),verified.body());assertTrue(verified.body().contains("DONE"));
+   var doneSeverity=request(client,origin,"GET",severitySummary,ta,null);assertEquals(200,doneSeverity.statusCode(),doneSeverity.body());assertEquals(0,severityCount(doneSeverity.body(),"CRITICAL","open"));assertEquals(1,severityCount(doneSeverity.body(),"CRITICAL","done"));
    long completedVersion=overviewJson.readTree(verified.body()).get("result").get("version").asLong();
    String reopenBody="{\"expectedVersion\":"+completedVersion+",\"status\":\"IN_PROGRESS\",\"reason\":\"still fails after reopen\",\"requestId\":\""+UUID.randomUUID()+"\"}";
    assertEquals(403,request(client,origin,"PATCH",defectPath+"/status",tb,reopenBody).statusCode());
@@ -329,6 +335,7 @@ class StandaloneIsolatedPackagedWorkflowTest {
    var restoredReport=request(client,origin,"GET",weeklyPath,restoredA,null);assertEquals(200,restoredReport.statusCode(),restoredReport.body());assertTrue(restoredReport.body().contains("completed integration"));assertTrue(restoredReport.body().contains("SUBMITTED"));assertEquals(403,request(client,origin,"GET",weeklyPath,restoredB,null).statusCode());
    var restoredWeekly=request(client,origin,"GET",aRoot+"/weekly-reports/policy",restoredA,null);assertEquals(200,restoredWeekly.statusCode(),restoredWeekly.body());assertTrue(restoredWeekly.body().contains(a.toString()));
    var downloaded=request(client,origin,"GET",aRoot+"/work-item-attachments/"+attachment+"/download",restoredA,null);assertEquals(200,downloaded.statusCode(),downloaded.body());assertEquals("preserved attachment",downloaded.body());assertEquals(403,request(client,origin,"GET",aRoot+"/work-item-attachments/"+attachment+"/download",restoredB,null).statusCode());
+   var restoredSeverity=request(client,origin,"GET",severitySummary,restoredA,null);assertEquals(200,restoredSeverity.statusCode(),restoredSeverity.body());assertEquals(1,severityCount(restoredSeverity.body(),"CRITICAL","open"));assertEquals(0,severityCount(restoredSeverity.body(),"CRITICAL","done"));assertEquals(403,request(client,origin,"GET",severitySummary,restoredB,null).statusCode());
    var restoredReq=request(client,origin,"GET",req+"/"+requirement,restoredA,null);assertEquals(200,restoredReq.statusCode());assertTrue(restoredReq.body().contains("Requirement"));
    var restoredApproval=request(client,origin,"GET",approvalPath,restoredA,null);assertEquals(200,restoredApproval.statusCode(),restoredApproval.body());assertTrue(restoredApproval.body().contains("APPROVED"));var restoredLock=request(client,origin,"GET",aRoot+"/time-period-lock",restoredA,null);assertEquals(200,restoredLock.statusCode(),restoredLock.body());assertTrue(restoredLock.body().contains("2026-12-03"));assertEquals(403,request(client,origin,"GET",approvalPath,restoredB,null).statusCode());
    var restoredTime=request(client,origin,"GET",aRoot+"/time-entries",restoredA,null);assertEquals(200,restoredTime.statusCode());assertTrue(restoredTime.body().contains(entry.toString()));
@@ -340,6 +347,11 @@ class StandaloneIsolatedPackagedWorkflowTest {
    assertEquals(200,request(client,origin,"GET",aRoot+"/work-items/"+newTask,restoredA,null).statusCode());assertEquals(403,request(client,origin,"GET",aRoot+"/work-items/"+newTask,restoredB,null).statusCode());
    try(var c=source("isolated_control","root").getConnection();var query=c.prepareStatement("SELECT (SELECT COUNT(*) FROM a_work.work_items WHERE id=?), (SELECT COUNT(*) FROM restored_a_work.work_items WHERE id=?)")){query.setString(1,newTask.toString());query.setString(2,newTask.toString());try(var result=query.executeQuery()){assertTrue(result.next());assertEquals(0,result.getInt(1));assertEquals(1,result.getInt(2));}}
   }finally{if(process!=null){process.destroy();if(!process.waitFor(15,TimeUnit.SECONDS)){process.destroyForcibly();process.waitFor();}}}
+ }
+ private static long severityCount(String body,String severity,String field) {
+  var rows=tools.jackson.databind.json.JsonMapper.shared().readTree(body).get("result");
+  for(var row:rows)if(severity.equals(row.get("severity").asString()))return row.get(field).asLong();
+  fail("severity not present: "+severity);return -1;
  }
  private static java.io.Console provisionConsole(String username,String tenant){var console=org.mockito.Mockito.mock(java.io.Console.class);org.mockito.Mockito.when(console.readLine("本地账号登录名: ")).thenReturn(username);org.mockito.Mockito.when(console.readLine("租户标识（小写字母、数字、下划线或连字符）: ")).thenReturn(tenant);org.mockito.Mockito.when(console.readLine("租户名称: ")).thenReturn(tenant);org.mockito.Mockito.when(console.readPassword("本地账号密码: ")).thenAnswer(invocation->"DevFlow-test-2026".toCharArray());return console;}
  private static void assertDeferredItem(HttpResponse<String> response,UUID item,java.time.LocalDate resumeDate)throws Exception {
