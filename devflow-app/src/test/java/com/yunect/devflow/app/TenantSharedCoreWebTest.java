@@ -1116,11 +1116,11 @@ class TenantSharedCoreWebTest {
                 }
             }
         }
-        if (Boolean.getBoolean("devflow.shared-restore-test")) verifySharedRestore(configDir);
+        if (Boolean.getBoolean("devflow.shared-restore-test")) verifySharedRestore(configDir, moduleTables, controlTables, standaloneProperties);
         if (Boolean.getBoolean("devflow.isolated-jar-test")) verifyPackagedApplication(configDir);
     }
 
-    private void verifySharedRestore(java.nio.file.Path dir) throws Exception {
+    private void verifySharedRestore(java.nio.file.Path dir, Map<String,Set<String>> modules, Set<String> controlTables, List<String> applicationProperties) throws Exception {
         var mapper = tools.jackson.databind.json.JsonMapper.shared();
         var inventoryPath = dir.resolve("inventory.json");
         var inventory = mapper.readTree(java.nio.file.Files.readAllBytes(inventoryPath));
@@ -1170,6 +1170,42 @@ class TenantSharedCoreWebTest {
         }
         try (var files=java.nio.file.Files.walk(output)) {
             assertTrue(files.filter(java.nio.file.Files::isRegularFile).anyMatch(file -> {try{return java.util.Arrays.equals(java.nio.file.Files.readAllBytes(file),"attachment from tenant A".getBytes(java.nio.charset.StandardCharsets.UTF_8));}catch(java.io.IOException e){throw new java.io.UncheckedIOException(e);}}));
+        }
+        // Restore data does not restore database grants; provision the same restricted access separately.
+        try (var connection=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var sql=connection.createStatement()) {
+            for (var table:controlTables) sql.execute("GRANT "+(table.startsWith("flyway_")?"SELECT":"SELECT,INSERT,UPDATE,DELETE")+" ON restore_shared_control.`"+table+"` TO 'control_runtime'@'%'");
+            for (var tenant:List.of("a","b")) for (var module:modules.entrySet()) for (var table:module.getValue()) {
+                String user=module.getKey()+(tenant.equals("b")?"_b":"");
+                sql.execute("GRANT "+(table.startsWith("flyway_")?"SELECT":"SELECT,INSERT,UPDATE,DELETE")+" ON restore_shared_"+tenant+".`"+table+"` TO '"+user+"'@'%'");
+            }
+        }
+        var launch = new ArrayList<String>();
+        for (var property:applicationProperties) {
+            if (property.startsWith("devflow.attachments.local-root=")) continue;
+            launch.add("--"+property.replace("/shared_web_b", "/restore_shared_b").replace("/shared_web", "/restore_shared_a"));
+        }
+        launch.addAll(List.of("--spring.profiles.active=isolation-dev", "--server.address=127.0.0.1", "--server.port=0",
+                "--spring.main.banner-mode=off", "--spring.datasource.url="+DB.getJdbcUrl().replace("/sharedcontrol","/restore_shared_control"),
+                "--spring.datasource.username=control_runtime", "--spring.datasource.password="+PASSWORD,
+                "--spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver", "--devflow.local-auth.enabled=true",
+                "--yun.oidc.mode=off", "--devflow.authorization.mode=database", "--devflow.api.enabled=true",
+                "--devflow.requirement.api.enabled=true", "--devflow.attachments.local-root="+output.toAbsolutePath()));
+        try (var app=new org.springframework.boot.builder.SpringApplicationBuilder(DevFlowApplication.class).run(launch.toArray(String[]::new))) {
+            int port=app.getEnvironment().getRequiredProperty("local.server.port",Integer.class);
+            var client=java.net.http.HttpClient.newHttpClient();String origin="http://127.0.0.1:"+port;
+            var login=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+"/api/local-auth/login"))
+                    .header("Content-Type","application/json").POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"username\":\"local-user\",\"password\":\"temporary-password-123\"}")).build(),java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200,login.statusCode(),login.body());String token=com.jayway.jsonpath.JsonPath.read(login.body(),"$.token");
+            String root="/api/v1/tenants/team/projects/p";
+            for (var check:Map.of(root+"/work-items","Task",root+"/requirements","Requirement A",root+"/baseline","approval").entrySet()) {
+                var response=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+check.getKey())).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
+                assertEquals(200,response.statusCode(),response.body());assertTrue(response.body().contains(check.getValue()),response.body());
+            }
+            String attachmentId=new JdbcTemplate(source("restore_shared_a","root")).queryForObject("SELECT id FROM work_item_attachment_reservations LIMIT 1",String.class);
+            var download=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+root+"/work-item-attachments/"+attachmentId+"/download")).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200,download.statusCode());assertEquals("attachment from tenant A",download.body());
+            var denied=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+"/api/v1/tenants/team-b/projects/p/baseline")).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(403,denied.statusCode());
         }
     }
 
