@@ -13,7 +13,7 @@ type Summary = {total:number;pending:number;blocked:number;passed:number;failed:
 type Closure = { requestId:string;actorIssuer:string;actorSubject:string;closedAt:string }
 type Page<T> = { items:T[]; nextCursor:string|null }
 const props=defineProps<{accessToken:string;selection:ProjectSelection|null;active:boolean;summaryEnabled?:boolean;caseSearchEnabled?:boolean;planSearchEnabled?:boolean;planCancelEnabled?:boolean;assignmentCancelEnabled?:boolean}>()
-const emit=defineEmits<{ 'session-expired':[]; 'login-requested':[]; 'assignments-changed':[]; 'open-execution':[caseId:string,executionId:string] }>()
+const emit=defineEmits<{ 'session-expired':[]; 'login-requested':[]; 'assignments-changed':[]; 'open-execution':[caseId:string,executionId:string];'scope-denied':[status:number,draft:string] }>()
 const path=computed(()=>`/api/v1/tenants/${encodeURIComponent(props.selection?.tenant ?? '')}/projects/${encodeURIComponent(props.selection?.project ?? '')}/test-cases`)
 const manage=computed(()=>!!props.selection?.permissions?.includes('MANAGE_TEST_CASES'))
 const summary=ref<Summary|null>(null);const summaryError=ref('');
@@ -102,7 +102,7 @@ async function restoreAssignmentCancel():Promise<void>{
  try{const permissions=await workflowRequest<string[]>(token,`${base}/my-permissions`);if(props.accessToken!==token || path.value!==url)return;if(!Array.isArray(permissions) || !permissions.includes('VIEW') || !permissions.includes('MANAGE_TEST_CASES'))throw new WorkflowError(403);const latest=await workflowRequest<Plan>(token,`${url}/plans/${encodeURIComponent(saved.planId)}`);const rows=await workflowRequest<PlanItem[]>(token,`${url}/plans/${encodeURIComponent(saved.planId)}/cases`);const assignment=await workflowRequest<TestAssignment>(token,`${url}/plans/${encodeURIComponent(saved.planId)}/assignments/${encodeURIComponent(saved.assignmentId)}`);if(props.accessToken!==token || path.value!==url)return;if(latest.id!==saved.planId || !Array.isArray(rows) || assignment.id!==saved.assignmentId)throw new Error('测试待办信息不可用');plan.value=latest;planItems.value=rows;cancellingAssignment.value=assignment;pendingAssignmentCancel.value=saved.request;assignmentCancelReason.value=saved.request.reason}
  catch(e){if(props.accessToken===token && path.value===url)fail(e)}finally{busy.value=false}
 }
-function fail(cause:unknown):void { if(cause instanceof WorkflowError && (cause.status===401 || cause.status===403)) { const copy=dirty.value ? capture() : ''; const lastAttempt=attempt; reset(); attempt=lastAttempt; recovery.value=copy; reauthenticationRequired.value=cause.status===401 && !!copy; if(cause.status===401 && !copy) emit('session-expired') } error.value=cause instanceof Error ? cause.message : '操作失败。' }
+function fail(cause:unknown):void { if(cause instanceof WorkflowError && (cause.status===401 || cause.status===403)) { const copy=dirty.value ? capture() : ''; const lastAttempt=attempt; reset(); attempt=lastAttempt; recovery.value=copy; reauthenticationRequired.value=cause.status===401 && !!copy; if(cause.status===401 && !copy) emit('session-expired'); else emit('scope-denied',cause.status,copy) } error.value=cause instanceof Error ? cause.message : '操作失败。' }
 async function load(more=false,apply=false):Promise<void> {
  if(!props.active || !props.accessToken || !props.selection || busy.value || (more && !cursor.value)) return
  if(apply && locked.value)return
