@@ -4,6 +4,10 @@ import WorkItemReturn from '../src/components/WorkItemReturn.vue'
 const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})})
 const props={accessToken:'token',tenant:'t',project:'p',workItemId:'w1'}
 afterEach(()=>{vi.unstubAllGlobals();sessionStorage.clear()})
+it('continues a sparse local member search and selects a later eligible recipient',async()=>{
+ const fetcher=vi.fn(async(url:string)=>{if(url.endsWith('/availability'))return ok({version:2,canReturn:true});if(url.includes('/members/choices'))return ok({members:[],incomplete:true});if(url.includes('/members/local-return-choices'))return url.includes('after=cursor-1')?ok({members:[{issuer:'local',subject:'later',displayName:'李四'}],nextCursor:null}):ok({members:[],nextCursor:'cursor-1'});throw Error('unexpected request')})
+ vi.stubGlobal('fetch',fetcher);render(WorkItemReturn,{props});await fireEvent.click(await screen.findByRole('button',{name:'退回工作项'}));await fireEvent.update(screen.getByLabelText('搜索退回接收人'),'李');await fireEvent.click(screen.getByRole('button',{name:'搜索'}));await fireEvent.click(await screen.findByRole('button',{name:'查找更多本地成员'}));await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes('local-return-choices'))).toBe(true));await fireEvent.click(await screen.findByRole('button',{name:'查找更多本地成员'}));await fireEvent.click(await screen.findByRole('button',{name:'选择 李四（local）'}));expect(screen.getByText('接收人：李四')).toBeVisible();expect(fetcher.mock.calls.some(([url])=>url.includes('after=cursor-1'))).toBe(true)
+})
 it('shows authorized local names in the current handoff and its history',async()=>{
  const issuer='https://devflow.local.invalid',actor='11111111-1111-4111-8111-111111111111',recipient='22222222-2222-4222-8222-222222222222'
  const event={version:3,actorIssuer:issuer,actorSubject:actor,recipientIssuer:issuer,recipientSubject:recipient,reason:'继续跟进',returnedAt:'2026-12-13T00:00:00Z',kind:'TRANSFER'}

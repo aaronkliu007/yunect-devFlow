@@ -83,6 +83,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     var sparseFirst=mvc.perform(get("/api/v1/tenants/local-team/local-members/search").param("query","discover").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0)).andExpect(jsonPath("$.incomplete").value(true)).andReturn().getResponse().getContentAsString();
     String sparseCursor=com.jayway.jsonpath.JsonPath.read(sparseFirst,"$.nextCursor");
     mvc.perform(get("/api/v1/tenants/local-team/local-members/search").param("query","discover").param("after",sparseCursor).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.items[0].username").value("discover-target"));
+    for(String uid:sparseIds)jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,uid,"VIEW");
+    jdbc.update("INSERT INTO project_grants VALUES (?,?,?,?,?)","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast(),"UPDATE_WORK_ITEM");
+    String localChoices="/api/v1/tenants/local-team/projects/project/members/local-return-choices";
+    var firstChoices=mvc.perform(get(localChoices).param("query","discover").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0)).andReturn().getResponse().getContentAsString();
+    String choicesCursor=com.jayway.jsonpath.JsonPath.read(firstChoices,"$.result.nextCursor");assertThat(choicesCursor).isNotNull();
+    mvc.perform(get(localChoices).param("query","discover").param("after",choicesCursor).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members[0].subject").value(sparseIds.getLast()));
+    mvc.perform(get(localChoices).param("query","discover").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
+    jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=? AND action=?","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,sparseIds.getLast(),"UPDATE_WORK_ITEM");
+    mvc.perform(get(localChoices).param("query","discover").param("after",choicesCursor).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0));
+    for(String uid:sparseIds)jdbc.update("DELETE FROM project_grants WHERE tenant_id=? AND project_id=? AND issuer=? AND subject_id=?","local-team","project",LocalSecurityConfiguration.LOCAL_ISSUER,uid);
     for(String uid:sparseIds){jdbc.update("DELETE FROM tenant_memberships WHERE tenant_id=? AND issuer=? AND subject_id=?","local-team",LocalSecurityConfiguration.LOCAL_ISSUER,uid);jdbc.update("DELETE FROM local_accounts WHERE id=?",uid);}
     mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"username\":\"badname\",\"password\":\"DevFlow-test-2026\",\"displayName\":\""+"长".repeat(81)+"\"}")).andExpect(status().isBadRequest());

@@ -27,6 +27,7 @@ public final class ProjectController {
     public record PermissionsInput(String issuer, String subject, Set<ProjectAction> permissions, Long expectedRevision) {}
     public record MemberInput(String issuer, String subject) {}
     public record LocalNamesInput(List<UUID> ids) { }
+    public record LocalChoicePage(List<ProjectMemberChoice> members, String nextCursor) { }
     @PostMapping("/{projectId}/members/local-names") public ApiResponse<Map<UUID,String>> localNames(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestBody LocalNamesInput input) {
         if(input==null || input.ids()==null || input.ids().size()>100 || input.ids().stream().anyMatch(Objects::isNull))throw new IllegalArgumentException("invalid accounts");
         var project=new ProjectRef(new TenantId(tenantId),projectId);var context=projectContexts.forProject(auth,project);access.requireAccess(context,project,ProjectAction.VIEW);
@@ -67,6 +68,31 @@ public final class ProjectController {
         }
         access.requireAccess(context,project,ProjectAction.VIEW);var rows=List.copyOf(merged.values());
         return ApiResponse.success(new ProjectMemberChoices(rows.subList(0,Math.min(20,rows.size())),found.incomplete() || localIncomplete || rows.size()>20));
+    }
+    @GetMapping("/{projectId}/members/local-return-choices") public ApiResponse<LocalChoicePage> localReturnChoices(JwtAuthenticationToken auth,@PathVariable String tenantId,@PathVariable String projectId,@RequestParam(defaultValue="") String query,@RequestParam(required=false) String after) {
+        String text=query.strip().toLowerCase(Locale.ROOT);
+        if(text.length()>120 || text.codePoints().anyMatch(Character::isISOControl) || after!=null && (after.isBlank() || after.length()>255 || after.codePoints().anyMatch(Character::isISOControl)))throw new IllegalArgumentException("invalid member search");
+        var project=new ProjectRef(new TenantId(tenantId),projectId);var context=projectContexts.forProject(auth,project);
+        access.requireAccess(context,project,ProjectAction.VIEW);
+        if(localAccounts==null || eligibility==null)throw new IllegalStateException("local member directory unavailable");
+        var found=new ArrayList<ProjectMemberChoice>();String cursor=after,next=null;var seen=new HashSet<String>();
+        for(int pageNo=0;pageNo<5;pageNo++){
+            var page=projects.visibleSubjects(context,project,LocalSecurityConfiguration.LOCAL_ISSUER,cursor,100);
+            if(page==null)throw new IllegalStateException("member directory unavailable");
+            var ids=page.subjects().stream().map(subject->{try{return UUID.fromString(subject);}catch(IllegalArgumentException invalid){return null;}}).filter(Objects::nonNull).toList();
+            var logins=localAccounts.names(ids);var names=localAccounts.displayNames(ids);
+            for(int i=0;i<page.subjects().size();i++){
+                String raw=page.subjects().get(i);UUID id;try{id=UUID.fromString(raw);}catch(IllegalArgumentException invalid){continue;}
+                var login=logins.get(id);var name=names.get(id);var subject=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,raw,true);
+                boolean self=context.subject().issuer().equals(subject.issuer()) && context.subject().subject().equals(subject.subject());
+                if(!self && login!=null && name!=null && (login.toLowerCase(Locale.ROOT).contains(text) || name.toLowerCase(Locale.ROOT).contains(text)) && eligibility.canPerform(subject,project,ProjectAction.UPDATE_WORK_ITEM))found.add(new ProjectMemberChoice(subject.issuer(),subject.subject(),name));
+                if(found.size()==20){next=i+1<page.subjects().size() || page.nextSubject()!=null?raw:null;break;}
+            }
+            if(found.size()==20)break;
+            next=page.nextSubject();if(next==null)break;
+            if(!seen.add(next) || Objects.equals(cursor,next))throw new IllegalStateException("invalid subject cursor");cursor=next;
+        }
+        access.requireAccess(context,project,ProjectAction.VIEW);return ApiResponse.success(new LocalChoicePage(List.copyOf(found),next));
     }
     @GetMapping("/{projectId}/my-permissions") public ApiResponse<Set<ProjectAction>> myPermissions(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
