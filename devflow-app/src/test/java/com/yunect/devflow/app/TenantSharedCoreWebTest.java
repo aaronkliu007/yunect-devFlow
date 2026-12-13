@@ -1136,6 +1136,15 @@ class TenantSharedCoreWebTest {
     }
 
     private void verifySharedRestore(java.nio.file.Path dir, Map<String,Set<String>> modules, Set<String> controlTables, List<String> applicationProperties) throws Exception {
+        if (Boolean.getBoolean("devflow.cross-server-restore-test")) {
+            try (var destination=new MySQLContainer("mysql:8.4.13").withDatabaseName("targetcontrol").withUsername("targetcontrol").withPassword(PASSWORD)) {
+                destination.start();
+                verifySharedRestore(dir,modules,controlTables,applicationProperties,destination);
+            }
+        } else verifySharedRestore(dir,modules,controlTables,applicationProperties,DB);
+    }
+
+    private void verifySharedRestore(java.nio.file.Path dir, Map<String,Set<String>> modules, Set<String> controlTables, List<String> applicationProperties, MySQLContainer destination) throws Exception {
         var mapper = tools.jackson.databind.json.JsonMapper.shared();
         var inventoryPath = dir.resolve("inventory.json");
         var inventory = mapper.readTree(java.nio.file.Files.readAllBytes(inventoryPath));
@@ -1161,7 +1170,7 @@ class TenantSharedCoreWebTest {
                 for (var query : queries.entrySet()) snapshots.put(query.getKey(),jdbc.queryForList(query.getValue()));
                 content.put(target,snapshots);
             }
-            try (var connection=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD); var sql=connection.createStatement()) {
+            try (var connection=DriverManager.getConnection(destination.getJdbcUrl(),"root",PASSWORD); var sql=connection.createStatement()) {
                 sql.execute("CREATE DATABASE `"+target+"`");
                 sql.execute("GRANT CREATE, CREATE ROUTINE, EVENT ON `"+target+"`.* TO 'root'@'localhost'");
             }
@@ -1171,15 +1180,16 @@ class TenantSharedCoreWebTest {
         assertTrue(counts.get("restore_shared_a").get("work_item_attachment_reservations") > 0);
         var config = DB.execInContainer("sh","-c","umask 077; printf '[client]\\nuser=root\\npassword="+PASSWORD+"\\n' > /tmp/restore-shared.cnf");
         assertEquals(0,config.getExitCode());
+        if (destination != DB) assertEquals(0,destination.execInContainer("sh","-c","umask 077; printf '[client]\\nuser=root\\npassword="+PASSWORD+"\\n' > /tmp/restore-shared.cnf").getExitCode());
         var targetMap=dir.resolve("target-map.json"); java.nio.file.Files.write(targetMap,mapper.writeValueAsBytes(targets));
         var output=dir.resolve("restored-attachments");java.nio.file.Files.createDirectory(output);
         var backup=dir.resolve("shared-restore-point");var attachments=dir.resolve("attachments");
         String python=System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")?"python":"python3";
         var script=java.nio.file.Path.of("..","deploy","isolated_restore_point.py").toAbsolutePath();
         runRestoreCommand(dir,python,script.toString(),"backup",DB.getContainerId(),"/tmp/restore-shared.cnf",inventoryPath.toString(),attachments.toString(),backup.toString());
-        runRestoreCommand(dir,python,script.toString(),"restore",DB.getContainerId(),"/tmp/restore-shared.cnf",targetMap.toString(),backup.toString(),output.toString());
+        runRestoreCommand(dir,python,script.toString(),"restore",destination.getContainerId(),"/tmp/restore-shared.cnf",targetMap.toString(),backup.toString(),output.toString());
         for (var target : counts.entrySet()) {
-            var jdbc=new JdbcTemplate(source(target.getKey(),"root"));
+            var jdbc=new JdbcTemplate(new DriverManagerDataSource(destination.getJdbcUrl().replace("/"+destination.getDatabaseName(),"/"+target.getKey()),"root",PASSWORD));
             for (var table : target.getValue().entrySet()) assertEquals(table.getValue(),jdbc.queryForObject("SELECT COUNT(*) FROM `"+table.getKey()+"`",Integer.class));
             for (var query : queries.entrySet()) assertEquals(content.get(target.getKey()).get(query.getKey()),jdbc.queryForList(query.getValue()),target.getKey()+" "+query.getKey());
         }
@@ -1187,7 +1197,14 @@ class TenantSharedCoreWebTest {
             assertTrue(files.filter(java.nio.file.Files::isRegularFile).anyMatch(file -> {try{return java.util.Arrays.equals(java.nio.file.Files.readAllBytes(file),"attachment from tenant A".getBytes(java.nio.charset.StandardCharsets.UTF_8));}catch(java.io.IOException e){throw new java.io.UncheckedIOException(e);}}));
         }
         // Restore data does not restore database grants; provision the same restricted access separately.
-        try (var connection=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var sql=connection.createStatement()) {
+        try (var connection=DriverManager.getConnection(destination.getJdbcUrl(),"root",PASSWORD);var sql=connection.createStatement()) {
+            if (destination != DB) {
+                sql.execute("CREATE USER 'control_runtime'@'%' IDENTIFIED BY '"+PASSWORD+"'");
+                for (var tenant:List.of("a","b")) for (var module:modules.keySet()) {
+                    String user=module+(tenant.equals("b")?"_b":"");
+                    sql.execute("CREATE USER '"+user+"'@'%' IDENTIFIED BY '"+PASSWORD+"'");
+                }
+            }
             for (var table:controlTables) sql.execute("GRANT "+(table.startsWith("flyway_")?"SELECT":"SELECT,INSERT,UPDATE,DELETE")+" ON restore_shared_control.`"+table+"` TO 'control_runtime'@'%'");
             for (var tenant:List.of("a","b")) for (var module:modules.entrySet()) for (var table:module.getValue()) {
                 String user=module.getKey()+(tenant.equals("b")?"_b":"");
@@ -1197,10 +1214,11 @@ class TenantSharedCoreWebTest {
         var launch = new ArrayList<String>();
         for (var property:applicationProperties) {
             if (property.startsWith("devflow.attachments.local-root=")) continue;
-            launch.add("--"+property.replace("/shared_web_b", "/restore_shared_b").replace("/shared_web", "/restore_shared_a"));
+            launch.add("--"+property.replace(DB.getJdbcUrl().replace("/sharedcontrol","/shared_web_b"),destination.getJdbcUrl().replace("/"+destination.getDatabaseName(),"/restore_shared_b"))
+                    .replace(DB.getJdbcUrl().replace("/sharedcontrol","/shared_web"),destination.getJdbcUrl().replace("/"+destination.getDatabaseName(),"/restore_shared_a")));
         }
         launch.addAll(List.of("--spring.profiles.active=isolation-dev", "--server.address=127.0.0.1", "--server.port=0",
-                "--spring.main.banner-mode=off", "--spring.datasource.url="+DB.getJdbcUrl().replace("/sharedcontrol","/restore_shared_control"),
+                "--spring.main.banner-mode=off", "--spring.datasource.url="+destination.getJdbcUrl().replace("/"+destination.getDatabaseName(),"/restore_shared_control"),
                 "--spring.datasource.username=control_runtime", "--spring.datasource.password="+PASSWORD,
                 "--spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver", "--devflow.local-auth.enabled=true",
                 "--yun.oidc.mode=off", "--devflow.authorization.mode=database", "--devflow.api.enabled=true",
@@ -1216,7 +1234,7 @@ class TenantSharedCoreWebTest {
                 var response=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+check.getKey())).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
                 assertEquals(200,response.statusCode(),response.body());assertTrue(response.body().contains(check.getValue()),response.body());
             }
-            String attachmentId=new JdbcTemplate(source("restore_shared_a","root")).queryForObject("SELECT id FROM work_item_attachment_reservations LIMIT 1",String.class);
+            String attachmentId=new JdbcTemplate(new DriverManagerDataSource(destination.getJdbcUrl().replace("/"+destination.getDatabaseName(),"/restore_shared_a"),"root",PASSWORD)).queryForObject("SELECT id FROM work_item_attachment_reservations LIMIT 1",String.class);
             var download=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+root+"/work-item-attachments/"+attachmentId+"/download")).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
             assertEquals(200,download.statusCode());assertEquals("attachment from tenant A",download.body());
             var denied=client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin+"/api/v1/tenants/team-b/projects/p/baseline")).header("Authorization","Bearer "+token).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());

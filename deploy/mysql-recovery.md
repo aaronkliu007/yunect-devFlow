@@ -4,6 +4,14 @@
 
 `isolated_restore_point.py` 可将**同一 Docker MySQL 实例**上的控制库、多个租户库和本地附件作为一组备份。恢复时可选择另一个 Docker MySQL 实例，各次操作仍只连接一个实例。它需要 Python 3、Docker CLI、容器内 MySQL 客户端和可硬链接的备份文件系统；不会备份账号授权、应用配置、密钥或外部对象存储。试点和生产启动保护仍然生效。
 
+本地跨实例回归可在仓库根目录使用 Java 21 和 Docker 执行：
+
+```powershell
+mvn -pl devflow-app -am '-Dtest=TenantSharedCoreWebTest' '-Ddevflow.shared-restore-test=true' '-Ddevflow.cross-server-restore-test=true' '-Dsurefire.failIfNoSpecifiedTests=false' test
+```
+
+该测试使用两个临时 MySQL 8.4 容器和本地账号，在目标实例手工配置模块账号和授权后验证恢复与应用读取；不会自动恢复授权，也不能代替实际环境的备份恢复演练。
+
 在同一维护窗口先停止全部业务写入、后台任务、上传和 DDL，并由管理员核对库清单、备份权限与附件路径。同一租户的模块若使用不同数据库，必须分别列出；共用同一数据库的模块只列一次。控制库也必须列入。`tenant` 为控制库中的准确租户标识，同一租户可出现在多个不同数据库条目中；控制库的 `tenant` 为 `null`；`name` 是恢复时保持不变的逻辑标识，`database` 是该环境实际库名。命令会对照控制库登记的全部租户（包括停用租户），遗漏或多列租户时拒绝备份；此检查不能发现某租户漏列了模块数据库，也不能证明库名与租户、模块的对应关系，管理员必须逐项对照运行配置核实。下面是供特殊情况使用的人工清单示例；默认备份命令要求使用后文由应用生成的清单：
 
 ```json
