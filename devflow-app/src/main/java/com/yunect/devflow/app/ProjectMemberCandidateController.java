@@ -33,7 +33,7 @@ public final class ProjectMemberCandidateController {
         found.items().forEach(item->merged.put(item.issuer()+"\0"+item.subject(),item));
         var local=localAccounts.search(query);
         for(var account:local){var subject=new SubjectRef(LocalSecurityConfiguration.LOCAL_ISSUER,account.id().toString(),true);
-            if(memberships.isAllowed(subject,tenant))merged.put(subject.issuer()+"\0"+subject.subject(),new TenantMemberCandidate(subject.issuer(),subject.subject(),account.username()));}
+            if(memberships.isAllowed(subject,tenant))merged.put(subject.issuer()+"\0"+subject.subject(),new TenantMemberCandidate(subject.issuer(),subject.subject(),account.displayName()));}
         authorize(context,project);var items=java.util.List.copyOf(merged.values());
         return ApiResponse.success(new TenantMemberCandidates(items.subList(0,Math.min(50,items.size())),found.incomplete() || local.size()>100 || items.size()>50));
     }

@@ -12,6 +12,22 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Testcontainers class LocalAccountStoreTest {
  @Container static final MySQLContainer DB=new MySQLContainer("mysql:8.4.13").withDatabaseName("local_auth_test").withUsername("local_auth").withPassword("test_password");
+ @Test void existingVersionFiveAccountsRemainUsableAfterProfileMigration() throws Exception {
+  try(var connection=java.sql.DriverManager.getConnection(DB.getJdbcUrl(),"root","test_password");var sql=connection.createStatement()){sql.execute("CREATE DATABASE local_profile_upgrade");}
+  var ds=new DriverManagerDataSource(DB.getJdbcUrl().replace("/local_auth_test","/local_profile_upgrade"),"root","test_password");
+  org.flywaydb.core.Flyway.configure().dataSource(ds).locations("classpath:db/migration/local_auth").table("flyway_local_auth_schema_history").baselineOnMigrate(true).baselineVersion("0").target("5").load().migrate();
+  var accounts=new LocalAccountStore(ds,new Pbkdf2PasswordHasher());var id=UUID.randomUUID();char[] password="DevFlow-test-2026".toCharArray();accounts.create(id,"existing-user",password);
+  LocalAccountSchema.migrate(ds);assertEquals("existing-user",accounts.displayName(id));assertEquals(id,accounts.authenticate("existing-user",password).orElseThrow());accounts.setDisplayName(id,"林晓");assertEquals("林晓",accounts.displayName(id));
+ }
+ @Test void chineseProfileNamesWorkWhenDatabaseDefaultIsLatin1() throws Exception {
+  try(var connection=java.sql.DriverManager.getConnection(DB.getJdbcUrl(),"root","test_password");var sql=connection.createStatement()){sql.execute("CREATE DATABASE local_profile_latin CHARACTER SET latin1 COLLATE latin1_swedish_ci");}
+  var ds=new DriverManagerDataSource(DB.getJdbcUrl().replace("/local_auth_test","/local_profile_latin"),"root","test_password");LocalAccountSchema.migrate(ds);var accounts=new LocalAccountStore(ds,new Pbkdf2PasswordHasher());var id=UUID.randomUUID();accounts.create(id,"latin-user","DevFlow-test-2026".toCharArray());accounts.setDisplayName(id,"林晓");assertEquals("林晓",accounts.displayName(id));assertEquals(id,accounts.search("林晓").getFirst().id());
+ }
+ @Test void profileNameIsSearchableAndDoesNotChangeLoginIdentity(){
+  var ds=new DriverManagerDataSource(DB.getJdbcUrl(),DB.getUsername(),DB.getPassword());LocalAccountSchema.migrate(ds);var accounts=new LocalAccountStore(ds,new Pbkdf2PasswordHasher());var id=UUID.randomUUID();char[] password="DevFlow-test-2026".toCharArray();accounts.create(id,"profile-user",password);
+  assertEquals("profile-user",accounts.displayName(id));accounts.setDisplayName(id," 林晓 ");assertEquals("林晓",accounts.displayName(id));assertEquals("profile-user",accounts.names(java.util.List.of(id)).get(id));assertEquals("林晓",accounts.displayNames(java.util.List.of(id)).get(id));assertEquals(id,accounts.search("林晓").getFirst().id());assertEquals(id,accounts.authenticate("profile-user",password).orElseThrow());
+  assertThrows(IllegalArgumentException.class,()->accounts.setDisplayName(id,"bad\nname"));accounts.setDisplayName(id,"");assertEquals("profile-user",accounts.displayName(id));accounts.disable(id);assertThrows(IllegalArgumentException.class,()->accounts.setDisplayName(id,"林晓"));
+ }
  @Test void offlineResetReplacesPasswordAndRevokesOnlyThatAccountsCredentials() throws Exception {
   var ds=new DriverManagerDataSource(DB.getJdbcUrl(),DB.getUsername(),DB.getPassword());LocalAccountSchema.migrate(ds);
   var accounts=new LocalAccountStore(ds,new Pbkdf2PasswordHasher());var alice=UUID.randomUUID();var bob=UUID.randomUUID();

@@ -22,6 +22,17 @@ public final class LocalLoginController {
     private final LocalSessionService sessions;private final LocalAccountStore accounts;
     public LocalLoginController(LocalSessionService sessions,LocalAccountStore accounts){this.sessions=sessions;this.accounts=accounts;}
     public record Credentials(String username,String password) {}
+    public record Profile(String displayName) {}
+    @GetMapping("/profile") public ResponseEntity<?> profile(JwtAuthenticationToken actor) {
+        if(!localSession(actor))return ResponseEntity.status(HttpStatus.UNAUTHORIZED).cacheControl(CacheControl.noStore()).build();
+        try{return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Profile(accounts.displayName(UUID.fromString(actor.getToken().getSubject()))));}
+        catch(IllegalArgumentException unavailable){return ResponseEntity.status(HttpStatus.UNAUTHORIZED).cacheControl(CacheControl.noStore()).build();}
+    }
+    @PutMapping("/profile") public ResponseEntity<?> profile(JwtAuthenticationToken actor,@RequestBody Profile input) {
+        if(!localSession(actor))return ResponseEntity.status(HttpStatus.UNAUTHORIZED).cacheControl(CacheControl.noStore()).build();
+        try{if(input==null||input.displayName()==null)throw new IllegalArgumentException();var id=UUID.fromString(actor.getToken().getSubject());accounts.setDisplayName(id,input.displayName());return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Profile(accounts.displayName(id)));}
+        catch(IllegalArgumentException invalid){return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).build();}
+    }
     @GetMapping("/me") public ResponseEntity<?> me(JwtAuthenticationToken actor) {
         if(!localSession(actor))
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).cacheControl(CacheControl.noStore()).build();

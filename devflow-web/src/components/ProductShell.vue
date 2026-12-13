@@ -53,6 +53,7 @@ import ProjectTimePeriodLock from './ProjectTimePeriodLock.vue'
 import LocalApiKeys from './LocalApiKeys.vue'
 import LocalMemberCreate from './LocalMemberCreate.vue'
 import LocalPasswordChange from './LocalPasswordChange.vue'
+import LocalProfile from './LocalProfile.vue'
 import type { PersonalTestReviewOpen } from '../testReviews'
 import type { PersonalTestOpen } from '../testAssignments'
 import { WorkflowError, workflowRequest } from '../api/workflow'
@@ -65,6 +66,7 @@ const emit = defineEmits<{ 'session-expired': []; 'login-requested': []; 'logout
 const showApiKeys=ref(false)
 const showMemberCreate=ref(false)
 const showPasswordChange=ref(false)
+const showLocalProfile=ref(false)
 const accountMenuOpen=ref(false)
 const selectedProject = ref<ProjectSelection | null>(null)
 function importGrant(hash:string):{id:string;secret:string;mode?:'link'}|null {
@@ -509,10 +511,11 @@ async function openPersonalReview(entry:PersonalTestReviewOpen):Promise<void>{
     <header class="global-header">
       <a class="brand" href="#/my-work" aria-label="DevFlow 首页" @click="follow($event,'my-work')"><span class="brand-copy"><strong>DevFlow</strong></span></a>
       <nav class="global-nav" aria-label="全局导航"><a href="#/my-work" :class="{ 'is-current': route === 'my-work' || route === 'my-time' || route === 'my-metrics' }" :aria-current="route === 'my-work' || route === 'my-time' || route === 'my-metrics' ? 'page' : undefined" @click="follow($event,'my-work')">我的工作</a><a v-if="hasProjectApi" href="#/projects" :class="{ 'is-current': route !== 'my-work' && route !== 'my-time' && route !== 'my-metrics' && route !== 'delivery' }" :aria-current="route === 'projects' ? 'page' : undefined" @click="follow($event,'projects')">项目</a><a v-if="capabilities.has('delivery-baseline-overview') || capabilities.has('delivery-work-overview') || capabilities.has('delivery-quality-overview') || capabilities.has('delivery-time-overview') || capabilities.has('delivery-requirement-overview') || capabilities.has('delivery-capacity-snapshots') || capabilities.has('weekly-report')" href="#/delivery" :class="{ 'is-current': route === 'delivery' }" :aria-current="route === 'delivery' ? 'page' : undefined" @click="follow($event,'delivery')">交付管理</a></nav>
-      <div v-if="showLogout" class="local-account-actions"><button v-if="hasProjectApi" class="button" type="button" @click="showMemberCreate=true">成员管理</button><div class="local-account-menu" @keydown.esc="accountMenuOpen=false"><button class="button" type="button" :aria-expanded="accountMenuOpen" aria-controls="local-account-options" @click="accountMenuOpen=!accountMenuOpen">账号管理</button><div v-if="accountMenuOpen" id="local-account-options" class="local-account-options"><button type="button" @click="accountMenuOpen=false;showApiKeys=true">API 密钥</button><button type="button" @click="accountMenuOpen=false;requestPasswordChange()">修改密码</button><button type="button" class="local-logout" @click="accountMenuOpen=false;requestLogout()">退出登录</button></div></div></div>
+      <div v-if="showLogout" class="local-account-actions"><button v-if="hasProjectApi" class="button" type="button" @click="showMemberCreate=true">成员管理</button><div class="local-account-menu" @keydown.esc="accountMenuOpen=false"><button class="button" type="button" :aria-expanded="accountMenuOpen" aria-controls="local-account-options" @click="accountMenuOpen=!accountMenuOpen">账号管理</button><div v-if="accountMenuOpen" id="local-account-options" class="local-account-options"><button type="button" @click="accountMenuOpen=false;showLocalProfile=true">个人资料</button><button type="button" @click="accountMenuOpen=false;showApiKeys=true">API 密钥</button><button type="button" @click="accountMenuOpen=false;requestPasswordChange()">修改密码</button><button type="button" class="local-logout" @click="accountMenuOpen=false;requestLogout()">退出登录</button></div></div></div>
     </header>
     <LocalApiKeys v-if="showApiKeys && accessToken" :access-token="accessToken" @close="showApiKeys=false" @context-changed="scopeError=$event==='create'?'登录状态已变化，密钥可能已生成，请核对原账号密钥列表并撤销无法使用的密钥。':$event==='issued'?'登录状态已变化，新密钥已隐藏且无法再次查看；如未保存，请核对原账号并撤销后重新创建。':$event==='revoke'?'登录状态已变化，密钥撤销结果未确认，请核对原账号密钥列表。':'登录状态已变化，密钥管理已关闭，请重新打开。'" @session-expired="emit('session-expired')" />
     <LocalMemberCreate v-if="showMemberCreate && accessToken" :access-token="accessToken" @close="showMemberCreate=false" @context-changed="scopeError=$event?'登录状态已变化，成员管理已关闭；添加操作结果可能已生效，请重新打开成员列表核对。':'登录状态已变化，成员管理已关闭，请重新打开。'" @session-expired="emit('session-expired')" />
+    <LocalProfile v-if="showLocalProfile && accessToken" :access-token="accessToken" @close="showLocalProfile=false" @session-expired="emit('session-expired')" />
     <LocalPasswordChange v-if="showPasswordChange && accessToken" :access-token="accessToken" @close="showPasswordChange=false" @session-expired="emit('session-expired')" @password-changed="emit('password-changed')" />
     <nav v-if="isProjectRoute" class="project-navigation" aria-label="项目导航">
       <button v-if="hasProjectApi" class="project-navigation-context" type="button" :aria-label="selectedProject ? `切换项目：${selectedProject.name}` : '选择项目'" :title="selectedProject?.name" @click="navigate('projects')">{{ selectedProject?.name ?? '选择项目' }} <span aria-hidden="true">⌄</span></button>

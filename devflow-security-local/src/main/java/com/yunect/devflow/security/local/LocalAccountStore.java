@@ -103,11 +103,30 @@ public final class LocalAccountStore {
     }
 
     /** Directory lookup returns no password material; callers must apply tenant authorization. */
-    public record AccountChoice(UUID id,String username) { }
+    public record AccountChoice(UUID id,String username,String displayName) { }
     public java.util.List<AccountChoice> search(String query) {
         if(query==null || query.isBlank() || query.strip().length()>80)throw new IllegalArgumentException("invalid search");
-        return jdbc.query("SELECT id,username FROM local_accounts WHERE status='ACTIVE' AND LOCATE(BINARY ?, BINARY username)>0 ORDER BY BINARY username LIMIT 101",
-            (rs,n)->new AccountChoice(UUID.fromString(rs.getString(1)),rs.getString(2)),query.strip().toLowerCase(java.util.Locale.ROOT));
+        return jdbc.query("SELECT id,username,COALESCE(display_name,username) FROM local_accounts WHERE status='ACTIVE' AND (LOCATE(BINARY ?, BINARY username)>0 OR LOCATE(?,display_name)>0) ORDER BY BINARY username LIMIT 101",
+            (rs,n)->new AccountChoice(UUID.fromString(rs.getString(1)),rs.getString(2),rs.getString(3)),query.strip().toLowerCase(java.util.Locale.ROOT),query.strip());
+    }
+    /** An account's own display name is shared across its authorized projects. */
+    public String displayName(UUID id) {
+        Objects.requireNonNull(id);
+        return jdbc.query("SELECT COALESCE(display_name,username) FROM local_accounts WHERE id=? AND status='ACTIVE'",(rs,n)->rs.getString(1),id.toString()).stream().findFirst().orElseThrow(()->new IllegalArgumentException("account unavailable"));
+    }
+    public void setDisplayName(UUID id,String value) {
+        Objects.requireNonNull(id);
+        String name=value==null?null:value.strip();
+        if(name!=null && (name.codePointCount(0,name.length())>80 || name.codePoints().anyMatch(Character::isISOControl)))throw new IllegalArgumentException("invalid display name");
+        if(name!=null && name.isEmpty())name=null;
+        int changed=jdbc.update("UPDATE local_accounts SET display_name=? WHERE id=? AND status='ACTIVE'",name,id.toString());
+        if(changed==0)displayName(id);
+    }
+    public java.util.Map<UUID,String> displayNames(java.util.List<UUID> ids) {
+        Objects.requireNonNull(ids);if(ids.size()>100||ids.stream().anyMatch(Objects::isNull))throw new IllegalArgumentException("invalid accounts");
+        if(ids.isEmpty())return java.util.Map.of();
+        String slots=String.join(",",java.util.Collections.nCopies(ids.size(),"?"));var result=new java.util.HashMap<UUID,String>();
+        jdbc.query("SELECT id,COALESCE(display_name,username) FROM local_accounts WHERE status='ACTIVE' AND id IN ("+slots+")",rs->{result.put(UUID.fromString(rs.getString(1)),rs.getString(2));},ids.stream().map(UUID::toString).toArray());return java.util.Map.copyOf(result);
     }
     public java.util.Map<UUID,String> names(java.util.List<UUID> ids) {
         Objects.requireNonNull(ids);if(ids.size()>100||ids.stream().anyMatch(Objects::isNull))throw new IllegalArgumentException("invalid accounts");

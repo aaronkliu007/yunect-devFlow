@@ -72,6 +72,9 @@ class LocalAuthWebTest {
     mvc.perform(get("/private").header("Authorization","Bearer "+localToken)).andExpect(status().isOk()).andExpect(content().string(localId.toString()));
     mvc.perform(get("/api/local-auth/me").header("Authorization","Bearer "+localToken)).andExpect(status().isOk());
     mvc.perform(get("/api/local-auth/me").header("Authorization","Bearer spoof.token.signature")).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/local-auth/profile").header("Authorization","Bearer spoof.token.signature")).andExpect(status().isUnauthorized());
+    mvc.perform(put("/api/local-auth/profile").header("Authorization","Bearer spoof.token.signature").contentType(MediaType.APPLICATION_JSON).content("{\"displayName\":\"impersonated\"}")).andExpect(status().isUnauthorized());
+    verify(context.getBean(LocalAccountStore.class),never()).setDisplayName(any(),any());
     mvc.perform(post("/api/local-auth/password").header("Authorization","Bearer spoof.token.signature").contentType(MediaType.APPLICATION_JSON).content("{\"currentPassword\":\"x\",\"newPassword\":\"y\"}")).andExpect(status().isUnauthorized());
     verify(context.getBean(LocalAccountStore.class),never()).changePassword(any(),any(),any());
     mvc.perform(get("/private").header("Authorization","Bearer header.payload.signature")).andExpect(status().isOk()).andExpect(content().string("oidc-user"));

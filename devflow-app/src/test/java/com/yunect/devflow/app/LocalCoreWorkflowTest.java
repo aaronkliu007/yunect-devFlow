@@ -74,6 +74,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
       .andExpect(jsonPath("$.result.['"+outsider+"']").doesNotExist());
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("query","devel").header("Authorization","Bearer "+token))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.members[0].subject").value(memberId)).andExpect(jsonPath("$.result.members[0].displayName").value("developer"));
+    mvc.perform(get("/api/local-auth/profile").header("Authorization","Bearer "+memberToken)).andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("developer"));
+    mvc.perform(put("/api/local-auth/profile").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON).content("{\"displayName\":\"林晓\"}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("林晓"));
+    mvc.perform(post("/api/v1/tenants/local-team/projects/project/members/local-names").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON).content("{\"ids\":[\""+memberId+"\"]}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.['"+memberId+"']").value("林晓"));
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("query","林晓").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.members[0].subject").value(memberId)).andExpect(jsonPath("$.result.members[0].displayName").value("林晓"));
+    mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates").param("query","林晓").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].subject").value(memberId)).andExpect(jsonPath("$.result.items[0].displayName").value("林晓"));
+    mvc.perform(get("/api/local-auth/profile")).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/local-auth/profile").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("local-user"));
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("query","devel").param("purpose","testing").header("Authorization","Bearer "+token))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.members.length()").value(0));
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/members/choices").param("purpose","work-item-return").header("Authorization","Bearer "+token))
