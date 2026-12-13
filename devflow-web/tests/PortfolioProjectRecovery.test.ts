@@ -156,13 +156,17 @@ it('searches all assigned work in the selected project and can clear the server 
  await fireEvent.click(screen.getByRole('button',{name:'搜索项目内我的工作'}));await screen.findByText('隐藏的任务')
  await fireEvent.keyDown(screen.getByRole('textbox',{name:'搜索工作项标题或编号'}),{key:'Escape'})
  expect(await screen.findByText('首页任务')).toBeVisible();expect(screen.queryByText(/项目搜索：/)).toBeNull()
+ const input=screen.getByRole('textbox',{name:'搜索工作项标题或编号'});await fireEvent.update(input,'隐藏')
+ await fireEvent.keyDown(input,{key:'Enter',isComposing:true});expect(screen.queryByText(/项目搜索：/)).toBeNull()
+ await fireEvent.keyDown(input,{key:'Enter'});expect(await screen.findByText('隐藏的任务')).toBeVisible()
+ await fireEvent.update(input,'');await fireEvent.keyDown(input,{key:'Enter'});expect(await screen.findByText('首页任务')).toBeVisible();expect(screen.queryByText(/项目搜索：/)).toBeNull()
 })
 it('keeps a scoped search stable while its request is in progress',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
  const summary={project:{tenantId:{value:'t'},localId:'p'},name:'大项目'};let finish!:(result:unknown)=>void;const delayed=new Promise(resolve=>{finish=resolve})
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url==='/api/v1/my/work-items')return ok({items:[],incomplete:true});if(url.includes('/projects/batches'))return ok({items:[summary],nextCursor:null,incomplete:false});if(url.includes('keyword='))return delayed;if(url==='/api/v1/my/work-items?tenant=t&project=p')return ok({items:[{project:summary,item:{id:{value:'00000000-0000-4000-8000-000000000001'},title:'全部任务',status:'TODO',type:'TASK'}}],incomplete:false,nextCursor:null});throw Error('unexpected '+url)}))
  render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true}});await fireEvent.click(await screen.findByRole('button',{name:'按项目查询'}));await fireEvent.click(await screen.findByRole('button',{name:/大项目/}));await screen.findByText('全部任务')
- const input=screen.getByRole('textbox',{name:'搜索工作项标题或编号'});await fireEvent.update(input,'目标');await fireEvent.click(screen.getByRole('button',{name:'搜索项目内我的工作'}));expect(screen.getByRole('button',{name:'清除筛选'})).toBeDisabled();await fireEvent.keyDown(input,{key:'Escape'});expect(input).toHaveValue('目标')
+ const input=screen.getByRole('textbox',{name:'搜索工作项标题或编号'});await fireEvent.update(input,'目标');await fireEvent.click(screen.getByRole('button',{name:'搜索项目内我的工作'}));expect(screen.getByRole('button',{name:'清除筛选'})).toBeDisabled();await fireEvent.keyDown(input,{key:'Escape'});expect(input).toHaveValue('目标');await fireEvent.keyDown(input,{key:'Enter'});expect(input).toHaveValue('目标')
  finish(ok({items:[],incomplete:false,nextCursor:null}));await screen.findByText('当前项目搜索没有匹配的工作项。');await fireEvent.click(screen.getByRole('button',{name:'清除筛选'}));expect(await screen.findByText('全部任务')).toBeVisible()
 })
 it('discards a project response arriving after the signed-in account changes',async()=>{
