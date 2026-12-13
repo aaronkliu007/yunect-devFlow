@@ -326,6 +326,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
       .content("{\"expectedVersion\":3,\"reviewerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"reviewerSubject\":\""+memberId+"\"}")).andExpect(status().isOk());
     mvc.perform(post(defectPath+"/verification").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON)
       .content("{\"expectedVersion\":4,\"result\":\"FAIL\",\"notes\":\"still failing\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.result.assigneeSubject").value(id.toString()));
+    mvc.perform(get(defectPath+"/acknowledgement").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result.assignmentVersion").value(5));
+    mvc.perform(get(defectPath+"/verification").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].version").value(5)).andExpect(jsonPath("$.result[0].notes").value("still failing"));
     mvc.perform(post(defectPath+"/submit-verification").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
       .content("{\"expectedVersion\":5,\"reviewerIssuer\":\""+LocalSecurityConfiguration.LOCAL_ISSUER+"\",\"reviewerSubject\":\""+memberId+"\"}")).andExpect(status().isOk());
     mvc.perform(post(defectPath+"/verification").header("Authorization","Bearer "+memberToken).contentType(MediaType.APPLICATION_JSON)
