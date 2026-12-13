@@ -190,3 +190,34 @@ it('hides a case comparison when management permission is removed',async()=>{
  const view=render(TestPlans,{props});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'更新用例 登录 版本'}));expect(await screen.findByText(/关联需求已变化/)).toBeVisible()
  await view.rerender({...props,selection:{...props.selection,permissions:['VIEW']}});expect(screen.queryByText('新步骤')).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'确认更新用例'})).not.toBeInTheDocument()
 })
+
+
+it('uses local member names in test plan execution and cancellation controls',async()=>{
+ const id='11111111-1111-4111-8111-111111111111',local='https://devflow.local.invalid',plan={id:'plan1',title:'回归',status:'ACTIVE',version:2},row={id:'a1',caseId:'c1',caseVersion:1,title:'登录',assigneeIssuer:local,assigneeSubject:id,status:'PENDING'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.endsWith('/plans/page'))return ok({items:[plan],nextCursor:null});if(url.endsWith('/plans/plan1/cases'))return ok([]);if(url.endsWith('/plans/plan1/assignments/page'))return ok({items:[row],nextCursor:null});if(url.endsWith('/members/local-names'))return ok({[id]:'张测试'});throw Error(url)}))
+ render(TestPlans,{props:{...props,assignmentCancelEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'查看计划执行'}));await fireEvent.click(await screen.findByRole('button',{name:'取消测试待办 登录 张测试'}));expect(screen.getByText('取消测试待办：登录 · 张测试')).toBeVisible();expect(screen.queryByText(new RegExp(id))).toBeNull()
+})
+it('retries member names after a temporary failure',async()=>{
+ const id='11111111-1111-4111-8111-111111111111',plan={id:'plan1',title:'回归',status:'ACTIVE',version:2},row={id:'a1',caseId:'c1',caseVersion:1,title:'登录',assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:id,status:'PENDING'};let attempts=0
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.endsWith('/plans/page'))return ok({items:[plan],nextCursor:null});if(url.endsWith('/plans/plan1/cases'))return ok([]);if(url.endsWith('/plans/plan1/assignments/page'))return ok({items:[row],nextCursor:null});if(url.endsWith('/members/local-names')){if(++attempts===1)throw Error('offline');return ok({[id]:'张测试'})}throw Error(url)}))
+ render(TestPlans,{props:{...props,assignmentCancelEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'查看计划执行'}));await fireEvent.click(await screen.findByRole('button',{name:'重试成员名称'}));expect(await screen.findByRole('button',{name:'取消测试待办 登录 张测试'})).toBeVisible()
+})
+it('removes plan execution data when name lookup is forbidden',async()=>{
+ const id='11111111-1111-4111-8111-111111111111',plan={id:'plan1',title:'敏感计划',status:'ACTIVE',version:2},row={id:'a1',caseId:'c1',caseVersion:1,title:'敏感用例',assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:id,status:'PENDING'};let requested=false
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.endsWith('/plans/page'))return ok({items:[plan],nextCursor:null});if(url.endsWith('/plans/plan1/cases'))return ok([]);if(url.endsWith('/plans/plan1/assignments/page'))return ok({items:[row],nextCursor:null});if(url.endsWith('/members/local-names')){requested=true;return {ok:false,status:403}}throw Error(url)}))
+ render(TestPlans,{props});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 敏感计划'}));await fireEvent.click(await screen.findByRole('button',{name:'查看计划执行'}));await waitFor(()=>expect(requested).toBe(true));await waitFor(()=>expect(screen.queryByText(/敏感用例/)).not.toBeInTheDocument());expect(screen.queryByRole('button',{name:'打开计划 敏感计划'})).not.toBeInTheDocument()
+})
+
+
+it.each(['closure','cancellation'])('shows the operator name for plan %s history',async kind=>{
+ const id='11111111-1111-4111-8111-111111111111',plan={id:'plan1',title:'回归',status:kind==='closure'?'CLOSED':'CANCELLED',version:2},row={requestId:'r',actorIssuer:'https://devflow.local.invalid',actorSubject:id,closedAt:'2026-12-13',cancelledAt:'2026-12-13',reason:'计划调整'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.endsWith('/plans/page'))return ok({items:[plan],nextCursor:null});if(url.endsWith('/plans/plan1/cases'))return ok([]);if(url.endsWith(`/plans/plan1/${kind}`))return ok([row]);if(url.endsWith('/members/local-names'))return ok({[id]:'李经理'});throw Error(url)}))
+ render(TestPlans,{props:{...props,planCancelEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 回归'}));await fireEvent.click(await screen.findByRole('button',{name:kind==='closure'?'查看结束记录':'查看取消记录'}));expect(await screen.findByText(/李经理.*2026-12-13/)).toBeVisible();expect(screen.queryByText(new RegExp(id))).toBeNull()
+})
+
+
+it('ignores a delayed member name after switching projects',async()=>{
+ const id='11111111-1111-4111-8111-111111111111',plan={id:'plan1',title:'旧项目计划',status:'ACTIVE',version:2},row={id:'a1',caseId:'c1',caseVersion:1,title:'旧项目用例',assigneeIssuer:'https://devflow.local.invalid',assigneeSubject:id,status:'PENDING'};let finish!:(value:unknown)=>void,requested=false;const pending=new Promise(resolve=>{finish=resolve})
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.includes('/projects/new/'))return ok({items:[],nextCursor:null});if(url.endsWith('/plans/page'))return ok({items:[plan],nextCursor:null});if(url.endsWith('/plans/plan1/cases'))return ok([]);if(url.endsWith('/plans/plan1/assignments/page'))return ok({items:[row],nextCursor:null});if(url.endsWith('/members/local-names')){requested=true;return pending}throw Error(url)}))
+ const view=render(TestPlans,{props});await fireEvent.click(await screen.findByRole('button',{name:'打开计划 旧项目计划'}));await fireEvent.click(await screen.findByRole('button',{name:'查看计划执行'}));await waitFor(()=>expect(requested).toBe(true));await view.rerender({...props,selection:{...props.selection,project:'new',name:'新项目'}});finish(ok({[id]:'旧项目敏感姓名'}));await new Promise(resolve=>setTimeout(resolve,0));expect(screen.queryByText(/旧项目敏感姓名/)).not.toBeInTheDocument();expect(screen.queryByText(/旧项目用例/)).not.toBeInTheDocument()
+})
