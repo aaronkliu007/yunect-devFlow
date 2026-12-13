@@ -23,6 +23,31 @@ class TenantModulePackagedCommandsTest {
     @Container static final MySQLContainer DB = new MySQLContainer("mysql:8.4.13")
             .withDatabaseName("command_control").withUsername("command_control").withPassword(PASSWORD);
 
+    @Test void generatedConfigBindsAndMigratesTheSameDatabase(@TempDir Path directory) throws Exception {
+        try (var connection=DriverManager.getConnection(DB.getJdbcUrl(),"root",PASSWORD);var sql=connection.createStatement()) {
+            sql.execute("CREATE DATABASE df_genteam_project");
+            sql.execute("CREATE USER 'generated_runtime'@'%' IDENTIFIED BY '"+PASSWORD+"'");
+            sql.execute("CREATE USER 'generated_migrate'@'%' IDENTIFIED BY '"+PASSWORD+"'");
+            sql.execute("GRANT SELECT ON df_genteam_project.* TO 'generated_runtime'@'%'");
+            sql.execute("GRANT ALL ON df_genteam_project.* TO 'generated_migrate'@'%'");
+        }
+        var python=System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")?"python":"python3";
+        var script=Path.of("..","deploy","generate-isolation-config.py").toAbsolutePath().normalize();
+        var config=directory.resolve("application.properties");var generatorLog=directory.resolve("generator.log");
+        var generate=new ProcessBuilder(python,script.toString(),"--tenant","genteam","--module","project","--jdbc-template",DB.getJdbcUrl().replace("/command_control","/{database}"),"--output",config.toString()).redirectErrorStream(true).redirectOutput(generatorLog.toFile());
+        generate.environment().put("PYTHONIOENCODING","utf-8");var generated=generate.start();
+        try{assertTrue(generated.waitFor(30,TimeUnit.SECONDS));assertEquals(0,generated.exitValue(),()->readLog(generatorLog));}finally{if(generated.isAlive())generated.destroyForcibly();}
+        assertFalse(Files.readString(config,StandardCharsets.UTF_8).contains(PASSWORD));
+        var jar=Path.of("target","devflow-app-1.0.0-SNAPSHOT.jar").toAbsolutePath();assertTrue(Files.isRegularFile(jar));
+        var java=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")?"java.exe":"java");
+        var log=directory.resolve("generated-migration.log");var builder=new ProcessBuilder(java.toString(),"-Dspring.config.location="+directory.toUri(),"-jar",jar.toString(),"--devflow-migrate-tenant-modules").redirectErrorStream(true).redirectOutput(log.toFile());
+        builder.environment().keySet().removeIf(key->{var k=key.toUpperCase(Locale.ROOT);return k.startsWith("DEVFLOW_")||k.startsWith("SPRING_")||k.startsWith("DF_DB_")||k.equals("JAVA_TOOL_OPTIONS");});
+        builder.environment().put("DF_DB_GENTEAM_PROJECT_RUNTIME_USER","generated_runtime");builder.environment().put("DF_DB_GENTEAM_PROJECT_RUNTIME_PASSWORD",PASSWORD);
+        builder.environment().put("DF_DB_GENTEAM_PROJECT_MIGRATION_USER","generated_migrate");builder.environment().put("DF_DB_GENTEAM_PROJECT_MIGRATION_PASSWORD",PASSWORD);
+        var command=builder.start();try{assertTrue(command.waitFor(90,TimeUnit.SECONDS));var output=readLog(log);assertFalse(output.contains(PASSWORD));assertEquals(0,command.exitValue(),output);assertTrue(output.contains("Migration targets match configured runtime databases."));}finally{if(command.isAlive())command.destroyForcibly();}
+        try(var connection=DriverManager.getConnection(DB.getJdbcUrl().replace("/command_control","/df_genteam_project"),"generated_runtime",PASSWORD);var sql=connection.createStatement();var result=sql.executeQuery("SELECT COUNT(*) FROM project_catalog")){assertTrue(result.next());}
+    }
+
     @Test void jarReadsConfigAndMigratesTheVerifiedTenantDatabase(@TempDir Path directory) throws Exception {
         try (var connection = DriverManager.getConnection(DB.getJdbcUrl(), "root", PASSWORD);
              var statement = connection.createStatement()) {

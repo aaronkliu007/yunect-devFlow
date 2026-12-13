@@ -25,6 +25,18 @@ mvn -o -q -pl devflow-app -am '-Dtest=TenantModulePackagedCommandsTest' '-Ddevfl
 
 建议同时配置应用的 `devflow.data-isolation.resources` 运行账号清单及连接预算，并设置 `DEVFLOW_MIGRATION_VERIFY_RUNTIME_TARGETS=true`。命令在执行任何模块迁移前，按租户和模块比较迁移账号与运行账号连接到的 MySQL `server_uuid` 和数据库名；目标不一致或运行资源缺失时拒绝迁移。两套账号可以不同。该检查只核对已列入迁移清单的目标，不检查数据库权限、数据正确性或复制拓扑；未启用时命令会明确提示未核对运行目标。实际迁移前仍需核对清单及备份。
 
+可用 Python 3 生成两套对应的资源配置，减少重复填写。例如：
+
+```sh
+python3 deploy/generate-isolation-config.py --tenant team-a --module project --module work-item \
+  --jdbc-template 'jdbc:mysql://db.example:3306/{database}?sslMode=VERIFY_IDENTITY' \
+  --output /secure/devflow-resources.properties
+```
+
+Windows 可使用 `python` 代替 `python3`。按实际启用模块重复 `--module`，按已准备的租户重复 `--tenant`。示例产生 `df_team_a_project`、`df_team_a_work_item` 两个库名；对 `project` 分别设置 `DF_DB_TEAM_A_PROJECT_RUNTIME_USER`、`DF_DB_TEAM_A_PROJECT_RUNTIME_PASSWORD`、`DF_DB_TEAM_A_PROJECT_MIGRATION_USER` 和 `DF_DB_TEAM_A_PROJECT_MIGRATION_PASSWORD`，其他资源按生成文件中的占位符设置。账号和密码通过安全方式注入环境，不放入文件或 JDBC 地址。可用 `SPRING_CONFIG_ADDITIONAL_LOCATION=file:/secure/devflow-resources.properties` 将文件加入迁移和运行命令；控制库、模块开关及其他配置仍须另行提供。输出文件已存在时工具拒绝覆盖。
+
+该工具只生成配置，不创建数据库、账号或授权，不启用模块，也不运行迁移。请先核对生成的库名、实际服务器、TLS 配置和权限；库名或环境变量规范化后冲突、名称过长或资源超限时工具拒绝生成。生成清单覆盖指定租户与模块的笛卡尔积，按清单分配资源和连接预算；上线前仍须完成隔离、备份和恢复验收，且当前试点启动保护保持开启。
+
 示例环境变量（仅为格式说明，地址和账号须由部署人员配置）：
 
 ```text

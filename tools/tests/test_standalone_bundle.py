@@ -31,7 +31,7 @@ class StandaloneBundleTest(unittest.TestCase):
                     'deploy/compose.validation.yml',
                     'deploy/backup-mysql.sh', 'deploy/restore-mysql.sh',
                     'deploy/attachment_archive.py', 'deploy/restore_point.py',
-                    'deploy/isolated_restore_point.py']
+                    'deploy/isolated_restore_point.py', 'deploy/generate-isolation-config.py']
         manifest = json.loads((target / 'manifest.json').read_text(encoding='utf-8-sig'))
         files = {entry['path']: entry['sha256'] for entry in manifest['files']}
         for relative in required:

@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 RECOVERY = ('compose.validation.yml', 'mysql-recovery.md', 'backup-mysql.sh', 'restore-mysql.sh',
-            'attachment_archive.py', 'restore_point.py', 'isolated_restore_point.py')
+            'attachment_archive.py', 'restore_point.py', 'isolated_restore_point.py', 'generate-isolation-config.py')
 
 
 def assert_empty(output):
