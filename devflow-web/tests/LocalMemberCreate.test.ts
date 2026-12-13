@@ -2,19 +2,37 @@ import { fireEvent,render,screen,waitFor } from '@testing-library/vue'
 import { afterEach,expect,it,vi } from 'vitest'
 import LocalMemberCreate from '../src/components/LocalMemberCreate.vue'
 afterEach(()=>vi.unstubAllGlobals())
-it('looks up a member by exact login name without paging through the directory',async()=>{
+it('creates an account with a display name and searches by name',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+ const fetcher=vi.fn(async(path:string,options?:RequestInit)=>{
+  if(path==='/api/v1/my/tenants')return {ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})}
+  if(path.endsWith('/capability'))return {ok:true,json:async()=>({canManage:true})}
+  if(options?.method==='POST')return {ok:true,json:async()=>({id:'1',username:'developer'})}
+  if(path.includes('/search?'))return {ok:true,json:async()=>({items:[{id:'1',username:'developer',displayName:'林晓',status:'ACTIVE'}],incomplete:true})}
+  return {ok:true,json:async()=>({items:[],nextCursor:null})}
+ });vi.stubGlobal('fetch',fetcher);render(LocalMemberCreate,{props:{accessToken:'token'}})
+ await screen.findByLabelText('登录名');await fireEvent.update(screen.getByLabelText('登录名'),'developer');await fireEvent.update(screen.getByLabelText('显示名称（可选）'),'林晓');await fireEvent.update(screen.getByLabelText('初始密码'),'DevFlow-2026');await fireEvent.click(screen.getByRole('button',{name:'创建账号'}))
+ expect(await screen.findByText(/账号 developer 已创建/)).toBeVisible();expect(fetcher).toHaveBeenCalledWith('/api/v1/tenants/t/local-members',expect.objectContaining({body:JSON.stringify({username:'developer',password:'DevFlow-2026',displayName:'林晓'})}))
+ await fireEvent.click(screen.getByRole('button',{name:'成员列表'}));await fireEvent.update(screen.getByLabelText('查找成员'),'林晓');await fireEvent.click(screen.getByRole('button',{name:'查找'}));expect(await screen.findByText('林晓')).toBeVisible();expect(screen.getByText('developer')).toBeVisible();expect(screen.getByText(/搜索结果可能不完整/)).toBeVisible()
+})
+it('does not claim no match when the bounded search is incomplete',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>path==='/api/v1/my/tenants'?{ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})}:path.endsWith('/capability')?{ok:true,json:async()=>({canManage:true})}:path.includes('/search?')?{ok:true,json:async()=>({items:[],incomplete:true})}:{ok:true,json:async()=>({items:[],nextCursor:null})}))
+ render(LocalMemberCreate,{props:{accessToken:'token'}});await screen.findByLabelText('登录名');await fireEvent.click(screen.getByRole('button',{name:'成员列表'}));await fireEvent.update(screen.getByLabelText('查找成员'),'王');await fireEvent.click(screen.getByRole('button',{name:'查找'}));expect(await screen.findByText(/搜索结果可能不完整/)).toBeVisible();expect(screen.queryByText('未找到该成员')).not.toBeInTheDocument()
+})
+it('searches tenant members without paging through the directory',async()=>{
  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
  const fetcher=vi.fn(async(path:string)=>{
   if(path==='/api/v1/my/tenants')return {ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})}
   if(path.endsWith('/capability'))return {ok:true,json:async()=>({canManage:true})}
-  if(path.includes('/lookup?'))return {ok:true,json:async()=>({items:[{id:'1',username:'developer',status:'SUSPENDED'}],nextCursor:null})}
+  if(path.includes('/search?'))return {ok:true,json:async()=>({items:[{id:'1',username:'developer',status:'SUSPENDED'}],incomplete:false})}
   return {ok:true,json:async()=>({items:[],nextCursor:null})}
  })
  vi.stubGlobal('fetch',fetcher);render(LocalMemberCreate,{props:{accessToken:'token'}})
  await screen.findByLabelText('登录名');await fireEvent.click(screen.getByRole('button',{name:'成员列表'}))
- await fireEvent.update(screen.getByLabelText('查找登录名'),'developer');await fireEvent.click(screen.getByRole('button',{name:'查找'}))
+ await fireEvent.update(screen.getByLabelText('查找成员'),'developer');await fireEvent.click(screen.getByRole('button',{name:'查找'}))
  expect(await screen.findByText('developer')).toBeVisible();expect(screen.getByText('已停用')).toBeVisible()
- expect(fetcher).toHaveBeenCalledWith('/api/v1/tenants/t/local-members/lookup?username=developer',expect.anything())
+ expect(fetcher).toHaveBeenCalledWith('/api/v1/tenants/t/local-members/search?query=developer',expect.anything())
 })
 it('lets a new member search replace an in-flight list request',async()=>{
  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
@@ -23,12 +41,12 @@ it('lets a new member search replace an in-flight list request',async()=>{
  const fetcher=vi.fn(async(path:string)=>{
   if(path==='/api/v1/my/tenants')return {ok:true,json:async()=>({success:true,result:{items:[{id:{value:'t'},name:'研发中心'}],incomplete:false}})}
   if(path.endsWith('/capability'))return {ok:true,json:async()=>({canManage:true})}
-  if(path.includes('/lookup?username=developer'))return {ok:true,json:async()=>({items:[{id:'2',username:'developer',status:'ACTIVE'}],nextCursor:null})}
+  if(path.includes('/search?query=developer'))return {ok:true,json:async()=>({items:[{id:'2',username:'developer',status:'ACTIVE'}],incomplete:false})}
   if(path.endsWith('/local-members'))return pending
   throw Error('unexpected '+path)
  });vi.stubGlobal('fetch',fetcher);render(LocalMemberCreate,{props:{accessToken:'token'}})
  await screen.findByLabelText('登录名');await fireEvent.click(screen.getByRole('button',{name:'成员列表'}))
- await screen.findByText('加载中…');await fireEvent.update(screen.getByLabelText('查找登录名'),'developer');await fireEvent.click(screen.getByRole('button',{name:'查找'}))
+ await screen.findByText('加载中…');await fireEvent.update(screen.getByLabelText('查找成员'),'developer');await fireEvent.click(screen.getByRole('button',{name:'查找'}))
  expect(await screen.findByText('developer')).toBeVisible()
  finish({ok:true,json:async()=>({items:[{id:'1',username:'old-member',status:'ACTIVE'}],nextCursor:null})})
  await waitFor(()=>expect(screen.getByText('developer')).toBeVisible());expect(screen.queryByText('old-member')).not.toBeInTheDocument()

@@ -57,6 +57,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates").param("query","devel").header("Authorization","Bearer "+token))
       .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].subject").value(memberId)).andExpect(jsonPath("$.result.items[0].displayName").value("developer"));
     var outsider=UUID.randomUUID();new LocalAccountStore(source,new Pbkdf2PasswordHasher()).create(outsider,"outsider","DevFlow-test-2026".toCharArray());
+    new LocalAccountStore(source,new Pbkdf2PasswordHasher()).setDisplayName(outsider,"张三");
+    mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"username\":\"newhire\",\"password\":\"DevFlow-test-2026\",\"displayName\":\"张三\"}")).andExpect(status().isCreated());
+    mvc.perform(get("/api/v1/tenants/local-team/local-members/search").param("query","张三").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1)).andExpect(jsonPath("$.items[0].username").value("newhire")).andExpect(jsonPath("$.items[0].displayName").value("张三"));
+    mvc.perform(get("/api/v1/tenants/local-team/local-members/search").param("query","张三").header("Authorization","Bearer "+memberToken)).andExpect(status().isForbidden());
+    mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"username\":\"x-target\",\"password\":\"DevFlow-test-2026\"}")).andExpect(status().isCreated());
+    for(int n=0;n<101;n++)jdbc.update("INSERT INTO local_accounts(id,username,password_hash,status,created_at) SELECT ?,?,password_hash,'ACTIVE',UTC_TIMESTAMP(6) FROM local_accounts WHERE id=?",UUID.randomUUID().toString(),"a"+String.format(java.util.Locale.ROOT,"%03d",n)+"x-target",id.toString());
+    mvc.perform(get("/api/v1/tenants/local-team/local-members/search").param("query","x-target").header("Authorization","Bearer "+token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1)).andExpect(jsonPath("$.items[0].username").value("x-target")).andExpect(jsonPath("$.incomplete").value(true));
+    mvc.perform(post("/api/v1/tenants/local-team/local-members").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+      .content("{\"username\":\"badname\",\"password\":\"DevFlow-test-2026\",\"displayName\":\""+"长".repeat(81)+"\"}")).andExpect(status().isBadRequest());
+    assertThat(new LocalAccountStore(source,new Pbkdf2PasswordHasher()).findByUsername("badname")).isEmpty();
     mvc.perform(get("/api/v1/tenants/local-team/local-members/lookup").param("username","outsider").header("Authorization","Bearer "+token))
       .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
     mvc.perform(get("/api/v1/tenants/local-team/projects/project/member-candidates").param("query","outsider").header("Authorization","Bearer "+token))
@@ -436,7 +450,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     String refreshedMemberToken=com.jayway.jsonpath.JsonPath.read(relogin,"$.token");
     var memberDirectory="/api/v1/tenants/local-team/local-members";
     mvc.perform(get(memberDirectory).header("Authorization","Bearer "+token)).andExpect(status().isOk())
-      .andExpect(jsonPath("$.items[?(@.username == 'developer')].status").value(org.hamcrest.Matchers.contains("ACTIVE")));
+      .andExpect(jsonPath("$.items[?(@.username == 'developer')].status").value(org.hamcrest.Matchers.contains("ACTIVE")))
+      .andExpect(jsonPath("$.items[?(@.username == 'developer')].displayName").value(org.hamcrest.Matchers.contains("林晓")));
     mvc.perform(get(memberDirectory).header("Authorization","Bearer "+refreshedMemberToken)).andExpect(status().isForbidden());
     mvc.perform(post(memberDirectory+"/"+id+"/suspend").header("Authorization","Bearer "+token)).andExpect(status().isBadRequest());
     mvc.perform(post(memberDirectory+"/"+memberId+"/suspend").header("Authorization","Bearer "+refreshedMemberToken)).andExpect(status().isForbidden());

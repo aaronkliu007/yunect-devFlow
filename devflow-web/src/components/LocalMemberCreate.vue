@@ -4,26 +4,26 @@ import { WorkflowError,workflowRequest } from '../api/workflow'
 const props=defineProps<{accessToken:string}>()
 const emit=defineEmits<{close:[];'session-expired':[];'context-changed':[pending:boolean]}>()
 type Tenant={id:{value:string};name:string}
-type Member={id:string;username:string;status:'ACTIVE'|'SUSPENDED';administrator?:boolean}
-const dialog=ref<HTMLDialogElement|null>(null),tenants=ref<Tenant[]>([]),tenant=ref(''),allowed=ref(false),username=ref(''),password=ref(''),busy=ref(false),message=ref(''),tenantWarning=ref('')
+type Member={id:string;username:string;displayName?:string;status:'ACTIVE'|'SUSPENDED';administrator?:boolean}
+const dialog=ref<HTMLDialogElement|null>(null),tenants=ref<Tenant[]>([]),tenant=ref(''),allowed=ref(false),username=ref(''),displayName=ref(''),password=ref(''),busy=ref(false),message=ref(''),tenantWarning=ref('')
 const permissionState=ref<'idle'|'checking'|'allowed'|'denied'|'error'>('idle')
 const section=ref<'create'|'members'>('create'),members=ref<Member[]>([]),nextCursor=ref<string|null>(null),listBusy=ref(false),listError=ref('')
 const entryMode=ref<'new'|'existing'>('new')
-const memberSearch=ref(''),appliedMemberSearch=ref('')
+const memberSearch=ref(''),appliedMemberSearch=ref(''),searchIncomplete=ref(false)
 let generation=0
 let memberGeneration=0
 let live=true
 let creating=false
-function invalidate(){live=false;generation++;memberGeneration++;allowed.value=false;tenants.value=[];members.value=[];tenant.value='';username.value='';password.value='';message.value='';tenantWarning.value='';nextCursor.value=null}
+function invalidate(){live=false;generation++;memberGeneration++;allowed.value=false;tenants.value=[];members.value=[];tenant.value='';username.value='';displayName.value='';password.value='';message.value='';tenantWarning.value='';nextCursor.value=null;searchIncomplete.value=false}
 watch(()=>props.accessToken,()=>{const pending=creating;invalidate();emit('context-changed',pending);emit('close')},{flush:'sync'})
 onBeforeUnmount(invalidate)
-function clearMemberAccess(){memberGeneration++;members.value=[];nextCursor.value=null;listBusy.value=false;listError.value='';allowed.value=false;permissionState.value='denied'}
+function clearMemberAccess(){memberGeneration++;members.value=[];nextCursor.value=null;searchIncomplete.value=false;listBusy.value=false;listError.value='';allowed.value=false;permissionState.value='denied'}
 function failed(error:unknown){if(error instanceof WorkflowError&&error.status===401)emit('session-expired');message.value='操作未完成，请检查权限和输入后重试。'}
 function changeTenant(event:Event){
  const select=event.target as HTMLSelectElement,next=select.value
  if(next===tenant.value)return
- if((username.value||password.value)&&!window.confirm('切换租户将清空尚未提交的账号信息，确定切换？')){select.value=tenant.value;return}
- username.value='';password.value='';tenant.value=next
+ if((username.value||displayName.value||password.value)&&!window.confirm('切换租户将清空尚未提交的账号信息，确定切换？')){select.value=tenant.value;return}
+ username.value='';displayName.value='';password.value='';tenant.value=next
 }
 onMounted(async()=>{dialog.value?.showModal();busy.value=true;try{const result=await workflowRequest<{items:Tenant[];incomplete:boolean}>(props.accessToken,'/api/v1/my/tenants');if(!live)return;tenants.value=result.items;if(result.items.length===1)tenant.value=result.items[0]!.id.value;if(result.incomplete)tenantWarning.value='租户列表不完整，请联系管理员。'}catch(error){if(live)failed(error)}finally{if(live)busy.value=false}})
 watch(tenant,async value=>{const current=++generation;memberGeneration++;members.value=[];nextCursor.value=null;memberSearch.value='';appliedMemberSearch.value='';listBusy.value=false;listError.value='';section.value='create';allowed.value=false;permissionState.value=value?'checking':'idle';message.value='';if(!value)return;try{const response=await fetch(`/api/v1/tenants/${encodeURIComponent(value)}/local-members/capability`,{headers:{Authorization:`Bearer ${props.accessToken}`},cache:'no-store'});if(current!==generation)return;if(response.status===401)emit('session-expired');if(!response.ok)throw new Error('unavailable');const result=await response.json();if(current===generation){allowed.value=result.canManage===true;permissionState.value=allowed.value?'allowed':'denied'}}catch{if(current===generation){permissionState.value='error';message.value='无法检查成员管理权限。'}}})
@@ -31,7 +31,7 @@ async function create(){
  if(!allowed.value||busy.value||!username.value.trim()||(entryMode.value==='new'&&password.value.length<12))return
  busy.value=true;creating=true;message.value='';const existing=entryMode.value==='existing'
  try{
-  const response=await fetch(`/api/v1/tenants/${encodeURIComponent(tenant.value)}/local-members${existing?'/existing':''}`,{method:'POST',headers:{Authorization:`Bearer ${props.accessToken}`,'Content-Type':'application/json'},body:JSON.stringify(existing?{username:username.value.trim()}:{username:username.value.trim(),password:password.value}),cache:'no-store'})
+  const response=await fetch(`/api/v1/tenants/${encodeURIComponent(tenant.value)}/local-members${existing?'/existing':''}`,{method:'POST',headers:{Authorization:`Bearer ${props.accessToken}`,'Content-Type':'application/json'},body:JSON.stringify(existing?{username:username.value.trim()}:{username:username.value.trim(),password:password.value,...(displayName.value.trim()?{displayName:displayName.value.trim()}:{})}),cache:'no-store'})
   if(!live)return
   if(response.status===401){emit('session-expired');return}
   if(response.status===403){clearMemberAccess();return}
@@ -41,15 +41,15 @@ async function create(){
   }
   const created=await response.json();if(!live)return
   if(typeof created?.username!=='string'||!created.username)throw new Error('invalid response')
-  message.value=`账号 ${created.username} ${existing?'已加入当前租户':'已创建'}。请在项目成员设置中授予项目权限。`;username.value='';password.value=''
+  message.value=`账号 ${created.username} ${existing?'已加入当前租户':'已创建'}。请在项目成员设置中授予项目权限。`;username.value='';displayName.value='';password.value=''
  }catch{if(live)message.value=`${existing?'添加':'创建'}结果未确认，操作可能已成功。重试前请在成员列表中核对该账号；如无法确认，请联系管理员。`}
  finally{creating=false;if(live)busy.value=false}
 }
 async function loadMembers(more=false){
  if(!allowed.value||listBusy.value||busy.value)return
  const current=++memberGeneration,selected=tenant.value,cursor=more?nextCursor.value:null;listBusy.value=true;listError.value=''
- if(!more){members.value=[];nextCursor.value=null}
- try {const query=appliedMemberSearch.value?'/lookup?username='+encodeURIComponent(appliedMemberSearch.value):cursor?'?after='+encodeURIComponent(cursor):'';const response=await fetch(`/api/v1/tenants/${encodeURIComponent(selected)}/local-members${query}`,{headers:{Authorization:`Bearer ${props.accessToken}`},cache:'no-store'});if(current!==memberGeneration)return;if(response.status===401){clearMemberAccess();emit('session-expired');return}if(response.status===403){clearMemberAccess();return}if(!response.ok)throw new Error('unavailable');const page=await response.json();if(current!==memberGeneration)return;if(!Array.isArray(page.items)||page.items.length>50)throw new Error('invalid');members.value=more?[...members.value,...page.items]:page.items;nextCursor.value=page.nextCursor||null}
+ if(!more){members.value=[];nextCursor.value=null;searchIncomplete.value=false}
+ try {const query=appliedMemberSearch.value?'/search?query='+encodeURIComponent(appliedMemberSearch.value):cursor?'?after='+encodeURIComponent(cursor):'';const response=await fetch(`/api/v1/tenants/${encodeURIComponent(selected)}/local-members${query}`,{headers:{Authorization:`Bearer ${props.accessToken}`},cache:'no-store'});if(current!==memberGeneration)return;if(response.status===401){clearMemberAccess();emit('session-expired');return}if(response.status===403){clearMemberAccess();return}if(!response.ok)throw new Error('unavailable');const page=await response.json();if(current!==memberGeneration)return;if(!Array.isArray(page.items)||page.items.length>50 || appliedMemberSearch.value && typeof page.incomplete!=='boolean')throw new Error('invalid');members.value=more?[...members.value,...page.items]:page.items;nextCursor.value=page.nextCursor||null;searchIncomplete.value=page.incomplete===true}
  catch{if(current===memberGeneration)listError.value='成员列表暂时不可用，请重试。'}finally{if(current===memberGeneration)listBusy.value=false}
 }
 function selectSection(value:'create'|'members'){section.value=value;message.value='';if(value==='members')void loadMembers()}
@@ -69,8 +69,8 @@ async function changeMember(member:Member,restore=false){
   <label>租户<select :value="tenant" :disabled="busy" required @change="changeTenant"><option value="">请选择租户</option><option v-for="item in tenants" :key="item.id.value" :value="item.id.value">{{ item.name }}</option></select></label>
   <template v-if="allowed">
    <nav class="member-tabs" aria-label="成员管理"><button type="button" :disabled="busy" :aria-pressed="section==='create'" @click="selectSection('create')">添加成员</button><button type="button" :disabled="busy" :aria-pressed="section==='members'" @click="selectSection('members')">成员列表</button></nav>
-   <form v-if="section==='create'" @submit.prevent="create"><label>添加方式<select v-model="entryMode" :disabled="busy" @change="password='';message=''"><option value="new">新建账号</option><option value="existing">添加已有账号</option></select></label><label>登录名<input v-model="username" maxlength="64" pattern="[a-z0-9][a-z0-9._-]{0,63}" autocomplete="off" required></label><template v-if="entryMode==='new'"><label>初始密码<input v-model="password" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required></label><small>至少 12 个字符，包含字母和数字。</small></template><button class="button button-primary" type="submit" :disabled="busy || !username.trim() || (entryMode==='new' && password.length < 12)">{{ entryMode==='new'?'创建账号':'添加到租户' }}</button></form>
-   <section v-else aria-label="成员列表"><form class="member-search" @submit.prevent="searchMembers"><label>查找登录名<input v-model="memberSearch" maxlength="64" placeholder="输入完整登录名"></label><button class="button" type="submit" :disabled="busy">查找</button></form><p class="member-hint">停用仅影响当前租户的成员资格。</p><p v-if="listError" role="alert">{{ listError }} <button type="button" class="link-button" @click="loadMembers()">刷新</button></p><p v-if="listBusy" role="status">加载中…</p><p v-else-if="!members.length && !listError">{{ appliedMemberSearch ? '未找到该成员' : '暂无成员' }}</p><table v-if="members.length"><thead><tr><th>账号</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="member in members" :key="member.id"><td :title="member.username">{{ member.username }}</td><td>{{ member.status==='ACTIVE'?'正常':'已停用' }}<span v-if="member.administrator"> · 管理员</span></td><td><button v-if="!member.administrator" class="link-button" type="button" :aria-label="`${member.status==='ACTIVE'?'停用':'恢复'} ${member.username}`" :disabled="busy || listBusy" @click="changeMember(member,member.status==='SUSPENDED')">{{ member.status==='ACTIVE'?'停用':'恢复' }}</button></td></tr></tbody></table><button v-if="nextCursor" class="button" type="button" :disabled="listBusy || busy" @click="loadMembers(true)">加载更多</button></section>
+   <form v-if="section==='create'" @submit.prevent="create"><label>添加方式<select v-model="entryMode" :disabled="busy" @change="password='';displayName='';message=''"><option value="new">新建账号</option><option value="existing">添加已有账号</option></select></label><label>登录名<input v-model="username" maxlength="64" pattern="[a-z0-9][a-z0-9._-]{0,63}" autocomplete="off" required></label><template v-if="entryMode==='new'"><label>显示名称（可选）<input v-model="displayName" maxlength="80" autocomplete="off"></label><label>初始密码<input v-model="password" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required></label><small>至少 12 个字符，包含字母和数字。</small></template><button class="button button-primary" type="submit" :disabled="busy || !username.trim() || (entryMode==='new' && password.length < 12)">{{ entryMode==='new'?'创建账号':'添加到租户' }}</button></form>
+   <section v-else aria-label="成员列表"><form class="member-search" @submit.prevent="searchMembers"><label>查找成员<input v-model="memberSearch" maxlength="80" placeholder="输入登录名或显示名称"></label><button class="button" type="submit" :disabled="busy">查找</button></form><p class="member-hint">停用仅影响当前租户的成员资格。</p><p v-if="searchIncomplete" role="status">搜索结果可能不完整，请输入更精确的名称或完整登录名。</p><p v-if="listError" role="alert">{{ listError }} <button type="button" class="link-button" @click="loadMembers()">刷新</button></p><p v-if="listBusy" role="status">加载中…</p><p v-else-if="!members.length && !listError && !searchIncomplete">{{ appliedMemberSearch ? '未找到该成员' : '暂无成员' }}</p><table v-if="members.length"><thead><tr><th>显示名称</th><th>登录名</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="member in members" :key="member.id"><td :title="member.displayName || undefined">{{ member.displayName && member.displayName !== member.username ? member.displayName : '—' }}</td><td :title="member.username">{{ member.username }}</td><td>{{ member.status==='ACTIVE'?'正常':'已停用' }}<span v-if="member.administrator"> · 管理员</span></td><td><button v-if="!member.administrator" class="link-button" type="button" :aria-label="`${member.status==='ACTIVE'?'停用':'恢复'} ${member.username}`" :disabled="busy || listBusy" @click="changeMember(member,member.status==='SUSPENDED')">{{ member.status==='ACTIVE'?'停用':'恢复' }}</button></td></tr></tbody></table><button v-if="nextCursor" class="button" type="button" :disabled="listBusy || busy" @click="loadMembers(true)">加载更多</button></section>
   </template>
   <p v-else-if="permissionState === 'checking'" role="status">正在检查成员管理权限…</p><p v-else-if="permissionState === 'denied'">当前账号没有该租户的成员管理权限。</p>
   <p v-if="tenantWarning" role="status">{{ tenantWarning }}</p><p v-if="message" role="status">{{ message }}</p>

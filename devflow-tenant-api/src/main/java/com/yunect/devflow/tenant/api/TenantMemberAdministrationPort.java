@@ -12,6 +12,7 @@ public interface TenantMemberAdministrationPort {
     void addMember(TrustedRequestContext actor,TenantId tenant,SubjectRef member);
     Page list(TrustedRequestContext actor,TenantId tenant,String issuer,String after,int limit);
     java.util.Optional<Member> find(TrustedRequestContext actor,TenantId tenant,SubjectRef member);
+    java.util.Map<String,Member> findMany(TrustedRequestContext actor,TenantId tenant,String issuer,List<String> subjects);
     void suspend(TrustedRequestContext actor,TenantId tenant,SubjectRef member);
     void restore(TrustedRequestContext actor,TenantId tenant,SubjectRef member);
 }

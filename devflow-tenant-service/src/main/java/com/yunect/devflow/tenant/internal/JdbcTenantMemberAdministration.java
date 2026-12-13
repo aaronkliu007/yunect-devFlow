@@ -34,6 +34,14 @@ public final class JdbcTenantMemberAdministration implements TenantMemberAdminis
         var rows=jdbc.query("SELECT m.subject_id,m.status,EXISTS(SELECT 1 FROM tenant_administrators a WHERE BINARY a.tenant_id=BINARY m.tenant_id AND BINARY a.issuer=BINARY m.issuer AND BINARY a.subject_id=BINARY m.subject_id AND a.enabled=TRUE) FROM tenant_memberships m WHERE BINARY m.tenant_id=BINARY ? AND BINARY m.issuer=BINARY ? AND BINARY m.subject_id=BINARY ?",(rs,n)->new Member(rs.getString(1),rs.getString(2),rs.getBoolean(3)),tenant.value(),member.issuer(),member.subject());
         administrators.requireAdministrator(actor,tenant);return rows.stream().findFirst();
     }
+    @Override public java.util.Map<String,Member> findMany(TrustedRequestContext actor,TenantId tenant,String issuer,java.util.List<String> subjects){
+        if(issuer==null||issuer.isBlank()||issuer.length()>255||subjects==null||subjects.size()>102||subjects.stream().anyMatch(s->s==null||s.isBlank()||s.length()>255)||new java.util.HashSet<>(subjects).size()!=subjects.size())throw new IllegalArgumentException("invalid member selection");
+        administrators.requireAdministrator(actor,tenant);if(subjects.isEmpty()){administrators.requireAdministrator(actor,tenant);return java.util.Map.of();}
+        var args=new java.util.ArrayList<Object>();args.add(tenant.value());args.add(issuer);args.addAll(subjects);
+        var slots=String.join(",",java.util.Collections.nCopies(subjects.size(),"?"));
+        var rows=jdbc.query("SELECT m.subject_id,m.status,EXISTS(SELECT 1 FROM tenant_administrators a WHERE BINARY a.tenant_id=BINARY m.tenant_id AND BINARY a.issuer=BINARY m.issuer AND BINARY a.subject_id=BINARY m.subject_id AND a.enabled=TRUE) FROM tenant_memberships m WHERE BINARY m.tenant_id=BINARY ? AND BINARY m.issuer=BINARY ? AND BINARY m.subject_id IN ("+slots+")",(rs,n)->new Member(rs.getString(1),rs.getString(2),rs.getBoolean(3)),args.toArray());
+        administrators.requireAdministrator(actor,tenant);var result=new java.util.HashMap<String,Member>();rows.forEach(row->result.put(row.subject(),row));return java.util.Map.copyOf(result);
+    }
     @Override public void suspend(TrustedRequestContext actor,TenantId tenant,SubjectRef member){
         changeStatus(actor,tenant,member,"SUSPENDED","SUSPENDED");
     }
