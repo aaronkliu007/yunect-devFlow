@@ -235,6 +235,8 @@ public class DevFlowCoreConfiguration {
                     capabilities.add("personal-saved-views-upcoming");
                     capabilities.add("personal-saved-views-focus");
                     capabilities.add("personal-saved-views-dependency");
+                    if ("database".equals(environment.getProperty("devflow.authorization.mode")))
+                        capabilities.add("personal-saved-views-severity");
                     if ("database".equals(environment.getProperty("devflow.authorization.mode", "memory")))
                         capabilities.add("personal-saved-views-hierarchy");
                     if ("database".equals(environment.getProperty("devflow.authorization.mode"))

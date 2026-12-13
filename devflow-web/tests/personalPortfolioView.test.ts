@@ -2,6 +2,17 @@ import { fireEvent, render, screen, within, waitFor } from '@testing-library/vue
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalPortfolio from '../src/components/PersonalPortfolio.vue'
 import { createApp } from 'vue'
+it('filters defects by severity, warns about unknown data and saves the view',async()=>{
+ const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
+ const entry=(id:string,title:string,severity:string|null,severityAvailable:boolean)=>({project,item:{id:{value:id},title,status:'TODO',type:'DEFECT'},severity,severityAvailable})
+ let snapshot:{revision:number;items:any[];incomplete:boolean}={revision:0,items:[],incomplete:false};const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{if(url.endsWith('/work-item-views')){if(options?.method==='PUT'){snapshot={revision:1,items:[JSON.parse(String(options.body)).view],incomplete:false};return ok(1)}return ok(snapshot)}return ok({items:[entry('1','致命缺陷','CRITICAL',true),entry('2','普通缺陷','NORMAL',true),entry('3','待确认缺陷',null,false),entry('4','未定缺陷',null,true)],incomplete:false})}))
+ render(PersonalPortfolio,{props:{accessToken:'token',active:true,serverAggregation:true,severityEnabled:true,savedViewsEnabled:true,savedSeverityEnabled:true}})
+ await screen.findByText('致命缺陷');await fireEvent.click(screen.getByRole('button',{name:'更多筛选'}));await fireEvent.update(screen.getByLabelText('个人缺陷严重程度筛选'),'CRITICAL');expect(screen.getByText('致命缺陷')).toBeVisible();expect(screen.queryByText('普通缺陷')).not.toBeInTheDocument();expect(screen.getByText('部分缺陷严重程度不可用，筛选结果可能不完整。')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'保存视图'}));await fireEvent.update(screen.getByLabelText('视图名称'),'致命缺陷');await fireEvent.click(screen.getByRole('button',{name:'确认保存'}));await screen.findByRole('option',{name:'致命缺陷'});expect(snapshot.items[0].filters.severity).toBe('CRITICAL')
+ await fireEvent.update(screen.getByLabelText('个人缺陷严重程度筛选'),'UNSET');expect(screen.getByText('未定缺陷')).toBeVisible();await fireEvent.update(screen.getByLabelText('个人视图'),snapshot.items[0].id);expect(screen.getByLabelText('个人缺陷严重程度筛选')).toHaveValue('CRITICAL');expect(screen.queryByText('未定缺陷')).not.toBeInTheDocument()
+ await fireEvent.update(screen.getByLabelText('个人缺陷严重程度筛选'),'UNKNOWN');expect(screen.getByText('待确认缺陷')).toBeVisible();expect(screen.queryByText('部分缺陷严重程度不可用，筛选结果可能不完整。')).not.toBeInTheDocument()
+})
 it('shows defect severity while distinguishing unset from unavailable',async()=>{
  const project={project:{tenantId:{value:'t'},localId:'p'},name:'项目'}
  const entry=(id:string,title:string,severity:string|null,severityAvailable:boolean)=>({project,item:{id:{value:id},title,status:'TODO',type:'DEFECT'},severity,severityAvailable})

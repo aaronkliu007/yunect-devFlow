@@ -667,6 +667,11 @@ class TenantSharedCoreWebTest {
                     mvc.perform(get("/api/v1/my/work-items").param("tenant","team").param("project","p").param("keyword","Acceptance defect").header("Authorization","Bearer "+developerToken))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(defect.toString()))
                             .andExpect(jsonPath("$.result.items[0].severity").value("MAJOR")).andExpect(jsonPath("$.result.items[0].severityAvailable").value(true));
+                    var viewId=UUID.randomUUID();var viewRequest=UUID.randomUUID();
+                    String severityView="{\"expectedRevision\":0,\"requestId\":\""+viewRequest+"\",\"view\":{\"id\":\""+viewId+"\",\"name\":\"严重缺陷\",\"filters\":{\"status\":\"unfinished\",\"tenant\":\"team\",\"project\":\"p\",\"type\":\"DEFECT\",\"priority\":\"ALL\",\"deadline\":\"all\",\"sort\":\"original\",\"keyword\":\"\",\"severity\":\"MAJOR\"}}}";
+                    mvc.perform(put("/api/v1/my/work-item-views").header("Authorization","Bearer "+developerToken).contentType(MediaType.APPLICATION_JSON).content(severityView)).andExpect(status().isOk());
+                    mvc.perform(put("/api/v1/my/work-item-views").header("Authorization","Bearer "+developerToken).contentType(MediaType.APPLICATION_JSON).content(severityView)).andExpect(status().isOk());
+                    mvc.perform(get("/api/v1/my/work-item-views").header("Authorization","Bearer "+developerToken)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].filters.severity").value("MAJOR"));
                     mvc.perform(patch(defectPath + "/status").header("Authorization", "Bearer " + developerToken).contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"expectedVersion\":3,\"status\":\"IN_PROGRESS\"}"))
                             .andExpect(status().isOk());
