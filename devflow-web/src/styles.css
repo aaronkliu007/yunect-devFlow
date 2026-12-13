@@ -843,3 +843,5 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .case-comparison-table table { width: 100%; min-width: 560px; table-layout: fixed; border-collapse: collapse; }
 .case-comparison-table th, .case-comparison-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
 .case-comparison-table th:first-child { width: 88px; }
+
+.portfolio-table .personal-row-locked { opacity: .55; }
