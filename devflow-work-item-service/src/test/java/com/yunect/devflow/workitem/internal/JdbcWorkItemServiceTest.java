@@ -559,7 +559,16 @@ class JdbcWorkItemServiceTest {
         var readyAfterWithdrawal = service.submitDefectForVerification(dc, project, item.id(), withdrawn.version(), qa);
         access.revoke(dev, project);
         var failedAfterRevoke = service.verifyDefect(qc, project, item.id(), readyAfterWithdrawal.version(), DefectVerificationResult.FAIL, "仍失败");
-        assertEquals("qa", failedAfterRevoke.assigneeSubject());
+        assertNull(failedAfterRevoke.assigneeIssuer());assertNull(failedAfterRevoke.assigneeSubject());
+        assertEquals("仍失败",service.defectVerifications(qc,project,item.id()).getLast().notes());
+        var lastAssignment=service.assignmentHistory(qc,project,item.id()).getLast();assertEquals("qa",lastAssignment.oldSubject());assertNull(lastAssignment.newSubject());
+        access.grant(outsider,project,Set.of(ProjectAction.VIEW,ProjectAction.UPDATE_WORK_ITEM));
+        var reassigned=service.assign(new TrustedRequestContext(outsider,tenant,"dispatcher"),project,item.id(),failedAfterRevoke.version(),outsider);
+        assertEquals("outsider",reassigned.assigneeSubject());
+        var readyWithNewDeveloper=service.submitDefectForVerification(new TrustedRequestContext(outsider,tenant,"dispatcher"),project,item.id(),reassigned.version(),qa);
+        access.revoke(outsider,project);access.grant(qa,project,Set.of(ProjectAction.VIEW,ProjectAction.VERIFY_DEFECT,ProjectAction.UPDATE_WORK_ITEM));
+        var withdrawnWithoutDeveloper=service.transition(qc,project,item.id(),readyWithNewDeveloper.version(),WorkItemStatus.IN_PROGRESS,"需要继续修复");
+        assertNull(withdrawnWithoutDeveloper.assigneeIssuer());assertNull(withdrawnWithoutDeveloper.assigneeSubject());
     }
 
     @Test void defectVerificationRequiresExplicitPermissionAndRecordsOutcomes() {

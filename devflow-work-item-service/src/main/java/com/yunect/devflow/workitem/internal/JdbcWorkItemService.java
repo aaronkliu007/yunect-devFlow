@@ -1117,8 +1117,9 @@ public final class JdbcWorkItemService
                 long version = Math.addExact(expectedVersion, 1);
                 var developer =
                         previous.status() == WorkItemStatus.READY_FOR_TEST ? originalDeveloper(project, id) : null;
-                String nextIssuer = developer == null ? previous.assigneeIssuer() : developer.issuer();
-                String nextSubject = developer == null ? previous.assigneeSubject() : developer.subject();
+                boolean returningFromVerification = previous.status() == WorkItemStatus.READY_FOR_TEST;
+                String nextIssuer = returningFromVerification ? (developer == null ? null : developer.issuer()) : previous.assigneeIssuer();
+                String nextSubject = returningFromVerification ? (developer == null ? null : developer.subject()) : previous.assigneeSubject();
                 int changed = jdbc.update(
                         "UPDATE work_items SET status=?,assignee_issuer=?,assignee_subject=?,version=? WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=? AND version=?",
                         next.name(),
@@ -1341,8 +1342,8 @@ public final class JdbcWorkItemService
             var next = result == DefectVerificationResult.PASS ? WorkItemStatus.DONE : WorkItemStatus.IN_PROGRESS;
             WorkItemWorkflowConfiguration.requireTransition(jdbc, project, item.type(), item.status(), next);
             var developer = result == DefectVerificationResult.FAIL ? originalDeveloper(project, id) : null;
-            String issuer = developer == null ? item.assigneeIssuer() : developer.issuer();
-            String subject = developer == null ? item.assigneeSubject() : developer.subject();
+            String issuer = result == DefectVerificationResult.FAIL ? (developer == null ? null : developer.issuer()) : item.assigneeIssuer();
+            String subject = result == DefectVerificationResult.FAIL ? (developer == null ? null : developer.subject()) : item.assigneeSubject();
             long version = Math.addExact(expectedVersion, 1);
             String text = notes.strip();
             jdbc.update(

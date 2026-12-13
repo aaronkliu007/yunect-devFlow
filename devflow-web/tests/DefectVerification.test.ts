@@ -91,6 +91,15 @@ it('tells the tester when the previous handler was not restored', async () => {
   expect(await screen.findByText(/负责人未自动变更/)).toBeVisible()
 })
 
+it('tells the tester that an unavailable original handler requires reassignment', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(ok({ id: { value: 'i' }, status: 'IN_PROGRESS', version: 4, assigneeIssuer: null, assigneeSubject: null })))
+  const view=render(DefectVerification, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'i', status: 'READY_FOR_TEST', version: 3, assigneeIssuer: 'issuer', assigneeSubject: 'qa', canVerify: true, canUpdate: false } })
+  await fireEvent.update(screen.getByLabelText('复测说明'), '仍失败')
+  await fireEvent.click(screen.getByRole('button', { name: '复测未通过' }))
+  expect(await screen.findByText('结果已记录，未找到可用的原负责人，缺陷待重新分派。')).toBeVisible()
+  expect(view.emitted('changed')?.[0]).toMatchObject([{assigneeIssuer:null,assigneeSubject:null,status:'IN_PROGRESS'}])
+})
+
 it('preserves a note when a refreshed status no longer allows verification', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ ok: false, status: 409 }).mockResolvedValueOnce(ok({ id: { value: 'i' }, status: 'IN_PROGRESS', version: 4 })))
   const view = render(DefectVerification, { props: { accessToken: 'token', tenant: 't', project: 'p', workItemId: 'i', status: 'READY_FOR_TEST', version: 2, canVerify: true, canUpdate: false } })

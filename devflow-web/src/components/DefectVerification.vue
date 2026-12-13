@@ -29,7 +29,8 @@ async function submit(action: 'PASS' | 'FAIL' | 'WITHDRAW'): Promise<void> {
     if (request !== generation || token !== props.accessToken) return
     if (result?.id?.value !== props.workItemId || result.status !== (action === 'PASS' ? 'DONE' : 'IN_PROGRESS') || result.version !== expectedVersion + 1) { conflict.value = true; error.value = '操作结果尚未确认，请查看最新状态后核对复测说明。'; return }
     const unchanged = action !== 'PASS' && result.assigneeSubject !== undefined && result.assigneeSubject === props.assigneeSubject && result.assigneeIssuer === props.assigneeIssuer
-    notes.value = ''; history.value = null; conflict.value = false; notice.value = unchanged ? '结果已记录，负责人未自动变更，请确认是否需要重新分派。' : action === 'WITHDRAW' ? '已撤回修复。' : '复测结果已记录。'; emit('changed', result)
+    const unassigned = action !== 'PASS' && result.assigneeIssuer === null && result.assigneeSubject === null
+    notes.value = ''; history.value = null; conflict.value = false; notice.value = unassigned ? '结果已记录，未找到可用的原负责人，缺陷待重新分派。' : unchanged ? '结果已记录，负责人未自动变更，请确认是否需要重新分派。' : action === 'WITHDRAW' ? '已撤回修复。' : '复测结果已记录。'; emit('changed', result)
   } catch (cause) { if (request !== generation || token !== props.accessToken) return; if (cause instanceof WorkflowError && cause.status === 409) { conflict.value = true; error.value = '工作项已被更新，请核对最新状态。' } else if(cause instanceof WorkflowError && cause.status===400){error.value='操作未能执行，请核对最新状态与流程规则。';emit('workflow-stale')} else fail(cause) }
   finally { if (request === generation) busy.value = false }
 }
