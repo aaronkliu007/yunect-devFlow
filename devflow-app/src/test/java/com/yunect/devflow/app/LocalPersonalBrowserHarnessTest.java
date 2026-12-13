@@ -63,9 +63,10 @@ class LocalPersonalBrowserHarnessTest {
     var reopenDefect=app.getBean(WorkItemCommandService.class).create(actor,new CreateWorkItemCommand(project,"已完成缺陷重开联调",WorkItemType.DEFECT));
     var reopenAssigned=app.getBean(WorkItemAssignmentService.class).assign(actor,project,reopenDefect.id(),reopenDefect.version(),developer);
     var startedDefect=app.getBean(WorkItemStatusService.class).transition(actor,project,reopenDefect.id(),reopenAssigned.version(),WorkItemStatus.IN_PROGRESS);
-    var readyDefect=app.getBean(WorkItemStatusService.class).submitDefectForVerification(actor,project,reopenDefect.id(),startedDefect.version(),user);
-    acknowledgement.acknowledge(actor,project,reopenDefect.id(),readyDefect.version(),UUID.randomUUID());
-    app.getBean(WorkItemStatusService.class).verifyDefect(actor,project,reopenDefect.id(),readyDefect.version(),DefectVerificationResult.PASS,"复测通过");
+    var readyDefect=app.getBean(WorkItemStatusService.class).submitDefectForVerification(actor,project,reopenDefect.id(),startedDefect.version(),reviewer);
+    var reviewerContext=new TrustedRequestContext(reviewer,tenant,"browser-fixture");
+    acknowledgement.acknowledge(reviewerContext,project,reopenDefect.id(),readyDefect.version(),UUID.randomUUID());
+    app.getBean(WorkItemStatusService.class).verifyDefect(reviewerContext,project,reopenDefect.id(),readyDefect.version(),DefectVerificationResult.PASS,"复测通过");
     var pending=app.getBean(WorkItemCommandService.class).create(actor,new CreateWorkItemCommand(project,"待接手日期真实联调"));
     app.getBean(WorkItemAssignmentService.class).assign(actor,project,pending.id(),pending.version(),user);
     var planTask=app.getBean(WorkItemCommandService.class).create(actor,new CreateWorkItemCommand(project,"个人计划调整联调"));
