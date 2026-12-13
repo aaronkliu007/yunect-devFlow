@@ -324,9 +324,9 @@ function openProjectTime(range:{from:string;to:string;activity?:string;activeOnl
   closeDetails(false);timeItem.value=null;initialProjectTimeRange.value=range;projectTimeEpoch.value++;projectTimeOpen.value=true;return true
 }
 function closeTimePanel():void{const wasProject=projectTimeOpen.value;timeItem.value=null;initialRegistrationDate.value=null;projectTimeOpen.value=false;if(wasProject)emit('project-time-closed')}
-function showSummary(type: 'ALL' | ItemType, status: 'ALL' | 'UNFINISHED' | Status, iteration?:{id:string;name:string}, unassigned=false): boolean {
-  if (!canSwitchProject() || !canQuery.value || (iteration && !props.iterationEnabled)) return false
-  closeDetails(false); viewMode.value='list'; typeFilter.value=type; priorityFilter.value='ALL'; severityFilter.value='ALL'; dueFromFilter.value=''; dueToFilter.value=''; statusFilter.value=status; issuerFilter.value=''; subjectFilter.value=''; unassignedFilter.value=unassigned; keywordFilter.value='';customFieldId.value='';customFieldValue.value=''; iterationFallback.value=iteration ?? null; iterationFilter.value=iteration?.id ?? '';  memberQuery.value=''; memberChoices.value=null; membersIncomplete.value=false; items.value=null; itemCursor.value=null
+function showSummary(type: 'ALL' | ItemType, status: 'ALL' | 'UNFINISHED' | Status, iteration?:{id:string;name:string}, unassigned=false, severity:'ALL'|'CRITICAL'|'MAJOR'|'NORMAL'|'MINOR'|'UNSET'='ALL'): boolean {
+  if (!canSwitchProject() || !canQuery.value || (iteration && !props.iterationEnabled) || (severity!=='ALL' && (!props.severityEnabled || !props.plannedListEnabled || type!=='DEFECT'))) return false
+  closeDetails(false); viewMode.value='list'; typeFilter.value=type; priorityFilter.value='ALL'; severityFilter.value=severity; dueFromFilter.value=''; dueToFilter.value=''; statusFilter.value=status; issuerFilter.value=''; subjectFilter.value=''; unassignedFilter.value=unassigned; keywordFilter.value='';customFieldId.value='';customFieldValue.value=''; iterationFallback.value=iteration ?? null; iterationFilter.value=iteration?.id ?? '';  memberQuery.value=''; memberChoices.value=null; membersIncomplete.value=false; items.value=null; itemCursor.value=null
   void refresh(); return true
 }
 function openCreate(type:ItemType='TASK'):boolean { if(!props.selection || !canCreate.value || !canSwitchProject())return false;closeDetails(false);viewMode.value='list';itemType.value=type;createOpen.value=true;return true }

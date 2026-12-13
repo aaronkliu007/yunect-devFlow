@@ -9,6 +9,7 @@ public interface WorkItemQueryService {
     List<WorkItemView> list(TrustedRequestContext context, ProjectRef project);
     List<WorkItemStatusCount> statusSummary(TrustedRequestContext context, ProjectRef project);
     default List<WorkItemStatusSummaryEntry> statusSummaryV2(TrustedRequestContext context, ProjectRef project) { throw new UnsupportedOperationException("status summary v2 unavailable"); }
+    default List<DefectSeveritySummary> defectSeveritySummary(TrustedRequestContext context, ProjectRef project) { throw new UnsupportedOperationException("defect severity summary unavailable"); }
     default long unassignedUnfinishedCount(TrustedRequestContext context, ProjectRef project) { throw new UnsupportedOperationException("unassigned count unavailable"); }
     default UnknownStatusPage unknownStatusItems(TrustedRequestContext context, ProjectRef project, WorkItemType type, UUID after, int limit) { throw new UnsupportedOperationException("unknown status details unavailable"); }
     default WorkItemPlannedDateSummary plannedDateSummary(TrustedRequestContext context, ProjectRef project, java.time.LocalDate asOf) { throw new UnsupportedOperationException("planned date summary unavailable"); }

@@ -107,7 +107,7 @@ public class DevFlowCoreConfiguration {
             capabilities.add("public-object-numbers");
         if (environment.getProperty("devflow.work-item.api.enabled", Boolean.class, false)) {
             capabilities.add("work-item-api");
-            if ("database".equals(environment.getProperty("devflow.authorization.mode"))) { capabilities.add("defect-severity"); capabilities.add("defect-initial-severity"); }
+            if ("database".equals(environment.getProperty("devflow.authorization.mode"))) { capabilities.add("defect-severity"); capabilities.add("defect-initial-severity"); capabilities.add("defect-severity-summary"); }
             capabilities.add("work-item-resume-reason");
             capabilities.add("work-item-status-retry");
             capabilities.add("work-item-planned-list");

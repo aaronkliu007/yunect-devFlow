@@ -645,6 +645,8 @@ class TenantSharedCoreWebTest {
                     mvc.perform(put(defectPath + "/severity").header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"expectedRevision\":0,\"requestId\":\"" + UUID.randomUUID() + "\",\"severity\":\"MAJOR\"}"))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.severity").value("MAJOR"));
+                    mvc.perform(get(path + "/summary/defect-severity").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result[?(@.severity == 'MAJOR')].open").value(org.hamcrest.Matchers.hasItem(1)));
                     mvc.perform(get(path + "/planned-page").param("severity","MAJOR").header("Authorization", "Bearer " + token))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(defect.toString()))
                             .andExpect(jsonPath("$.result.items[0].severity").value("MAJOR"));

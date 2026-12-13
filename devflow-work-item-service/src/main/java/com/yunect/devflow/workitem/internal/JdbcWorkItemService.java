@@ -437,6 +437,21 @@ public final class JdbcWorkItemService
     }
 
     @Override
+    public List<DefectSeveritySummary> defectSeveritySummary(TrustedRequestContext context, ProjectRef project) {
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        var rows=jdbc.query(
+            "SELECT CASE WHEN s.severity IS NULL THEN 'UNSET' WHEN BINARY s.severity IN ('CRITICAL','MAJOR','NORMAL','MINOR') THEN s.severity ELSE 'UNKNOWN' END AS severity_key, " +
+            "SUM(CASE WHEN BINARY w.status IN ('TODO','IN_PROGRESS','BLOCKED','READY_FOR_TEST') THEN 1 ELSE 0 END), " +
+            "SUM(CASE WHEN BINARY w.status=BINARY 'DONE' THEN 1 ELSE 0 END), " +
+            "SUM(CASE WHEN w.status IS NULL OR BINARY w.status NOT IN ('TODO','IN_PROGRESS','BLOCKED','READY_FOR_TEST','DONE') THEN 1 ELSE 0 END) " +
+            "FROM work_items w LEFT JOIN work_item_severity s ON BINARY s.tenant_id=BINARY w.tenant_id AND BINARY s.project_id=BINARY w.project_id AND s.item_id=w.id " +
+            "WHERE BINARY w.tenant_id=BINARY ? AND BINARY w.project_id=BINARY ? AND BINARY w.item_type=BINARY 'DEFECT' GROUP BY BINARY severity_key, severity_key",
+            (rs,n)->new DefectSeveritySummary(rs.getString(1),rs.getLong(2),rs.getLong(3),rs.getLong(4)), project.tenantId().value(),project.localId());
+        access.requireAccess(context, project, ProjectAction.VIEW);
+        return List.copyOf(rows);
+    }
+
+    @Override
     public long unassignedUnfinishedCount(TrustedRequestContext context, ProjectRef project) {
         access.requireAccess(context, project, ProjectAction.VIEW);
         Long count=jdbc.queryForObject("SELECT COUNT(*) FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND assignee_issuer IS NULL AND assignee_subject IS NULL AND BINARY status IN ('TODO','IN_PROGRESS','BLOCKED','READY_FOR_TEST')",Long.class,project.tenantId().value(),project.localId());

@@ -5,6 +5,13 @@ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
 const props={accessToken:'token',active:true,selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']}}
 const item=(id:string,type:string,status:string)=>({id:{value:id},type,status})
 afterEach(()=>vi.unstubAllGlobals())
+it('discards late severity results after project access is denied',async()=>{
+ let finishStatus!:(value:unknown)=>void,finishSeverity!:(value:unknown)=>void
+ const status=new Promise(resolve=>{finishStatus=resolve}),severity=new Promise(resolve=>{finishSeverity=resolve})
+ const fetcher=vi.fn((url:string)=>url.endsWith('/defect-severity')?severity:status);vi.stubGlobal('fetch',fetcher)
+ const view=render(ProjectMetrics,{props:{...props,summaryEnabled:true,severitySummaryEnabled:true}});await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2))
+ finishStatus({ok:false,status:403});await waitFor(()=>expect(view.emitted('scope-denied')).toBeTruthy());finishSeverity(ok([{severity:'CRITICAL',open:1,done:0,unknownStatus:0}]));await new Promise(resolve=>setTimeout(resolve,0));expect(screen.queryByRole('table',{name:'缺陷严重程度分布'})).toBeNull()
+})
 it('repairs an abnormal state and refreshes its project statistics',async()=>{
  let repaired=false;vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{if(url.includes('/status-repairs')){repaired=true;return ok({requestId:JSON.parse(String(options?.body)).requestId})}if(url.includes('/unknown?'))return ok({items:[{id:'a',title:'异常任务',rawStatus:'old',version:2}],nextCursor:null});return ok(repaired?[{type:'TASK',status:'TODO',count:1}]:[{type:'TASK',status:'UNKNOWN',count:1}])}))
  render(ProjectMetrics,{props:{...props,selection:{...props.selection,permissions:['VIEW','UPDATE_WORK_ITEM','MANAGE_PROJECT']},summaryEnabled:true,unknownStatusEnabled:true,unknownDetailsEnabled:true,repairEnabled:true}})

@@ -131,6 +131,10 @@ public final class WorkItemController {
         var project = new ProjectRef(new TenantId(tenantId), projectId);
         return ApiResponse.success(queries.statusSummaryV2(contexts.forProject(auth, project), project));
     }
+    @GetMapping("/summary/defect-severity") public ApiResponse<List<DefectSeveritySummary>> defectSeveritySummary(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId) {
+        var project=new ProjectRef(new TenantId(tenantId),projectId);
+        return ApiResponse.success(queries.defectSeveritySummary(contexts.forProject(auth,project),project));
+    }
     @GetMapping("/summary/status-v2/unknown") public ApiResponse<UnknownStatusPage> unknownStatusItems(JwtAuthenticationToken auth, @PathVariable String tenantId, @PathVariable String projectId, @RequestParam WorkItemType type, @RequestParam(required=false) UUID after, @RequestParam(defaultValue="50") int limit) {
         var project=new ProjectRef(new TenantId(tenantId),projectId);
         return ApiResponse.success(queries.unknownStatusItems(contexts.forProject(auth,project),project,type,after,limit));

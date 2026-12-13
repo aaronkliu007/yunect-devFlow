@@ -29,6 +29,7 @@ final class TenantScopedWorkItemQueryService implements WorkItemQueryService {
     @Override public List<WorkItemView> list(TrustedRequestContext c, ProjectRef p) { return delegate(c,p).list(c,p); }
     @Override public List<WorkItemStatusCount> statusSummary(TrustedRequestContext c, ProjectRef p) { return delegate(c,p).statusSummary(c,p); }
     @Override public List<WorkItemStatusSummaryEntry> statusSummaryV2(TrustedRequestContext c, ProjectRef p) { return delegate(c,p).statusSummaryV2(c,p); }
+    @Override public List<DefectSeveritySummary> defectSeveritySummary(TrustedRequestContext c, ProjectRef p) { return delegate(c,p).defectSeveritySummary(c,p); }
     @Override public long unassignedUnfinishedCount(TrustedRequestContext c, ProjectRef p) { return delegate(c,p).unassignedUnfinishedCount(c,p); }
     @Override public UnknownStatusPage unknownStatusItems(TrustedRequestContext c, ProjectRef p, WorkItemType t, UUID a, int l) { return delegate(c,p).unknownStatusItems(c,p,t,a,l); }
     @Override public WorkItemPlannedDateSummary plannedDateSummary(TrustedRequestContext c, ProjectRef p, LocalDate d) { return delegate(c,p).plannedDateSummary(c,p,d); }
