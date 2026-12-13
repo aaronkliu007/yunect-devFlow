@@ -74,7 +74,9 @@ class TenantSharedCoreWebTest {
                     "shared_personal",
                     "shared_test_b",
                     "shared_time_b",
-                    "shared_release_b", "shared_personal_b", "shared_capacity_b")) sql.execute("CREATE USER '" + user + "'@'%' IDENTIFIED BY '" + PASSWORD + "'");
+                    "shared_release_b", "shared_personal_b", "shared_capacity_b",
+                    "shared_attach", "shared_code", "shared_baseline", "shared_weekly",
+                    "shared_attach_b", "shared_code_b", "shared_baseline_b", "shared_weekly_b")) sql.execute("CREATE USER '" + user + "'@'%' IDENTIFIED BY '" + PASSWORD + "'");
         }
         var migration = source("shared_web", "root");
         ProjectSchemaMigrator.migrate(migration);
@@ -113,6 +115,18 @@ class TenantSharedCoreWebTest {
         com.yunect.devflow.design.internal.DesignArtifactSchemaMigrator.migrate(migration);
         var designTables = tables(migration);
         designTables.removeAll(beforeDesign);
+        var beforeAttachment = tables(migration);
+        com.yunect.devflow.attachment.internal.AttachmentSchemaMigrator.migrate(migration);
+        var attachmentTables = tables(migration); attachmentTables.removeAll(beforeAttachment);
+        var beforeCode = tables(migration);
+        com.yunect.devflow.code.internal.CodeReferenceSchemaMigrator.migrate(migration);
+        var codeTables = tables(migration); codeTables.removeAll(beforeCode);
+        var beforeBaseline = tables(migration);
+        com.yunect.devflow.baseline.internal.BaselineSchemaMigrator.migrate(migration);
+        var baselineTables = tables(migration); baselineTables.removeAll(beforeBaseline);
+        var beforeWeekly = tables(migration);
+        com.yunect.devflow.weekly.internal.WeeklySchemaMigrator.migrate(migration);
+        var weeklyTables = tables(migration); weeklyTables.removeAll(beforeWeekly);
         var migrationB = source("shared_web_b", "root");
         ProjectSchemaMigrator.migrate(migrationB);
         WorkItemSchemaMigrator.migrate(migrationB);
@@ -123,6 +137,10 @@ class TenantSharedCoreWebTest {
         PersonalSchemaMigrator.migrateTenant(migrationB);
         com.yunect.devflow.capacity.internal.CapacitySchemaMigrator.migrateTenant(migrationB);
         com.yunect.devflow.design.internal.DesignArtifactSchemaMigrator.migrate(migrationB);
+        com.yunect.devflow.attachment.internal.AttachmentSchemaMigrator.migrate(migrationB);
+        com.yunect.devflow.code.internal.CodeReferenceSchemaMigrator.migrate(migrationB);
+        com.yunect.devflow.baseline.internal.BaselineSchemaMigrator.migrate(migrationB);
+        com.yunect.devflow.weekly.internal.WeeklySchemaMigrator.migrate(migrationB);
         try (var admin = DriverManager.getConnection(DB.getJdbcUrl(), "root", PASSWORD);
                 var sql = admin.createStatement()) {
             for (var table : projectTables)
@@ -161,7 +179,8 @@ class TenantSharedCoreWebTest {
                     sql.execute("GRANT SELECT ON " + schema + ".`" + entry.getValue() + "` TO '"
                             + entry.getKey() + suffix + "'@'%'");
                 for (var entry : Map.of(
-                                "shared_test", testTables, "shared_time", timeTables, "shared_release", releaseTables, "shared_personal", personalTables, "shared_capacity", capacityTables, "shared_design", designTables)
+                                "shared_test", testTables, "shared_time", timeTables, "shared_release", releaseTables, "shared_personal", personalTables, "shared_capacity", capacityTables, "shared_design", designTables,
+                                "shared_attach", attachmentTables, "shared_code", codeTables, "shared_baseline", baselineTables, "shared_weekly", weeklyTables)
                         .entrySet())
                     for (var table : entry.getValue())
                         if (!table.startsWith("flyway_"))
@@ -170,11 +189,15 @@ class TenantSharedCoreWebTest {
             }
         }
         // Verify every migrated business table, not just one representative per module.
-        var moduleTables = Map.of(
+        var moduleTables = new HashMap<>(Map.of(
                 "shared_project", projectTables, "shared_work", workTables,
                 "shared_req", requirementTables, "shared_test", testTables,
                 "shared_time", timeTables, "shared_release", releaseTables,
-                "shared_personal", personalTables, "shared_capacity", capacityTables, "shared_design", designTables);
+                "shared_personal", personalTables, "shared_capacity", capacityTables, "shared_design", designTables));
+        moduleTables.put("shared_attach", attachmentTables);
+        moduleTables.put("shared_code", codeTables);
+        moduleTables.put("shared_baseline", baselineTables);
+        moduleTables.put("shared_weekly", weeklyTables);
         var allBusinessTables = new HashSet<String>();
         for (var owner : moduleTables.entrySet()) {
             assertTrue(owner.getValue().stream().anyMatch(table -> !table.startsWith("flyway_")), owner.getKey());
