@@ -1,4 +1,4 @@
-import {fireEvent,render,screen} from '@testing-library/vue'
+import {fireEvent,render,screen,waitFor} from '@testing-library/vue'
 import {afterEach,expect,it,vi} from 'vitest'
 import WorkItemBulkPlan from '../src/components/WorkItemBulkPlan.vue'
 const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
@@ -44,4 +44,15 @@ it('transitions selected work items using the current version and a reason when 
 it('sets the iteration using the current item, link and iteration revisions',async()=>{
  const fetcher=vi.fn().mockResolvedValueOnce(ok({items:[{id:'it1',name:'迭代一',status:'ACTIVE',revision:5}],nextCursor:null})).mockResolvedValueOnce(ok({version:3})).mockResolvedValueOnce(ok({revision:2,targetId:null})).mockResolvedValueOnce(ok({revision:3,targetId:'it1'}));vi.stubGlobal('fetch',fetcher)
  render(WorkItemBulkPlan,{props:{accessToken:'token',tenant:'t',project:'p',items:[{id:'a',title:'任务一'}],iterationEnabled:true}});await fireEvent.update(screen.getByLabelText('批量操作'),'ITERATION');await fireEvent.click(screen.getByRole('button',{name:'加载迭代'}));await screen.findByRole('option',{name:'迭代一'});await fireEvent.update(screen.getByLabelText('批量选择迭代'),'it1');await fireEvent.click(screen.getByRole('button',{name:'应用到已选 1 项'}));expect(await screen.findByText(/已更新/)).toBeVisible();expect(JSON.parse(fetcher.mock.calls[3]![1].body as string)).toMatchObject({expectedItemRevision:3,expectedLinkRevision:2,targetId:'it1',targetRevision:5})
+})
+
+it('finds a later local member and assigns multiple items',async()=>{
+ const first={issuer:'local',subject:'one',displayName:'小王'},later={issuer:'local',subject:'two',displayName:'小李'}
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({members:[first],incomplete:true})).mockResolvedValueOnce(ok({members:[first,later],nextCursor:null})).mockResolvedValueOnce(ok({version:3,assigneeIssuer:null,assigneeSubject:null})).mockResolvedValueOnce(ok({version:4})).mockResolvedValueOnce(ok({version:7,assigneeIssuer:null,assigneeSubject:null})).mockResolvedValueOnce(ok({version:8}));vi.stubGlobal('fetch',fetcher)
+ render(WorkItemBulkPlan,{props:{accessToken:'token',tenant:'t',project:'p',items:[{id:'a',title:'任务一'},{id:'b',title:'任务二'}]}});await fireEvent.update(screen.getByLabelText('批量操作'),'ASSIGNEE');await fireEvent.update(screen.getByLabelText('批量负责人搜索'),'小');await fireEvent.click(screen.getByRole('button',{name:'查询成员'}));await fireEvent.click(await screen.findByRole('button',{name:'查找更多本地成员'}));await fireEvent.click(await screen.findByRole('button',{name:'选择负责人 小李'}));await fireEvent.click(screen.getByRole('button',{name:'应用到已选 2 项'}));await waitFor(()=>expect(screen.getAllByText(/已更新/)).toHaveLength(2));expect(JSON.parse(fetcher.mock.calls[3]![1].body as string)).toMatchObject({subject:'two',expectedVersion:3});expect(JSON.parse(fetcher.mock.calls[5]![1].body as string)).toMatchObject({subject:'two',expectedVersion:7})
+})
+
+it('reports revoked project access while fetching more members',async()=>{
+ const fetcher=vi.fn().mockResolvedValueOnce(ok({members:[{issuer:'local',subject:'one',displayName:'小王'}],incomplete:true})).mockResolvedValueOnce({ok:false,status:403});vi.stubGlobal('fetch',fetcher)
+ const view=render(WorkItemBulkPlan,{props:{accessToken:'token',tenant:'t',project:'p',items:[{id:'a',title:'任务一'}]}});await fireEvent.update(screen.getByLabelText('批量操作'),'ASSIGNEE');await fireEvent.click(screen.getByRole('button',{name:'查询成员'}));await fireEvent.click(await screen.findByRole('button',{name:'查找更多本地成员'}));await waitFor(()=>expect(view.emitted('access-denied')).toHaveLength(1));expect(fetcher).toHaveBeenCalledTimes(2)
 })
