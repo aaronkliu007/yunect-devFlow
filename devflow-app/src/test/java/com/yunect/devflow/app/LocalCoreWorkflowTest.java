@@ -229,12 +229,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     mvc.perform(get(invitedUrl).param("afterTenant","local-team").header("X-API-Key",guestKey)).andExpect(status().isBadRequest());
     mvc.perform(post(invitationPath+"/"+invitationId+"/revoke").header("Authorization","Bearer "+token)).andExpect(status().isOk());
     mvc.perform(get(invitedUrl).header("X-API-Key",guestKey)).andExpect(status().isOk()).andExpect(jsonPath("$.result.items.length()").value(0));
-    mvc.perform(get("/api/open/v1/tenants").header("X-API-Key",apiKey)).andExpect(status().isOk())
+    mvc.perform(get("/api/open/v1/tenants").header("X-API-Key",apiKey)).andExpect(status().isOk()).andExpect(header().string("Cache-Control",org.hamcrest.Matchers.containsString("no-store")))
       .andExpect(jsonPath("$.result.items[0].id.value").value("local-team"));
     mvc.perform(get("/api/open/v1/tenants/local-team/projects").header("X-API-Key",apiKey)).andExpect(status().isOk())
       .andExpect(jsonPath("$.result.items[0].project.localId").value("project"));
-    mvc.perform(get("/api/open/v1/tenants/other/projects").header("X-API-Key",apiKey)).andExpect(status().isForbidden());
-    mvc.perform(get("/api/open/v1/tenants").header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/open/v1/tenants/other/projects").header("X-API-Key",apiKey)).andExpect(status().isForbidden()).andExpect(header().string("Cache-Control",org.hamcrest.Matchers.containsString("no-store")));
+    mvc.perform(get("/api/open/v1/tenants").header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized()).andExpect(header().string("Cache-Control",org.hamcrest.Matchers.containsString("no-store")));
     var openSearch="/api/open/v1/tenants/local-team/projects/project/work-items/search";
     mvc.perform(get(openSearch).param("q","TASK-1").header("X-API-Key",apiKey)).andExpect(status().isOk())
       .andExpect(jsonPath("$.result.items[0].id").value(item.toString())).andExpect(jsonPath("$.result.items[0].code").value("TASK-00001"));
