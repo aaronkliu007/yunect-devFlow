@@ -42,3 +42,17 @@ it.each([false,true])('does not present release checks for an outdated version (
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/versions/v')?ok({revision:2}):url.endsWith('/review-summary')?ok({versionRevision:2,pending:0,approved:1,rejected:0,cancelled:0,unknown:0,oldPending:0}):ok({items:[{id:'w',type:'TASK',status:'DONE'}],nextCursor:null})))
  const view=render(ReleaseReadiness,{props:{...props,reviewEnabled}});expect(await screen.findByText('版本已变化，请刷新版本列表后重新操作。')).toBeVisible();expect(view.emitted('stale')?.slice(-1)[0]).toEqual([true]);expect(screen.queryByText('未完成任务 0')).not.toBeInTheDocument();expect(screen.queryByText('评审通过 1')).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'重试'})).not.toBeInTheDocument()
 })
+
+
+it('shows open critical and major defects and flags unclassified severity',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/versions/v')?ok({revision:1}):ok({items:[
+  {id:'a',type:'DEFECT',status:'IN_PROGRESS',severity:'CRITICAL'}, {id:'b',type:'DEFECT',status:'BLOCKED',severity:'MAJOR'},
+  {id:'c',type:'DEFECT',status:'TODO',severity:null}, {id:'d',type:'DEFECT',status:'TODO',severity:'UNKNOWN'},
+  {id:'e',type:'DEFECT',status:'DONE',severity:'CRITICAL'}, {id:'f',type:'TASK',status:'TODO',severity:null}
+ ],nextCursor:null})))
+ render(ReleaseReadiness,{props});expect(await screen.findByText('未关闭缺陷 4')).toBeVisible();expect(screen.getByText('致命或严重未关闭 2')).toBeVisible();expect(screen.getByText('严重程度未明确 2')).toBeVisible()
+})
+it('does not report zero risk when the server omits severity',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/versions/v')?ok({revision:1}):ok({items:[{id:'a',type:'DEFECT',status:'TODO'}],nextCursor:null})))
+ render(ReleaseReadiness,{props});expect(await screen.findByText('致命或严重未关闭 不可用')).toBeVisible();expect(screen.queryByText('致命或严重未关闭 0')).toBeNull()
+})

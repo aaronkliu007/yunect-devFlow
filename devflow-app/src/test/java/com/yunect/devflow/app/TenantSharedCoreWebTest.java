@@ -785,6 +785,16 @@ class TenantSharedCoreWebTest {
                                     .content("{\"id\":\"" + version
                                             + "\",\"name\":\"v1\",\"plannedDate\":\"2026-12-31\"}"))
                             .andExpect(status().isOk());
+                    var releaseDefect=UUID.randomUUID();
+                    mvc.perform(post(path+"/with-details").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"id\":\""+releaseDefect+"\",\"title\":\"Release risk\",\"severity\":\"CRITICAL\"}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(put(path+"/"+releaseDefect+"/target-version").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedItemRevision\":1,\"expectedLinkRevision\":0,\"requestId\":\""+UUID.randomUUID()+"\",\"targetId\":\""+version+"\",\"targetRevision\":1}"))
+                            .andExpect(status().isOk());
+                    mvc.perform(get(path+"/by-target-version/"+version).header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[?(@.id == '"+releaseDefect+"')].severity").value(org.hamcrest.Matchers.hasItem("CRITICAL")));
+                    mvc.perform(get(path+"/by-target-version/"+version).header("Authorization", "Bearer " + tokenB)).andExpect(status().isForbidden());
                     mvc.perform(put(reqA + "/" + requirement + "/target-version")
                                     .header("Authorization", "Bearer " + token)
                                     .contentType(MediaType.APPLICATION_JSON)

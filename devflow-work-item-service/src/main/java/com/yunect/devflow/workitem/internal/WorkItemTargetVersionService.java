@@ -37,8 +37,8 @@ public final class WorkItemTargetVersionService implements WorkItemTargetVersion
  }
  public WorkItemTargetItemsPage references(TrustedRequestContext actor,ProjectRef project,UUID target,UUID after,int limit){
   authorize(actor,project,false);if(target==null || limit<1 || limit>100)throw new IllegalArgumentException("invalid page");versions.get(actor,project,target);
-  var rows=jdbc.query("SELECT i.id,i.title,i.item_type,i.status FROM work_item_target_heads t JOIN work_items i ON i.tenant_id=t.tenant_id AND i.project_id=t.project_id AND i.id=t.item_id WHERE t.tenant_id=? AND t.project_id=? AND t.target_id=? AND (? IS NULL OR i.id>?) ORDER BY i.id LIMIT ?",(rs,n)->new WorkItemTargetItemsPage.Item(UUID.fromString(rs.getString(1)),rs.getString(2),rs.getString(3),rs.getString(4)),project.tenantId().value(),project.localId(),target.toString(),after==null?null:after.toString(),after==null?null:after.toString(),limit+1);
-  boolean more=rows.size()>limit;var selected=more?rows.subList(0,limit):rows;return new WorkItemTargetItemsPage(selected,more?selected.getLast().id():null);
+  var rows=jdbc.query("SELECT i.id,i.title,i.item_type,i.status,s.severity FROM work_item_target_heads t JOIN work_items i ON BINARY i.tenant_id=BINARY t.tenant_id AND BINARY i.project_id=BINARY t.project_id AND i.id=t.item_id LEFT JOIN work_item_severity s ON BINARY s.tenant_id=BINARY i.tenant_id AND BINARY s.project_id=BINARY i.project_id AND s.item_id=i.id WHERE BINARY t.tenant_id=BINARY ? AND BINARY t.project_id=BINARY ? AND t.target_id=? AND (? IS NULL OR i.id>?) ORDER BY i.id LIMIT ?",(rs,n)->new WorkItemTargetItemsPage.Item(UUID.fromString(rs.getString(1)),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5)),project.tenantId().value(),project.localId(),target.toString(),after==null?null:after.toString(),after==null?null:after.toString(),limit+1);
+  boolean more=rows.size()>limit;var selected=more?rows.subList(0,limit):rows;authorize(actor,project,false);return new WorkItemTargetItemsPage(selected,more?selected.getLast().id():null);
  }
 
 }
