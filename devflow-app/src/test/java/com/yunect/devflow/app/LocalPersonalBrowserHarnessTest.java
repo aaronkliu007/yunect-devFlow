@@ -84,10 +84,11 @@ class LocalPersonalBrowserHarnessTest {
     app.getBean(WorkItemAssignmentService.class).assign(actor,project,readOnlyTask.id(),readOnlyTask.version(),reviewer);
     var returnDefect=app.getBean(WorkItemCommandService.class).create(actor,new CreateWorkItemCommand(project,"普通成员复测退回联调",WorkItemType.DEFECT));
     app.getBean(WorkItemAssignmentService.class).assign(actor,project,returnDefect.id(),returnDefect.version(),developer);
-    var testCase=UUID.randomUUID();var failedRun=UUID.randomUUID();var tests=app.getBean(com.yunect.devflow.test.api.TestManagementPort.class);
-    tests.create(actor,project,testCase,"缺陷回归用例","复现问题","保存成功",null,null);
-    tests.requestReview(actor,project,testCase,UUID.randomUUID(),1,reviewer);
     var requirement=UUID.randomUUID();app.getBean(com.yunect.devflow.requirement.api.RequirementManagementPort.class).create(actor,requirement,project,"真实评审需求","核对设计成果");
+    var testCase=UUID.randomUUID();var failedRun=UUID.randomUUID();var tests=app.getBean(com.yunect.devflow.test.api.TestManagementPort.class);
+    boolean seedDefectPlan="true".equalsIgnoreCase(System.getenv("DEVFLOW_PERSONAL_DEFECT_PLAN_FIXTURE"));
+    tests.create(actor,project,testCase,"缺陷回归用例","复现问题","保存成功",seedDefectPlan?requirement:null,seedDefectPlan?1L:null);
+    tests.requestReview(actor,project,testCase,UUID.randomUUID(),1,reviewer);
     var designs=app.getBean(com.yunect.devflow.design.api.DesignArtifactPort.class);var design=UUID.randomUUID();designs.create(actor,project,design,requirement,1,"真实评审设计","https://example.com/design","请核对授权流程");designs.requestReview(actor,project,design,UUID.randomUUID(),1,reviewer);
     var acceptance=UUID.randomUUID();app.getBean(com.yunect.devflow.requirement.api.RequirementManagementPort.class).create(actor,acceptance,project,"待验收真实需求","验证交付结果");
     app.getBean(com.yunect.devflow.requirement.api.RequirementAcceptanceOwnerPort.class).change(actor,project,acceptance,1,0,UUID.randomUUID(),reviewer);

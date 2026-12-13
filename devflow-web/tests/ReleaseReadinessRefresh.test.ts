@@ -70,3 +70,16 @@ it('does not offer navigation while another operation blocks leaving',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/versions/v')?ok({revision:1}):ok({items:[{id:'a',title:'缺陷 A',type:'DEFECT',status:'TODO',severity:'MAJOR'}],nextCursor:null})))
  render(ReleaseReadiness,{props:{...props,navigationBlocked:true}});expect(await screen.findByRole('button',{name:'致命或严重未关闭 1'})).toBeDisabled()
 })
+
+it('explains the version scope and opens an unfinished task directly',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/versions/v')?ok({revision:1}):ok({items:[
+  {id:'task-1',title:'完成接口联调',type:'TASK',status:'BLOCKED'},
+  {id:'task-2',title:'已完成任务',type:'TASK',status:'DONE'}
+ ],nextCursor:null})))
+ const view=render(ReleaseReadiness,{props})
+ expect(await screen.findByText('工作项统计仅包含直接关联此版本的事项')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'未完成任务 1'}))
+ expect(screen.queryByText('已完成任务')).toBeNull()
+ await fireEvent.click(screen.getByRole('button',{name:'完成接口联调'}))
+ expect(view.emitted('open-work-item')?.[0]).toEqual(['task-1'])
+})

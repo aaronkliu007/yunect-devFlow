@@ -387,6 +387,8 @@ public class DevFlowCoreConfiguration {
             capabilities.add("manual-task-source-bound");
             capabilities.add("manual-task-initial-planning");
             capabilities.add("manual-task-initial-priority");
+            if (environment.getProperty("devflow.project.api.enabled", Boolean.class, false))
+                capabilities.add("manual-task-inherit-target-version");
         }
         if (environment.getProperty("devflow.requirement.api.enabled", Boolean.class, false)
                 && environment.getProperty("devflow.project.api.enabled", Boolean.class, false)) {

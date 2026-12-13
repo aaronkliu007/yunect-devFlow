@@ -6,6 +6,137 @@ const ok=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,res
 const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`
 const props={accessToken:token,selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EXECUTE_TESTS','CREATE_WORK_ITEM']},caseId:'c1',executionId:'e1'}
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();sessionStorage.clear()})
+it('sets the chosen completion date while preserving other plan fields',async()=>{
+ let defect='',saved:any
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{const body=init?.body?JSON.parse(String(init.body)):null
+  if(url.endsWith('/my-permissions'))return ok(['VIEW','EXECUTE_TESTS','CREATE_WORK_ITEM','UPDATE_WORK_ITEM'])
+  if(url.endsWith('/executions/e1'))return ok({id:'e1'})
+  if(url.endsWith('/work-items') && init?.method==='POST'){defect=body.id;return ok({id:{value:defect},type:'DEFECT'})}
+  if(url.endsWith('/executions/e1/defects'))return ok(body)
+  if(url.endsWith('/plan/history'))return ok([])
+  if(url.endsWith('/plan') && init?.method==='PUT'){saved=body;return ok({id:{value:defect},version:3})}
+  if(url.endsWith('/plan'))return ok({version:2,plan:{title:'当前标题',priority:'HIGH',startDate:'2026-12-13',dueDate:null}})
+  throw Error(url)
+ }))
+ const view=render(TestExecutionNewDefect,{props:{...props,selection:{...props.selection,permissions:[...props.selection.permissions,'UPDATE_WORK_ITEM']}}});await fireEvent.update(screen.getByLabelText('新缺陷标题'),'登录失败');await fireEvent.update(screen.getByLabelText('新缺陷计划完成'),'2026-12-18');await fireEvent.click(screen.getByRole('button',{name:'创建并关联缺陷'}));await waitFor(()=>expect(view.emitted().created?.[0]).toEqual([defect,'skipped']));expect(saved).toEqual({expectedVersion:2,title:'当前标题',priority:'HIGH',startDate:'2026-12-13',dueDate:'2026-12-18'})
+})
+it('does not replace a different completion date on an existing defect',async()=>{
+ let defect='';const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{const body=init?.body?JSON.parse(String(init.body)):null
+  if(url.endsWith('/my-permissions'))return ok(['VIEW','EXECUTE_TESTS','CREATE_WORK_ITEM','UPDATE_WORK_ITEM'])
+  if(url.endsWith('/executions/e1'))return ok({id:'e1'})
+  if(url.endsWith('/work-items') && init?.method==='POST'){defect=body.id;return ok({id:{value:defect},type:'DEFECT'})}
+  if(url.endsWith('/executions/e1/defects'))return ok(body)
+  if(url.endsWith('/plan'))return ok({version:2,plan:{title:'已有任务',priority:'NORMAL',startDate:null,dueDate:'2026-12-20'}})
+  throw Error(url)
+ });vi.stubGlobal('fetch',fetcher)
+ const view=render(TestExecutionNewDefect,{props:{...props,selection:{...props.selection,permissions:[...props.selection.permissions,'UPDATE_WORK_ITEM']}}});await fireEvent.update(screen.getByLabelText('新缺陷标题'),'登录失败');await fireEvent.update(screen.getByLabelText('新缺陷计划完成'),'2026-12-18');await fireEvent.click(screen.getByRole('button',{name:'创建并关联缺陷'}));expect(await screen.findByRole('alert')).toHaveTextContent('已有其他计划完成日期');expect(view.emitted().created).toBeUndefined();expect(fetcher.mock.calls.some(([url,init])=>url.endsWith('/plan')&&init?.method==='PUT')).toBe(false)
+})
+it('rechecks a saved completion date after a lost response',async()=>{
+ let defect='',saved=false,writes=0
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{const body=init?.body?JSON.parse(String(init.body)):null
+  if(url.endsWith('/my-permissions'))return ok(['VIEW','EXECUTE_TESTS','CREATE_WORK_ITEM','UPDATE_WORK_ITEM'])
+  if(url.endsWith('/executions/e1'))return ok({id:'e1'})
+  if(url.endsWith('/work-items') && init?.method==='POST'){if(defect)expect(body.id).toBe(defect);defect=body.id;return ok({id:{value:defect},type:'DEFECT'})}
+  if(url.endsWith('/executions/e1/defects'))return ok(body)
+  if(url.endsWith('/plan/history'))return ok([])
+  if(url.endsWith('/plan') && init?.method==='PUT'){writes++;saved=true;throw Error('response lost')}
+  if(url.endsWith('/plan'))return ok({version:saved?2:1,plan:{title:'登录失败',priority:'NORMAL',startDate:null,dueDate:saved?'2026-12-18':null}})
+  throw Error(url)
+ }))
+ const view=render(TestExecutionNewDefect,{props:{...props,selection:{...props.selection,permissions:[...props.selection.permissions,'UPDATE_WORK_ITEM']}}});await fireEvent.update(screen.getByLabelText('新缺陷标题'),'登录失败');await fireEvent.update(screen.getByLabelText('新缺陷计划完成'),'2026-12-18');await fireEvent.click(screen.getByRole('button',{name:'创建并关联缺陷'}));await screen.findByRole('alert');await fireEvent.click(screen.getByRole('button',{name:'重试创建并关联'}));await waitFor(()=>expect(view.emitted().created?.[0]).toEqual([defect,'skipped']));expect(writes).toBe(1)
+})
+it('assigns a selected project member while creating a defect',async()=>{
+ let defect='',assignment:any
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  const body=init?.body?JSON.parse(String(init.body)):null
+  if(url.includes('/members/choices'))return ok({members:[{issuer:'local',subject:'dev',displayName:'开发人员'}],incomplete:false})
+  if(url.endsWith('/my-permissions'))return ok(['VIEW','EXECUTE_TESTS','CREATE_WORK_ITEM','UPDATE_WORK_ITEM'])
+  if(url.endsWith('/executions/e1'))return ok({id:'e1'})
+  if(url.endsWith('/work-items') && init?.method==='POST'){defect=body.id;return ok({id:{value:defect},type:'DEFECT'})}
+  if(url.endsWith('/executions/e1/defects'))return ok(body)
+  if(url.endsWith('/assignment-history'))return ok([])
+  if(url.endsWith('/assignee')){assignment=body;return ok({id:{value:defect},assigneeIssuer:'local',assigneeSubject:'dev'})}
+  if(url.endsWith('/work-items/'+defect))return ok({id:{value:defect},version:1,assigneeIssuer:null,assigneeSubject:null})
+  throw Error(url)
+ }))
+ const view=render(TestExecutionNewDefect,{props:{...props,selection:{...props.selection,permissions:[...props.selection.permissions,'UPDATE_WORK_ITEM']}}});await fireEvent.click(screen.getByRole('button',{name:'选择负责人（可选）'}));await fireEvent.update(screen.getByLabelText('搜索缺陷负责人'),'开发');await fireEvent.click(screen.getByRole('button',{name:'搜索负责人'}));await fireEvent.click(await screen.findByRole('button',{name:'选择缺陷负责人 开发人员（local）'}));await fireEvent.update(screen.getByLabelText('新缺陷标题'),'登录失败');await fireEvent.click(screen.getByRole('button',{name:'创建并关联缺陷'}));await waitFor(()=>expect(view.emitted().created?.[0]).toEqual([defect,'skipped']));expect(assignment).toEqual({expectedVersion:1,issuer:'local',subject:'dev'})
+})
+it('keeps another person assigned when the create request is retried',async()=>{
+ let defect='';const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+  const body=init?.body?JSON.parse(String(init.body)):null
+  if(url.includes('/members/choices'))return ok({members:[{issuer:'local',subject:'dev',displayName:'开发人员'}],incomplete:false})
+  if(url.endsWith('/my-permissions'))return ok(['VIEW','EXECUTE_TESTS','CREATE_WORK_ITEM','UPDATE_WORK_ITEM'])
+  if(url.endsWith('/executions/e1'))return ok({id:'e1'})
+  if(url.endsWith('/work-items') && init?.method==='POST'){defect=body.id;return ok({id:{value:defect},type:'DEFECT'})}
+  if(url.endsWith('/executions/e1/defects'))return ok(body)
+  if(url.endsWith('/work-items/'+defect))return ok({id:{value:defect},version:2,assigneeIssuer:'local',assigneeSubject:'other'})
+  throw Error(url)
+ });vi.stubGlobal('fetch',fetcher)
+ const view=render(TestExecutionNewDefect,{props:{...props,selection:{...props.selection,permissions:[...props.selection.permissions,'UPDATE_WORK_ITEM']}}});await fireEvent.click(screen.getByRole('button',{name:'选择负责人（可选）'}));await fireEvent.click(screen.getByRole('button',{name:'搜索负责人'}));await fireEvent.click(await screen.findByRole('button',{name:'选择缺陷负责人 开发人员（local）'}));await fireEvent.update(screen.getByLabelText('新缺陷标题'),'登录失败');await fireEvent.click(screen.getByRole('button',{name:'创建并关联缺陷'}));expect(await screen.findByRole('alert')).toHaveTextContent('已分派给其他人');expect(view.emitted().created).toBeUndefined();expect(fetcher.mock.calls.some(([url,init])=>url.endsWith('/assignee')&&init?.method==='PUT')).toBe(false)
+})
+it('links a new defect to the requirement from the executed case version',async()=>{
+ const requirement='123e4567-e89b-42d3-a456-426614174000';let defect='';let linkedBody:any
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  const body=init?.body?JSON.parse(String(init.body)):null
+  if(url.endsWith('/my-permissions'))return ok(['VIEW','EXECUTE_TESTS','CREATE_WORK_ITEM','UPDATE_WORK_ITEM'])
+  if(url.endsWith('/versions/2'))return ok({id:'c1',version:2,requirementId:requirement,requirementVersion:3})
+  if(url.endsWith('/executions/e1'))return ok({id:'e1',caseVersion:2})
+  if(url.endsWith('/work-items') && init?.method==='POST'){defect=body.id;return ok({id:{value:defect},type:'DEFECT'})}
+  if(url.endsWith('/executions/e1/defects'))return ok(body)
+  if(url.endsWith('/requirement-link/history'))return ok([])
+  if(url.endsWith('/requirement-link') && init?.method==='PUT'){linkedBody=body;return ok({id:{value:defect},version:2})}
+  if(url.endsWith('/requirement-link'))return ok({link:linkedBody?{requirementId:requirement,requirementVersion:3}:null})
+  if(url.endsWith('/work-items/'+defect))return ok({id:{value:defect},version:1})
+  throw Error(url)
+ }))
+ const view=render(TestExecutionNewDefect,{props:{...props,requirementEnabled:true,caseVersion:2,selection:{...props.selection,permissions:[...props.selection.permissions,'UPDATE_WORK_ITEM']}}})
+ expect(screen.getByLabelText('同时关联执行版本对应的需求')).toBeChecked();await fireEvent.update(screen.getByLabelText('新缺陷标题'),'执行失败');await fireEvent.click(screen.getByRole('button',{name:'创建并关联缺陷'}))
+ await waitFor(()=>expect(view.emitted().created?.[0]).toEqual([defect,'linked']));expect(linkedBody).toEqual({expectedVersion:1,requirementId:requirement,requirementVersion:3})
+})
+it('reports when the executed case version has no linked requirement',async()=>{
+ let defect='';vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  const body=init?.body?JSON.parse(String(init.body)):null
+  if(url.endsWith('/my-permissions'))return ok(['VIEW','EXECUTE_TESTS','CREATE_WORK_ITEM','UPDATE_WORK_ITEM'])
+  if(url.endsWith('/versions/2'))return ok({id:'c1',version:2,requirementId:null,requirementVersion:null})
+  if(url.endsWith('/executions/e1'))return ok({id:'e1',caseVersion:2})
+  if(url.endsWith('/work-items')){defect=body.id;return ok({id:{value:defect},type:'DEFECT'})}
+  if(url.endsWith('/defects'))return ok(body)
+  throw Error(url)
+ }))
+ const view=render(TestExecutionNewDefect,{props:{...props,requirementEnabled:true,caseVersion:2,selection:{...props.selection,permissions:[...props.selection.permissions,'UPDATE_WORK_ITEM']}}});await fireEvent.update(screen.getByLabelText('新缺陷标题'),'无来源需求');await fireEvent.click(screen.getByRole('button',{name:'创建并关联缺陷'}));await waitFor(()=>expect(view.emitted().created?.[0]).toEqual([defect,'none']))
+})
+it('does not overwrite a different requirement on a previously created defect',async()=>{
+ const requirement='123e4567-e89b-42d3-a456-426614174000';let defect='';const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+  const body=init?.body?JSON.parse(String(init.body)):null
+  if(url.endsWith('/my-permissions'))return ok(['VIEW','EXECUTE_TESTS','CREATE_WORK_ITEM','UPDATE_WORK_ITEM'])
+  if(url.endsWith('/versions/2'))return ok({id:'c1',version:2,requirementId:requirement,requirementVersion:3})
+  if(url.endsWith('/executions/e1'))return ok({id:'e1',caseVersion:2})
+  if(url.endsWith('/work-items') && init?.method==='POST'){defect=body.id;return ok({id:{value:defect},type:'DEFECT'})}
+  if(url.endsWith('/executions/e1/defects'))return ok(body)
+  if(url.endsWith('/requirement-link'))return ok({link:{requirementId:'other',requirementVersion:1}})
+  throw Error(url)
+ });vi.stubGlobal('fetch',fetcher)
+ const view=render(TestExecutionNewDefect,{props:{...props,requirementEnabled:true,caseVersion:2,selection:{...props.selection,permissions:[...props.selection.permissions,'UPDATE_WORK_ITEM']}}});await fireEvent.update(screen.getByLabelText('新缺陷标题'),'执行失败');await fireEvent.click(screen.getByRole('button',{name:'创建并关联缺陷'}))
+ expect(await screen.findByRole('alert')).toHaveTextContent('已关联其他需求');expect(fetcher.mock.calls.some(([,init])=>init?.method==='PUT')).toBe(false);expect(view.emitted().created).toBeUndefined()
+})
+it('reconciles a lost requirement-link response using the same defect and source version',async()=>{
+ const requirement='123e4567-e89b-42d3-a456-426614174000';let defect='',writes=0,caseReads=0,linked=false
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  const body=init?.body?JSON.parse(String(init.body)):null
+  if(url.endsWith('/my-permissions'))return ok(['VIEW','EXECUTE_TESTS','CREATE_WORK_ITEM','UPDATE_WORK_ITEM'])
+  if(url.endsWith('/versions/2')){caseReads++;return ok({id:'c1',version:2,requirementId:requirement,requirementVersion:3})}
+  if(url.endsWith('/executions/e1'))return ok({id:'e1',caseVersion:2})
+  if(url.endsWith('/work-items') && init?.method==='POST'){if(defect)expect(body.id).toBe(defect);defect=body.id;return ok({id:{value:defect},type:'DEFECT'})}
+  if(url.endsWith('/executions/e1/defects'))return ok(body)
+  if(url.endsWith('/requirement-link/history'))return ok([])
+  if(url.endsWith('/requirement-link') && init?.method==='PUT'){writes++;linked=true;throw Error('response lost')}
+  if(url.endsWith('/requirement-link'))return ok({link:linked?{requirementId:requirement,requirementVersion:3}:null})
+  if(url.endsWith('/work-items/'+defect))return ok({id:{value:defect},version:1})
+  throw Error(url)
+ }))
+ const view=render(TestExecutionNewDefect,{props:{...props,requirementEnabled:true,caseVersion:2,selection:{...props.selection,permissions:[...props.selection.permissions,'UPDATE_WORK_ITEM']}}});await fireEvent.update(screen.getByLabelText('新缺陷标题'),'执行失败');await fireEvent.click(screen.getByRole('button',{name:'创建并关联缺陷'}));await screen.findByRole('alert');await fireEvent.click(screen.getByRole('button',{name:'重试创建并关联'}))
+ await waitFor(()=>expect(view.emitted().created?.[0]).toEqual([defect,'linked']));expect(writes).toBe(1);expect(caseReads).toBe(1)
+})
 function seedLegacy(title:string,reproduction:string){sessionStorage.setItem(`devflow:test-defect-create:${JSON.stringify(['issuer','alice','a','p','c1','e1'])}`,JSON.stringify({defectId:'a21d2503-4bda-414e-8ab8-e1a008b15a42',requestId:'17892bae-56b8-4c3f-b9a1-f37bb056aebf',title,details:{description:'',reproduction,expected:'',actual:''}}))}
 it('restores the initial severity and retries the same creation with create-only permission',async()=>{
  let offline=true;const bodies:string[]=[]

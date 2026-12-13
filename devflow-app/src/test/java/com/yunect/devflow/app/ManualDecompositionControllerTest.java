@@ -15,7 +15,7 @@ class ManualDecompositionControllerTest {
     @Test void doesNotWriteWhenSourceBoundCreationIsUnavailable() {
         var contexts=mock(ProjectContextFactory.class);var requirements=mock(RequirementReadPort.class);var commands=mock(IdempotentWorkItemCommandService.class);var links=mock(WorkItemRequirementLinkService.class);
         @SuppressWarnings("unchecked") ObjectProvider<InitialWorkItemCreationService> initial=mock(ObjectProvider.class);
-        var controller=new ManualDecompositionController(contexts,requirements,links,initial);
+        var controller=new ManualDecompositionController(contexts,requirements,links,initial,mock(ObjectProvider.class),mock(ObjectProvider.class),mock(ObjectProvider.class));
         var input=new ManualDecompositionController.Input(1,List.of(new ManualDecompositionController.CandidateInput(UUID.randomUUID(),"任务",null)));
         var error=assertThrows(ResponseStatusException.class,()->controller.create(null,"tenant","project",UUID.randomUUID(),input));
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE,error.getStatusCode());verifyNoInteractions(contexts,requirements,commands,links);

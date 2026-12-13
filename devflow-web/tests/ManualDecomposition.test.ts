@@ -27,6 +27,26 @@ it('does not fill candidate plans with an out-of-range batch date',async()=>{
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); sessionStorage.clear() })
 
+it('keeps the original target version snapshot when retrying task creation',async()=>{
+ const bodies:any[]=[];let reads=0
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{
+  if(url.endsWith('/target-version')){reads++;return {ok:true,json:async()=>({success:true,result:{revision:3,targetId:'target-v1',targetRevision:2}})}}
+  const body=JSON.parse(options!.body as string);bodies.push(body)
+  return {ok:true,json:async()=>({success:true,result:body.tasks.map((task:{id:string})=>({id:task.id,outcome:bodies.length===1?'TARGET_PENDING':'LINKED'}))})}
+ }))
+ render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'},inheritTargetEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('候选任务'),'接口');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}))
+ expect(await screen.findByText('已关联需求，目标版本待重试核对')).toBeVisible();await fireEvent.click(screen.getByRole('button',{name:'重试核对结果'}));expect(await screen.findByText('已创建并关联')).toBeVisible()
+ expect(reads).toBe(1);expect(bodies[0].inheritTarget).toEqual({linkRevision:3,targetId:'target-v1',targetRevision:2});expect(bodies[1].inheritTarget).toEqual(bodies[0].inheritTarget);expect(bodies[1].tasks[0].id).toBe(bodies[0].tasks[0].id)
+})
+
+it('does not create tasks when the requirement target cannot be read',async()=>{
+ const fetcher=vi.fn(async()=>({ok:false,status:503}));vi.stubGlobal('fetch',fetcher)
+ render(ManualDecomposition,{props:{accessToken:'token',tenant:'t',project:'p',requirement:{id:'r',version:1,title:'需求'},inheritTargetEnabled:true}})
+ await fireEvent.update(screen.getByLabelText('候选任务'),'接口');await fireEvent.click(screen.getByRole('button',{name:'预览候选任务'}));await fireEvent.click(screen.getByRole('button',{name:'确认创建任务'}))
+ expect(await screen.findByText('暂时无法获取需求目标版本，请重试。')).toBeVisible();expect(screen.getByRole('button',{name:'确认创建任务'})).toBeEnabled();expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
 it('shows the selected member name before and after creating tasks without sending presentation data', async () => {
  const subject='123e4567-e89b-42d3-a456-426614174000';let submitted: any
  vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{

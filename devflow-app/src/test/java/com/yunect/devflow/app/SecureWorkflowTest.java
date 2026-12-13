@@ -1155,6 +1155,12 @@ class SecureWorkflowTest {
                     mvc.perform(get(requirements + "/" + requirementId + "/work-items").header("Authorization", "Bearer " + signedToken()))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(childId))
                             .andExpect(jsonPath("$.result.items[0].requirementVersion").value(2));
+                    String inheritedId=UUID.randomUUID().toString();
+                    String inheritedBatch="{\"requirementVersion\":2,\"tasks\":[{\"id\":\""+inheritedId+"\",\"title\":\"继承目标版本任务\"}],\"inheritTarget\":{\"linkRevision\":1,\"targetId\":\""+versionId+"\",\"targetRevision\":2}}";
+                    mvc.perform(post(decomposition).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(inheritedBatch)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
+                    mvc.perform(post(decomposition).header("Authorization","Bearer "+signedToken()).contentType(MediaType.APPLICATION_JSON).content(inheritedBatch)).andExpect(status().isOk()).andExpect(jsonPath("$.result[0].outcome").value("LINKED"));
+                    mvc.perform(get(path+"/"+inheritedId+"/target-version").header("Authorization","Bearer "+signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.targetId").value(versionId));
+                    mvc.perform(get(versionWorkItems).header("Authorization","Bearer "+signedToken())).andExpect(status().isOk()).andExpect(jsonPath("$.result.items[*].id",org.hamcrest.Matchers.hasItem(inheritedId)));
                     mvc.perform(get("/api/v1/tenants/work-only/projects/other/requirements/" + requirementId + "/work-items").header("Authorization", "Bearer " + signedToken("bob")))
                             .andExpect(status().isForbidden());
                     mvc.perform(post(decomposition).header("Authorization", "Bearer " + signedToken()).contentType(MediaType.APPLICATION_JSON)
