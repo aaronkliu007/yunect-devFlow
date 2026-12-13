@@ -199,6 +199,9 @@ class TenantSharedCoreWebTest {
                         try (var own = sql.executeQuery("SELECT 1 FROM `" + table + "` LIMIT 0")) { assertNotNull(own); }
                         assertEquals(0, sql.executeUpdate("UPDATE `" + table + "` SET `" + columns.get(table) + "`=`" + columns.get(table) + "` WHERE 1=0"));
                         assertEquals(0, sql.executeUpdate("DELETE FROM `" + table + "` WHERE 1=0"));
+                        try (var plan = sql.executeQuery("EXPLAIN INSERT INTO `" + table + "` (`" + columns.get(table) + "`) VALUES (NULL)")) { assertNotNull(plan); }
+                        var insertDenied = assertThrows(SQLException.class, () -> sql.executeQuery("EXPLAIN INSERT INTO `" + otherSchema + "`.`" + table + "` (`" + columns.get(table) + "`) VALUES (NULL)"), owner.getKey() + " can insert into another tenant's " + table);
+                        assertTrue(insertDenied.getErrorCode() == 1142 || insertDenied.getErrorCode() == 1044, "unexpected MySQL error: " + insertDenied.getErrorCode());
                         var denied = assertThrows(SQLException.class, () -> sql.executeQuery("SELECT 1 FROM `" + otherSchema + "`.`" + table + "` LIMIT 0"),
                                 owner.getKey() + " can read another tenant's " + table);
                         assertTrue(denied.getErrorCode() == 1142 || denied.getErrorCode() == 1044, "unexpected MySQL error: " + denied.getErrorCode());
@@ -214,6 +217,8 @@ class TenantSharedCoreWebTest {
                             var denied = assertThrows(SQLException.class, () -> sql.executeQuery("SELECT 1 FROM `" + table + "` LIMIT 0"),
                                     owner.getKey() + " can read " + other.getKey() + " table " + table);
                             assertEquals(1142, denied.getErrorCode(), "unexpected MySQL error reading " + table);
+                            var insertDenied = assertThrows(SQLException.class, () -> sql.executeQuery("EXPLAIN INSERT INTO `" + table + "` (`" + columns.get(table) + "`) VALUES (NULL)"), owner.getKey() + " can insert into " + other.getKey() + " table " + table);
+                            assertEquals(1142, insertDenied.getErrorCode(), "unexpected MySQL error inserting into " + table);
                             for (var command : List.of("UPDATE `" + table + "` SET `" + columns.get(table) + "`=`" + columns.get(table) + "` WHERE 1=0", "DELETE FROM `" + table + "` WHERE 1=0")) {
                                 var writeDenied = assertThrows(SQLException.class, () -> sql.executeUpdate(command), owner.getKey() + " can modify " + other.getKey() + " table " + table);
                                 assertEquals(1142, writeDenied.getErrorCode(), "unexpected MySQL error modifying " + table);
