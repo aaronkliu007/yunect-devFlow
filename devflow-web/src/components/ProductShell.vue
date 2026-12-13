@@ -326,9 +326,10 @@ async function openImportedWorkItem(id:string):Promise<void> {
 }
 async function openRequirementWorkItem(id: string): Promise<void> {
   if (!canSwitchProject()) { scopeError.value = '当前内容尚未保存，请先处理后再打开工作项。'; return }
-  const token = props.accessToken; const project = selectedProject.value
-  const opened = await workItemWorkspace.value?.openAssigned(id)
-  if (props.accessToken !== token || selectedProject.value !== project) return
+  const token = props.accessToken; const project = selectedProject.value; const origin = route.value
+  const current = () => props.accessToken === token && selectedProject.value === project && route.value === origin
+  const opened = await workItemWorkspace.value?.openAssigned(id, undefined, false, false, current)
+  if (!current()) return
   if (opened) navigate('work-items')
   else if(workItemWorkspace.value?.wasOpenDenied())clearRevokedProject()
   else scopeError.value = '工作项未能打开，请检查项目权限后重试。'

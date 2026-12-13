@@ -297,18 +297,18 @@ async function openAssigned(id: string, timeEdit?: PersonalTimeEdit, timeRegistr
   try {
     const item = await workflowRequest<Item>(token, `${requestPath}/${encodeURIComponent(id)}`)
     if (!isCurrent() || props.accessToken !== token || path.value !== requestPath) return false
-    if (viewMode.value==='tree') {
-      if (treeEphemeralId) items.value = items.value?.filter(entry=>entry.id.value!==treeEphemeralId) ?? null
-      treeEphemeralId = items.value?.some(entry=>entry.id.value===id) ? null : id
-      items.value = [...(items.value ?? []).filter(entry=>entry.id.value!==id),item]
-      detailsId.value = null
-    } else {
-      typeFilter.value = 'ALL'; priorityFilter.value = 'ALL'; severityFilter.value='ALL'; dueFromFilter.value = ''; dueToFilter.value = ''; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; unassignedFilter.value = false; keywordFilter.value = ''; iterationFilter.value = ''; customFieldId.value='';customFieldValue.value=''
-      appliedFilter.value = 'ALL'; appliedCriteria.value = { type: 'ALL', priority: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '', iteration: '', dueFrom: '', dueTo: '' }
-      items.value = [item]; itemCursor.value = null; detailsId.value = null
-    }
+    detailsId.value = null
     busy.value = false; await openDetails(item,undefined,isCurrentExternal); if(!isCurrent())return false
     if (detailsId.value === id) {
+      if (viewMode.value==='tree') {
+        if (treeEphemeralId) items.value = items.value?.filter(entry=>entry.id.value!==treeEphemeralId) ?? null
+        treeEphemeralId = items.value?.some(entry=>entry.id.value===id) ? null : id
+        items.value = [...(items.value ?? []).filter(entry=>entry.id.value!==id),item]
+      } else {
+        typeFilter.value = 'ALL'; priorityFilter.value = 'ALL'; severityFilter.value='ALL'; dueFromFilter.value = ''; dueToFilter.value = ''; statusFilter.value = 'ALL'; issuerFilter.value = ''; subjectFilter.value = ''; unassignedFilter.value = false; keywordFilter.value = ''; iterationFilter.value = ''; customFieldId.value='';customFieldValue.value=''
+        appliedFilter.value = 'ALL'; appliedCriteria.value = { type: 'ALL', priority: 'ALL', status: 'ALL', issuer: '', subject: '', keyword: '', iteration: '', dueFrom: '', dueTo: '' }
+        items.value = [item]; itemCursor.value = null
+      }
       if (props.timeEnabled && props.selection?.permissions?.includes('LOG_TIME') && ((timeEdit && timeEdit.entry.workItemId.value === id) || timeRegistration)) { initialTimeEdit.value = timeEdit ?? null; initialRegistrationDate.value=timeRegistration?registrationDate??null:null; timeFocusPending.value=timeRegistration; timeItem.value = item }
       if(submitVerification && props.defectVerificationEnabled && canUpdate.value && item.type==='DEFECT' && item.status==='IN_PROGRESS') handoffId.value=item.id.value
       notice.value = (submitVerification && handoffId.value!==item.id.value) || (reviewDefect && (!props.defectVerificationEnabled || !props.selection?.permissions?.includes('VERIFY_DEFECT') || item.type!=='DEFECT' || item.status!=='READY_FOR_TEST')) ? '缺陷状态或权限已变化，请核对后处理。' : timeRegistration ? (fromPersonalTime ? '关闭后返回我的工时。' : '关闭后返回工作台。') : ''; if(!props.active)refreshOnReturn=false; return true
