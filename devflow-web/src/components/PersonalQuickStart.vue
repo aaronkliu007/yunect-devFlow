@@ -6,7 +6,7 @@ import {getQuickStatus,setQuickStatus,deleteQuickStatus} from '../quickStatusMem
 import type {PortfolioItem} from '../api/personalPortfolio'
 
 const props=defineProps<{accessToken:string;item:PortfolioItem;blocked:boolean;workflowEnabled:boolean}>()
-const emit=defineEmits<{changed:[retried:boolean];'session-expired':[]}>()
+const emit=defineEmits<{changed:[retried:boolean, defectUnassigned?:boolean];'session-expired':[]}>()
 type QuickStatus = 'IN_PROGRESS' | 'DONE' | 'BLOCKED'
 const busy=ref(false),message=ref(''),pending=ref<{expectedVersion:number;status:QuickStatus;requestId:string;reason?:string}|null>(null),storageWarning=ref(false),resumeOpen=ref(false),resumeReason=ref('')
 const pendingFromStatus=ref<string|null>(null)
@@ -43,12 +43,14 @@ async function openResume():Promise<void>{
   if(savedPending ? pending.value?.requestId!==savedPending.requestId : readDraft()!==draft){message.value='恢复说明已变化，请重新打开。';return}resumeReason.value=draft;showResume()
  }catch(cause){if(seq!==generation)return;if(cause instanceof WorkflowError&&cause.status===401)emit('session-expired');else message.value=cause instanceof WorkflowError&&cause.status===403?'权限或处理人已变化，请刷新工作台。':'暂时无法核对恢复说明，请重试。'}finally{if(seq===generation)busy.value=false}
 }
-function targetStatus():QuickStatus|null{if((props.item.status==='TODO'||props.item.status==='BLOCKED'||(props.item.status==='DONE'&&props.item.type==='TASK'))&&(props.item.type==='TASK'||props.item.type==='DEFECT'))return 'IN_PROGRESS';if(props.item.status==='IN_PROGRESS'&&props.item.type==='TASK')return 'DONE';return null}
+function targetStatus():QuickStatus|null{if((props.item.status==='TODO'||props.item.status==='BLOCKED'||props.item.status==='DONE')&&(props.item.type==='TASK'||props.item.type==='DEFECT'))return 'IN_PROGRESS';if(props.item.status==='IN_PROGRESS'&&props.item.type==='TASK')return 'DONE';return null}
 function actionLabel():string{return pending.value?.status==='BLOCKED'?'标记阻塞':pending.value?.reason||props.item.status==='BLOCKED'?'恢复处理':(pending.value?.status ?? targetStatus())==='DONE'?'完成任务':(pending.value?pendingFromStatus.value:props.item.status)==='DONE'?'重新打开':'开始处理'}
-async function transition(token:string,base:string,itemId:string,request:{expectedVersion:number;status:QuickStatus;requestId:string;reason?:string}):Promise<void>{
- const result=await workflowRequest<{id?:{value?:string};status?:string;version?:number}>(token,`${base}/work-items/${encodeURIComponent(itemId)}/status`,'PATCH',request)
+async function transition(token:string,base:string,itemId:string,request:{expectedVersion:number;status:QuickStatus;requestId:string;reason?:string}):Promise<{assigneeIssuer?:string|null;assigneeSubject?:string|null}>{
+ const result=await workflowRequest<{id?:{value?:string};status?:string;version?:number;assigneeIssuer?:string|null;assigneeSubject?:string|null}>(token,`${base}/work-items/${encodeURIComponent(itemId)}/status`,'PATCH',request)
  if(!result || result.id?.value!==itemId || result.status!==request.status || result.version!==request.expectedVersion+1)throw new Error('unconfirmed status response')
+ return result
 }
+function notifyChanged(retried:boolean,from:string|null,result:{assigneeIssuer?:string|null;assigneeSubject?:string|null}):void{if(props.item.type==='DEFECT' && from==='DONE')emit('changed',retried,result.assigneeIssuer===null && result.assigneeSubject===null);else emit('changed',retried)}
 let generation=0
 function storageKey():string|null{const identity=recoveryIdentity(props.accessToken);return identity?`devflow.quick-status.v2:${JSON.stringify([identity.issuer,identity.subject,props.item.project.tenant,props.item.project.project,props.item.id.value])}`:null}
 function legacyStorageKey():string|null{const identity=recoveryIdentity(props.accessToken);return identity?`devflow.quick-status.v1:${JSON.stringify([identity.issuer,identity.subject,props.item.project.tenant,props.item.project.project])}`:null}
@@ -71,16 +73,17 @@ async function start(override?:QuickStatus):Promise<void>{
    }
    const [permissions,current]=await Promise.all([workflowRequest<string[]>(token,`${base}/my-permissions`),workflowRequest<{version:number;status:string;type:string;assigneeIssuer:string|null;assigneeSubject:string|null}>(token,`${base}/work-items/${encodeURIComponent(item.id.value)}`)])
    if(seq!==generation)return
-   if(!permissions.includes('UPDATE_WORK_ITEM')||current.assigneeIssuer!==identity.issuer||current.assigneeSubject!==identity.subject){message.value='权限或处理人已变化，请刷新工作台。';return}
-   if(pending.value){await transition(token,base,item.id.value,pending.value);if(seq!==generation)return;clearStored(pending.value.requestId);if(pending.value.status==='BLOCKED')persistBlockDraft('');else clearDraft();pending.value=null;emit('changed',true);return}
+   const replayReopenedDefect = !!pending.value && item.type==='DEFECT' && pendingFromStatus.value==='DONE' && pending.value.status==='IN_PROGRESS' && current.type==='DEFECT' && Number.isSafeInteger(current.version) && current.version>pending.value.expectedVersion
+   if(!permissions.includes('UPDATE_WORK_ITEM')||((current.assigneeIssuer!==identity.issuer||current.assigneeSubject!==identity.subject)&&!replayReopenedDefect)){message.value='权限或处理人已变化，请刷新工作台。';return}
+   if(pending.value){const result=await transition(token,base,item.id.value,pending.value);if(seq!==generation)return;clearStored(pending.value.requestId);if(pending.value.status==='BLOCKED')persistBlockDraft('');else clearDraft();pending.value=null;notifyChanged(true,pendingFromStatus.value,result);return}
    if(current.status!==item.status||!Number.isSafeInteger(current.version)||current.version<1||current.type!==item.type){message.value='工作项状态已变化，请刷新工作台。';return}
    if(props.workflowEnabled){const rules=await workflowRequest<{edges:{from:string;to:string}[]}>(token,`${base}/work-item-workflows/${current.type}`);if(seq!==generation)return;if(!Array.isArray(rules.edges)||!rules.edges.some(edge=>edge.from===item.status&&edge.to===target)){message.value=`当前流程不允许${target==='BLOCKED'?'标记阻塞':actionLabel()}，请打开工作项查看。`;return}}
    if(!pending.value && target){if(stored()){message.value='该项目有待确认的状态操作，请先打开工作项处理。';return}pendingFromStatus.value=item.status;pending.value={expectedVersion:current.version,status:target,requestId:crypto.randomUUID(),...(target==='BLOCKED'?{reason:blockReason.value.trim()}:item.status==='BLOCKED'?{reason:resumeReason.value.trim()}:{})};const key=storageKey(),value=JSON.stringify({itemId:item.id.value,fromStatus:item.status,request:pending.value});try{if(!key)throw Error();sessionStorage.setItem(key,value);if(item.status==='BLOCKED')clearDraft();storageWarning.value=false}catch{if(key)setQuickStatus(key,value);storageWarning.value=true}}
   }
   const request=pending.value;if(!request)return
-  await transition(token,base,item.id.value,request)
+  const result=await transition(token,base,item.id.value,request)
   if(seq!==generation)return
-  clearStored(request.requestId);if(request.status==='BLOCKED')persistBlockDraft('');else clearDraft();pending.value=null;emit('changed',false)
+  clearStored(request.requestId);if(request.status==='BLOCKED')persistBlockDraft('');else clearDraft();pending.value=null;notifyChanged(false,pendingFromStatus.value,result)
 }catch(cause){if(seq!==generation)return;if(cause instanceof WorkflowError&&cause.status===401){emit('session-expired')}else if(cause instanceof WorkflowError&&[400,403,409].includes(cause.status)){if(pending.value){if(pending.value.reason){if(pending.value.status==='BLOCKED'){blockReason.value=pending.value.reason;blockOpen.value=true}else persistDraft(pending.value.reason);if(cause.status===409)conflictReason.value=pending.value.reason}clearStored(pending.value.requestId)}pending.value=null;message.value='工作项状态或权限已变化，请刷新后重试。'}else message.value=pending.value?'操作结果未确认，请重试。':'暂时无法检查工作项，请重试。'}finally{if(seq===generation)busy.value=false}
 }
 </script>

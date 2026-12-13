@@ -162,6 +162,13 @@ it('recovers a pending item saved in the previous project-scoped format',async()
  expect(await screen.findByText('待核对的旧记录')).toBeVisible()
  expect(screen.getByText('操作结果未确认，请重试。')).toBeVisible()
 })
+it('recovers a reopened defect after it leaves the assignee workbench',async()=>{
+ const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`,key=`devflow.quick-status.v2:${JSON.stringify(['issuer','alice','t','p','1'])}`
+ const request={status:'IN_PROGRESS',expectedVersion:2,requestId:'c088b515-7639-4af0-a91e-6b3f0e370ad1'};sessionStorage.setItem(key,JSON.stringify({itemId:'1',fromStatus:'DONE',request}))
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const fetcher=vi.fn(async(path:string,options?:RequestInit)=>path==='/api/v1/my/work-items'?ok({items:[],incomplete:false}):path.endsWith('/my-permissions')?ok(['VIEW','UPDATE_WORK_ITEM']):options?.method==='PATCH'?ok({id:{value:'1'},status:'IN_PROGRESS',version:3,assigneeIssuer:null,assigneeSubject:null}):ok({id:{value:'1'},title:'待确认的缺陷',status:'IN_PROGRESS',type:'DEFECT',version:3,assigneeIssuer:null,assigneeSubject:null}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalPortfolio,{props:{accessToken:token,active:true,serverAggregation:true,quickStartEnabled:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'重试重新打开 待确认的缺陷'}));expect(await screen.findByText(/未找到可用的负责人/)).toBeVisible();expect(JSON.parse(String(fetcher.mock.calls.find(([,options])=>options?.method==='PATCH')?.[1]?.body))).toEqual(request)
+})
 it('does not expose a recovery item after project access is revoked',async()=>{
  const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.x`,key=`devflow.quick-status.v2:${JSON.stringify(['issuer','alice','t','p','1'])}`
  sessionStorage.setItem(key,JSON.stringify({itemId:'1',request:{status:'DONE',expectedVersion:2,requestId:'c088b515-7639-4af0-a91e-6b3f0e370ad1'}}))
