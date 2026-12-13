@@ -83,6 +83,7 @@ public final class PersonalPortfolioController {
             var groups = new LinkedHashMap<TenantId, List<ProjectRef>>();
             for (var project : discovery.projects()) groups.computeIfAbsent(project.tenantId(), ignored -> new ArrayList<>()).add(project);
             for (var group : groups.entrySet()) {
+                if (group.getValue().size() < 2) continue;
                 try {
                     var candidates=group.getValue();var hint=workItems.personalProjectHints(contexts.forProject(auth,candidates.getFirst()),candidates);
                     if(hint != null && new HashSet<>(candidates).containsAll(hint.projects())) hints.put(group.getKey(),hint.projects());
