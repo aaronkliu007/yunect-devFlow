@@ -229,10 +229,11 @@ class StandaloneIsolatedPackagedWorkflowTest {
    var verifyBody="{\"expectedVersion\":"+defectVersion+",\"result\":\"PASS\",\"notes\":\"verified\"}";assertEquals(403,request(client,origin,"POST",defectPath+"/verification",developerToken,verifyBody).statusCode());assertEquals(403,request(client,origin,"POST",defectPath+"/verification",tb,verifyBody).statusCode());
    var verified=request(client,origin,"POST",defectPath+"/verification",reviewerToken,verifyBody);assertEquals(200,verified.statusCode(),verified.body());assertTrue(verified.body().contains("DONE"));
    long completedVersion=overviewJson.readTree(verified.body()).get("result").get("version").asLong();
-   String reopenBody="{\"expectedVersion\":"+completedVersion+",\"status\":\"IN_PROGRESS\",\"requestId\":\""+UUID.randomUUID()+"\"}";
+   String reopenBody="{\"expectedVersion\":"+completedVersion+",\"status\":\"IN_PROGRESS\",\"reason\":\"still fails after reopen\",\"requestId\":\""+UUID.randomUUID()+"\"}";
    assertEquals(403,request(client,origin,"PATCH",defectPath+"/status",tb,reopenBody).statusCode());
    var reopenedDefect=request(client,origin,"PATCH",defectPath+"/status",reviewerToken,reopenBody);assertEquals(200,reopenedDefect.statusCode(),reopenedDefect.body());var reopenedResult=overviewJson.readTree(reopenedDefect.body()).get("result");assertEquals("IN_PROGRESS",reopenedResult.get("status").asString());assertEquals(developer.toString(),reopenedResult.get("assigneeSubject").asString());
    var replay=request(client,origin,"PATCH",defectPath+"/status",reviewerToken,reopenBody);assertEquals(200,replay.statusCode(),replay.body());assertEquals(reopenedResult,overviewJson.readTree(replay.body()).get("result"));
+   var reopenHistory=request(client,origin,"GET",defectPath+"/history",developerToken,null);assertEquals(200,reopenHistory.statusCode(),reopenHistory.body());assertTrue(reopenHistory.body().contains("still fails after reopen"));
    assertTrue(request(client,origin,"GET","/api/v1/my/work-items",developerToken,null).body().contains(defect.toString()));assertFalse(request(client,origin,"GET","/api/v1/my/work-items",reviewerToken,null).body().contains(defect.toString()));
    assertEquals(200,request(client,origin,"GET",defectPath,reviewerToken,null).statusCode());
    var lostOwnerDefect=UUID.randomUUID();String lostOwnerPath=aRoot+"/work-items/"+lostOwnerDefect;

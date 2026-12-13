@@ -1111,7 +1111,8 @@ public final class JdbcWorkItemService
                 boolean needsReason =
                         next == WorkItemStatus.BLOCKED || previous.status() == WorkItemStatus.READY_FOR_TEST;
                 boolean mayExplainResume =
-                        previous.status() == WorkItemStatus.BLOCKED && next == WorkItemStatus.IN_PROGRESS;
+                        next == WorkItemStatus.IN_PROGRESS && (previous.status() == WorkItemStatus.BLOCKED
+                                || previous.type() == WorkItemType.DEFECT && previous.status() == WorkItemStatus.DONE);
                 if (needsReason && (reason == null || reason.isBlank()))
                     throw new IllegalArgumentException("reason required");
                 if (!needsReason && !mayExplainResume && reason != null && !reason.isBlank())
