@@ -1,6 +1,7 @@
 package com.yunect.devflow.workitem.api;
 
-public record WorkItemFilter(WorkItemType type, WorkItemStatus status, String assigneeIssuer, String assigneeSubject, String keyword, java.util.UUID iterationId, WorkItemPriority priority, java.time.LocalDate dueFrom, java.time.LocalDate dueTo, boolean unfinished, boolean unassigned, java.util.UUID customFieldId, String customFieldValue) {
+public record WorkItemFilter(WorkItemType type, WorkItemStatus status, String assigneeIssuer, String assigneeSubject, String keyword, java.util.UUID iterationId, WorkItemPriority priority, java.time.LocalDate dueFrom, java.time.LocalDate dueTo, boolean unfinished, boolean unassigned, java.util.UUID customFieldId, String customFieldValue, String severity) {
+    public WorkItemFilter(WorkItemType type, WorkItemStatus status, String issuer, String subject, String keyword, java.util.UUID iteration, WorkItemPriority priority, java.time.LocalDate from, java.time.LocalDate to, boolean unfinished, boolean unassigned, java.util.UUID field, String value) { this(type,status,issuer,subject,keyword,iteration,priority,from,to,unfinished,unassigned,field,value,null); }
     public WorkItemFilter(WorkItemType type,WorkItemStatus status,String issuer,String subject,String keyword,java.util.UUID iteration,WorkItemPriority priority,java.time.LocalDate from,java.time.LocalDate to,boolean unfinished,boolean unassigned) { this(type,status,issuer,subject,keyword,iteration,priority,from,to,unfinished,unassigned,null,null); }
     public WorkItemFilter(WorkItemType type, WorkItemStatus status, String issuer, String subject, String keyword, java.util.UUID iteration, WorkItemPriority priority, java.time.LocalDate from, java.time.LocalDate to, boolean unfinished) { this(type,status,issuer,subject,keyword,iteration,priority,from,to,unfinished,false); }
     public WorkItemFilter(WorkItemType type, WorkItemStatus status, String issuer, String subject, String keyword, java.util.UUID iteration, WorkItemPriority priority, java.time.LocalDate from, java.time.LocalDate to) { this(type,status,issuer,subject,keyword,iteration,priority,from,to,false); }
@@ -8,6 +9,7 @@ public record WorkItemFilter(WorkItemType type, WorkItemStatus status, String as
     public WorkItemFilter(WorkItemType type, WorkItemStatus status, String assigneeIssuer, String assigneeSubject, String keyword) { this(type,status,assigneeIssuer,assigneeSubject,keyword,null,null); }
     public WorkItemFilter(WorkItemType type, WorkItemStatus status, String assigneeIssuer, String assigneeSubject, String keyword, java.util.UUID iterationId) { this(type,status,assigneeIssuer,assigneeSubject,keyword,iterationId,null); }
     public WorkItemFilter {
+        if (severity != null && !java.util.Set.of("CRITICAL", "MAJOR", "NORMAL", "MINOR", "UNSET").contains(severity)) throw new IllegalArgumentException("invalid severity");
         if (unfinished && status != null) throw new IllegalArgumentException("status and unfinished are mutually exclusive");
         assigneeIssuer = clean(assigneeIssuer); assigneeSubject = clean(assigneeSubject); keyword = clean(keyword);
         customFieldValue = clean(customFieldValue);

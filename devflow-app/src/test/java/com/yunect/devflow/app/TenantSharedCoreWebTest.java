@@ -642,6 +642,15 @@ class TenantSharedCoreWebTest {
                     mvc.perform(post(path).header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"id\":\"" + defect + "\",\"title\":\"Acceptance defect\",\"type\":\"DEFECT\"}"))
                             .andExpect(status().isOk());
+                    mvc.perform(put(defectPath + "/severity").header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"expectedRevision\":0,\"requestId\":\"" + UUID.randomUUID() + "\",\"severity\":\"MAJOR\"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.severity").value("MAJOR"));
+                    mvc.perform(get(path + "/planned-page").param("severity","MAJOR").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.result.items[0].item.id.value").value(defect.toString()))
+                            .andExpect(jsonPath("$.result.items[0].severity").value("MAJOR"));
+                    mvc.perform(get(path + "/export.csv").param("severity","MAJOR").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("Acceptance defect")))
+                            .andExpect(content().string(org.hamcrest.Matchers.containsString("严重程度")));
                     mvc.perform(put(defectPath + "/details").header("Authorization", "Bearer " + tokenB).contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"expectedVersion\":1,\"description\":\"test failure\",\"reproduction\":\"verify\",\"expected\":\"pass\",\"actual\":\"failure\"}"))
                             .andExpect(status().isOk()).andExpect(jsonPath("$.result.version").value(2));

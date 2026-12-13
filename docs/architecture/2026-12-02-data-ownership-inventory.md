@@ -156,6 +156,8 @@
 | `work_item_requirement_link_history` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V4__requirement_links.sql` |
 | `work_item_requirement_links` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V4__requirement_links.sql` |
 | `work_item_returns` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V23__work_item_returns.sql` |
+| `work_item_severity` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V39__defect_severity.sql` |
+| `work_item_severity_history` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V39__defect_severity.sql` |
 | `work_item_standalone_initial_creations` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V28__standalone_initial_creation_marker.sql` |
 | `work_item_status_requests` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V26__status_request_receipts.sql` |
 | `work_item_target_events` | devflow-work-item-service | `devflow-work-item-service/src/main/resources/db/migration/workitem/V14__work_item_target_versions.sql` |

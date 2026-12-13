@@ -738,6 +738,13 @@ public final class JdbcWorkItemService
                     " AND COALESCE((SELECT p.priority FROM work_item_plans p WHERE BINARY p.tenant_id=BINARY work_items.tenant_id AND BINARY p.project_id=BINARY work_items.project_id AND p.item_id=work_items.id),'NORMAL')=?");
             args.add(criteria.priority().name());
         }
+        if (criteria.severity() != null) {
+            filter.append(" AND item_type='DEFECT' AND ");
+            if (criteria.severity().equals("UNSET")) filter.append("NOT ");
+            filter.append("EXISTS (SELECT 1 FROM work_item_severity s WHERE BINARY s.tenant_id=BINARY work_items.tenant_id AND BINARY s.project_id=BINARY work_items.project_id AND s.item_id=work_items.id AND ");
+            if (criteria.severity().equals("UNSET")) filter.append("s.severity IS NOT NULL)");
+            else { filter.append("BINARY s.severity=BINARY ?)"); args.add(criteria.severity()); }
+        }
         if (criteria.customFieldId() != null) {
             filter.append(" AND EXISTS (SELECT 1 FROM work_item_custom_values cv JOIN work_item_custom_fields cf ON BINARY cf.tenant_id=BINARY cv.tenant_id AND BINARY cf.project_id=BINARY cv.project_id AND cf.id=cv.field_id WHERE BINARY cv.tenant_id=BINARY work_items.tenant_id AND BINARY cv.project_id=BINARY work_items.project_id AND cv.item_id=work_items.id AND cv.field_id=? AND (CASE WHEN cf.field_type='TEXT' THEN LOCATE(BINARY ?,BINARY cv.value)>0 ELSE BINARY cv.value=BINARY ? END))");
             args.add(criteria.customFieldId().toString());args.add(criteria.customFieldValue());args.add(criteria.customFieldValue());
@@ -814,6 +821,8 @@ public final class JdbcWorkItemService
                 args.toArray());
         var byId = new java.util.HashMap<UUID, Object[]>();
         plans.forEach(entry -> byId.put(entry.getKey(), entry.getValue()));
+        var severities = new java.util.HashMap<UUID, Severity>();
+        jdbc.query("SELECT item_id,severity FROM work_item_severity WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND severity IS NOT NULL AND item_id IN (" + slots + ")", rs -> { severities.put(UUID.fromString(rs.getString(1)), Severity.valueOf(rs.getString(2))); }, args.toArray());
         access.requireAccess(context, project, ProjectAction.VIEW);
         return new PlannedWorkItemPage(
                 page.items().stream()
@@ -823,7 +832,7 @@ public final class JdbcWorkItemService
                                     item,
                                     plan == null ? WorkItemPriority.NORMAL : (WorkItemPriority) plan[0],
                                     plan == null ? null : (java.time.LocalDate) plan[1],
-                                    plan == null ? null : (java.time.LocalDate) plan[2]);
+                                    plan == null ? null : (java.time.LocalDate) plan[2], severities.get(item.id().value()));
                         })
                         .toList(),
                 page.nextCursor());
