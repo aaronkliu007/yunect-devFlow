@@ -1048,7 +1048,7 @@ public final class JdbcWorkItemService
         Objects.requireNonNull(id);
         if (expectedVersion < 1) throw new IllegalArgumentException("invalid version");
         if (reason != null && reason.strip().length() > 1000) throw new IllegalArgumentException("reason too long");
-        access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
+        requireStatusAccess(context, project, next == WorkItemStatus.IN_PROGRESS);
         try {
             return transactions.execute(tx -> {
                 var rows = jdbc.query(
@@ -1093,10 +1093,14 @@ public final class JdbcWorkItemService
                             },
                             requestId.toString());
                     if (!prior.isEmpty()) {
-                        access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
+                        var result = prior.getFirst();
+                        Integer reopened = jdbc.queryForObject("SELECT COUNT(*) FROM work_item_history WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=? AND version=? AND BINARY old_status=BINARY 'DONE' AND BINARY new_status=BINARY 'IN_PROGRESS' AND BINARY actor_issuer=BINARY ? AND BINARY actor_subject=BINARY ?",Integer.class,project.tenantId().value(),project.localId(),id.value().toString(),result.version(),context.subject().issuer(),context.subject().subject());
+                        requireStatusAccess(context,project,result.type()==WorkItemType.DEFECT && result.status()==WorkItemStatus.IN_PROGRESS && reopened!=null && reopened==1);
                         return prior.getFirst();
                     }
                 }
+                boolean ownDefectReopen = previous.type()==WorkItemType.DEFECT && previous.status()==WorkItemStatus.DONE && next==WorkItemStatus.IN_PROGRESS && Objects.equals(previous.assigneeIssuer(),context.subject().issuer()) && Objects.equals(previous.assigneeSubject(),context.subject().subject());
+                requireStatusAccess(context,project,ownDefectReopen);
                 if (previous.version() != expectedVersion) throw new WorkItemConflictException();
                 if (!previous.status().canMoveTo(next)) throw new IllegalArgumentException("invalid transition");
                 if (next == WorkItemStatus.READY_FOR_TEST
@@ -1113,7 +1117,7 @@ public final class JdbcWorkItemService
                 if (!needsReason && !mayExplainResume && reason != null && !reason.isBlank())
                     throw new IllegalArgumentException("unexpected reason");
                 String recordedReason = normalizedReason;
-                access.requireAccess(context, project, ProjectAction.UPDATE_WORK_ITEM);
+                requireStatusAccess(context,project,ownDefectReopen);
                 long version = Math.addExact(expectedVersion, 1);
                 boolean returningFromVerification = previous.status() == WorkItemStatus.READY_FOR_TEST;
                 boolean reopeningDefect = previous.type() == WorkItemType.DEFECT && previous.status() == WorkItemStatus.DONE && next == WorkItemStatus.IN_PROGRESS;
@@ -1299,6 +1303,15 @@ public final class JdbcWorkItemService
                 || rows.getFirst().subject() == null) return null;
         var value = new SubjectRef(rows.getFirst().issuer(), rows.getFirst().subject(), true);
         return eligibility.canPerform(value, project, ProjectAction.UPDATE_WORK_ITEM) ? value : null;
+    }
+
+    private void requireStatusAccess(TrustedRequestContext context,ProjectRef project,boolean allowVerifier) {
+        try { access.requireAccess(context,project,ProjectAction.UPDATE_WORK_ITEM); }
+        catch (ProjectAccessDeniedException denied) {
+            if (!allowVerifier) throw denied;
+            access.requireAccess(context,project,ProjectAction.VIEW);
+            access.requireAccess(context,project,ProjectAction.VERIFY_DEFECT);
+        }
     }
 
     private SubjectRef reopenedDefectHandler(ProjectRef project, WorkItemId id, WorkItemView current) {
