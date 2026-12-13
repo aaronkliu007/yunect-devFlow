@@ -26,7 +26,7 @@ async function submit():Promise<void>{
  if(busy.value || !title.value.trim() || title.value.length>255)return
  const seq=generation,token=props.accessToken,root=base.value,target=execution.value,k=key();const current=()=>seq===generation && token===props.accessToken && target===execution.value
  let intent=pending.value
- if(!intent){if(stored.value){error.value='请先恢复当前执行中未确认的缺陷。';return}verifiedDefect.value=false;const details:Detail={description:'',reproduction:reproduction.value,expected:expected.value,actual:actual.value};intent={defectId:crypto.randomUUID(),requestId:crypto.randomUUID(),title:title.value.trim(),...(Object.values(details).some(x=>x.trim())?{details,...(!props.selection.permissions?.includes('UPDATE_WORK_ITEM')?{atomic:true}: {})}: {})};pending.value=intent;title.value=intent.title}
+ if(!intent){if(stored.value){error.value='请先恢复当前执行中未确认的缺陷。';return}verifiedDefect.value=false;const details:Detail={description:'',reproduction:reproduction.value,expected:expected.value,actual:actual.value};intent={defectId:crypto.randomUUID(),requestId:crypto.randomUUID(),title:title.value.trim(),...(Object.values(details).some(x=>x.trim())?{details,atomic:true}: {})};pending.value=intent;title.value=intent.title}
  warning.value=!write(k,intent);if(!warning.value)stored.value=intent;busy.value=true;error.value='';detailConflict.value=false;confirmExisting.value=false
  try{
   if(!await authorize(token,root,target,seq,!!intent.details && !intent.detailsDone && !intent.atomic))return
