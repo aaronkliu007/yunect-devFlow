@@ -220,6 +220,20 @@ it('rechecks permission before restoring a single review request',async()=>{
  await waitFor(()=>expect(screen.getByRole('button',{name:'恢复单人评审'})).toBeEnabled());await fireEvent.click(screen.getByRole('button',{name:'恢复单人评审'}));await waitFor(()=>expect(mock.mock.calls.some(([url])=>url.endsWith('/my-permissions'))).toBe(true))
  expect(screen.queryByRole('button',{name:'重试发起评审'})).not.toBeInTheDocument();expect(mock.mock.calls.some(([url])=>url.endsWith('/versions/2'))).toBe(false);expect(sessionStorage.getItem(key)).not.toBeNull()
 })
+it('shows progress while a test assignment is being submitted',async()=>{
+ let finish!:(value:unknown)=>void;const pending=new Promise(resolve=>{finish=resolve})
+ vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>init?.method==='POST'?pending:Promise.resolve(url.includes('/members')?ok({members:[{issuer:'issuer',subject:'one'}],incomplete:false}):ok([item]))))
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','MANAGE_TEST_CASES']},active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'分派测试 登录校验'}));await fireEvent.click(await screen.findByRole('button',{name:'选择测试人员 one（issuer）'}));await fireEvent.click(screen.getByRole('button',{name:'确认分派测试'}))
+ expect(screen.getByRole('button',{name:'正在分派…'})).toBeDisabled();expect(screen.queryByText('分派结果尚未确认，请重试同一请求。')).not.toBeInTheDocument();finish(ok({}));expect(await screen.findByText('测试已分派。')).toBeVisible()
+})
+it('shows progress while a test execution is being submitted',async()=>{
+ let finish!:(value:unknown)=>void;let sent:Record<string,unknown>={};const pending=new Promise(resolve=>{finish=resolve})
+ vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>{if(init?.method==='POST'){sent=JSON.parse(String(init.body));return pending}return Promise.resolve(url.endsWith('/executions/page')?ok({items:[],nextCursor:null}):ok([item]))}))
+ render(TestManagement,{props:{accessToken:'token',selection:{tenant:'a',project:'p',name:'项目',permissions:['VIEW','EXECUTE_TESTS']},active:true}})
+ await fireEvent.click(await screen.findByRole('button',{name:'执行 登录校验'}));await fireEvent.update(screen.getByLabelText('执行结果'),'PASS');await fireEvent.click(screen.getByRole('button',{name:'记录执行'}))
+ expect(screen.getByRole('button',{name:'正在记录…'})).toBeDisabled();expect(screen.queryByText('执行结果尚未确认，请重试同一请求。')).not.toBeInTheDocument();finish(ok({...sent,caseId:'r1'}));expect(await screen.findByText('执行结果已记录。')).toBeVisible()
+})
 it('restores an uncertain single-person assignment and retries its original request',async()=>{
  const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'alice'}))}.s`;let firstBody='';let reload=false
  const mock=vi.fn(async(url:string,options?:RequestInit)=>{
