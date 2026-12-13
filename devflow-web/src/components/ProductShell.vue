@@ -306,20 +306,17 @@ function openIterationWorkFilter(iteration:{id:string;name:string},type:'TASK'|'
 }
 function clearRevokedProject(): void { selectedProject.value = null; scopeEpoch.value++; scopeError.value = '项目访问权限已变化，当前项目的页面内容及未保存草稿已清除，请重新选择有权访问的项目。'; navigate('my-work') }
 function versionAccessDenied(status:number,draft:string):void {scopeDraft.value=draft;selectedProject.value=null;scopeEpoch.value++;scopeError.value=status===401?'登录已失效。':'项目访问权限已变化。';navigate('my-work');if(status===401)emit('session-expired')}
-async function openAssigned(id: string): Promise<void> {
-  const opened = await workItemWorkspace.value?.openAssigned(id)
-  navigate('work-items')
-  if (!opened) return
-}
+async function openAssigned(id: string): Promise<void> { await openRequirementWorkItem(id) }
 async function openWeeklyAction(id:string):Promise<void>{
- if(!canSwitchProject()){scopeError.value='周报内容尚未保存，请先处理后再打开工作项。';return}const token=props.accessToken,project=selectedProject.value;const opened=await workItemWorkspace.value?.openAssigned(id);if(props.accessToken!==token||selectedProject.value!==project)return;if(opened){weeklyRequestedWeek.value=weeklyReport.value?.getWeek()??null;returnToWeekly.value=true;navigate('work-items')}else if(workItemWorkspace.value?.wasOpenDenied())clearRevokedProject();else scopeError.value='工作项暂时无法打开，请检查权限后重试。'
+ if(!canSwitchProject()){scopeError.value='周报内容尚未保存，请先处理后再打开工作项。';return}const token=props.accessToken,project=selectedProject.value,origin=route.value;const current=()=>props.accessToken===token && selectedProject.value===project && route.value===origin;const opened=await workItemWorkspace.value?.openAssigned(id,undefined,false,false,current);if(!current())return;if(opened){weeklyRequestedWeek.value=weeklyReport.value?.getWeek()??null;returnToWeekly.value=true;navigate('work-items')}else if(workItemWorkspace.value?.wasOpenDenied())clearRevokedProject();else scopeError.value='工作项暂时无法打开，请检查权限后重试。'
 }
-async function openProjectMetricItem(id:string):Promise<void>{if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再打开工作项。';return}const token=props.accessToken,project=selectedProject.value;const opened=await workItemWorkspace.value?.openAssigned(id);if(props.accessToken!==token || selectedProject.value!==project)return;if(opened){returnFromProjectMetrics.value=true;navigate('work-items')}else if(workItemWorkspace.value?.wasOpenDenied())clearRevokedProject();else scopeError.value='工作项未能打开，请检查权限后重试。'}
+async function openProjectMetricItem(id:string):Promise<void>{if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再打开工作项。';return}const token=props.accessToken,project=selectedProject.value,origin=route.value;const current=()=>props.accessToken===token && selectedProject.value===project && route.value===origin;const opened=await workItemWorkspace.value?.openAssigned(id,undefined,false,false,current);if(!current())return;if(opened){returnFromProjectMetrics.value=true;navigate('work-items')}else if(workItemWorkspace.value?.wasOpenDenied())clearRevokedProject();else scopeError.value='工作项未能打开，请检查权限后重试。'}
 async function openImportedWorkItem(id:string):Promise<void> {
   if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再打开工作项。';return}
-  const token=props.accessToken,project=selectedProject.value
-  const opened=await workItemWorkspace.value?.openAssigned(id)
-  if(props.accessToken!==token||selectedProject.value!==project)return
+  const token=props.accessToken,project=selectedProject.value,origin=route.value
+  const current=()=>props.accessToken===token && selectedProject.value===project && route.value===origin
+  const opened=await workItemWorkspace.value?.openAssigned(id,undefined,false,false,current)
+  if(!current())return
   if(opened){pendingMsgFlowImport.value=null;scopeError.value='';navigate('work-items')}
   else if(workItemWorkspace.value?.wasOpenDenied())clearRevokedProject()
   else scopeError.value='工作项未能打开，请检查项目权限后重试。'
@@ -371,7 +368,7 @@ async function backToReleaseCheck():Promise<void>{
  const opened=await projectVersions.value?.openReadiness(source.versionId,source.planId,current)
  if(!current())return;if(opened){scopeError.value='';navigate('versions')}else scopeError.value='发布检查暂不可用，请检查权限后重试。'
 }
-async function backToDefect():Promise<void>{const source=returnToDefect.value,project=selectedProject.value,token=props.accessToken;if(!source || !project || source.tenant!==project.tenant || source.project!==project.project)return;if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再返回缺陷。';return}const opened=await workItemWorkspace.value?.openAssigned(source.id);if(props.accessToken!==token || selectedProject.value!==project || returnToDefect.value!==source)return;if(opened){scopeError.value='';navigate('work-items')}else if(workItemWorkspace.value?.wasOpenDenied())clearRevokedProject();else scopeError.value='缺陷未能打开，请检查项目权限后重试。'}
+async function backToDefect():Promise<void>{const source=returnToDefect.value,project=selectedProject.value,token=props.accessToken;if(!source || !project || source.tenant!==project.tenant || source.project!==project.project)return;if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再返回缺陷。';return}const origin=route.value,current=()=>props.accessToken===token && selectedProject.value===project && returnToDefect.value===source && route.value===origin;const opened=await workItemWorkspace.value?.openAssigned(source.id,undefined,false,false,current);if(!current())return;if(opened){scopeError.value='';navigate('work-items')}else if(workItemWorkspace.value?.wasOpenDenied())clearRevokedProject();else scopeError.value='缺陷未能打开，请检查项目权限后重试。'}
 async function createTestCaseFromRequirement(entry:{id:string;version:number;title:string}):Promise<void>{
  if(!canSwitchProject()){scopeError.value='当前内容尚未保存，请先处理后再新建测试用例。';return}
  const token=props.accessToken,project=selectedProject.value,origin=route.value;const current=()=>props.accessToken===token&&selectedProject.value===project&&route.value===origin&&(requirementWorkspace.value?.canSwitchProject() ?? true)
@@ -421,7 +418,7 @@ async function openPortfolioItem(item: Pick<PortfolioItem, 'id' | 'project'> & {
     const openingProject = selectedProject.value
     await nextTick()
     if (props.accessToken !== token || route.value !== origin || selectedProject.value !== openingProject) return
-    const opened = await workItemWorkspace.value?.openAssigned(item.id.value, item.timeEdit, item.timeRegistration, origin==='my-time',undefined,item.registrationDate,!!item.submitVerification,!!item.reviewDefect)
+    const opened = await workItemWorkspace.value?.openAssigned(item.id.value, item.timeEdit, item.timeRegistration, origin==='my-time',()=>props.accessToken===token && route.value===origin && selectedProject.value===openingProject,item.registrationDate,!!item.submitVerification,!!item.reviewDefect)
     if (props.accessToken !== token || route.value !== origin || selectedProject.value !== openingProject) return
     if (opened) { returnFromPersonalTime.value=!!item.timeRegistration && (origin==='my-work' || origin==='my-time');returnToPersonalRoute.value=origin==='my-work' || origin==='my-time'?origin:null; navigate('work-items',preserveHash); if(item.adjustPlan){await nextTick();if(props.accessToken===token && selectedProject.value===openingProject && route.value==='work-items'){const planOpened=await workItemWorkspace.value?.openPersonalPlan(item.id.value);if(!planOpened && props.accessToken===token && selectedProject.value===openingProject && route.value==='work-items')scopeError.value='计划暂时无法打开，请在工作项中重试。'}} if(item.reviewDefect){await nextTick();if(props.accessToken===token && selectedProject.value===openingProject && route.value==='work-items')workItemWorkspace.value?.focusDefectReview()} }
     else if (workItemWorkspace.value?.wasOpenDenied()) {
