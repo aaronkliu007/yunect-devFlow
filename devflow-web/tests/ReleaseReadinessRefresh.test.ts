@@ -56,3 +56,17 @@ it('does not report zero risk when the server omits severity',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/versions/v')?ok({revision:1}):ok({items:[{id:'a',type:'DEFECT',status:'TODO'}],nextCursor:null})))
  render(ReleaseReadiness,{props});expect(await screen.findByText('致命或严重未关闭 不可用')).toBeVisible();expect(screen.queryByText('致命或严重未关闭 0')).toBeNull()
 })
+
+
+it('opens high-risk defects and clears the list during refresh',async()=>{
+ let calls=0;let resolve!:(value:unknown)=>void
+ const defects=Array.from({length:21},(_,i)=>({id:`risk-${i}`,title:`缺陷 ${i}`,type:'DEFECT',status:'TODO',severity:i===0?'CRITICAL':'MAJOR'}))
+ vi.stubGlobal('fetch',vi.fn((url:string)=>{if(url.endsWith('/versions/v'))return Promise.resolve(ok({revision:1}));calls++;return calls===1?Promise.resolve(ok({items:defects,nextCursor:null})):new Promise(done=>{resolve=done})}))
+ const view=render(ReleaseReadiness,{props});await fireEvent.click(await screen.findByRole('button',{name:'致命或严重未关闭 21'}));expect(screen.getByRole('button',{name:'缺陷 0'})).toBeVisible();expect(screen.queryByRole('button',{name:'缺陷 20'})).toBeNull()
+ await fireEvent.click(screen.getByRole('button',{name:'加载更多风险缺陷'}));await fireEvent.click(screen.getByRole('button',{name:'缺陷 20'}));expect(view.emitted('open-work-item')?.[0]).toEqual(['risk-20'])
+ await fireEvent.click(screen.getByRole('button',{name:'刷新发布检查'}));expect(screen.queryByRole('button',{name:'缺陷 0'})).toBeNull();resolve(ok({items:[],nextCursor:null}));expect(await screen.findByText('致命或严重未关闭 0')).toBeVisible()
+})
+it('does not offer navigation while another operation blocks leaving',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/versions/v')?ok({revision:1}):ok({items:[{id:'a',title:'缺陷 A',type:'DEFECT',status:'TODO',severity:'MAJOR'}],nextCursor:null})))
+ render(ReleaseReadiness,{props:{...props,navigationBlocked:true}});expect(await screen.findByRole('button',{name:'致命或严重未关闭 1'})).toBeDisabled()
+})

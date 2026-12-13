@@ -218,3 +218,10 @@ it('forwards a test result selected from release readiness',async()=>{
  await screen.findByText(/失败 1/);await fireEvent.click(screen.getByRole('button',{name:'查看执行明细 回归'}));await fireEvent.click(await screen.findByRole('button',{name:'查看测试结果 登录故障'}))
  expect(view.emitted('open-execution')?.[0]).toEqual([{caseId:'case-1',executionId:'run-1',planId:'plan',versionId:'v1'}])
 })
+
+
+it('opens a high-risk defect from the version release check',async()=>{
+ const version={id:'v1',name:'V1',status:'PLANNED',revision:1}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.endsWith('/versions'))return ok({items:[version],nextCursor:null});if(url.endsWith('/versions/v1'))return ok(version);if(url.includes('/work-items/by-target-version/'))return ok({items:[{id:'bug1',title:'登录失败',type:'DEFECT',status:'IN_PROGRESS',severity:'CRITICAL'}],nextCursor:null});throw Error(url)}))
+ const view=render(ProjectReleaseVersions,{props:{...props,workItemReferencesEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'发布检查 V1'}));await fireEvent.click(await screen.findByRole('button',{name:'致命或严重未关闭 1'}));await fireEvent.click(screen.getByRole('button',{name:'登录失败'}));expect(view.emitted('open-work-item')?.[0]).toEqual(['bug1'])
+})
