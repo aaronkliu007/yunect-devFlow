@@ -10,7 +10,7 @@ type Link={requestId:string;executionId:string;defectId:string}
 type Removal={requestId:string;reason:string}
 type HistoryEntry={link:Link & {actorSubject:string;createdAt:string};revocation:({actorSubject:string;reason:string;revokedAt:string})|null;title?:string}
 type Page<T>={items:T[];nextCursor:string|null}
-const props=defineProps<{accessToken:string;selection:ProjectSelection;caseId:string;executionId:string;editable:boolean;requirementEnabled?:boolean;initialSeverityEnabled?:boolean;publicNumberEnabled?:boolean;caseVersion?:number|null;suggestedDefectId?:string|null;suggestedRequestId?:string|null;testContext?:{version:number;steps:string;expected:string}|null}>()
+const props=defineProps<{accessToken:string;selection:ProjectSelection;caseId:string;executionId:string;editable:boolean;requirementEnabled?:boolean;initialSeverityEnabled?:boolean;publicNumberEnabled?:boolean;caseVersion?:number|null;suggestedDefectId?:string|null;suggestedRequestId?:string|null;testContext?:{version:number;steps:string;expected:string;failureNotes?:string}|null}>()
 const emit=defineEmits<{close:[];open:[id:string];linked:[id:string];'session-expired':[]}>()
 const base=computed(()=>`/api/v1/tenants/${encodeURIComponent(props.selection.tenant)}/projects/${encodeURIComponent(props.selection.project)}`)
 const path=computed(()=>`${base.value}/test-cases/${encodeURIComponent(props.caseId)}/executions/${encodeURIComponent(props.executionId)}/defects`)

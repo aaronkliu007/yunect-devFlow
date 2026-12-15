@@ -12,6 +12,7 @@
     "test:run": "vitest run"
   },
   "dependencies": {
+    "@lucide/vue": "1.92.0",
     "oidc-client-ts": "3.5.0",
     "vue": "3.5.22"
   },

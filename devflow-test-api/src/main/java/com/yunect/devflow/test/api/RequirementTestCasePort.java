@@ -10,7 +10,7 @@ public interface RequirementTestCasePort {
     record Page(List<Entry> items,UUID nextCursor) { public Page { items=List.copyOf(items); } }
     record Summary(long currentVersion,long olderVersion,long newerVersion,long unknownVersion) {}
     record ReleaseEvidence(long plannedCases,long pending,long blocked,long passed,long failed,long skipped,long cancelled,long unknown) {}
-    record EvidenceAssignment(UUID id,UUID planId,String planTitle,UUID caseId,long caseVersion,String caseTitle,String assigneeIssuer,String assigneeSubject,String status,UUID executionId,String result) {}
+    record EvidenceAssignment(UUID id,UUID planId,String planTitle,UUID caseId,long caseVersion,String caseTitle,String assigneeIssuer,String assigneeSubject,String status,UUID executionId,String result,String notes) {}
     record EvidencePage(List<EvidenceAssignment> items,UUID nextCursor) { public EvidencePage { items=List.copyOf(items); } }
     Page requirementCases(TrustedRequestContext actor,ProjectRef project,UUID requirementId,UUID after,int limit);
     Summary requirementCaseSummary(TrustedRequestContext actor,ProjectRef project,UUID requirementId,long requirementVersion);

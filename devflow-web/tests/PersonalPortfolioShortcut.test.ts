@@ -69,8 +69,9 @@ it('focuses the work search with slash without hijacking editing or dialogs', as
 })
 
 it('clears only the work search with Escape while keeping focus', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, result: { items: [], incomplete: false } }) }))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, result: { items: [{ project: { project: { tenantId: {value:'t'}, localId:'p' }, name:'项目' }, item: { id:{value:'i'}, title:'验收任务', status:'TODO', type:'TASK' } }], incomplete: false } }) }))
   render(PersonalPortfolio, { props: { accessToken: 'token', active: true, serverAggregation: true } })
+  await screen.findByText('验收任务')
   const search = await screen.findByLabelText('搜索工作项标题或编号') as HTMLInputElement
   search.focus()
   await fireEvent.update(search, 'TASK-123')

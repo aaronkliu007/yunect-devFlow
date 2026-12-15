@@ -27,7 +27,16 @@ class TestManagementServiceTest {
         service.executeAssignment(actor,project,assignment.id(),UUID.randomUUID(),"BLOCKED","测试环境不可用");var blocked=service.releaseEvidence(actor,project,release,req,1);assertEquals(1,blocked.pending());assertEquals(1,blocked.blocked());assertEquals(0,blocked.unknown());
         var failedRun=UUID.randomUUID();service.executeAssignment(actor,project,assignment.id(),failedRun,"FAIL","失败");var result=service.releaseEvidence(actor,project,release,req,1);assertEquals(1,result.failed());assertEquals(0,result.passed());assertEquals(0,result.pending());
         var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);jdbc.update("UPDATE test_executions SET result='pass' WHERE id=?",failedRun.toString());var invalid=service.releaseEvidence(actor,project,release,req,1);assertEquals(1,invalid.unknown());assertEquals(0,invalid.passed());jdbc.update("UPDATE test_executions SET result='FAIL' WHERE id=?",failedRun.toString());
-        var detail=service.releaseEvidenceAssignments(actor,project,release,req,1,null,1);assertEquals(1,detail.items().size());assertEquals("FAIL",detail.items().getFirst().result());assertEquals(plan,detail.items().getFirst().planId());assertNull(detail.nextCursor());assertTrue(service.releaseEvidenceAssignments(actor,project,release,req,2,null,10).items().isEmpty());
+        var detail=service.releaseEvidenceAssignments(actor,project,release,req,1,null,1);assertEquals(1,detail.items().size());assertEquals("FAIL",detail.items().getFirst().result());assertEquals("失败",detail.items().getFirst().notes());assertEquals(plan,detail.items().getFirst().planId());assertNull(detail.nextCursor());assertTrue(service.releaseEvidenceAssignments(actor,project,release,req,2,null,10).items().isEmpty());
+        var exploratoryRun = UUID.randomUUID();
+        service.execute(actor, project, caseId, exploratoryRun, 1, "PASS", "独立执行说明");
+        jdbc.update("UPDATE test_assignments SET execution_id=? WHERE id=?", exploratoryRun.toString(), assignment.id().toString());
+        var unrelated = service.releaseEvidenceAssignments(actor, project, release, req, 1, null, 10).items().getFirst();
+        assertNull(unrelated.executionId());
+        assertNull(unrelated.notes());
+        assertEquals("UNKNOWN", unrelated.status());
+        assertEquals(1, service.releaseEvidence(actor, project, release, req, 1).unknown());
+        jdbc.update("UPDATE test_assignments SET execution_id=? WHERE id=?", failedRun.toString(), assignment.id().toString());
         assertEquals(0,service.releaseEvidence(actor,other,release,req,1).plannedCases());assertEquals(0,service.releaseEvidence(actor,other,release,req,1).failed());assertTrue(service.releaseEvidenceAssignments(actor,other,release,req,1,null,10).items().isEmpty());
         service.cancelPlan(actor,project,plan,UUID.randomUUID(),3,"取消发布计划");var afterCancel=service.releaseEvidence(actor,project,release,req,1);assertEquals(0,afterCancel.plannedCases());assertEquals(0,afterCancel.failed());assertTrue(service.releaseEvidenceAssignments(actor,project,release,req,1,null,10).items().isEmpty());
         access.revoke(user,project);assertThrows(ProjectAccessDeniedException.class,()->service.releaseEvidence(actor,project,release,req,1));

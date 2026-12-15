@@ -1,0 +1,44 @@
+# Persistent MySQL for isolated deployment preparation. No host port is published.
+services:
+  db:
+    image: mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+    restart: unless-stopped
+    stop_grace_period: 1m
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root
+    secrets:
+      - mysql_root
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  migrate-control:
+    profiles: ["maintenance"]
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+    command: ["--devflow-migrate-control"]
+    environment:
+      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/run/secrets/control-migration.properties
+    secrets:
+      - source: control_migration
+        target: control-migration.properties
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  mysql_data:
+    external: true
+    name: ${DEVFLOW_MYSQL_VOLUME:?set the dedicated external Docker volume name}
+
+secrets:
+  mysql_root:
+    file: ${DEVFLOW_MYSQL_ROOT_FILE:?set the root password file path}
+  control_migration:
+    file: ${DEVFLOW_CONTROL_MIGRATION_FILE:?set the control migration properties path}

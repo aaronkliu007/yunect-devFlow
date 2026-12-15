@@ -13,6 +13,17 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class PersonalTestAssignmentBatchControllerTest {
+ @Test void temporaryProjectFailureDoesNotSkipItsAssignmentsOnRetry() throws Exception {
+  var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var access=mock(ProjectAccessPort.class);var tests=mock(TestAssignmentQueryPort.class);var numbers=mock(TestCaseSearchPort.class);var auth=mock(JwtAuthenticationToken.class);
+  var tenant=new TenantId("t");var user=new SubjectRef("issuer","alice",true);var context=new TrustedRequestContext(user,tenant,"test");var project=new ProjectRef(tenant,"p");var id=UUID.randomUUID();
+  when(identities.authenticatedSubject(auth)).thenReturn(user);when(identities.create(eq(auth),eq(tenant),anyString())).thenReturn(context);when(contexts.forProject(auth,project)).thenReturn(context);
+  when(memberships.choicesPage(user,null,1)).thenReturn(new TenantChoicePage(List.of(new TenantChoice(tenant,"组织")),null,false));when(memberships.choicesPage(user,"t",1)).thenReturn(new TenantChoicePage(List.of(),null,false));when(projects.listPage(context,tenant,null,30)).thenReturn(new ProjectPage(List.of(new ProjectSummary(project,"项目")),null));when(invitations.incomingPage(context,tenant,null,30)).thenReturn(new ProjectInvitationPage(List.of(),null));when(projects.get(context,project)).thenReturn(new ProjectSummary(project,"项目"));
+  when(tests.myAssignmentsPage(context,project,null,100)).thenThrow(new IllegalStateException("database unavailable")).thenReturn(new TestAssignmentPage(List.of(new TestAssignment(id,id,1,"待办","issuer","alice",null,"PENDING",null,null)),null));when(numbers.publicNumbers(eq(context),eq(project),anyList())).thenReturn(Map.of(id,1L));
+  var controller=new PersonalTestAssignmentBatchController(identities,contexts,memberships,projects,invitations,access,tests);controller.setNumbers(numbers);
+  assertThrows(IllegalStateException.class,()->controller.collect(auth,null));var retry=controller.collect(auth,null);assertFalse(retry.incomplete());assertEquals(List.of(id),retry.items().stream().map(row->row.assignment().id()).toList());
+  when(tests.myAssignmentsPage(context,project,null,100)).thenThrow(new IllegalStateException("database unavailable"));
+  org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build().perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/my/test-assignments/batches").principal(auth)).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isServiceUnavailable());
+ }
  @Test void traversesAssignmentPagesWithinOneProject(){
   var identities=mock(OidcContextFactory.class);var contexts=mock(ProjectContextFactory.class);var memberships=mock(TenantMembershipDirectoryPort.class);var projects=mock(ProjectDirectoryPort.class);var invitations=mock(ProjectInvitationPort.class);var access=mock(ProjectAccessPort.class);var tests=mock(TestAssignmentQueryPort.class);var numbers=mock(TestCaseSearchPort.class);var auth=mock(JwtAuthenticationToken.class);
   var tenant=new TenantId("t");var user=new SubjectRef("issuer","alice",true);var context=new TrustedRequestContext(user,tenant,"test");var project=new ProjectRef(tenant,"p");var first=UUID.randomUUID();var second=UUID.randomUUID();

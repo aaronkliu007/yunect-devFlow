@@ -3,6 +3,10 @@ package com.yunect.devflow.workitem.internal;
 import com.yunect.devflow.project.api.*;
 import com.yunect.devflow.security.api.TrustedRequestContext;
 import com.yunect.devflow.workitem.api.*;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import javax.sql.DataSource;
 import org.springframework.dao.DuplicateKeyException;
@@ -51,22 +55,29 @@ public final class WorkItemAcknowledgementService implements WorkItemAcknowledge
   try{return tx.execute(status->{var current=assigned(project,item,true);access.requireAccess(actor,project,ProjectAction.VIEW);if(!Objects.equals(current.assignmentVersion(),expected))throw new WorkItemConflictException();if(!Objects.equals(current.issuer(),actor.subject().issuer()) || !Objects.equals(current.subject(),actor.subject().subject()))throw new SecurityException("not current assignee");
    var prior=jdbc.query("SELECT tenant_id,project_id,item_id,assignment_version,actor_issuer,actor_subject FROM work_item_acknowledgements WHERE request_id=? FOR UPDATE",(r,n)->new Object[]{r.getString(1),r.getString(2),r.getString(3),r.getLong(4),r.getString(5),r.getString(6)},requestId.toString());if(!prior.isEmpty()){var x=prior.getFirst();if(!project.tenantId().value().equals(x[0])||!project.localId().equals(x[1])||!item.value().toString().equals(x[2])||!Objects.equals(expected,x[3])||!actor.subject().issuer().equals(x[4])||!actor.subject().subject().equals(x[5]))throw new WorkItemConflictException();return state(actor,project,item,current);}
    var result=state(actor,project,item,current);if(Boolean.TRUE.equals(result.acknowledged()))throw new WorkItemConflictException();
-   jdbc.update("INSERT INTO work_item_acknowledgements (tenant_id,project_id,item_id,assignment_version,request_id,actor_issuer,actor_subject,acknowledged_at) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",project.tenantId().value(),project.localId(),item.value().toString(),expected,requestId.toString(),actor.subject().issuer(),actor.subject().subject());
-   fillMissingDueDate(actor,project,item);return state(actor,project,item,current);
+   var acceptedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+   var acceptedAtUtc = LocalDateTime.ofInstant(acceptedAt, ZoneOffset.UTC);
+   jdbc.update("INSERT INTO work_item_acknowledgements (tenant_id,project_id,item_id,assignment_version,request_id,actor_issuer,actor_subject,acknowledged_at) VALUES (?,?,?,?,?,?,?,?)",
+       project.tenantId().value(), project.localId(), item.value().toString(), expected, requestId.toString(),
+       actor.subject().issuer(), actor.subject().subject(), acceptedAtUtc);
+   fillMissingDueDate(actor, project, item, acceptedAt.atZone(clock.getZone()).toLocalDate(), acceptedAtUtc);
+   return state(actor,project,item,current);
   });}catch(DuplicateKeyException conflict){throw new WorkItemConflictException();}
  }
- private void fillMissingDueDate(TrustedRequestContext actor,ProjectRef project,WorkItemId item){
+ private void fillMissingDueDate(TrustedRequestContext actor, ProjectRef project, WorkItemId item,
+                                 LocalDate acceptedDate, LocalDateTime acceptedAtUtc) {
   var tenant=project.tenantId().value();var projectId=project.localId();var id=item.value().toString();
   var rows=jdbc.query("SELECT title,status,version,item_type FROM work_items WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?",(r,n)->new Object[]{r.getString(1),r.getString(2),r.getLong(3),r.getString(4)},tenant,projectId,id);
   if(rows.isEmpty())throw new IllegalStateException("work item disappeared");var row=rows.getFirst();
   if(!"TASK".equals(row[3]) || "DONE".equals(row[1]))return;
   var plans=jdbc.query("SELECT priority,start_date,due_date FROM work_item_plans WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=?",(r,n)->new Object[]{r.getString(1),r.getObject(2,java.time.LocalDate.class),r.getObject(3,java.time.LocalDate.class)},tenant,projectId,id);
   Object[] plan=plans.isEmpty()?new Object[]{"NORMAL",null,null}:plans.getFirst();if(plan[2]!=null)return;
-  var due=nextWeekday(java.time.LocalDate.now(clock).plusDays(1));var start=(java.time.LocalDate)plan[1];if(start!=null && start.isAfter(due))due=nextWeekday(start);
+  var due=nextWeekday(acceptedDate.plusDays(1));var start=(java.time.LocalDate)plan[1];if(start!=null && start.isAfter(due))due=nextWeekday(start);
   long version=Math.addExact((Long)row[2],1);jdbc.update("UPDATE work_items SET version=? WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND id=?",version,tenant,projectId,id);
   if(plans.isEmpty())jdbc.update("INSERT INTO work_item_plans VALUES (?,?,?,?,?,?)",tenant,projectId,id,plan[0],start,due);
   else jdbc.update("UPDATE work_item_plans SET due_date=? WHERE BINARY tenant_id=BINARY ? AND BINARY project_id=BINARY ? AND item_id=?",due,tenant,projectId,id);
-  jdbc.update("INSERT INTO work_item_plan_history VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",tenant,projectId,id,version,row[0],plan[0],start,null,row[0],plan[0],start,due,actor.subject().issuer(),actor.subject().subject());
+  jdbc.update("INSERT INTO work_item_plan_history VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      tenant,projectId,id,version,row[0],plan[0],start,null,row[0],plan[0],start,due,actor.subject().issuer(),actor.subject().subject(),acceptedAtUtc);
  }
  private static java.time.LocalDate nextWeekday(java.time.LocalDate date){while(date.getDayOfWeek()==java.time.DayOfWeek.SATURDAY || date.getDayOfWeek()==java.time.DayOfWeek.SUNDAY)date=date.plusDays(1);return date;}
 }

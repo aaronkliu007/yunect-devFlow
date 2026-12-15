@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Network, RefreshCw } from '@lucide/vue'
+
 import {recoveryIdentity} from '../recoveryIdentity'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
@@ -67,7 +69,7 @@ watch(canManage,allowed=>{if(!allowed){choiceGeneration++;choices.value=[];choic
 </script>
 <template>
  <section class="content-panel project-hierarchy" aria-label="项目层级">
-  <div class="section-heading"><h2>项目层级</h2><div class="hierarchy-actions"><button v-if="canManage&&parent&&!editing&&!recoveryBlocked" class="button button-secondary" type="button" @click="beginEditing">设置上级项目</button><button class="button button-secondary" type="button" :disabled="loading||childBusy||!!pending||saving" @click="load">刷新项目层级</button></div></div>
+  <div class="section-heading"><h2><Network :size="18" aria-hidden="true" />项目层级</h2><div class="hierarchy-actions"><button v-if="canManage&&parent&&!editing&&!recoveryBlocked" class="button button-secondary" type="button" @click="beginEditing">设置上级项目</button><button class="button button-secondary" type="button" :disabled="loading||childBusy||!!pending||saving" @click="load" data-refresh title="刷新项目层级" aria-label="刷新项目层级"><RefreshCw :size="15" aria-hidden="true" /></button></div></div>
   <form v-if="editing" class="hierarchy-editor" @submit.prevent="saveParent">
    <label><input v-model="makeRoot" type="checkbox" :disabled="!!pending||saving"> 设为顶级项目</label>
    <label v-if="!makeRoot">上级项目标识 <input v-model="target" :disabled="!!pending||saving" autocomplete="off" maxlength="128" placeholder="输入项目标识"></label>

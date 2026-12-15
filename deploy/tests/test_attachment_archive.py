@@ -13,6 +13,7 @@ from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'attachment_archive.py'
 sys.path.insert(0, str(SCRIPT.parent))
+import attachment_archive
 import restore_point
 
 
@@ -39,6 +40,27 @@ class AttachmentArchiveTest(unittest.TestCase):
             archive.write_bytes(archive.read_bytes() + b'bad')
             self.assertNotEqual(0, self.command('restore', archive, empty).returncode)
             self.assertEqual([], list(empty.iterdir()))
+
+    def test_backup_fails_without_publishing_when_directory_cannot_be_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'attachments'
+            hidden = source / 'private'
+            hidden.mkdir(parents=True)
+            (hidden / 'report.txt').write_bytes(b'project report')
+            archive = root / 'attachments.tar.gz'
+            scandir = os.scandir
+
+            def read_directory(path):
+                if path == str(hidden) or path == hidden:
+                    raise PermissionError('cannot read attachment directory')
+                return scandir(path)
+
+            with mock.patch.object(os, 'scandir', side_effect=read_directory):
+                with self.assertRaises(PermissionError):
+                    attachment_archive.backup(source, archive)
+            self.assertFalse(archive.exists())
+            self.assertFalse(Path(str(archive) + '.sha256').exists())
 
     def test_rejects_path_traversal_even_with_valid_checksum(self):
         with tempfile.TemporaryDirectory() as directory:

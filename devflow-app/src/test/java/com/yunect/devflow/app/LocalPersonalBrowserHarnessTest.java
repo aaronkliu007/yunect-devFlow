@@ -32,6 +32,11 @@ class LocalPersonalBrowserHarnessTest {
     if("true".equalsIgnoreCase(System.getenv("DEVFLOW_PERSONAL_MANY_PROJECTS_FIXTURE"))) {
      int projectCount=Integer.parseInt(System.getenv().getOrDefault("DEVFLOW_PERSONAL_FIXTURE_PROJECT_COUNT","200"));if(projectCount<1||projectCount>200)throw new IllegalArgumentException("invalid fixture project count");
      for(int index=0;index<projectCount;index++) app.getBean(ProjectDirectoryPort.class).create(actor,new ProjectRef(tenant,String.format(Locale.ROOT,"zz-sample-%03d",index)),"测试项目 "+index);
+     if("true".equalsIgnoreCase(System.getenv("DEVFLOW_PERSONAL_MANY_PROJECTS_TEST_FIXTURE"))) {
+      var later=new ProjectRef(tenant,String.format(Locale.ROOT,"zz-sample-%03d",projectCount-1));var test=app.getBean(com.yunect.devflow.test.api.TestManagementPort.class);var idForCase=UUID.randomUUID();
+      test.create(actor,later,idForCase,"后续项目测试待办：跨项目发现与执行交接验证","核对测试入口","成功展示",null,null);
+      test.assign(actor,later,idForCase,UUID.randomUUID(),1,user,null);
+     }
      if("true".equalsIgnoreCase(System.getenv("DEVFLOW_PERSONAL_MANY_PROJECTS_TIME_FIXTURE"))) {
       var later=new ProjectRef(tenant,String.format(Locale.ROOT,"zz-sample-%03d",projectCount-1));var task=app.getBean(WorkItemCommandService.class).create(actor,new CreateWorkItemCommand(later,"后续项目工时联调"));
       app.getBean(com.yunect.devflow.time.api.TimeEntryService.class).record(actor,later,new com.yunect.devflow.time.api.TimeEntryCommand(UUID.randomUUID(),task.id(),java.time.LocalDate.of(2026,12,13),java.math.BigDecimal.valueOf(2),"研发","后续项目投入"));

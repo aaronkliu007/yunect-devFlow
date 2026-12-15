@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ListTodo, RefreshCw } from '@lucide/vue'
+
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { workflowRequest, WorkflowError } from '../api/workflow'
 import type { ProjectSelection } from '../types'
@@ -52,7 +54,7 @@ watch(() => [props.selection?.tenant,props.selection?.project,props.accessToken]
     <div v-if="!enabled" class="content-panel"><h2>工作项暂不可用</h2><p>当前无法查看分配给你的工作，请联系管理员。</p></div>
     <div v-else-if="!selection" class="content-panel personal-empty"><div><h2>先选择一个项目</h2><p v-if="canChooseProject">选择项目后，可以查看分配给你的工作项。</p><p v-else>当前无法选择项目，请联系管理员。</p></div><button v-if="canChooseProject" class="button button-primary" type="button" @click="emit('choose-project')">选择项目</button></div>
     <section v-else class="content-panel personal-list" aria-label="分配给我的工作项">
-      <div class="section-heading"><div><h2>分配给我的工作项</h2><p v-if="!overview">当前项目：{{ selection.name }} · 包括已完成事项</p></div><button class="button button-secondary" type="button" :disabled="loading" @click="load()">刷新</button></div>
+      <div class="section-heading"><div><h2><ListTodo :size="18" aria-hidden="true" />分配给我的工作项</h2><p v-if="!overview">当前项目：{{ selection.name }} · 包括已完成事项</p></div><button class="button button-secondary" type="button" :disabled="loading" @click="load()" data-refresh title="刷新" aria-label="刷新"><RefreshCw :size="15" aria-hidden="true" /></button></div>
       <p v-if="loading && !items" role="status">正在加载工作项…</p><p v-if="error" class="workspace-alert" role="alert">{{ error }}</p>
       <div v-if="overview" class="overview-work-filter" role="group" aria-label="工作项范围"><button class="button button-secondary" type="button" :aria-pressed="overviewFilter==='unfinished'" aria-label="未完成工作项" @click="overviewFilter='unfinished'">未完成</button><button class="button button-secondary" type="button" :aria-pressed="overviewFilter==='all'" aria-label="全部工作项" @click="overviewFilter='all'">全部</button></div>
       <p v-if="overview && overviewFilter==='unfinished' && hasUnknownStatus" class="workspace-alert" role="status">部分工作项状态未知，请在“全部”中查看。</p>

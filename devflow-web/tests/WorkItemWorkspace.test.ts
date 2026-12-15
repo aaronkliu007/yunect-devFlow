@@ -40,7 +40,7 @@ it('continues local member search when choosing a new item assignee',async()=>{
 })
 it('continues local member search for the assignee filter',async()=>{
  const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const fetcher=vi.fn(async(url:string)=>url.includes('/members/local-choices')?ok({members:[{issuer:'local',subject:'later',displayName:'李四'}],nextCursor:null}):url.includes('/members/choices')?ok({members:[],incomplete:true}):ok([]))
- vi.stubGlobal('fetch',fetcher);render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true}})
+ vi.stubGlobal('fetch',fetcher);render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true}}); await fireEvent.click(await screen.findByText('筛选工作项'))
  await screen.findByLabelText('搜索负责人');await fireEvent.click(screen.getByRole('button',{name:'搜索项目成员'}));await fireEvent.click(await screen.findByRole('button',{name:'查找更多本地筛选成员'}));await fireEvent.click(await screen.findByRole('button',{name:'选择成员 李四（local）'}));expect(screen.getByText(/负责人：李四/)).toBeVisible()
 })
 it('applies a custom field condition to the server list and its next page',async()=>{
@@ -170,7 +170,7 @@ it('filters work items by iteration together with status on the server',async()=
 it('loads further iteration choices without losing the current choice',async()=>{
  const item={id:{value:'i1'},title:'迭代任务',status:'TODO',version:1,type:'TASK'};const respond=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
  const mock=vi.fn().mockResolvedValueOnce(respond([item])).mockResolvedValueOnce(respond({items:[{id:'a',name:'早期迭代'}],nextCursor:'a'})).mockResolvedValueOnce(respond({items:[{id:'b',name:'后续迭代'}],nextCursor:null}));vi.stubGlobal('fetch',mock)
- render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,iterationEnabled:true}})
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true,iterationEnabled:true}}); await fireEvent.click(await screen.findByText('筛选工作项'))
  await screen.findByRole('button',{name:'查看详情 迭代任务'});await fireEvent.focus(screen.getByLabelText('迭代筛选'));await screen.findByRole('option',{name:'早期迭代'});await fireEvent.update(screen.getByLabelText('迭代筛选'),'a');await fireEvent.click(screen.getByRole('button',{name:'更多迭代'}));expect(await screen.findByRole('option',{name:'后续迭代'})).toBeVisible();expect(screen.getByLabelText('迭代筛选')).toHaveValue('a');expect(String(mock.mock.calls[2]![0])).toContain('after=a')
 })
 it('shows primary work item actions inline with the list',async()=>{const item={id:{value:'i1'},title:'接口任务',status:'TODO',version:1,type:'TASK'};vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,result:[item]})}));render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW','UPDATE_WORK_ITEM']},compact:true,active:true}});await screen.findByRole('button',{name:'查看详情 接口任务'});expect(screen.getByRole('button',{name:'开始处理 接口任务'})).toBeVisible();expect(screen.getByRole('button',{name:'分派负责人 接口任务'})).toBeVisible();expect(screen.getByRole('button',{name:'更多操作 接口任务'})).toBeVisible()})
@@ -846,7 +846,7 @@ it('selects an authorized project member for the assignee filter', async () => {
 it('shows readable and disambiguated assignees in the compact filter and clears only that filter',async()=>{
  const respond=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})}),alice={issuer:'issuer-a',subject:'id-1',displayName:'李明'},other={issuer:'issuer-a',subject:'id-2',displayName:'李明'}
  const fetcher=vi.fn(async(path:string)=>path.includes('/members/choices')?respond({members:[alice,other],incomplete:false}):path.includes('/work-items/page')?respond({items:[],nextCursor:null}):respond([]));vi.stubGlobal('fetch',fetcher)
- render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true}})
+ render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目',permissions:['VIEW']},compact:true,active:true}}); await fireEvent.click(await screen.findByText('筛选工作项'))
  await screen.findByLabelText('搜索负责人');await fireEvent.update(screen.getByLabelText('工作项关键字'),'接口');await fireEvent.update(screen.getByLabelText('搜索负责人'),'李明');await fireEvent.click(screen.getByRole('button',{name:'搜索项目成员'}))
  const first=await screen.findByRole('button',{name:'选择成员 李明 · id-1（issuer-a）'});expect(screen.getByRole('button',{name:'选择成员 李明 · id-2（issuer-a）'})).toBeVisible();await fireEvent.click(first)
  expect(screen.getByText(/负责人：李明 · id-1/)).toBeVisible();expect(screen.getByLabelText('搜索负责人')).toHaveValue('');await fireEvent.click(screen.getByRole('button',{name:'应用筛选'}));await waitFor(()=>expect(fetcher.mock.calls.some(([path])=>path.includes('assigneeSubject=id-1'))).toBe(true))
@@ -854,7 +854,7 @@ it('shows readable and disambiguated assignees in the compact filter and clears 
 })
 it('does not retain a selected assignee name across project changes',async()=>{
  const respond=(result:unknown)=>({ok:true,status:200,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async(path:string)=>path.includes('/members/choices')?respond({members:[{issuer:'issuer',subject:'user',displayName:'甲项目成员'}],incomplete:false}):path.includes('/work-items/page')?respond({items:[],nextCursor:null}):respond([])))
- const view=render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目甲',permissions:['VIEW']},compact:true,active:true}});await screen.findByLabelText('搜索负责人');await fireEvent.click(screen.getByRole('button',{name:'搜索项目成员'}));await fireEvent.click(await screen.findByRole('button',{name:'选择成员 甲项目成员（issuer）'}));expect(screen.getByText(/负责人：甲项目成员/)).toBeVisible()
+ const view=render(WorkItemWorkspace,{props:{accessToken:'token',selection:{tenant:'t',project:'p',name:'项目甲',permissions:['VIEW']},compact:true,active:true}}); await fireEvent.click(await screen.findByText('筛选工作项'));await screen.findByLabelText('搜索负责人');await fireEvent.click(screen.getByRole('button',{name:'搜索项目成员'}));await fireEvent.click(await screen.findByRole('button',{name:'选择成员 甲项目成员（issuer）'}));expect(screen.getByText(/负责人：甲项目成员/)).toBeVisible()
  await view.rerender({selection:{tenant:'t',project:'other',name:'项目乙',permissions:['VIEW']}});await waitFor(()=>expect(screen.queryByText(/负责人：甲项目成员/)).toBeNull())
 })
 

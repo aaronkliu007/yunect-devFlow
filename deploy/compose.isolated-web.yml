@@ -1,0 +1,59 @@
+# Loopback-only isolated rehearsal. Combine with compose.isolated-db.yml.
+services:
+  gateway-net:
+    image: nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    entrypoint: ["sleep", "infinity"]
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${DEVFLOW_WEB_PORT:-18080}:8080"
+  web:
+    restart: unless-stopped
+    build:
+      context: ..
+      dockerfile: deploy/frontend.Dockerfile
+    network_mode: service:gateway-net
+    environment:
+      DEVFLOW_API_UPSTREAM: 127.0.0.1:8081
+
+  devflow-api:
+    restart: unless-stopped
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+    network_mode: service:gateway-net
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_started
+    environment:
+      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/run/secrets/control-runtime.properties,file:/run/secrets/modules-runtime.properties
+      SPRING_PROFILES_ACTIVE: isolation-dev
+      SERVER_ADDRESS: 127.0.0.1
+      SERVER_PORT: "8081"
+      DEVFLOW_AUTHORIZATION_MODE: database
+      DEVFLOW_LOCAL_AUTH_ENABLED: "true"
+      YUN_OIDC_MODE: "off"
+      DEVFLOW_PROJECT_API_ENABLED: "true"
+      DEVFLOW_WORK_ITEM_API_ENABLED: "true"
+      DEVFLOW_MODULES_PERSONAL_WORKBENCH_ENABLED: "true"
+      DEVFLOW_MODULES_ATTACHMENTS_ENABLED: "true"
+      DEVFLOW_ATTACHMENTS_LOCAL_ROOT: /var/lib/devflow/attachments
+    secrets:
+      - source: control_runtime
+        target: control-runtime.properties
+      - source: modules_runtime
+        target: modules-runtime.properties
+    volumes:
+      - type: bind
+        source: ${DEVFLOW_ATTACHMENTS_DIR:?set a dedicated writable attachment directory}
+        target: /var/lib/devflow/attachments
+        bind:
+          create_host_path: false
+
+secrets:
+  control_runtime:
+    file: ${DEVFLOW_CONTROL_RUNTIME_FILE:?set the control runtime properties path}
+  modules_runtime:
+    file: ${DEVFLOW_MODULE_RUNTIME_FILE:?set the module runtime properties path}

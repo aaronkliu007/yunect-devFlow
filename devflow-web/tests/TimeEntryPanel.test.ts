@@ -161,7 +161,7 @@ it('opens approval for a personal time entry from its registration list',async()
  const entry={id:'e1',workItemId:{value:'item-1'},workDate:'2026-11-19',hours:2,activity:'研发',description:'接口',version:1,voided:false}
  const fetcher=vi.fn(async(url:string)=>({ok:true,json:async()=>({success:true,result:url.includes('/approval')?{status:'DRAFT',revision:0,entryVersion:1}:{items:[{entry,actorIssuer:'issuer',actorSubject:'alice'}],nextCursor:null}})}));vi.stubGlobal('fetch',fetcher)
  render(TimeEntryPanel,{props:{accessToken:'token',tenant:'t',project:'p',workItemId:'item-1',title:'接口',canLog:true,approvalEnabled:true}})
- await fireEvent.click(screen.getByRole('button',{name:'查看我的登记记录'}));await fireEvent.click(await screen.findByRole('button',{name:'审批工时 e1'}));await fireEvent.click(screen.getByRole('button',{name:'审批状态'}));expect(await screen.findByRole('button',{name:'提交审批'})).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'查看我的登记记录'}));await fireEvent.click(await screen.findByRole('button',{name:'审批工时 e1'}));expect(await screen.findByRole('button',{name:'提交审批'})).toBeVisible()
 })
 
 it('voids the preselected personal entry with its original version and reason', async () => {

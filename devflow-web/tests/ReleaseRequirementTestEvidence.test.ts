@@ -47,3 +47,24 @@ it('identifies blocked tests and rejects inconsistent counts',async()=>{
  render(ReleaseRequirementTestEvidence,{props});await fireEvent.click(screen.getByRole('button',{name:'核对需求测试执行'}));expect(await screen.findByRole('alert')).toHaveTextContent('暂不可用')
  blocked=1;await fireEvent.click(screen.getByRole('button',{name:'继续核对测试执行'}));expect(await screen.findByText(/待执行 1（阻塞 1）/)).toBeVisible()
 })
+
+it('shows the failure and retest explanations inside a release review', async () => {
+  const assignment = {caseId:'c', caseTitle:'回执验收', caseVersion:1, assigneeIssuer:'issuer', assigneeSubject:'qa', status:'COMPLETED'}
+  const attempts = [
+    {...assignment, id:'a', planId:'p1', planTitle:'首轮验收', executionId:'e1', result:'FAIL', notes:'回执内容为空'},
+    {...assignment, id:'b', planId:'p2', planTitle:'修复复测', executionId:'e2', result:'PASS', notes:'修复后回执可见'}
+  ]
+  vi.stubGlobal('fetch', vi.fn(async (url:string) => url.includes('/assignments?')
+    ? ok({items:attempts, nextCursor:null})
+    : ok({plannedCases:1, pending:0, blocked:0, passed:1, failed:1, skipped:0, cancelled:0, unknown:0})))
+  render(ReleaseRequirementTestEvidence, {props:{...props, inlineReview:true}})
+  await fireEvent.click(screen.getByRole('button',{name:'核对需求测试执行'}))
+  await fireEvent.click(await screen.findByRole('button',{name:'查看测试执行 客户登录'}))
+  for (const row of attempts) {
+    const label = await screen.findByText(row.planTitle)
+    const detail = label.parentElement!.querySelector('details')!
+    expect(detail).toBeTruthy()
+    await fireEvent.click(detail.querySelector('summary')!)
+    expect(detail.textContent).toContain(row.notes)
+  }
+})

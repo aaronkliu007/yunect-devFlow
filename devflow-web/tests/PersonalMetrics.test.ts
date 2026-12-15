@@ -6,6 +6,32 @@ const project={project:{tenantId:{value:'a'},localId:'p'},name:'项目甲'}
 const work=(id:string,status:string)=>({project,item:{id:{value:id},title:id,status,type:'TASK'}})
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
 afterEach(()=>vi.unstubAllGlobals())
+it('calculates personal time across project batches after an incomplete summary',async()=>{
+ const second={project:{tenantId:{value:'a'},localId:'p2'},name:'项目乙'},date=today();const row=(p:typeof project,id:string,hours:number)=>({project:p,entry:{id,workDate:date,hours,voided:false}})
+ const fetcher=vi.fn(async(path:string)=>path.endsWith('/batches/validate')?ok({denied:[]}):path.includes('/batches?')?path.includes('cursor=next')?ok({items:[row(second,'b',2)],incomplete:false,nextCursor:null}):ok({items:[row(project,'a',1)],incomplete:false,nextCursor:'next'}):ok({items:[],incomplete:true}))
+ vi.stubGlobal('fetch',fetcher);render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:false,timeEnabled:true,timeBatchesEnabled:true,timeStatusFilterEnabled:true}})
+ expect(await screen.findByTestId('metric-time-total')).toHaveTextContent('3 小时');expect(screen.getByText('项目乙')).toBeVisible();expect(fetcher.mock.calls.some(([path])=>path.endsWith('/batches/validate'))).toBe(true)
+})
+it('does not show a personal time total when project access is revoked during batch loading',async()=>{
+ const row={project,entry:{id:'a',workDate:today(),hours:1,voided:false}}
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>path.endsWith('/batches/validate')?ok({denied:[{tenant:'a',project:'p'}]}):path.includes('/batches?')?ok({items:[row],incomplete:false,nextCursor:null}):ok({items:[],incomplete:true})))
+ render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:false,timeEnabled:true,timeBatchesEnabled:true}})
+ expect(await screen.findByText('项目访问权限已变化，请刷新统计。')).toBeVisible();expect(screen.queryByTestId('metric-time-total')).toBeNull()
+})
+it('rejects repeated time batch cursors rather than showing an incomplete total',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>path.includes('/batches?')?ok({items:[],incomplete:false,nextCursor:'same'}):ok({items:[],incomplete:true})))
+ render(PersonalMetrics,{props:{accessToken:'token',active:true,workEnabled:false,timeEnabled:true,timeBatchesEnabled:true}})
+ expect(await screen.findByText('工时数据不完整或异常，暂不显示统计。')).toBeVisible();expect(screen.queryByTestId('metric-time-total')).toBeNull()
+})
+it('discards late time batches after the signed-in user changes',async()=>{
+ let finish!:(value:ReturnType<typeof ok>)=>void;const pending=new Promise<ReturnType<typeof ok>>(resolve=>{finish=resolve});let calls=0
+ const fetcher=vi.fn((path:string)=>path.includes('/batches?')?pending:Promise.resolve(ok({items:[],incomplete:++calls===1})));vi.stubGlobal('fetch',fetcher)
+ const view=render(PersonalMetrics,{props:{accessToken:'old-token',active:true,workEnabled:false,timeEnabled:true,timeBatchesEnabled:true}})
+ await waitFor(()=>expect(fetcher.mock.calls.some(([path])=>path.includes('/batches?'))).toBe(true))
+ await view.rerender({accessToken:'new-token'});expect(await screen.findByTestId('metric-time-total')).toHaveTextContent('0 小时')
+ finish(ok({items:[{project,entry:{id:'old',workDate:today(),hours:8,voided:false}}],incomplete:false,nextCursor:null}))
+ await waitFor(()=>expect(screen.getByTestId('metric-time-total')).toHaveTextContent('0 小时'));expect(screen.queryByText('8 小时')).toBeNull()
+})
 it('accepts calendar dates independently of the browser time zone',async()=>{
  const fetcher=vi.fn(async(path:string)=>ok({items:path.includes('from=2011-12-30')?[{project,entry:{id:'historic',workDate:'2011-12-30',hours:1,voided:false}}]:[],incomplete:false}))
  vi.stubGlobal('fetch',fetcher)

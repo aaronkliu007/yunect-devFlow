@@ -18,7 +18,7 @@ it('loads a project approval queue and removes an approved entry',async()=>{
  const row={entry:{id:'e',workItemId:{value:'w'},workDate:'2026-11-19',hours:2,activity:'研发',description:'接口',version:1,voided:false},actorIssuer:'issuer',actorSubject:'bob',approvalRevision:1}
  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({status:'SUBMITTED',revision:1,entryVersion:1})).mockResolvedValueOnce(ok({status:'APPROVED',revision:2,entryVersion:1})))
  render(TimeApprovalQueue,{props:{accessToken:'token',tenant:'t',project:'p'}})
- await fireEvent.click(screen.getByRole('button',{name:'查看待审批工时'}));await fireEvent.click(await screen.findByRole('button',{name:'审阅 bob 的工时'}));await fireEvent.click(screen.getByRole('button',{name:'审批状态'}));await fireEvent.click(await screen.findByRole('button',{name:'通过'}));expect(await screen.findByText('当前没有待审批工时。')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'查看待审批工时'}));await fireEvent.click(await screen.findByRole('button',{name:'审阅 bob 的工时'}));await fireEvent.click(await screen.findByRole('button',{name:'通过'}));expect(await screen.findByText('当前没有待审批工时。')).toBeVisible()
 })
 it('clears previously visible entries when permission is revoked',async()=>{
  const row={entry:{id:'e',workItemId:{value:'w'},workDate:'2026-11-19',hours:2,activity:'研发',description:'接口',version:1},actorIssuer:'issuer',actorSubject:'bob',approvalRevision:1};vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce({ok:false,status:403}))
@@ -26,7 +26,7 @@ it('clears previously visible entries when permission is revoked',async()=>{
 })
 it('clears the queue on denied review while preserving the reviewer draft',async()=>{
  const row={entry:{id:'e',workItemId:{value:'w'},workDate:'2026-11-19',hours:2,activity:'研发',description:'敏感工作内容',version:1},actorIssuer:'issuer',actorSubject:'bob',approvalRevision:1};vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[row],nextCursor:null})).mockResolvedValueOnce(ok({status:'SUBMITTED',revision:1,entryVersion:1})).mockResolvedValueOnce({ok:false,status:403}))
- render(TimeApprovalQueue,{props:{accessToken:'token',tenant:'t',project:'p'}});await fireEvent.click(screen.getByRole('button',{name:'查看待审批工时'}));await fireEvent.click(await screen.findByRole('button',{name:'审阅 bob 的工时'}));await fireEvent.click(screen.getByRole('button',{name:'审批状态'}));await fireEvent.update(await screen.findByLabelText('审批说明'),'请补充工时说明');await fireEvent.click(screen.getByRole('button',{name:'退回'}));expect(await screen.findByText('权限已变化，无法查看待审批工时。')).toBeVisible();expect(screen.queryByText(/敏感工作内容/)).not.toBeInTheDocument();expect(screen.getByLabelText('未提交的审批说明')).toHaveValue('请补充工时说明')
+ render(TimeApprovalQueue,{props:{accessToken:'token',tenant:'t',project:'p'}});await fireEvent.click(screen.getByRole('button',{name:'查看待审批工时'}));await fireEvent.click(await screen.findByRole('button',{name:'审阅 bob 的工时'}));await fireEvent.update(await screen.findByLabelText('审批说明'),'请补充工时说明');await fireEvent.click(screen.getByRole('button',{name:'退回'}));expect(await screen.findByText('权限已变化，无法查看待审批工时。')).toBeVisible();expect(screen.queryByText(/敏感工作内容/)).not.toBeInTheDocument();expect(screen.getByLabelText('未提交的审批说明')).toHaveValue('请补充工时说明')
 })
 
 it.each([409,423])('refreshes the approval queue after a batch conflict or lock (%s) is reviewed',async(status)=>{
@@ -51,3 +51,26 @@ it('recovers an uncertain batch request after remount and checks permissions aga
 it('does not replay a saved request after project permission is revoked',async()=>{const token=`x.${btoa(JSON.stringify({iss:'issuer',sub:'manager'}))}.x`,id='123e4567-e89b-42d3-a456-426614174000';writeApprovalRecovery(token,'t','p',{entryId:id,requestId:id,entryVersion:1,expectedRevision:1,action:'RETURN',reason:'补充说明',ownerIssuer:'issuer',ownerSubject:'甲'});const fetcher=vi.fn(async(url:string)=>url.includes('time-approval-queue')?ok({items:[],nextCursor:null}):url.endsWith('/my-permissions')?ok(['VIEW']):ok({}));vi.stubGlobal('fetch',fetcher);render(TimeApprovalQueue,{props:{accessToken:token,tenant:'t',project:'p'}});await fireEvent.click(screen.getByRole('button',{name:'查看待审批工时'}));await fireEvent.click(await screen.findByRole('button',{name:'核对权限并重试'}));expect(await screen.findByText('项目权限已变化，无法恢复审批。')).toBeVisible();expect(fetcher.mock.calls.some(([url])=>url.includes(`/time-entries/${id}/approval`))).toBe(false);expect(readApprovalRecovery(token,'t','p')).not.toBeNull();sessionStorage.clear()})
 
 it('selects only valid loaded records and shows their work context before approval',async()=>{const id='10000000-0000-0000-0000-000000000001',good={entry:{id:'a',workItemId:{value:id},workDate:'2026-11-19',hours:2,activity:'研发',description:'接口联调',version:1},actorIssuer:'issuer',actorSubject:'甲',approvalRevision:1},bad={...good,entry:{...good.entry,id:'b',version:0},actorSubject:'乙'};vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(ok({items:[good,bad],nextCursor:null})).mockResolvedValueOnce(ok({[id]:{title:'支付接口',code:'TASK-00123'}})));render(TimeApprovalQueue,{props:{accessToken:'token',tenant:'t',project:'p'}});await fireEvent.click(screen.getByRole('button',{name:'查看待审批工时'}));await screen.findAllByText(/TASK-00123/);await fireEvent.click(screen.getByRole('button',{name:'选择全部已加载'}));expect(screen.getByLabelText('选择 甲 的工时')).toBeChecked();expect(screen.getByLabelText('选择 乙 的工时')).toBeDisabled();await fireEvent.click(screen.getByRole('button',{name:'批量审批'}));const panel=screen.getByRole('region',{name:'批量工时审批'});expect(panel).toHaveTextContent('接口联调');expect(panel).toHaveTextContent('TASK-00123 · 支付接口');expect(panel).toHaveTextContent('将逐条审批 1 条工时。')})
+
+it('only approves the selected owner when two staff submit the same entry ID', async () => {
+ const entry = {id:'shared',workItemId:{value:'w'},workDate:'2026-12-15',hours:2,activity:'研发',description:'联调',version:1}
+ const rows = ['alice','bob'].map(actorSubject => ({entry,actorIssuer:'local',actorSubject,approvalRevision:1}))
+ const owners:string[] = []
+ vi.stubGlobal('fetch',vi.fn(async (url:string,init?:RequestInit) => {
+   if(url.includes('time-approval-queue'))return ok({items:rows,nextCursor:null})
+   owners.push(JSON.parse(String(init?.body)).ownerSubject)
+   return ok({status:'APPROVED',revision:2,entryVersion:1})
+ }))
+ render(TimeApprovalQueue,{props:{accessToken:'token',tenant:'t',project:'p'}})
+ await fireEvent.click(screen.getByRole('button',{name:'查看待审批工时'}))
+ await fireEvent.click(await screen.findByLabelText('选择 bob 的工时'))
+ expect(screen.getByLabelText('选择 alice 的工时')).not.toBeChecked()
+ await fireEvent.click(screen.getByRole('button',{name:'批量审批'}))
+ expect(screen.getByText('将逐条审批 1 条工时。')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'确认批量通过'}))
+ await screen.findByText('1 条通过，0 条需核对。')
+ expect(owners).toEqual(['bob'])
+ await fireEvent.click(screen.getByRole('button',{name:'关闭'}))
+ expect(screen.getByLabelText('选择 alice 的工时')).toBeEnabled()
+ expect(screen.queryByLabelText('选择 bob 的工时')).toBeNull()
+})

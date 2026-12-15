@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FlowMark from './components/FlowMark.vue'
 import {parseObjectLink} from './objectLink'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { AssemblyError, loadAssemblyStatus } from './api/assembly'
@@ -179,9 +180,9 @@ onBeforeUnmount(() => requestController?.abort())
     </div>
   </div>
 
-  <div v-else-if="viewState === 'login'" class="state-screen">
+  <div v-else-if="viewState === 'login'" class="state-screen login-screen">
     <div class="state-card">
-      <span class="brand-mark" aria-hidden="true">DF</span>
+      <FlowMark />
       <h1>登录 DevFlow</h1>
       <form v-if="localEnabled" class="local-login-form" @submit.prevent="localLogin">
         <label for="local-username">账号</label>

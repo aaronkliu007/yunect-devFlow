@@ -67,3 +67,30 @@ it('hides the scope and preserves typed text when access is revoked',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.endsWith('/my/release-reviews'))return ok({items:[{project,assignment}],incomplete:false});if(url.endsWith('/review-assignments/a'))return ok(assignment);if(url.endsWith('/versions/v'))return ok({id:'v',revision:3,status:'PLANNED'});if(url.includes('/requirements/by-target-version/v'))return {ok:false,status:403};throw Error(url)}))
  render(PersonalReleaseReviews,{props:{accessToken:'token',active:true,requirementReferencesEnabled:true}});await fireEvent.click(await screen.findByRole('button',{name:'处理发布评审 V1'}));await fireEvent.update(await screen.findByLabelText('我的发布评审说明'),'我的说明');await fireEvent.click(screen.getByRole('button',{name:'查看版本范围'}));await fireEvent.click(screen.getByRole('button',{name:'关联需求'}));expect((await screen.findByLabelText('未提交的发布评审') as HTMLTextAreaElement).value).toContain('我的说明');expect(screen.queryByRole('button',{name:'提交评审'})).not.toBeInTheDocument()
 })
+
+it('checks test evidence for the reviewed requirement version without losing the draft', async () => {
+  const project = {project:{tenantId:{value:'t'},localId:'p'}, name:'项目'}
+  const assignment = {id:'a',versionId:'v',versionRevision:2,versionName:'验收版本',state:'PENDING'}
+  const requirement = {id:'r',version:3,title:'回执',description:'回执正文'}
+  const ok = (result:unknown) => ({ok:true,json:async()=>({success:true,result})})
+  vi.stubGlobal('fetch', vi.fn(async (url:string) => {
+    if (url.endsWith('/my/release-reviews')) return ok({items:[{project,assignment}],incomplete:false})
+    if (url.endsWith('/review-assignments/a')) return ok(assignment)
+    if (url.endsWith('/versions/v')) return ok({id:'v',revision:2,status:'PLANNED'})
+    if (url.includes('/requirements/by-target-version/v?')) return ok({items:[requirement],nextCursor:null})
+    if (url.endsWith('/requirements/r/versions/3')) return ok(requirement)
+    if (url.endsWith('/versions/v/requirements/r/test-evidence?requirementVersion=3')) {
+      return ok({plannedCases:1,pending:0,blocked:0,passed:1,failed:0,skipped:0,cancelled:0,unknown:0})
+    }
+    throw new Error('unexpected path '+url)
+  }))
+  render(PersonalReleaseReviews,{props:{accessToken:'token',active:true,requirementReferencesEnabled:true,testEvidenceEnabled:true}})
+  await fireEvent.click(await screen.findByRole('button',{name:'处理发布评审 验收版本'}))
+  const draft = await screen.findByLabelText('我的发布评审说明')
+  await fireEvent.update(draft,'已核对关联需求')
+  for (const name of ['查看版本范围','关联需求','查看 回执 详情','核对需求测试执行']) {
+    await fireEvent.click(await screen.findByRole('button',{name}))
+  }
+  expect(await screen.findByText(/计划用例 1 · 待执行 0 · 通过 1/)).toBeVisible()
+  expect(draft).toHaveValue('已核对关联需求')
+})

@@ -28,7 +28,7 @@ class StandaloneBundleTest(unittest.TestCase):
     def test_bundle_includes_migration_and_recovery_materials(self):
         target = pathlib.Path(os.environ['DEVFLOW_TEST_BUNDLE'])
         required = ['docs/database-migration.md', 'deploy/mysql-recovery.md', 'verify-validation-bundle.py',
-                    'deploy/compose.validation.yml',
+                    'deploy/compose.validation.yml', 'deploy/compose.isolated-db.yml', 'deploy/compose.module-migration.yml', 'deploy/compose.isolated-web.yml', 'deploy/install-isolated.py', 'deploy/nginx.team-https.conf', 'deploy/linux-validation.sh',
                     'deploy/backup-mysql.sh', 'deploy/restore-mysql.sh',
                     'deploy/attachment_archive.py', 'deploy/restore_point.py',
                     'deploy/isolated_restore_point.py', 'deploy/generate-isolation-config.py']

@@ -21,6 +21,7 @@ public final class PersonalTestAssignmentBatchController {
  @org.springframework.beans.factory.annotation.Autowired(required=false) void setNumbers(TestCaseSearchPort numbers){this.numbers=numbers;}
  public PersonalTestAssignmentBatchController(OidcContextFactory identities,ProjectContextFactory contexts,TenantMembershipDirectoryPort memberships,ProjectDirectoryPort projects,ProjectInvitationPort invitations,ProjectAccessPort access,TestAssignmentQueryPort tests){this.identities=identities;this.contexts=contexts;this.memberships=memberships;this.projects=projects;this.invitations=invitations;this.access=access;this.tests=tests;}
  public record Batch(List<PersonalTestAssignmentsController.Entry> items,String nextCursor,boolean incomplete){public Batch{items=List.copyOf(items);}}
+ static final class BatchUnavailable extends IllegalStateException {BatchUnavailable(Throwable cause){super("test assignment batch temporarily unavailable",cause);}}
  private record Cursor(String projects,int offset,UUID after,String tenant,String project){}
  private static String encode(Cursor c){try{var bytes=new ByteArrayOutputStream();var out=new DataOutputStream(bytes);out.writeByte(1);out.writeUTF(c.projects());out.writeInt(c.offset());out.writeUTF(c.after()==null?"":c.after().toString());out.writeUTF(c.tenant());out.writeUTF(c.project());return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes.toByteArray());}catch(IOException impossible){throw new IllegalStateException(impossible);}}
  private static Cursor decode(String value){try{if(value==null||value.length()>4096)throw new IllegalArgumentException();var in=new DataInputStream(new ByteArrayInputStream(Base64.getUrlDecoder().decode(value)));if(in.readByte()!=1)throw new IllegalArgumentException();var projects=in.readUTF();int offset=in.readInt();var after=in.readUTF();var tenant=in.readUTF();var project=in.readUTF();if(in.available()!=0||projects.length()>2048||offset<0||offset>30||tenant.length()>64||project.length()>128||tenant.isEmpty()!=project.isEmpty()||!after.isEmpty()&&tenant.isEmpty())throw new IllegalArgumentException();return new Cursor(projects,offset,after.isEmpty()?null:UUID.fromString(after),tenant,project);}catch(IOException|RuntimeException invalid){throw new IllegalArgumentException("invalid test assignment cursor");}}
@@ -42,7 +43,8 @@ public final class PersonalTestAssignmentBatchController {
     projects.get(contexts.forProject(auth,ref),ref);access.requireAccess(contexts.forProject(auth,ref),ref,ProjectAction.EXECUTE_TESTS);
     for(var item:items.items())rows.add(new PersonalTestAssignmentsController.Entry(summary,item,resolved.get(item.caseId())));
     if(items.nextCursor()!=null){after=items.nextCursor();continue;}
-   }catch(RuntimeException unavailable){incomplete=true;}
+   }catch(ProjectAccessDeniedException|com.yunect.devflow.security.api.TenantAccessDeniedException|SecurityException denied){incomplete=true;}
+   catch(RuntimeException unavailable){throw new BatchUnavailable(unavailable);}
    offset++;after=null;
   }
   var denied=new HashSet<ProjectRef>();for(var ref:rows.stream().map(row->row.project().project()).distinct().toList())try{projects.get(contexts.forProject(auth,ref),ref);access.requireAccess(contexts.forProject(auth,ref),ref,ProjectAction.EXECUTE_TESTS);}catch(RuntimeException failure){denied.add(ref);}if(!denied.isEmpty()){rows.removeIf(row->denied.contains(row.project().project()));incomplete=true;}
@@ -58,5 +60,6 @@ public final class PersonalTestAssignmentBatchController {
   return ApiResponse.success(new Validation(denied));
  }
  @ExceptionHandler({ProjectAccessDeniedException.class,com.yunect.devflow.security.api.TenantAccessDeniedException.class,SecurityException.class}) public org.springframework.http.ResponseEntity<Void> denied(){return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN).build();}
+ @ExceptionHandler(BatchUnavailable.class) public org.springframework.http.ResponseEntity<Void> unavailable(){return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE).build();}
  @ExceptionHandler(IllegalArgumentException.class) public org.springframework.http.ResponseEntity<Void> invalid(){return org.springframework.http.ResponseEntity.badRequest().build();}
 }

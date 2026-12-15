@@ -1,0 +1,21 @@
+# Overlay for explicit tenant-module maintenance jobs.
+services:
+  migrate-modules:
+    profiles: ["maintenance"]
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+    command: ["--devflow-migrate-tenant-modules"]
+    environment:
+      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/run/secrets/modules-migration.properties
+      DEVFLOW_MIGRATION_VERIFY_RUNTIME_TARGETS: "true"
+    secrets:
+      - source: module_migration
+        target: modules-migration.properties
+    depends_on:
+      db:
+        condition: service_healthy
+
+secrets:
+  module_migration:
+    file: ${DEVFLOW_MODULE_MIGRATION_FILE:?set the module migration properties path}

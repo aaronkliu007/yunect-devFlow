@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-RECOVERY = ('compose.validation.yml', 'mysql-recovery.md', 'backup-mysql.sh', 'restore-mysql.sh',
+RECOVERY = ('compose.validation.yml', 'compose.isolated-db.yml', 'compose.module-migration.yml', 'compose.isolated-web.yml', 'install-isolated.py', 'nginx.team-https.conf', 'linux-validation.sh', 'mysql-recovery.md', 'backup-mysql.sh', 'restore-mysql.sh',
             'attachment_archive.py', 'restore_point.py', 'isolated_restore_point.py', 'generate-isolation-config.py')
 
 

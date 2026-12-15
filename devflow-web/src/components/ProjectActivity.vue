@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Activity, RefreshCw } from '@lucide/vue'
+
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {WorkflowError,workflowRequest} from '../api/workflow'
 import type {ProjectSelection} from '../types'
@@ -72,7 +74,7 @@ function open(row:Event):void{if(row.source==='work')emit('open-work',row.id);el
 </script>
 <template>
  <section class="content-panel overview-activity" aria-label="项目动态">
-  <div class="section-heading"><h2>项目动态</h2><button class="button button-secondary" type="button" @click="load">刷新</button></div>
+  <div class="section-heading"><h2><Activity :size="18" aria-hidden="true" />项目动态</h2><button class="button button-secondary" type="button" @click="load" data-refresh title="刷新" aria-label="刷新"><RefreshCw :size="15" aria-hidden="true" /></button></div>
   <div class="overview-activity-filters"><select v-model="sourceFilter" aria-label="动态类型"><option value="all">全部类型</option><option v-if="workEnabled" value="work">工作项</option><option v-if="requirementEnabled" value="requirement">需求</option><option v-if="testEnabled" value="test">测试</option></select><input v-model="keyword" aria-label="搜索动态" placeholder="搜索标题或操作人" maxlength="120"><span>最近 20 条</span></div>
   <p v-if="busy" role="status">正在加载项目动态…</p>
   <p v-if="failed.length" class="workspace-alert" role="alert">{{failed.map(sourceName).join('、')}}动态暂不可用，请刷新重试。</p>

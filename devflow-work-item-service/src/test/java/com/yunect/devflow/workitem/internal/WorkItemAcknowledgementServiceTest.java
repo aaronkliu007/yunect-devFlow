@@ -17,8 +17,24 @@ import static org.junit.jupiter.api.Assertions.*;
  @Test void calculatesNextWorkdayFromShanghaiDateForWeekendAndWeekday(){
   var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);
   var tenant=new TenantId("workday-boundaries");var project=new ProjectRef(tenant,"p");var user=new SubjectRef("iss","user",true);var actor=new TrustedRequestContext(user,tenant,"r");var access=new InMemoryProjectAccessService(new TenantBoundaryGuard());access.grant(user,project,Set.of(ProjectAction.VIEW,ProjectAction.CREATE_WORK_ITEM,ProjectAction.UPDATE_WORK_ITEM));var items=new JdbcWorkItemService(ds,access,(s,p)->true);
-  var instants=List.of("2026-12-11T16:30:00Z","2026-12-13T02:00:00Z","2026-12-14T02:00:00Z");var expected=List.of(java.time.LocalDate.of(2026,12,14),java.time.LocalDate.of(2026,12,14),java.time.LocalDate.of(2026,12,15));
-  for(int n=0;n<instants.size();n++){var clock=java.time.Clock.fixed(java.time.Instant.parse(instants.get(n)),java.time.ZoneId.of("Asia/Shanghai"));var service=new WorkItemAcknowledgementService(ds,access,clock);var item=items.create(actor,new CreateWorkItemCommand(project,"日期边界 "+n));items.assign(actor,project,item.id(),1,user);service.acknowledge(actor,project,item.id(),2,UUID.randomUUID());assertEquals(expected.get(n),items.plan(actor,project,item.id()).plan().dueDate());}
+  var shanghai = java.time.ZoneId.of("Asia/Shanghai");
+  var instants = List.of("2026-12-11T16:30:00Z", "2026-12-13T15:59:59.999999999Z", "2026-12-13T16:00:00Z");
+  var expectedDates = List.of("2026-12-14", "2026-12-14", "2026-12-15");
+  for (int n = 0; n < instants.size(); n++) {
+   var instant = java.time.Instant.parse(instants.get(n));
+   var service = new WorkItemAcknowledgementService(ds, access, java.time.Clock.fixed(instant, shanghai));
+   var item = items.create(actor, new CreateWorkItemCommand(project, "日期边界 " + n));
+   items.assign(actor, project, item.id(), 1, user);
+   var requestId = UUID.randomUUID();
+   var receipt = service.acknowledge(actor, project, item.id(), 2, requestId);
+   assertEquals(instant.truncatedTo(java.time.temporal.ChronoUnit.MICROS), receipt.acknowledgedAt());
+   assertEquals(java.time.LocalDate.parse(expectedDates.get(n)), items.plan(actor, project, item.id()).plan().dueDate());
+   assertEquals(receipt.acknowledgedAt(), items.planHistory(actor, project, item.id()).getFirst().occurredAt());
+   var laterClock = java.time.Clock.offset(java.time.Clock.fixed(instant, shanghai), java.time.Duration.ofDays(3));
+   var retry = new WorkItemAcknowledgementService(ds, access, laterClock);
+   assertEquals(receipt, retry.acknowledge(actor, project, item.id(), 2, requestId));
+   assertEquals(1, items.planHistory(actor, project, item.id()).size());
+  }
  }
  @Test void setsMissingDueDateToNextWeekdayOnceAndPreservesExistingPlan(){
   var ds=new DriverManagerDataSource(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword());WorkItemSchemaMigrator.migrate(ds);

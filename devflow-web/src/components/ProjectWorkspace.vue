@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Folders, Mail, RefreshCw, Building2, ArrowRight } from '@lucide/vue'
+
 import {recoveryIdentity} from '../recoveryIdentity'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { WorkflowError, workflowRequest } from '../api/workflow'
@@ -120,6 +122,14 @@ async function loadTenants(): Promise<void> {
   } catch (cause) { if (generation === tenantGeneration) { tenants.value = null; tenant.value = ''; failed(cause) } } finally { if (generation === tenantGeneration) { loadingTenants.value = false; busy.value = false } }
 }
 watch(() => [props.active, props.discoverTenants, props.accessToken, busy.value], () => { if (props.active && props.discoverTenants && props.accessToken && !busy.value && !tenantLookupAttempted) void loadTenants() }, { immediate: true })
+// Open the selected organization's directory once. A failed read stays available for manual retry.
+watch(() => [props.active, props.discoverTenants, props.accessToken, tenant.value] as const,
+  async ([active, discover, token, organization]) => {
+    if (active && discover && token && organization && !projects.value) {
+      await nextTick()
+      if (active === props.active && token === props.accessToken && organization === tenant.value) await load()
+    }
+  }, {flush:'post'})
 async function select(project: Project, ownerTenant = tenant.value.trim(), resolveName = false): Promise<boolean> {
   if (memberDirty.value) { error.value = '成员权限尚未保存，请先保存或撤销更改。'; return false }
   if (inviteDirty.value) { error.value = '邀请内容尚未处理，请先创建或清空。'; return false }
@@ -313,25 +323,26 @@ const invitationStatus=(item:Invitation):string=>item.status==='REVOKED'?'已撤
   <section id="project-workspace" class="content-panel ai-workspace" aria-labelledby="projects-title">
     <h3 id="projects-title" class="sr-only">项目</h3>
     <div class="workspace-form">
-      <template v-if="discoverTenants"><div class="project-organization"><label>所属组织<select v-model="tenant" aria-label="选择所属组织" :disabled="busy || pendingCreate || memberDirty || inviteDirty || !tenants"><option value="">请选择组织</option><option v-for="item in tenants?.items" :key="item.id.value" :value="item.id.value">{{ item.name }}{{ (duplicateTenantNames.get(item.name) ?? 0) > 1 ? `（${item.id.value}）` : '' }}</option></select></label><button class="button button-secondary" type="button" :disabled="busy || !accessToken || memberDirty || inviteDirty" @click="loadTenants">{{ tenants ? '刷新所属组织' : '加载所属组织' }}</button></div><p v-if="loadingTenants" role="status">正在加载所属组织…</p><p v-if="tenants && !tenants.items.length">当前账号没有可用的所属组织。</p><p v-if="tenants?.incomplete">所属组织超过 100 个，请联系管理员协助查找。</p></template>
+      <template v-if="discoverTenants"><div class="project-organization"><label><Building2 :size="17" aria-hidden="true" />所属组织<select v-model="tenant" aria-label="选择所属组织" :disabled="busy || pendingCreate || memberDirty || inviteDirty || !tenants"><option value="">请选择组织</option><option v-for="item in tenants?.items" :key="item.id.value" :value="item.id.value">{{ item.name }}{{ (duplicateTenantNames.get(item.name) ?? 0) > 1 ? `（${item.id.value}）` : '' }}</option></select></label><button class="button button-secondary" type="button" :disabled="busy || !accessToken || memberDirty || inviteDirty" @click="loadTenants" :aria-label="tenants ? '刷新所属组织' : '加载所属组织'" :title="tenants ? '刷新所属组织' : '加载所属组织'" :data-refresh="tenants ? '' : undefined"><RefreshCw v-if="tenants" :size="15" aria-hidden="true" /><span v-else>加载所属组织</span></button></div><p v-if="loadingTenants" role="status">正在加载所属组织…</p><p v-if="tenants && !tenants.items.length">当前账号没有可用的所属组织。</p><p v-if="tenants?.incomplete">所属组织超过 100 个，请联系管理员协助查找。</p></template>
       <label v-else>租户标识<input v-model="tenant" aria-label="项目目录租户标识" :disabled="busy || pendingCreate || memberDirty || inviteDirty" /></label>
-      <div class="review-actions"><button class="button button-primary" type="button" :disabled="!canQuery" @click="load()">查看我的项目</button><button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadIncoming()">查看收到的邀请</button></div>
+      <details class="project-create-entry"><summary>创建项目</summary><div class="workspace-form project-create">
+        <label>项目标识<input v-model="projectId" aria-label="新项目标识" :disabled="busy || pendingCreate" placeholder="小写字母、数字、横线或下划线" /></label>
+        <label>项目名称<input v-model="name" aria-label="新项目名称" :disabled="busy || pendingCreate" maxlength="160" /></label>
+        <button class="button button-primary" type="button" :disabled="busy || !accessToken || !tenant.trim() || !projectId.trim() || !name.trim()" @click="create">{{ pendingCreate ? '重试创建项目' : '创建项目' }}</button>
+        <p v-if="pendingCreate" class="workspace-meta">结果尚未确认，请重试以核对，避免重复创建。</p>
+      </div></details>
+      <div class="review-actions"><button class="button button-secondary" type="button" :disabled="!canQuery" @click="load()" :aria-label="projects ? '刷新项目列表' : '查看我的项目'" :title="projects ? '刷新项目列表' : '查看我的项目'" :data-refresh="projects ? '' : undefined"><RefreshCw v-if="projects" :size="15" aria-hidden="true" /><span v-else>查看我的项目</span></button><button class="button button-secondary" type="button" :disabled="!canQuery" @click="loadIncoming()"><Mail :size="15" aria-hidden="true" />查看收到的邀请</button></div>
       <details v-if="myInviteIdentity"><summary>我的邀请信息</summary><label>复制并发给项目管理员<textarea readonly aria-label="我的邀请信息" :value="myInviteIdentity" rows="3" @focus="($event.target as HTMLTextAreaElement).select()" /></label></details>
       <div v-if="incoming" class="workspace-history"><p>收到的项目邀请</p><p v-if="!incoming.length">暂无邀请。</p><ul v-else>
         <li v-for="item in incoming" :key="JSON.stringify([item.project.tenantId.value, item.project.localId, item.id])"><span><strong>{{ item.project.localId }}</strong> · 所属租户 {{ item.project.tenantId.value }} · {{ isValidInvite(item) ? (item.status === 'ACCEPTED' ? '已接受' : '待接受') : '已过期' }} · {{ actionText(item.permissions) }} · 有效期至 {{ new Date(item.expiresAt).toLocaleString() }}</span>
           <button v-if="item.status === 'PENDING' && isValidInvite(item)" class="button button-secondary" type="button" :disabled="busy" @click="acceptInvite(item)">接受邀请</button>
           <button v-if="item.status === 'ACCEPTED' && isValidInvite(item)" class="button button-secondary" type="button" :disabled="busy" @click="select({ project: { localId: item.project.localId }, name: item.project.localId }, item.project.tenantId.value, true)">进入受邀项目</button>
         </li></ul><button v-if="incomingCursor" class="button button-secondary" type="button" :disabled="busy" @click="loadIncoming(true)">加载更多邀请</button></div>
-      <div v-if="projects" class="workspace-history"><p>我的项目</p><p v-if="!projects.length">没有可查看的项目。</p>
-        <ul v-else><li v-for="project in projects" :key="project.project.localId"><span><strong>{{ project.name }}</strong> · {{ project.project.localId }}</span><button class="button button-secondary" type="button" :disabled="busy" :aria-label="`选择 ${project.name}`" @click="select(project)">选择</button></li></ul>
+      <div v-if="projects" class="workspace-history directory-list"><p>我的项目</p><p v-if="!projects.length">没有可查看的项目。</p>
+        <ul v-else><li v-for="project in projects" :key="project.project.localId"><span class="directory-name"><Folders :size="20" aria-hidden="true" /><strong>{{ project.name }}</strong><small>{{ project.project.localId }}</small></span><button class="button button-secondary" type="button" :disabled="busy" :aria-label="`选择 ${project.name}`" @click="select(project)">选择<ArrowRight :size="15" aria-hidden="true" /></button></li></ul>
         <button v-if="projectCursor" class="button button-secondary" type="button" :disabled="busy" @click="load(true)">加载更多项目</button>
       </div>
-      <details><summary>创建项目</summary><div class="workspace-form project-create">
-        <label>项目标识<input v-model="projectId" aria-label="新项目标识" :disabled="busy || pendingCreate" placeholder="小写字母、数字、横线或下划线" /></label>
-        <label>项目名称<input v-model="name" aria-label="新项目名称" :disabled="busy || pendingCreate" maxlength="160" /></label>
-        <button class="button button-primary" type="button" :disabled="busy || !accessToken || !tenant.trim() || !projectId.trim() || !name.trim()" @click="create">{{ pendingCreate ? '重试创建项目' : '创建项目' }}</button>
-        <p v-if="pendingCreate" class="workspace-meta">结果尚未确认，请重试以核对，避免重复创建。</p>
-      </div></details>
+
       <div v-if="selected && selectedCanManage" class="project-members">
         <h4>成员权限 · {{ selected.name }}</h4>
         <p>项目管理员可管理项目所属租户中的有效成员；跨中心协作请使用邀请。</p>

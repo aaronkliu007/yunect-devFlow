@@ -5,11 +5,14 @@ import static org.mockito.Mockito.*;
 
 import com.yunect.devflow.security.local.*;
 import java.net.InetAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -21,6 +24,28 @@ class IsolatedPasswordResetCommandTest {
     @Container
     static final MySQLContainer DB = new MySQLContainer("mysql:8.4.13")
             .withDatabaseName("reset_control").withUsername("reset_control").withPassword("test_password");
+
+    @Test
+    void migratesControlFromMountedConfiguration(@TempDir Path directory) throws Exception {
+        try (var connection = java.sql.DriverManager.getConnection(DB.getJdbcUrl(), "root", DB.getPassword());
+             var sql = connection.createStatement()) {
+            sql.execute("CREATE DATABASE mounted_control");
+        }
+        String url = DB.getJdbcUrl().replace("/reset_control", "/mounted_control");
+        var config = directory.resolve("application.properties");
+        Files.writeString(config, """
+                devflow.data-isolation.mode=tenant-module
+                devflow.modules.personal-workbench.enabled=true
+                devflow.modules.capacity.enabled=true
+                spring.datasource.url=%s
+                spring.datasource.username=root
+                spring.datasource.password=%s
+                """.formatted(url, DB.getPassword()));
+        ControlSchemaMigration.run(Map.of("SPRING_CONFIG_ADDITIONAL_LOCATION", config.toUri().toString()));
+        var source = new DriverManagerDataSource(url, "root", DB.getPassword());
+        ControlSchemaReadiness.verify(source, "classpath:db/migration/personal_global", "flyway_personal_global_history");
+        ControlSchemaReadiness.verify(source, "classpath:db/migration/capacity_global", "flyway_capacity_global_history");
+    }
 
     @Test
     void controlMigrationPreparesPersonalStorageWhenEnabled() throws Exception {

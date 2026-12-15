@@ -2,6 +2,37 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import PersonalTestAssignments from '../src/components/PersonalTestAssignments.vue'
 afterEach(() => {vi.restoreAllMocks();vi.unstubAllGlobals()})
+it('loads all remaining project batches and merges their assignments',async()=>{
+ const row=(id:string)=>({project:{project:{tenantId:{value:'t'},localId:id},name:id},assignment:{id,caseId:id,caseVersion:1,title:`测试${id}`,status:'PENDING',dueDate:null}})
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ const fetchMock=vi.fn(async(url:string)=>url.endsWith('/validate')?ok({denied:[]}):url.includes('cursor=two')?ok({items:[row('三')],nextCursor:null,incomplete:false}):url.includes('cursor=one')?ok({items:[row('二')],nextCursor:'two',incomplete:false}):ok({items:[row('一')],nextCursor:'one',incomplete:false}))
+ vi.stubGlobal('fetch',fetchMock);render(PersonalTestAssignments,{props:{accessToken:'token',active:true,batchesEnabled:true}})
+ await screen.findByText('测试一');await fireEvent.click(screen.getByRole('button',{name:'加载全部项目'}))
+ expect(await screen.findByText('测试三')).toBeVisible();expect(screen.getByText('测试二')).toBeVisible();expect(screen.queryByText('还有项目未加载。')).toBeNull()
+ expect(fetchMock.mock.calls.filter(([url])=>url.includes('/batches?cursor='))).toHaveLength(2)
+})
+it('stops after the current batch and can continue later',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});let finish!:(value:ReturnType<typeof ok>)=>void
+ const pending=new Promise<ReturnType<typeof ok>>(resolve=>{finish=resolve})
+ const row={project:{project:{tenantId:{value:'t'},localId:'p'},name:'项目'},assignment:{id:'a',caseId:'a',caseVersion:1,title:'已有待办',status:'PENDING',dueDate:null}}
+ const fetchMock=vi.fn((url:string)=>url.includes('cursor=one')?pending:Promise.resolve(url.endsWith('/validate')?ok({denied:[]}):url.includes('cursor=two')?ok({items:[],nextCursor:null,incomplete:false}):ok({items:[row],nextCursor:'one',incomplete:false})))
+ vi.stubGlobal('fetch',fetchMock);render(PersonalTestAssignments,{props:{accessToken:'token',active:true,batchesEnabled:true}})
+ await screen.findByText('还有项目未加载。');await fireEvent.click(screen.getByRole('button',{name:'加载全部项目'}));await screen.findByRole('button',{name:'停止加载'})
+ await fireEvent.click(screen.getByRole('button',{name:'停止加载'}));finish(ok({items:[],nextCursor:'two',incomplete:false}))
+ await waitFor(()=>expect(screen.getByRole('button',{name:'加载全部项目'})).toBeEnabled());expect(screen.getByText('已停止，可继续加载。')).toBeVisible()
+ expect(fetchMock.mock.calls.filter(([url])=>url.includes('cursor=two'))).toHaveLength(0)
+ await fireEvent.click(screen.getByRole('button',{name:'加载全部项目'}));await waitFor(()=>expect(screen.queryByText('还有项目未加载。')).toBeNull());expect(screen.getByText('已有待办')).toBeVisible()
+})
+it('discards an in-flight automatic batch after leaving the workspace',async()=>{
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});let finish!:(value:ReturnType<typeof ok>)=>void
+ const pending=new Promise<ReturnType<typeof ok>>(resolve=>{finish=resolve})
+ const row={project:{project:{tenantId:{value:'t'},localId:'p'},name:'项目'},assignment:{id:'a',caseId:'a',caseVersion:1,title:'已有待办',status:'PENDING',dueDate:null}}
+ const fetchMock=vi.fn((url:string)=>url.includes('cursor=one')?pending:Promise.resolve(url.endsWith('/validate')?ok({denied:[]}):ok({items:[row],nextCursor:'one',incomplete:false})))
+ vi.stubGlobal('fetch',fetchMock);const view=render(PersonalTestAssignments,{props:{accessToken:'token',active:true,batchesEnabled:true}})
+ await screen.findByText('还有项目未加载。');await fireEvent.click(screen.getByRole('button',{name:'加载全部项目'}));await screen.findByRole('button',{name:'停止加载'})
+ await view.rerender({active:false});finish(ok({items:[{project:{project:{tenantId:{value:'t'},localId:'p'},name:'旧项目'},assignment:{id:'a',title:'旧待办'}}],nextCursor:'two',incomplete:false}))
+ await waitFor(()=>expect(screen.queryByText('还有项目未加载。')).toBeNull());expect(screen.queryByText('旧待办')).toBeNull();expect(fetchMock.mock.calls.filter(([url])=>url.includes('cursor=two'))).toHaveLength(0)
+})
 it('continues across project batches and removes projects whose permission was revoked',async()=>{
  const row=(project:string,title:string)=>({project:{project:{tenantId:{value:'t'},localId:project},name:project},assignment:{id:title,caseId:title,caseVersion:1,title,status:'PENDING',dueDate:null}})
  let validation=0;const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
@@ -10,9 +41,34 @@ it('continues across project batches and removes projects whose permission was r
  expect(await screen.findByText('原测试')).toBeVisible();expect(screen.getByText('还有项目未加载。')).toBeVisible()
  await fireEvent.click(screen.getByRole('button',{name:'加载更多项目测试待办'}));expect(await screen.findByText('后续测试')).toBeVisible();expect(screen.queryByText('原测试')).toBeNull();expect(screen.getByText('部分项目或测试待办未能汇总，当前结果可能不完整。')).toBeVisible()
 })
+it('revalidates retained projects and retries a transient batch failure from its cursor',async()=>{
+ const row=(id:string)=>({project:{project:{tenantId:{value:'t'},localId:id},name:id},assignment:{id,caseId:id,caseVersion:1,title:`待办${id}`,status:'PENDING',dueDate:null}});const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})})
+ let attempts=0,validations=0;const fetchMock=vi.fn(async(url:string)=>url.endsWith('/validate')?ok({denied:++validations===2?[{tenant:'t',project:'p1'}]:[]}):url.includes('cursor=next')?(++attempts===1?{ok:false,status:503}:ok({items:[row('p3')],nextCursor:null,incomplete:false})):ok({items:[row('p1'),row('p2')],nextCursor:'next',incomplete:false}))
+ vi.stubGlobal('fetch',fetchMock);render(PersonalTestAssignments,{props:{accessToken:'token',active:true,batchesEnabled:true}})
+ await screen.findByText('待办p1');await fireEvent.click(screen.getByRole('button',{name:'加载全部项目'}))
+ expect(await screen.findByText('加载中断，已保留有权限的结果，可继续加载。')).toBeVisible();expect(screen.queryByText('待办p1')).toBeNull();expect(screen.getByText('待办p2')).toBeVisible()
+ await fireEvent.click(screen.getByRole('button',{name:'加载全部项目'}));expect(await screen.findByText('待办p3')).toBeVisible();expect(attempts).toBe(2)
+})
+it('hides retained entries and requires refresh when permission revalidation fails',async()=>{
+ const row={project:{project:{tenantId:{value:'t'},localId:'p'},name:'p'},assignment:{id:'a',caseId:'a',caseVersion:1,title:'敏感测试',status:'PENDING',dueDate:null}};const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});let validations=0
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/validate')?(++validations===1?ok({denied:[]}):{ok:false,status:503}):url.includes('cursor=next')?{ok:false,status:503}:ok({items:[row],nextCursor:'next',incomplete:false})))
+ render(PersonalTestAssignments,{props:{accessToken:'token',active:true,batchesEnabled:true}});await screen.findByText('敏感测试');await fireEvent.click(screen.getByRole('button',{name:'加载全部项目'}))
+ expect(await screen.findByText('测试待办暂不可用，请刷新重试。')).toBeVisible();expect(screen.queryByText('敏感测试')).toBeNull();expect(screen.queryByRole('button',{name:'加载全部项目'})).toBeNull()
+})
 it('does not claim there are no assignments while later projects remain',async()=>{
- vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({success:true,result:{items:[],nextCursor:'next',incomplete:false}})})))
+ vi.stubGlobal('fetch',vi.fn((url:string)=>url.includes('cursor=next')?new Promise(()=>{}):Promise.resolve({ok:true,json:async()=>({success:true,result:{items:[],nextCursor:'next',incomplete:false}})})))
  render(PersonalTestAssignments,{props:{accessToken:'token',active:true,batchesEnabled:true}});expect(await screen.findByText('还有项目未加载。')).toBeVisible();expect(screen.queryByText('暂无待执行的测试。')).toBeNull()
+})
+it('finds assignments after an empty first project batch without a manual click',async()=>{
+ const row={project:{project:{tenantId:{value:'t'},localId:'p'},name:'后续项目'},assignment:{id:'a',caseId:'a',caseVersion:1,title:'后续测试',status:'PENDING',dueDate:null}}
+ const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});const fetchMock=vi.fn(async(url:string)=>url.endsWith('/validate')?ok({denied:[]}):url.includes('cursor=next')?ok({items:[row],nextCursor:null,incomplete:false}):ok({items:[],nextCursor:'next',incomplete:false}))
+ vi.stubGlobal('fetch',fetchMock);render(PersonalTestAssignments,{props:{accessToken:'token',active:true,batchesEnabled:true}})
+ expect(await screen.findByText('后续测试')).toBeVisible();expect(fetchMock.mock.calls.filter(([url])=>url.includes('cursor=next'))).toHaveLength(1)
+})
+it('bounds automatic empty-batch discovery and allows continuing',async()=>{
+ let calls=0;const ok=(result:unknown)=>({ok:true,json:async()=>({success:true,result})});vi.stubGlobal('fetch',vi.fn(async()=>ok({items:[],nextCursor:`cursor${++calls}`,incomplete:false})))
+ render(PersonalTestAssignments,{props:{accessToken:'token',active:true,batchesEnabled:true}})
+ expect(await screen.findByText('已查找部分项目，可继续加载。')).toBeVisible();expect(calls).toBe(6);expect(screen.getByRole('button',{name:'加载更多项目测试待办'})).toBeEnabled();expect(screen.queryByText('暂无待执行的测试。')).toBeNull()
 })
 it('classifies testing deadlines using the Beijing business date',async()=>{
  const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-12T15:59:00Z'))

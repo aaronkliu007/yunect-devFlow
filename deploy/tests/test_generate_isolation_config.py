@@ -13,6 +13,26 @@ spec.loader.exec_module(generator)
 
 
 class IsolationConfigTest(unittest.TestCase):
+    def test_new_database_files_separate_runtime_and_migration_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / 'private'
+            args = (['alpha', 'beta'], ['project', 'work-item'], 'jdbc:mysql://db/{database}', target, 1)
+            generator.prepare(*args)
+            migration = (target / 'modules-migration.properties').read_text()
+            runtime = (target / 'modules-runtime.properties').read_text()
+            sql = (target / 'provision.sql').read_text()
+            self.assertNotIn('devflow.migration', runtime)
+            self.assertNotIn('${', migration)
+            self.assertEqual(4, sql.count('CREATE DATABASE '))
+            passwords = [line.split('=', 1)[1] for line in migration.splitlines() if '.password=' in line]
+            self.assertEqual(8, len(set(passwords)))
+            for password in passwords:
+                self.assertEqual(1, sql.count(password))
+            self.assertEqual(4, sum(password in runtime for password in passwords))
+            with self.assertRaises(FileExistsError):
+                generator.prepare(*args)
+            self.assertEqual(sql, (target / 'provision.sql').read_text())
+
     def test_tenant_layout_shares_only_within_tenant_and_keeps_credentials_distinct(self):
         template = 'jdbc:mysql://db:3306/{database}?sslMode=VERIFY_IDENTITY'
         text = generator.generate(['team-b', 'team-a'], ['work-item', 'project'], template, layout='tenant')

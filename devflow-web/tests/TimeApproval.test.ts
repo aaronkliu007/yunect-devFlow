@@ -44,3 +44,29 @@ it('loads older approval records without replacing the current page',async()=>{
  render(TimeApproval,{props:{accessToken:'token',tenant:'t',project:'p',entryId:'e',entryVersion:1,canSubmit:true,canReview:false}})
  await fireEvent.click(screen.getByRole('button',{name:'审批记录'}));await screen.findByText('记录101');await fireEvent.click(screen.getByRole('button',{name:'加载更早记录'}));expect(await screen.findByText('记录1')).toBeVisible();expect(screen.getByText('记录101')).toBeVisible();expect(fetcher.mock.calls[1]![0]).toContain('before=2');expect(screen.queryByRole('button',{name:'加载更早记录'})).not.toBeInTheDocument()
 })
+
+it('loads the selected entry immediately and retries a failed read without submitting it', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce({ok:false,status:503})
+    .mockResolvedValueOnce(ok({status:'RETURNED', revision:2, entryVersion:3}))
+  vi.stubGlobal('fetch', fetcher)
+  render(TimeApproval, {props:{accessToken:'token', tenant:'t', project:'p', entryId:'entry', entryVersion:3, canSubmit:true, canReview:false, autoOpen:true}})
+  await fireEvent.click(await screen.findByRole('button', {name:'重试加载审批状态'}))
+  expect(await screen.findByRole('button', {name:'提交审批'})).toBeEnabled()
+  expect(fetcher.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+    ['/api/v1/tenants/t/projects/p/time-entries/entry/approval', 'GET'],
+    ['/api/v1/tenants/t/projects/p/time-entries/entry/approval', 'GET']
+  ])
+})
+
+it('ignores an earlier read after switching the selected entry', async () => {
+  let finish!: (value:ReturnType<typeof ok>) => void
+  vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(new Promise(resolve => {finish = resolve}))
+    .mockResolvedValueOnce(ok({status:'APPROVED', revision:3, entryVersion:1})))
+  const view = render(TimeApproval, {props:{accessToken:'token', tenant:'t', project:'p', entryId:'first', entryVersion:1, canSubmit:true, canReview:false, autoOpen:true}})
+  await view.rerender({entryId:'second'})
+  expect(await screen.findByText('已通过')).toBeVisible()
+  finish(ok({status:'DRAFT', revision:0, entryVersion:1}))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(screen.getByText('已通过')).toBeVisible()
+  expect(screen.queryByRole('button', {name:'提交审批'})).toBeNull()
+})

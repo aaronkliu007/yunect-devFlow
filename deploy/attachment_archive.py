@@ -19,6 +19,9 @@ def digest(stream):
 
 
 def backup(source, output):
+    def fail_on_directory_error(error):
+        raise error
+
     source, output = Path(source), Path(output)
     if source.is_symlink() or not source.is_dir() or not str(output).endswith('.tar.gz'):
         raise ValueError('invalid source or archive path')
@@ -38,7 +41,7 @@ def backup(source, output):
     try:
         with os.fdopen(archive_fd, 'w+b') as stream, os.fdopen(checksum_fd, 'w', encoding='ascii', newline='\n') as checksum_stream:
             with tarfile.open(fileobj=stream, mode='w:gz', dereference=True) as tar:
-                for current, dirs, files in os.walk(root, followlinks=False):
+                for current, dirs, files in os.walk(root, onerror=fail_on_directory_error, followlinks=False):
                     dirs.sort()
                     files.sort()
                     for name in dirs + files:
