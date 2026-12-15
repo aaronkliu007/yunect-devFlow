@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import FlowMark from './components/FlowMark.vue'
 import {parseObjectLink} from './objectLink'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import {parseDiscussionDraftLink} from './discussionDraftLink'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { AssemblyError, loadAssemblyStatus } from './api/assembly'
 import ProductShell from './components/ProductShell.vue'
+const DiscussionDraftView=defineAsyncComponent(()=>import('./components/DiscussionDraftView.vue'))
 import type { AssemblyStatus } from './types'
 import { createIdentityClient } from './auth'
 import type { UserManager } from 'oidc-client-ts'
@@ -23,6 +25,7 @@ const localPassword = ref('')
 const localBusy = ref(false)
 const localError = ref('')
 const localNotice = ref('')
+const draftLink = ref(parseDiscussionDraftLink(window.location.hash))
 let identity: UserManager | null = null
 let requestController: AbortController | null = null
 
@@ -47,8 +50,9 @@ async function completeIdentityCallback():Promise<void> {
 }
 
 function restoreLoginLink():void {
-  let restored='';try{const saved=sessionStorage.getItem('devflow:login-work-item-link');sessionStorage.removeItem('devflow:login-work-item-link');if(saved && parseObjectLink(saved))restored=saved}catch{}
+  let restored='';try{const saved=sessionStorage.getItem('devflow:login-work-item-link');sessionStorage.removeItem('devflow:login-work-item-link');if(saved && (parseObjectLink(saved)||parseDiscussionDraftLink(saved)))restored=saved}catch{}
   window.history.replaceState(null,'',`/${restored}`)
+  draftLink.value=parseDiscussionDraftLink(restored)
 }
 
 async function loadLocalIdentity(token:string):Promise<void> {
@@ -115,7 +119,7 @@ async function login(): Promise<void> {
   if (authMethod.value === 'local') { sessionHasExpired.value = false; viewState.value = 'login'; return }
   try {
     if (!identity) throw new Error('identity unavailable')
-    try{if(parseObjectLink(window.location.hash))sessionStorage.setItem('devflow:login-work-item-link',window.location.hash);else sessionStorage.removeItem('devflow:login-work-item-link')}catch{}
+    try{if(parseObjectLink(window.location.hash)||parseDiscussionDraftLink(window.location.hash))sessionStorage.setItem('devflow:login-work-item-link',window.location.hash);else sessionStorage.removeItem('devflow:login-work-item-link')}catch{}
     await identity.signinRedirect()
   } catch { if (viewState.value === 'ready') loginError.value = true; else if(localEnabled){viewState.value='login';localError.value='统一身份暂不可用，请重试或使用本地账号登录。'}else viewState.value = 'error' }
 }
@@ -145,7 +149,7 @@ async function localLogout(): Promise<void> {
   try {
     const response=await fetch('/api/local-auth/logout',{method:'POST',headers:{Authorization:`Bearer ${accessToken.value}`}})
     if (!response.ok && response.status !== 401) throw new Error('logout failed')
-    sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity'); accessToken.value = ''; window.history.replaceState(null,'',`${window.location.pathname}${window.location.search}#/my-work`); viewState.value = 'login'
+    sessionStorage.removeItem('devflow:local-token');sessionStorage.removeItem('devflow:local-identity'); accessToken.value = ''; window.history.replaceState(null,'',`${window.location.pathname}${window.location.search}#/my-work`); draftLink.value=null; viewState.value = 'login'
   } catch { localError.value = '退出失败，请重试。' }
 }
 
@@ -159,8 +163,10 @@ async function sessionExpired(): Promise<void> {
   } else { viewState.value = 'error' }
 }
 
-onMounted(initialize)
-onBeforeUnmount(() => requestController?.abort())
+function onHashChange():void{draftLink.value=parseDiscussionDraftLink(window.location.hash)}
+function closeDiscussionDraft():void{window.location.hash='/work-items'}
+onMounted(()=>{window.addEventListener('hashchange',onHashChange);void initialize()})
+onBeforeUnmount(() => {requestController?.abort();window.removeEventListener('hashchange',onHashChange)})
 </script>
 
 <template>
@@ -198,13 +204,14 @@ onBeforeUnmount(() => requestController?.abort())
   </div>
 
   <div v-if="sessionHasExpired && viewState === 'ready'" class="state-card" role="alert">
-    登录已过期，当前输入仍保留在页面上。重新登录会离开此页面，请先复制尚未保存的内容。
+    {{ draftLink ? '登录已过期，草稿暂不可显示，请重新登录。' : '登录已过期，当前输入仍保留在页面上。重新登录会离开此页面，请先复制尚未保存的内容。' }}
     <button class="button button-primary" type="button" @click="login">重新登录</button>
   </div>
   <p v-if="loginError && viewState === 'ready'" class="workspace-alert" role="alert">无法打开登录页面，请保留草稿并稍后重试。</p>
   <p v-if="localError && viewState === 'ready'" class="workspace-alert" role="alert">{{ localError }}</p>
+  <DiscussionDraftView v-if="viewState === 'ready' && assembly && draftLink" :access-token="accessToken" :tenant="draftLink.tenant" :project="draftLink.project" :draft-id="draftLink.id" @session-expired="sessionExpired" @close="closeDiscussionDraft" />
   <ProductShell
-    v-if="viewState === 'ready' && assembly"
+    v-if="viewState === 'ready' && assembly && !draftLink"
     :product-version="assembly.productVersion"
     :modules="assembly.modules"
     :capabilities="assembly.capabilities ?? []"
