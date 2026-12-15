@@ -470,7 +470,10 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .detail-overlay { position: fixed; inset: 0; z-index: 30; display: flex; justify-content: flex-end; background: rgba(24,42,68,.5); }
 .detail-overlay .detail-panel { width: min(720px, 100%); max-height: 100vh; overflow-y: auto; align-content: start; margin: 0; padding: 20px 24px; background: #fff; box-shadow: -10px 0 30px #142b4620; }
 .detail-panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding-bottom: 16px; border-bottom: 1px solid #edf0f4; }
+.detail-panel-header > div { min-width: 0; flex: 1; }
+.detail-panel-header > button { flex: none; white-space: nowrap; }
 .detail-panel-header h2 { margin: .4rem 0 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.discussion-return { justify-self: start; text-decoration: none; }
 .requirement-detail-description { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
 .detail-close { border: 0; background: transparent; color: #718096; font-size: 1.6rem; cursor: pointer; }
 .detail-close:disabled { opacity: .4; cursor: not-allowed; }
@@ -768,3 +771,18 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .test-requirement-preview p { margin: .5rem 0; }
 
 .test-requirement-latest { margin-top: .75rem; padding: .75rem; border-left: 3px solid var(--primary, #246bfe); background: #f5f8ff; overflow-wrap: anywhere; }
+.discussion-draft-view { min-height: 100vh; background: #f5f7f9; color: var(--ink-900); }
+.discussion-draft-header { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 32px; border-bottom: 1px solid #dfe6ed; background: #fff; font-weight: 700; }
+.discussion-draft-card { width: min(780px, calc(100% - 48px)); margin: 32px auto; padding: 28px; background: #fff; border: 1px solid #dfe6ed; border-radius: 10px; }
+.discussion-draft-form { display: grid; gap: 18px; margin-top: 20px; }
+.discussion-draft-project { display: flex; gap: 12px; align-items: baseline; min-width: 0; color: var(--ink-700); }
+.discussion-draft-project strong { min-width: 0; overflow-wrap: anywhere; color: var(--ink-900); }
+.discussion-draft-form label { display: grid; gap: 8px; min-width: 0; color: var(--ink-700); font-weight: 700; }
+.discussion-draft-form input,.discussion-draft-form textarea,.discussion-draft-form select { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid #cbd6e0; border-radius: 6px; color: var(--ink-900); background: #fff; font: inherit; font-weight: 400; }
+.discussion-draft-form textarea { resize: vertical; line-height: 1.6; overflow-wrap: anywhere; }
+.discussion-draft-view .button-primary { appearance: none; color: #fff; -webkit-text-fill-color: #fff; border-color: var(--blue-700); background: var(--blue-700); text-decoration: none; }
+.discussion-draft-view .button-primary:hover:enabled { background: #125ba9; }
+.discussion-draft-view :is(button,input,textarea,select,a):focus-visible { outline: 3px solid #69aaf1; outline-offset: 2px; }
+.discussion-draft-form .button { justify-self: start; }
+.discussion-draft-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+@media(max-width:700px){.discussion-draft-header{padding:12px 16px;flex-wrap:wrap}.discussion-draft-card{width:calc(100% - 24px);margin:12px auto;padding:18px}}

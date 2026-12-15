@@ -111,7 +111,7 @@ it('uses server-side portfolio aggregation when the server advertises it', async
   expect(await screen.findByText('服务端待办')).toBeVisible()
   expect(screen.getByRole('cell', { name: /^交付项目/ })).toBeVisible()
   expect(screen.getByRole('cell', { name: '高' })).toBeVisible()
-  expect(screen.getByRole('cell', { name: '2026-12-01' })).toBeVisible()
+  expect(screen.getByText('2026-12-01', { selector: 'td *' })).toBeVisible()
   expect(fetchMock).toHaveBeenCalledTimes(1)
   expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/my/work-items')
 })
